@@ -7,12 +7,12 @@ import {
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
   TEST_TOKEN,
-  waitForReply,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
+  useControlSocketApp,
+  ask,
+  SCOPE_REFUSED,
 } from "../helpers/control-socket.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -30,25 +30,84 @@ vi.mock("node:child_process", async (importOriginal) =>
 
 const { buildApp } = await import("../../src/app.js");
 
-describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
+// HOME/MULLION_HOME redirected to scratch directories: unlike every other op
+// here, bundle.resync/remove do real filesystem writes under os.homedir() (see
+// bundle-sync.ts) — this must never touch the real machine running the suite,
+// same posture as test/services/bundle-sync.test.ts.
+function useScratchHome() {
+  const originalHome = process.env.HOME;
+  const originalMullionHome = process.env.MULLION_HOME;
+  let homeDir: string;
+  let mullionHomeDir: string;
 
   beforeEach(() => {
-    enableControlSocketAuthEnv();
+    homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "control-socket-bundle-fakehome-"));
+    mullionHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), "control-socket-bundle-fakebundle-"));
+    process.env.HOME = homeDir;
+    process.env.MULLION_HOME = mullionHomeDir;
   });
 
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
+  afterEach(() => {
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalMullionHome === undefined) delete process.env.MULLION_HOME;
+    else process.env.MULLION_HOME = originalMullionHome;
+    fs.rmSync(homeDir, { recursive: true, force: true });
+    fs.rmSync(mullionHomeDir, { recursive: true, force: true });
+  });
+}
+
+describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
+  const { start, caller } = useControlSocketApp(buildApp, ptyMock);
+
+  describe("session scope: full-scope-only ops are refused", () => {
+    useScratchHome();
+    beforeEach(() => {
+      process.env.PREVIEW_BASE_HOST = "preview.example.com";
+    });
+
+    it.each([
+      { name: "projects.dock — session scope: rejected — full-scope-only op", op: "projects.dock" },
+      {
+        name: "projects.set_tooling — session scope: rejected — full-scope-only op",
+        op: "projects.set_tooling",
+      },
+      {
+        name: "session scope: previews.create is rejected — full-scope-only op",
+        op: "previews.create",
+        body: {
+          kind: "external",
+          url: "https://example.com",
+        },
+      },
+      {
+        name: "session scope: previews.list is rejected — full-scope-only op",
+        op: "previews.list",
+      },
+      { name: "agents.list — session scope: rejected — full-scope-only op", op: "agents.list" },
+      { name: "bundle.status — session scope: rejected — full-scope-only op", op: "bundle.status" },
+      { name: "bundle.resync — session scope: rejected — full-scope-only op", op: "bundle.resync" },
+      { name: "bundle.remove — session scope: rejected — full-scope-only op", op: "bundle.remove" },
+      {
+        name: "projects.list — rejects a session-scoped connection calling a full-scope-only op",
+        op: "projects.list",
+      },
+      {
+        name: "sessions.create — session scope: rejected — full-scope-only op",
+        op: "sessions.create",
+        body: { projectId: 1, command: "bash" },
+      },
+    ])("$name", async ({ op, body }) => {
+      const { socket } = await caller();
+      expect(await ask(socket, op, body)).toEqual(SCOPE_REFUSED);
+      socket.destroy();
+    });
   });
 
   describe("project/preview/agent ops (Phase 4, #134 PR6)", () => {
     describe("projects.actions", () => {
       it("full scope: dispatches to GET /api/projects/:id/actions with an explicit projectId", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
         const project = await app.inject({
           method: "POST",
@@ -56,22 +115,19 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
           headers: authHeaders,
           payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
         });
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "projects.actions", body: { projectId: project.json().id } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.actions", { projectId: project.json().id });
         expect(reply.ok).toBe(true);
         expect(Array.isArray(reply.result)).toBe(true);
         socket.destroy();
       });
 
       it("full scope: 400s with no projectId", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "projects.actions" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.actions");
         expect(reply).toEqual({
           id: 1,
           ok: false,
@@ -82,32 +138,26 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
       });
 
       it("session scope: defaults to its own pinned session's project with no projectId given", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "projects.actions" })}\n`);
-        const reply = await waitForReply(socket);
+        const { socket } = await caller();
+
+        const reply = await ask(socket, "projects.actions");
         expect(reply.ok).toBe(true);
         expect(Array.isArray(reply.result)).toBe(true);
         socket.destroy();
       });
 
       it("session scope: rejects targeting a DIFFERENT project id", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
+        const app = await start();
+        const { hookToken } = await createRealSession(app, ptyMock);
         const otherProject = await app.inject({
           method: "POST",
           url: "/api/projects",
           headers: { authorization: `Bearer ${TEST_TOKEN}` },
           payload: { allowDuplicate: true, createDir: true, name: "other", cwd: "/tmp/other" },
         });
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "projects.actions", body: { projectId: otherProject.json().id } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await sessionScopeSocket(app, hookToken);
+
+        const reply = await ask(socket, "projects.actions", { projectId: otherProject.json().id });
         expect(reply).toEqual({
           id: 1,
           ok: false,
@@ -120,30 +170,26 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
 
     describe("projects.dock", () => {
       it("full scope: dispatches to GET /api/projects/:id/dock", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
           headers: { authorization: `Bearer ${TEST_TOKEN}` },
           payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
         });
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "projects.dock", body: { projectId: project.json().id } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.dock", { projectId: project.json().id });
         expect(reply.ok).toBe(true);
         expect(Array.isArray(reply.result)).toBe(true);
         socket.destroy();
       });
 
       it("full scope: 400s with no projectId", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "projects.dock" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.dock");
         expect(reply).toEqual({
           id: 1,
           ok: false,
@@ -152,39 +198,20 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
         });
         socket.destroy();
       });
-
-      it("session scope: rejected — full-scope-only op", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "projects.dock" })}\n`);
-        const reply = await waitForReply(socket);
-        expect(reply).toEqual({
-          id: 1,
-          ok: false,
-          status: 403,
-          error: "not permitted for this connection's scope",
-        });
-        socket.destroy();
-      });
     });
 
     describe("projects.get_tooling", () => {
       it("full scope: returns the project's tooling row (nulls for fields not yet authored)", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
           headers: { authorization: `Bearer ${TEST_TOKEN}` },
           payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
         });
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "projects.get_tooling", body: { projectId: project.json().id } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.get_tooling", { projectId: project.json().id });
         expect(reply.ok).toBe(true);
         expect(reply.result).toEqual({
           briefing: null,
@@ -195,8 +222,7 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
       });
 
       it("full scope: returns the written fields when a row exists", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -218,11 +244,9 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
             skill: "---\nname: x\ndescription: y\n---\nbody",
           },
         });
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "projects.get_tooling", body: { projectId } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.get_tooling", { projectId });
         expect(reply.ok).toBe(true);
         expect(reply.result).toEqual({
           briefing: "run tests before commit",
@@ -233,11 +257,10 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
       });
 
       it("full scope: 400s with no projectId", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "projects.get_tooling" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.get_tooling");
         expect(reply).toEqual({
           id: 1,
           ok: false,
@@ -248,25 +271,19 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
       });
 
       it("full scope: 404s on unknown project id", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "projects.get_tooling", body: { projectId: 9999 } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.get_tooling", { projectId: 9999 });
         expect(reply.ok).toBe(false);
         expect(reply.status).toBe(404);
         socket.destroy();
       });
 
       it("session scope: returns the pinned session's project's tooling with no projectId", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "projects.get_tooling" })}\n`);
-        const reply = await waitForReply(socket);
+        const { socket } = await caller();
+
+        const reply = await ask(socket, "projects.get_tooling");
         expect(reply.ok).toBe(true);
         expect(reply.result).toEqual({
           briefing: null,
@@ -279,8 +296,7 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
 
     describe("projects.set_tooling", () => {
       it("full scope: upserts all three fields and returns the per-field PUT results", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -288,20 +304,14 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
           payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
         });
         const projectId = project.json().id;
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({
-            id: 1,
-            op: "projects.set_tooling",
-            body: {
-              projectId,
-              briefing: "don't run on Fridays",
-              skill: "---\nname: s\ndescription: d\n---\nbody",
-              reviewerAgent: "---\nname: r\ndescription: d\n---\nbody",
-            },
-          })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.set_tooling", {
+          projectId,
+          briefing: "don't run on Fridays",
+          skill: "---\nname: s\ndescription: d\n---\nbody",
+          reviewerAgent: "---\nname: r\ndescription: d\n---\nbody",
+        });
         expect(reply.id).toBe(1);
         expect(reply.ok).toBe(true);
         // Per-field PUTs are spread at the top level alongside `ok`,
@@ -322,10 +332,8 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
           result: { reviewerAgent: "---\nname: r\ndescription: d\n---\nbody" },
         });
         // Round-trip via get_tooling to confirm persistence.
-        socket.write(
-          `${JSON.stringify({ id: 2, op: "projects.get_tooling", body: { projectId } })}\n`,
-        );
-        const getReply = await waitForReply(socket);
+
+        const getReply = await ask(socket, "projects.get_tooling", { projectId }, 2);
         expect(getReply.result).toEqual({
           briefing: "don't run on Fridays",
           skill: "---\nname: s\ndescription: d\n---\nbody",
@@ -335,8 +343,7 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
       });
 
       it("full scope: partial upsert — only the provided fields are forwarded", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -344,15 +351,12 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
           payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
         });
         const projectId = project.json().id;
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({
-            id: 1,
-            op: "projects.set_tooling",
-            body: { projectId, briefing: "only briefing" },
-          })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.set_tooling", {
+          projectId,
+          briefing: "only briefing",
+        });
         expect(reply.id).toBe(1);
         expect(reply.ok).toBe(true);
         // Per-field results are spread at the top level alongside `ok`,
@@ -369,8 +373,7 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
       });
 
       it("full scope: top-level ok is false when any individual field PUT fails", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const project = await app.inject({
           method: "POST",
           url: "/api/projects",
@@ -378,22 +381,16 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
           payload: { allowDuplicate: true, createDir: true, name: "p", cwd: "/tmp" },
         });
         const projectId = project.json().id;
-        const socket = await fullScopeSocket(app!);
+        const socket = await fullScopeSocket(app);
         // Oversized briefing exceeds MAX_PROJECT_BRIEFING_FIELD_BYTES
         // (512 bytes), and an invalid skill frontmatter is rejected by
         // the PUT route.
-        socket.write(
-          `${JSON.stringify({
-            id: 1,
-            op: "projects.set_tooling",
-            body: {
-              projectId,
-              briefing: "x".repeat(10_000),
-              skill: "not-valid-frontmatter",
-            },
-          })}\n`,
-        );
-        const reply = await waitForReply(socket);
+
+        const reply = await ask(socket, "projects.set_tooling", {
+          projectId,
+          briefing: "x".repeat(10_000),
+          skill: "not-valid-frontmatter",
+        });
         expect(reply.id).toBe(1);
         expect(reply.ok).toBe(false);
         // projects.set_tooling nests each field's own result under its
@@ -409,32 +406,15 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
       });
 
       it("full scope: 400s with no projectId", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "projects.set_tooling" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "projects.set_tooling");
         expect(reply).toEqual({
           id: 1,
           ok: false,
           status: 400,
           error: "'projectId' is required",
-        });
-        socket.destroy();
-      });
-
-      it("session scope: rejected — full-scope-only op", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "projects.set_tooling" })}\n`);
-        const reply = await waitForReply(socket);
-        expect(reply).toEqual({
-          id: 1,
-          ok: false,
-          status: 403,
-          error: "not permitted for this connection's scope",
         });
         socket.destroy();
       });
@@ -446,265 +426,121 @@ describe("project, preview, and agent ops (Phase 4, #134 PR6)", () => {
       });
 
       it("full scope: creates an external preview and can get/delete it by slug", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({
-            id: 1,
-            op: "previews.create",
-            body: { kind: "external", url: "https://example.com" },
-          })}\n`,
-        );
-        const createReply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const createReply = await ask(socket, "previews.create", {
+          kind: "external",
+          url: "https://example.com",
+        });
         expect(createReply.ok).toBe(true);
         expect(createReply.status).toBe(201);
         const slug = (createReply.result as { slug: string }).slug;
         expect(typeof slug).toBe("string");
         socket.destroy();
 
-        const getSocket = await fullScopeSocket(app!);
-        getSocket.write(`${JSON.stringify({ id: 2, op: "previews.get", body: { slug } })}\n`);
-        const getReply = await waitForReply(getSocket);
+        const getSocket = await fullScopeSocket(app);
+
+        const getReply = await ask(getSocket, "previews.get", { slug }, 2);
         expect(getReply.ok).toBe(true);
         expect((getReply.result as { slug: string }).slug).toBe(slug);
         getSocket.destroy();
 
-        const deleteSocket = await fullScopeSocket(app!);
-        deleteSocket.write(`${JSON.stringify({ id: 3, op: "previews.delete", body: { slug } })}\n`);
-        const deleteReply = await waitForReply(deleteSocket);
+        const deleteSocket = await fullScopeSocket(app);
+
+        const deleteReply = await ask(deleteSocket, "previews.delete", { slug }, 3);
         expect(deleteReply.ok).toBe(true);
         expect(deleteReply.status).toBe(204);
         deleteSocket.destroy();
       });
 
       it("previews.get: 400s with no slug", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "previews.get" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "previews.get");
         expect(reply).toEqual({ id: 1, ok: false, status: 400, error: "'slug' is required" });
         socket.destroy();
       });
 
       it("previews.get: 404s for an unknown slug, reshaped from the REST route", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "previews.get", body: { slug: "nonexistent" } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "previews.get", { slug: "nonexistent" });
         expect(reply.ok).toBe(false);
         expect(reply.status).toBe(404);
         socket.destroy();
       });
 
-      it("session scope: previews.create is rejected — full-scope-only op", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(
-          `${JSON.stringify({
-            id: 1,
-            op: "previews.create",
-            body: { kind: "external", url: "https://example.com" },
-          })}\n`,
-        );
-        const reply = await waitForReply(socket);
-        expect(reply).toEqual({
-          id: 1,
-          ok: false,
-          status: 403,
-          error: "not permitted for this connection's scope",
-        });
-        socket.destroy();
-      });
-
       it("full scope: previews.list dispatches to GET /api/previews", async () => {
-        app = await buildApp();
-        await app.ready();
-        const createSocket = await fullScopeSocket(app!);
-        createSocket.write(
-          `${JSON.stringify({
-            id: 1,
-            op: "previews.create",
-            body: { kind: "external", url: "https://example.com" },
-          })}\n`,
-        );
-        const createReply = await waitForReply(createSocket);
+        const app = await start();
+        const createSocket = await fullScopeSocket(app);
+
+        const createReply = await ask(createSocket, "previews.create", {
+          kind: "external",
+          url: "https://example.com",
+        });
         const slug = (createReply.result as { slug: string }).slug;
         createSocket.destroy();
 
-        const listSocket = await fullScopeSocket(app!);
-        listSocket.write(`${JSON.stringify({ id: 2, op: "previews.list" })}\n`);
-        const listReply = await waitForReply(listSocket);
+        const listSocket = await fullScopeSocket(app);
+
+        const listReply = await ask(listSocket, "previews.list", undefined, 2);
         expect(listReply.ok).toBe(true);
         expect(listReply.status).toBe(200);
         const slugs = (listReply.result as { slug: string }[]).map((p) => p.slug);
         expect(slugs).toContain(slug);
         listSocket.destroy();
       });
-
-      it("session scope: previews.list is rejected — full-scope-only op", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "previews.list" })}\n`);
-        const reply = await waitForReply(socket);
-        expect(reply).toEqual({
-          id: 1,
-          ok: false,
-          status: 403,
-          error: "not permitted for this connection's scope",
-        });
-        socket.destroy();
-      });
     });
 
     describe("agents.list", () => {
       it("full scope: dispatches to GET /api/agents", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "agents.list" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "agents.list");
         expect(reply.ok).toBe(true);
         expect(reply.status).toBe(200);
-        socket.destroy();
-      });
-
-      it("session scope: rejected — full-scope-only op", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "agents.list" })}\n`);
-        const reply = await waitForReply(socket);
-        expect(reply).toEqual({
-          id: 1,
-          ok: false,
-          status: 403,
-          error: "not permitted for this connection's scope",
-        });
         socket.destroy();
       });
     });
 
-    // Issue #944/#945 — bundle.status/resync/remove. HOME/MULLION_HOME
-    // redirected to scratch directories for this block specifically
-    // (unlike every other op above): unlike agents.list's PATH probing,
-    // resync/remove do real filesystem writes under os.homedir() (see
-    // bundle-sync.ts) — this must never touch the real machine running
-    // the suite, same posture as test/services/bundle-sync.test.ts.
+    // Issue #944/#945 — bundle.status/resync/remove.
     describe("bundle.status / bundle.resync / bundle.remove", () => {
-      const originalHome = process.env.HOME;
-      const originalMullionHome = process.env.MULLION_HOME;
-      let homeDir: string;
-      let mullionHomeDir: string;
-
-      beforeEach(() => {
-        homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "control-socket-bundle-fakehome-"));
-        mullionHomeDir = fs.mkdtempSync(
-          path.join(os.tmpdir(), "control-socket-bundle-fakebundle-"),
-        );
-        process.env.HOME = homeDir;
-        process.env.MULLION_HOME = mullionHomeDir;
-      });
-
-      afterEach(() => {
-        if (originalHome === undefined) delete process.env.HOME;
-        else process.env.HOME = originalHome;
-        if (originalMullionHome === undefined) delete process.env.MULLION_HOME;
-        else process.env.MULLION_HOME = originalMullionHome;
-        fs.rmSync(homeDir, { recursive: true, force: true });
-        fs.rmSync(mullionHomeDir, { recursive: true, force: true });
-      });
+      useScratchHome();
 
       it("bundle.status — full scope: dispatches to GET /api/bundle-sync/status", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "bundle.status" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "bundle.status");
         expect(reply.ok).toBe(true);
         expect(reply.status).toBe(200);
         socket.destroy();
       });
 
-      it("bundle.status — session scope: rejected — full-scope-only op", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "bundle.status" })}\n`);
-        const reply = await waitForReply(socket);
-        expect(reply).toEqual({
-          id: 1,
-          ok: false,
-          status: 403,
-          error: "not permitted for this connection's scope",
-        });
-        socket.destroy();
-      });
-
       it("bundle.resync — full scope: dispatches to POST /api/bundle-sync/resync", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "bundle.resync" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "bundle.resync");
         expect(reply.status).toBe(200);
         expect(reply.result).toEqual({ changed: expect.any(Boolean) });
         socket.destroy();
       });
 
-      it("bundle.resync — session scope: rejected — full-scope-only op", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "bundle.resync" })}\n`);
-        const reply = await waitForReply(socket);
-        expect(reply).toEqual({
-          id: 1,
-          ok: false,
-          status: 403,
-          error: "not permitted for this connection's scope",
-        });
-        socket.destroy();
-      });
-
       it("bundle.remove — full scope: dispatches to POST /api/bundle-sync/remove", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "bundle.remove" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "bundle.remove");
         expect(reply.status).toBe(200);
         expect(reply.result).toEqual({
           removed: expect.any(Number),
           legacySwept: expect.any(Number),
           settingDisabled: true,
-        });
-        socket.destroy();
-      });
-
-      it("bundle.remove — session scope: rejected — full-scope-only op", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "bundle.remove" })}\n`);
-        const reply = await waitForReply(socket);
-        expect(reply).toEqual({
-          id: 1,
-          ok: false,
-          status: 403,
-          error: "not permitted for this connection's scope",
         });
         socket.destroy();
       });

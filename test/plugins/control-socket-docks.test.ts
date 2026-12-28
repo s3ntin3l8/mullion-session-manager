@@ -5,7 +5,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp } from "../helpers/app.js";
-import { makeConnectionState } from "../helpers/control-socket.js";
+import { makeConnectionState, seedAgentProjects } from "../helpers/control-socket.js";
 import { dispatch } from "../../src/plugins/control-socket.js";
 import { projects, sessions } from "../../src/db/schema.js";
 
@@ -117,18 +117,12 @@ describe("docks.* ops (#2494)", () => {
   });
 
   async function setup() {
-    const app = await buildTestApp();
-    await app.ready();
-    const mk = (name: string, cwd: string) =>
-      Number(app.db.insert(projects).values({ name, cwd }).run().lastInsertRowid);
-    const projectA = mk("a", cwdA);
-    const projectB = mk("b", cwdB);
-    const agentSession = String(
-      Number(
-        app.db.insert(sessions).values({ projectId: projectA, command: "claude", cwd: cwdA }).run()
-          .lastInsertRowid,
-      ),
-    );
+    const {
+      app,
+      projectA,
+      projectB,
+      agent: agentSession,
+    } = await seedAgentProjects(buildTestApp, cwdA, cwdB);
     return { app, projectA, projectB, agentSession };
   }
 

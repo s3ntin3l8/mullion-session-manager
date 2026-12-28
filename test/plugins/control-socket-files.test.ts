@@ -3,10 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildTestApp } from "../helpers/app.js";
-import { makeConnectionState } from "../helpers/control-socket.js";
+import { makeConnectionState, seedAgentProjects } from "../helpers/control-socket.js";
 import { dispatch } from "../../src/plugins/control-socket.js";
 import { isDotenvPath } from "../../src/plugins/control-socket-files.js";
-import { projects, sessions } from "../../src/db/schema.js";
+import { sessions } from "../../src/db/schema.js";
 
 // #1570 — files.* over the control socket: a session reads and writes its OWN
 // project's files through the file editor's REST routes; dotenv files are
@@ -53,18 +53,7 @@ describe("files.* control-socket ops (#1570)", () => {
   });
 
   async function setup() {
-    const app = await buildTestApp();
-    await app.ready();
-    const mk = (name: string, cwd: string) =>
-      Number(app.db.insert(projects).values({ name, cwd }).run().lastInsertRowid);
-    const projectA = mk("a", cwdA);
-    const projectB = mk("b", cwdB);
-    const agent = String(
-      Number(
-        app.db.insert(sessions).values({ projectId: projectA, command: "claude", cwd: cwdA }).run()
-          .lastInsertRowid,
-      ),
-    );
+    const { app, projectA, projectB, agent } = await seedAgentProjects(buildTestApp, cwdA, cwdB);
     const session = makeConnectionState("session", agent);
     const full = makeConnectionState("full", null);
     let id = 0;

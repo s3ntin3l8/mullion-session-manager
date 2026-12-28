@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   type FakePty,
@@ -8,13 +8,12 @@ import {
   waitForReply,
   waitUntil,
   collectFrames,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
   spawnChildOf,
   ask,
+  useControlSocketApp,
 } from "../helpers/control-socket.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -41,17 +40,9 @@ const { settings } = await import("../../src/db/schema.js");
 const { DEFAULT_SETTINGS } = await import("../../src/services/settings.js");
 
 describe("parent→child ops: sessions.prompt", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  const { start } = useControlSocketApp(buildApp, ptyMock, (ready) => {
+    app = ready as typeof app;
   });
 
   describe("sessions.prompt", () => {
@@ -65,10 +56,10 @@ describe("parent→child ops: sessions.prompt", () => {
     const PASTE_END = "\u001b[201~";
 
     async function agentChild(command = "claude") {
-      const parent = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, parent.hookToken, command);
+      const parent = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, parent.hookToken, command);
       const pty = lastPty();
-      const socket = await sessionScopeSocket(app!, parent.hookToken);
+      const socket = await sessionScopeSocket(app, parent.hookToken);
       return { ...parent, childId, pty, socket };
     }
 
@@ -82,14 +73,14 @@ describe("parent→child ops: sessions.prompt", () => {
       liveScript: Array<Record<string, unknown> | Error> = [{ alive: true }],
     ) {
       const { childId, socket, pty } = await agentChild();
-      const hostRes = await seedHostResponse(app!, {
+      const hostRes = await seedHostResponse(app, {
         name: "mac",
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
       const hostId = hostRes.json().id as string;
       if (!hostId) throw new Error(`host create: ${hostRes.statusCode} ${hostRes.body}`);
-      app!.db.update(sessions).set({ hostId }).where(eq(sessions.id, childId)).run();
+      app.db.update(sessions).set({ hostId }).where(eq(sessions.id, childId)).run();
       let liveReads = 0;
       const backend = {
         prompt,
@@ -116,8 +107,7 @@ describe("parent→child ops: sessions.prompt", () => {
     }
 
     it("proxies the prompt to the child's own host instead of 409ing (#1951)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi.fn().mockResolvedValue({ ok: true, outputOffset: 123 });
       const { childId, socket, pty, hostId } = await remoteChild(prompt);
       pty.writeSpy.mockClear();
@@ -135,8 +125,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("relays a remote refusal's status and message (#1951)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi
         .fn()
         .mockResolvedValue({ ok: false, status: 501, error: "no framing for that agent" });
@@ -151,8 +140,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("waits on a remote child's NEXT turn, not the previous turn's `finished` (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi.fn().mockResolvedValue({ ok: true, outputOffset: 5, afterSeq: 7 });
       const previousTurn = { alive: true, lastTurnEndedAt: 1, eventSeqHead: 7 };
       const { childId, socket, backend } = await remoteChild(prompt, [
@@ -185,8 +173,7 @@ describe("parent→child ops: sessions.prompt", () => {
     }, 30_000);
 
     it("refuses a remote `wait` with agent_busy while the child's prompted turn is in flight (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi.fn();
       const { childId, socket } = await remoteChild(prompt, [
         { alive: true, agentTurnInFlight: true, eventSeqHead: 3 },
@@ -203,8 +190,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("runs a remote wait without the new-turn guard when the agent reports no event head (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       // An agent build that predates the field: `afterSeq` is absent from
       // the prompt reply AND `eventSeqHead` from its live info. The guard
       // must be OFF, not stuck closed — this wait would otherwise hang.
@@ -227,8 +213,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("reports a wait on a host that stops answering as suspended, not as a failure (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi.fn().mockResolvedValue({ ok: true, outputOffset: 1, afterSeq: 7 });
       // Answers the pre-prompt gate, then goes dark.
       const { childId, socket } = await remoteChild(prompt, [
@@ -250,8 +235,7 @@ describe("parent→child ops: sessions.prompt", () => {
     }, 15_000);
 
     it("answers 500 with the host's own error when it ANSWERS the pre-check with a refusal (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { HostRequestError } = await import("../../src/services/remote-host-client.js");
       const prompt = vi.fn();
       // A 429 from the agent's rate limit: reachable, and saying no.
@@ -266,8 +250,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("ends a remote wait with the host's refusal rather than reporting it suspended until the timeout (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { HostRequestError } = await import("../../src/services/remote-host-client.js");
       const prompt = vi.fn().mockResolvedValue({ ok: true, outputOffset: 1, afterSeq: 7 });
       const refusal = new HostRequestError("mac", 429, "Too Many Requests");
@@ -291,8 +274,7 @@ describe("parent→child ops: sessions.prompt", () => {
     }, 20_000);
 
     it("treats an event head that moved BACKWARDS (the agent restarted) as a new turn (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi.fn().mockResolvedValue({ ok: true, outputOffset: 1, afterSeq: 40 });
       const { childId, socket } = await remoteChild(prompt, [
         { alive: true, lastTurnEndedAt: 1, eventSeqHead: 40 },
@@ -313,8 +295,7 @@ describe("parent→child ops: sessions.prompt", () => {
     }, 30_000);
 
     it("reports eventSeq 0, not a stand-in, when the host never reports a head (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi.fn().mockResolvedValue({ ok: true, outputOffset: 1, afterSeq: 4 });
       const { childId, socket } = await remoteChild(prompt, [{ alive: true, lastTurnEndedAt: 1 }]);
       const reply = await ask(socket, "sessions.prompt", {
@@ -327,8 +308,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("keeps the guard off when the prompt reply carries an afterSeq but the live info no head (#1962)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi.fn().mockResolvedValue({ ok: true, outputOffset: 1, afterSeq: 4 });
       const { childId, socket } = await remoteChild(prompt, [{ alive: true, lastTurnEndedAt: 1 }]);
       const reply = await ask(socket, "sessions.prompt", {
@@ -344,11 +324,10 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("still applies the primary's blocked/gone gate to a remote child (#1951)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const prompt = vi.fn();
       const { childId, socket } = await remoteChild(prompt);
-      app!.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, childId)).run();
+      app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, childId)).run();
       const reply = await ask(socket, "sessions.prompt", { sessionId: childId, text: "go" });
       expect(reply).toMatchObject({ ok: false, status: 409 });
       expect(prompt).not.toHaveBeenCalled();
@@ -356,8 +335,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("types the prompt as a bracketed paste, then submits with Enter", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       pty.emitData("\u001b[?2004h"); // the TUI enabled bracketed paste
       pty.writeSpy.mockClear();
@@ -375,8 +353,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("without bracketed paste, sends a single-line body", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild("opencode");
       pty.writeSpy.mockClear();
       await ask(socket, "sessions.prompt", { sessionId: childId, text: "a\nb" });
@@ -385,8 +362,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("strips escape sequences from the text so it cannot break out of the paste", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       pty.emitData("\u001b[?2004h");
       pty.writeSpy.mockClear();
@@ -399,8 +375,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("submit:false pastes without pressing Enter and does not start a turn", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       pty.emitData("\u001b[?2004h");
       pty.writeSpy.mockClear();
@@ -416,8 +391,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("does not read as the human acknowledging the child: its attention flag survives", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       session.emitHookEvent({ kind: "notification", title: "Permission needed", body: "" });
@@ -428,8 +402,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("starts a new turn: the previous turn's finished latch is cleared", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       session.emitHookEvent({ kind: "progress", phase: "done" });
@@ -440,8 +413,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("wait: a stale finished does not satisfy the wait; it resolves on the new turn's end", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       session.emitHookEvent({ kind: "progress", phase: "done" });
@@ -472,8 +444,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("wait:true uses the wait defaults", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       socket.write(
@@ -487,8 +458,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("409 agent_blocked while the child is waiting on a permission dialog — and nothing is typed", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       session.emitHookEvent({ kind: "permission_request", tool: "Bash", summary: "Run ls" });
@@ -501,8 +471,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("a dialog that appears between the paste and the Enter is NOT answered", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       pty.emitData("\u001b[?2004h");
@@ -519,10 +488,9 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("serializes concurrent prompts to one child (no interleaved bodies and Enters)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
-      const other = await fullScopeSocket(app!);
+      const other = await fullScopeSocket(app);
       pty.emitData("\u001b[?2004h");
       pty.writeSpy.mockClear();
       const frames = collectFrames(socket);
@@ -549,8 +517,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("text that sanitizes to nothing is rejected, not turned into a bare Enter", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       pty.writeSpy.mockClear();
       for (const text of ["\u001b", "\u0003\u009b", " \u202e "]) {
@@ -564,8 +531,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("409 agent_busy for prompt+wait while the child is mid-turn; a plain prompt (queued) is still allowed", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       // A running subagent == status "subagent" (severity busy).
@@ -587,8 +553,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("a second prompt+wait is refused (agent_busy) while the first prompted turn is still in flight, then allowed once it ends", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       // Turn A: a plain prompt (no wait). The child still reads idle — it
@@ -619,8 +584,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("409 agent_gone for an exited child", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, childId)).run();
       pty.writeSpy.mockClear();
@@ -632,8 +596,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("409 when the child's process is no longer running", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       for (const cb of pty.exitListeners) cb({ exitCode: 0 });
       pty.writeSpy.mockClear();
@@ -644,8 +607,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("501 for a plain shell child, and nothing is typed", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild("bash");
       pty.writeSpy.mockClear();
       const reply = await ask(socket, "sessions.prompt", { sessionId: childId, text: "go" });
@@ -655,8 +617,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("503 when the write is dropped by backpressure", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await agentChild();
       const session = app.pty.get(String(childId))!;
       session.writeAgentInput("a".repeat(4 * 1024 * 1024)); // fills this window's cap
@@ -666,8 +627,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("validates arguments before touching the child", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       pty.writeSpy.mockClear();
       const big = "x".repeat(32 * 1024 + 1);
@@ -696,10 +656,9 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("session scope may only prompt its own children — not itself, a stranger, or nothing", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { sessionId, socket } = await agentChild();
-      const stranger = await createRealSession(app!, ptyMock);
+      const stranger = await createRealSession(app, ptyMock);
       expect(await ask(socket, "sessions.prompt", { sessionId, text: "go" })).toMatchObject({
         ok: false,
         status: 403,
@@ -715,11 +674,10 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("full scope can prompt any live agent session by id", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       socket.destroy();
-      const full = await fullScopeSocket(app!);
+      const full = await fullScopeSocket(app);
       pty.writeSpy.mockClear();
       const reply = await ask(full, "sessions.prompt", { sessionId: childId, text: "go" });
       expect(reply.ok).toBe(true);
@@ -728,8 +686,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("the cap on pending waits applies to prompt+wait (429, nothing typed)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await agentChild();
       const frames = collectFrames(socket);
       for (let id = 1; id <= 4; id++) {
@@ -749,8 +706,7 @@ describe("parent→child ops: sessions.prompt", () => {
     });
 
     it("cancels a delivering auto-resume without typing if human input lands before deliverPrompt (#3985)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       app.db
         .insert(settings)
         .values({

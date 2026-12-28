@@ -1,17 +1,16 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   type FakePty,
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   sessionScopeSocket,
   spawnChildOf,
   ask,
   waitUntil,
   DEBOUNCED_WAIT_MS,
   TEST_TOKEN,
+  useControlSocketApp,
 } from "../helpers/control-socket.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -48,21 +47,13 @@ const writes = (pty: FakePty) => pty.writeSpy.mock.calls.map(([d]) => d as strin
 const waitWrites = (pty: FakePty) => writes(pty).filter((w) => w.includes("is waiting for"));
 
 describe("notifying the parent when a child waits for a human (#3972)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  const { start } = useControlSocketApp(buildApp, ptyMock, (ready) => {
+    app = ready as typeof app;
   });
 
   async function family() {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -80,8 +71,8 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     await waitUntil(() => ptyMock.spawnedPtys.length > 0);
     const parentPty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1]!;
     const spawnChild = async () => {
-      const { childId } = await spawnChildOf(app!, parent.hookToken, "claude");
-      return { childId, session: app!.pty.get(String(childId))! };
+      const { childId } = await spawnChildOf(app, parent.hookToken, "claude");
+      return { childId, session: app.pty.get(String(childId))! };
     };
     return {
       parentId,
@@ -90,7 +81,7 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
       spawnChild,
       idle: () => parent.emitHookEvent({ kind: "progress", phase: "done" }),
       busy: () => parent.beginAgentTurn(),
-      queued: () => messageState(app!).queue.queuedFor(parentId),
+      queued: () => messageState(app).queue.queuedFor(parentId),
     };
   }
 
@@ -99,7 +90,7 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     c.session.emitHookEvent({ kind: "review_gate", state: "waiting", prompt, gateId: id });
   const settle = async () => {
     await new Promise((r) => setTimeout(r, 50));
-    await messageState(app!).queue.tick();
+    await messageState(app).queue.tick();
   };
 
   it("wakes an idle parent with the quoted gate, saying a human must answer", async () => {
@@ -143,15 +134,15 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
 
   it("a child spawned with skipPermissions: false keeps its gate open until answered (#2211)", async () => {
     const f = await family();
-    const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+    const socket = await sessionScopeSocket(app, f.parent.hookToken);
     const spawned = await ask(socket, "sessions.spawn_child", {
       command: "opencode",
       skipPermissions: false,
     });
     const childId = (spawned.result as { id: number }).id;
-    const [row] = app!.db.select().from(sessions).where(eq(sessions.id, childId)).all();
+    const [row] = app.db.select().from(sessions).where(eq(sessions.id, childId)).all();
     expect(row!.promptsOn).toBe(true);
-    const child = app!.pty.get(String(childId))!;
+    const child = app.pty.get(String(childId))!;
     expect(child.promptsOn).toBe(true);
     gate({ childId, session: child });
     const reply = await ask(socket, "sessions.wait", { sessionId: childId, timeoutMs: 5000 });
@@ -226,7 +217,7 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     const f = await family();
     f.busy();
     const child = await f.spawnChild();
-    const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+    const socket = await sessionScopeSocket(app, f.parent.hookToken);
     gate(child, "g1");
     const reply = await ask(socket, "sessions.wait", { sessionId: child.childId, timeoutMs: 5000 });
     expect(reply).toMatchObject({ ok: true, result: { status: "awaiting_review_gate" } });
@@ -244,7 +235,7 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     const child = await f.spawnChild();
     gate(child, "g1");
     await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
-    const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+    const socket = await sessionScopeSocket(app, f.parent.hookToken);
     await ask(socket, "sessions.wait", { sessionId: child.childId, timeoutMs: 5000 });
     expect(f.queued()).toEqual([]);
     socket.destroy();
@@ -253,7 +244,7 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
   it("sends nothing when sessions.notifyParentOnChildFinish is off", async () => {
     const f = await family();
     f.busy();
-    await app!.inject({
+    await app.inject({
       method: "PATCH",
       url: "/api/settings",
       headers: auth,
@@ -264,7 +255,7 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     await settle();
     expect(f.queued()).toEqual([]);
     // The settings row outlives the app within this file: put the default back.
-    await app!.inject({
+    await app.inject({
       method: "PATCH",
       url: "/api/settings",
       headers: auth,
@@ -276,19 +267,19 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     const f = await family();
     f.busy();
     const child = await f.spawnChild();
-    const host = await seedHostResponse(app!, {
+    const host = await seedHostResponse(app, {
       name: "mac",
       baseUrl: "http://127.0.0.1:1",
       token: "t",
     });
-    app!.db
+    app.db
       .update(sessions)
       .set({ hostId: host.json().id as string })
       .where(eq(sessions.id, child.childId))
       .run();
-    await waitUntil(() => app!.remoteEventBus!.size === 1, DEBOUNCED_WAIT_MS);
+    await waitUntil(() => app.remoteEventBus!.size === 1, DEBOUNCED_WAIT_MS);
     const publish = (payload: Record<string, unknown>, seq: number) =>
-      app!.remoteEventBus!.publish({
+      app.remoteEventBus!.publish({
         seq,
         sessionId: child.childId,
         kind: "review_gate",
@@ -306,23 +297,23 @@ describe("notifying the parent when a child waits for a human (#3972)", () => {
     const f = await family();
     f.busy();
     const child = await f.spawnChild();
-    const host = await seedHostResponse(app!, {
+    const host = await seedHostResponse(app, {
       name: "mac",
       baseUrl: "http://127.0.0.1:1",
       token: "t",
     });
-    app!.db
+    app.db
       .update(sessions)
       .set({ hostId: host.json().id as string })
       .where(eq(sessions.id, child.childId))
       .run();
-    await waitUntil(() => app!.remoteEventBus!.size === 1, DEBOUNCED_WAIT_MS);
+    await waitUntil(() => app.remoteEventBus!.size === 1, DEBOUNCED_WAIT_MS);
     const publish = (
       kind: "review_gate" | "question",
       payload: Record<string, unknown>,
       seq: number,
     ) =>
-      app!.remoteEventBus!.publish({
+      app.remoteEventBus!.publish({
         seq,
         sessionId: child.childId,
         kind,

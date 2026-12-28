@@ -3,12 +3,9 @@ import type * as ChildProcess from "node:child_process";
 import {
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
-  createRealSession,
-  sessionScopeSocket,
   fullScopeSocket,
-  waitForReply,
+  useControlSocketApp,
+  ask,
 } from "../helpers/control-socket.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -32,12 +29,14 @@ const { sessions } = await import("../../src/db/schema.js");
 // A create onto a host with no checkout answers 202 and makes no session; the
 // control socket's create ops wait for the clone job and re-submit it.
 describe("control-socket create waits for a new host's checkout", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  const { caller } = useControlSocketApp(buildApp, ptyMock, (ready) => {
+    app = ready as typeof app;
+  });
   const realClock = { ...checkoutWaitClock };
   let fakeNow = 0;
 
   beforeEach(() => {
-    enableControlSocketAuthEnv();
     fakeNow = 1_000_000;
     checkoutWaitClock.now = () => fakeNow;
     checkoutWaitClock.sleep = async (ms) => {
@@ -48,18 +47,12 @@ describe("control-socket create waits for a new host's checkout", () => {
   afterEach(async () => {
     Object.assign(checkoutWaitClock, realClock);
     vi.restoreAllMocks();
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
   });
 
   /** The first `preparing` creates answer 202; materialize polls answer `states`
    * in order (the last repeats); every other request is real. */
   async function setup(states: Array<Record<string, unknown>>, preparing = 1) {
-    app = await buildApp();
-    await app.ready();
-    const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
+    const { sessionId, socket } = await caller();
     const realInject = app.inject.bind(app) as (...a: unknown[]) => Promise<unknown>;
     let left = preparing;
     let polls = 0;
@@ -82,18 +75,16 @@ describe("control-socket create waits for a new host's checkout", () => {
       }
       return realInject(opts);
     }) as never);
-    const sessionCount = () => app!.db.select().from(sessions).all().length;
-    return { sessionId, hookToken, sessionCount, polls: () => polls, posts: () => posts };
+    const sessionCount = () => app.db.select().from(sessions).all().length;
+    return { sessionId, socket, sessionCount, polls: () => polls, posts: () => posts };
   }
 
   it("spawn_child re-submits after the job completes and returns the session", async () => {
     const t = await setup([{ state: "cloning" }, { state: "done", cwd: "/srv/p" }]);
     const before = t.sessionCount();
-    const socket = await sessionScopeSocket(app!, t.hookToken);
-    socket.write(
-      `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash", requestId: "w1" } })}\n`,
-    );
-    const reply = await waitForReply(socket);
+    const { socket } = t;
+
+    const reply = await ask(socket, "sessions.spawn_child", { command: "bash", requestId: "w1" });
     expect(reply.ok).toBe(true);
     const result = reply.result as { id: number; note: string };
     expect(typeof result.id).toBe("number");
@@ -107,13 +98,11 @@ describe("control-socket create waits for a new host's checkout", () => {
   it("sessions.create waits too", async () => {
     const t = await setup([{ state: "done", cwd: "/srv/p" }]);
     const before = t.sessionCount();
-    const projectId = (app!.db.select().from(sessions).all()[0] as unknown as { projectId: number })
+    const projectId = (app.db.select().from(sessions).all()[0] as unknown as { projectId: number })
       .projectId;
-    const socket = await fullScopeSocket(app!);
-    socket.write(
-      `${JSON.stringify({ id: 1, op: "sessions.create", body: { projectId, command: "bash" } })}\n`,
-    );
-    const reply = await waitForReply(socket);
+    const socket = await fullScopeSocket(app);
+
+    const reply = await ask(socket, "sessions.create", { projectId, command: "bash" });
     expect(reply.ok).toBe(true);
     expect((reply.result as { note: string }).note).toContain("prepared a checkout");
     expect(t.sessionCount()).toBe(before + 1);
@@ -123,11 +112,9 @@ describe("control-socket create waits for a new host's checkout", () => {
   it("a failed job gives its detail and creates no session", async () => {
     const t = await setup([{ state: "failed", detail: "git clone: permission denied" }]);
     const before = t.sessionCount();
-    const socket = await sessionScopeSocket(app!, t.hookToken);
-    socket.write(
-      `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash" } })}\n`,
-    );
-    const reply = await waitForReply(socket);
+    const { socket } = t;
+
+    const reply = await ask(socket, "sessions.spawn_child", { command: "bash" });
     expect(reply.ok).toBe(false);
     expect(String(reply.error)).toContain("win-host");
     expect(String(reply.error)).toContain("git clone: permission denied");
@@ -139,11 +126,9 @@ describe("control-socket create waits for a new host's checkout", () => {
     const t = await setup([{ state: "cloning" }]);
     const before = t.sessionCount();
     const start = fakeNow;
-    const socket = await sessionScopeSocket(app!, t.hookToken);
-    socket.write(
-      `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash", requestId: "w2" } })}\n`,
-    );
-    const reply = await waitForReply(socket);
+    const { socket } = t;
+
+    const reply = await ask(socket, "sessions.spawn_child", { command: "bash", requestId: "w2" });
     expect(reply.ok).toBe(false);
     expect(String(reply.error)).toContain("still being prepared");
     expect(String(reply.error)).toContain("win-host");
@@ -156,11 +141,9 @@ describe("control-socket create waits for a new host's checkout", () => {
   it("a forgotten job (idle) re-submits, which restarts it", async () => {
     const t = await setup([{ state: "idle" }], 2);
     // First submit 202 -> idle -> second submit 202 -> idle -> third succeeds.
-    const socket = await sessionScopeSocket(app!, t.hookToken);
-    socket.write(
-      `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash" } })}\n`,
-    );
-    const reply = await waitForReply(socket);
+    const { socket } = t;
+
+    const reply = await ask(socket, "sessions.spawn_child", { command: "bash" });
     expect(reply.ok).toBe(true);
     expect(t.posts()).toBe(3);
     socket.destroy();

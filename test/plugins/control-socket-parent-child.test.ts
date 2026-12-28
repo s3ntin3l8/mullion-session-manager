@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   createControlSocketPtyMock,
@@ -7,13 +7,12 @@ import {
   waitForReply,
   waitUntil,
   collectFrames,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
   spawnChildOf,
   ask,
+  useControlSocketApp,
 } from "../helpers/control-socket.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -36,25 +35,16 @@ const { eq } = await import("drizzle-orm");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 
 describe("parent→child ops (sessions.children, owned targets)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  const { start, caller, pair } = useControlSocketApp(buildApp, ptyMock, (ready) => {
+    app = ready as typeof app;
   });
 
   it("a parent can get and read the scrollback of its own child", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { hookToken } = await createRealSession(app!, ptyMock);
-    const { childId } = await spawnChildOf(app!, hookToken);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    await start();
+    const { hookToken } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     const got = await ask(socket, "sessions.get", { sessionId: childId });
     expect(got.ok).toBe(true);
     expect((got.result as { id: number }).id).toBe(childId);
@@ -65,14 +55,13 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("events.subscribe includeChildren streams the parent's and its children's events (incl. a child spawned after subscribing), never a sibling's", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { hookToken } = await createRealSession(app!, ptyMock);
+    await start();
+    const { hookToken } = await createRealSession(app, ptyMock);
     const parentPty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
-    const { sessionId: otherId } = await createRealSession(app!, ptyMock);
+    const { sessionId: otherId } = await createRealSession(app, ptyMock);
     const otherPty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
 
-    const socket = await sessionScopeSocket(app!, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     const frames = collectFrames(socket);
     socket.write(
       `${JSON.stringify({ id: 7, op: "events.subscribe", body: { includeChildren: true } })}\n`,
@@ -80,7 +69,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     await waitUntil(() => frames.some((f) => f.ok === true));
 
     // Spawned AFTER the subscribe — only classifiable on its first event.
-    const { childId } = await spawnChildOf(app!, hookToken);
+    const { childId } = await spawnChildOf(app, hookToken);
     const childPty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
 
     parentPty.emitData("\x1b]2;from-parent\x07");
@@ -101,12 +90,11 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   }, 15_000);
 
   it("events.subscribe includeChildren does not let the parent advance a child's read cursor (events.seen stays pinned to its own id)", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-    const { childId } = await spawnChildOf(app!, hookToken);
+    await start();
+    const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
     const markEventsSeenSpy = vi.spyOn(app.pty, "markEventsSeen");
-    const socket = await sessionScopeSocket(app!, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     const frames = collectFrames(socket);
     socket.write(
       `${JSON.stringify({ id: 7, op: "events.subscribe", body: { includeChildren: true } })}\n`,
@@ -125,10 +113,8 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("events.subscribe includeChildren is refused (403) once the caller's own row is no longer active", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    const { sessionId, socket } = await caller();
+
     app.db
       .update(sessions)
       .set({ status: "exited" })
@@ -140,24 +126,22 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("a parent can still inspect a child that has exited", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { hookToken } = await createRealSession(app!, ptyMock);
-    const { childId } = await spawnChildOf(app!, hookToken);
+    await start();
+    const { hookToken } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
     app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, childId)).run();
-    const socket = await sessionScopeSocket(app!, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     const got = await ask(socket, "sessions.get", { sessionId: childId });
     expect(got.ok).toBe(true);
     socket.destroy();
   });
 
   it("a session cannot reach an unrelated session, a sibling's child, or a nonexistent id — all the same 403", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { hookToken } = await createRealSession(app!, ptyMock);
-    const other = await createRealSession(app!, ptyMock);
-    const { childId: otherChild } = await spawnChildOf(app!, other.hookToken);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    await start();
+    const { hookToken } = await createRealSession(app, ptyMock);
+    const other = await createRealSession(app, ptyMock);
+    const { childId: otherChild } = await spawnChildOf(app, other.hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     for (const sessionId of [other.sessionId, otherChild, 999999, "not-a-number"]) {
       expect(await ask(socket, "sessions.get", { sessionId })).toEqual({ id: 1, ...NOT_MINE });
     }
@@ -165,12 +149,11 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("a child cannot reach its parent or a sibling", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
-    const { childToken } = await spawnChildOf(app!, hookToken);
-    const { childId: sibling } = await spawnChildOf(app!, hookToken);
-    const socket = await sessionScopeSocket(app!, childToken);
+    await start();
+    const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
+    const { childToken } = await spawnChildOf(app, hookToken);
+    const { childId: sibling } = await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, childToken);
     expect(await ask(socket, "sessions.get", { sessionId: parentId })).toEqual({
       id: 1,
       ...NOT_MINE,
@@ -183,11 +166,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("a parent whose own row is no longer active cannot reach its children", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-    const { childId } = await spawnChildOf(app!, hookToken);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    await start();
+    const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, sessionId)).run();
     expect(await ask(socket, "sessions.get", { sessionId: childId })).toEqual({
       id: 1,
@@ -199,12 +181,11 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("sessions.kill: a parent kills its child; naming itself, a stranger, or nothing is 403", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-    const { sessionId: stranger } = await createRealSession(app!, ptyMock);
-    const { childId } = await spawnChildOf(app!, hookToken);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    await start();
+    const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+    const { sessionId: stranger } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     expect(await ask(socket, "sessions.kill", { sessionId })).toMatchObject({
       ok: false,
       status: 403,
@@ -229,14 +210,13 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("sessions.children: session scope lists only its own children, with derived status", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { hookToken } = await createRealSession(app!, ptyMock);
-    const other = await createRealSession(app!, ptyMock);
-    const { childId: a } = await spawnChildOf(app!, hookToken);
-    const { childId: b } = await spawnChildOf(app!, hookToken);
-    await spawnChildOf(app!, other.hookToken);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    await start();
+    const { hookToken } = await createRealSession(app, ptyMock);
+    const other = await createRealSession(app, ptyMock);
+    const { childId: a } = await spawnChildOf(app, hookToken);
+    const { childId: b } = await spawnChildOf(app, hookToken);
+    await spawnChildOf(app, other.hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     const reply = await ask(socket, "sessions.children");
     expect(reply.ok).toBe(true);
     const rows = reply.result as Array<{ id: number; sessionStatus: string }>;
@@ -246,11 +226,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("sessions.children: a parent whose own row is no longer active gets 403", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-    await spawnChildOf(app!, hookToken);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    await start();
+    const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+    await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, sessionId)).run();
     expect(await ask(socket, "sessions.children")).toEqual({
       id: 1,
@@ -262,11 +241,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("a non-canonical spelling of a child's id still resolves to that child only", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { hookToken } = await createRealSession(app!, ptyMock);
-    const { childId } = await spawnChildOf(app!, hookToken);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    await start();
+    const { hookToken } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     const got = await ask(socket, "sessions.get", { sessionId: `0${childId}` });
     expect(got.ok).toBe(true);
     expect((got.result as { id: number }).id).toBe(childId);
@@ -274,15 +252,14 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("sessions.children: status filter, own-pin enforcement and full-scope parent naming", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-    const other = await createRealSession(app!, ptyMock);
-    const { childId: live } = await spawnChildOf(app!, hookToken);
-    const { childId: dead } = await spawnChildOf(app!, hookToken);
+    await start();
+    const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+    const other = await createRealSession(app, ptyMock);
+    const { childId: live } = await spawnChildOf(app, hookToken);
+    const { childId: dead } = await spawnChildOf(app, hookToken);
     app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, dead)).run();
 
-    const session = await sessionScopeSocket(app!, hookToken);
+    const session = await sessionScopeSocket(app, hookToken);
     const exited = await ask(session, "sessions.children", { status: "exited" });
     expect((exited.result as Array<{ id: number }>).map((r) => r.id)).toEqual([dead]);
     // Naming a different parent is the pinned-session 403, not a listing.
@@ -294,7 +271,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
     session.destroy();
 
-    const full = await fullScopeSocket(app!);
+    const full = await fullScopeSocket(app);
     expect(await ask(full, "sessions.children")).toMatchObject({ ok: false, status: 400 });
     const listed = await ask(full, "sessions.children", { sessionId });
     expect((listed.result as Array<{ id: number }>).map((r) => r.id).sort()).toEqual(
@@ -331,12 +308,11 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     /** One live child, one killed child, and one finished child with two
      * finished subagents that left long summaries. */
     async function family() {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId: live } = await spawnChildOf(app!, hookToken);
-      const { childId: killed } = await spawnChildOf(app!, hookToken);
-      const { childId: done } = await spawnChildOf(app!, hookToken);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId: live } = await spawnChildOf(app, hookToken);
+      const { childId: killed } = await spawnChildOf(app, hookToken);
+      const { childId: done } = await spawnChildOf(app, hookToken);
       app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, killed)).run();
       const session = app.pty.get(String(done))!;
       for (const agentId of ["a1", "a2"]) {
@@ -351,7 +327,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
       // The emoji straddles the cut: it must be kept whole, not split.
       const message = `${"m".repeat(279)}\u{1F600}tail`;
       session.emitHookEvent({ kind: "progress", phase: "done", lastAssistantMessage: message });
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const list = async (body?: Record<string, unknown>) => {
         const reply = await ask(socket, "sessions.children", body);
         expect(reply).toMatchObject({ ok: true });
@@ -416,10 +392,8 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("rejects a bad filter or view with a 400", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const { socket } = await caller();
+
       for (const [body, error] of [
         [{ view: "tiny" }, "'view' must be"],
         [{ alive: "yes" }, "'alive' must be a boolean"],
@@ -439,12 +413,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
   });
 
   it("tells open connections the server is restarting before it drops them (#2271)", async () => {
-    app = await buildApp();
-    await app.ready();
-    const socket = await fullScopeSocket(app!);
+    await start();
+    const socket = await fullScopeSocket(app);
     const frames = collectFrames(socket);
     const closing = app.close();
-    app = null;
     await waitUntil(() => frames.length > 0);
     expect(frames[0]).toEqual({
       id: null,
@@ -467,18 +439,17 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     async function survivor(liveness: "alive" | "dead" | "unknown") {
-      const parent = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, parent.hookToken, "claude");
-      app!.pty.kill(String(childId));
-      expect(app!.pty.get(String(childId))).toBeUndefined();
-      vi.spyOn(app!.pty, "isMasterAliveState").mockResolvedValue(liveness);
-      const socket = await sessionScopeSocket(app!, parent.hookToken);
+      const parent = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, parent.hookToken, "claude");
+      app.pty.kill(String(childId));
+      expect(app.pty.get(String(childId))).toBeUndefined();
+      vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue(liveness);
+      const socket = await sessionScopeSocket(app, parent.hookToken);
       return { ...parent, childId, socket };
     }
 
     it("sessions.prompt adopts a child whose scope is alive instead of answering 409", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await survivor("alive");
       const reply = await ask(socket, "sessions.prompt", { sessionId: childId, text: "go" });
       expect(reply).toMatchObject({ ok: true, status: 200, result: { delivered: true } });
@@ -487,8 +458,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("sessions.children reports the adopted child as alive, not 'alive: false'", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await survivor("alive");
       const reply = await ask(socket, "sessions.children");
       const rows = reply.result as Array<{
@@ -504,8 +474,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("sessions.get adopts the child it is asked about", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await survivor("alive");
       const reply = await ask(socket, "sessions.get", { sessionId: childId });
       expect(reply.result).toMatchObject({ id: childId, alive: true });
@@ -513,8 +482,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("a child whose scope is gone is still 'not running' and is never respawned", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await survivor("dead");
       const getOrCreate = vi.spyOn(app.pty, "getOrCreate");
       const reply = await ask(socket, "sessions.prompt", { sessionId: childId, text: "go" });
@@ -532,8 +500,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("a scope that cannot be checked answers a retryable 503, not 'not running'", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await survivor("unknown");
       const getOrCreate = vi.spyOn(app.pty, "getOrCreate");
       for (const [op, body] of [
@@ -557,10 +524,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     const lastPty = () => ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
 
     async function childWithSocket() {
-      const parent = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, parent.hookToken);
+      const parent = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, parent.hookToken);
       const pty = lastPty();
-      const socket = await sessionScopeSocket(app!, parent.hookToken);
+      const socket = await sessionScopeSocket(app, parent.hookToken);
       return { ...parent, childId, pty, socket };
     }
 
@@ -568,14 +535,14 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     // host (SessionBackend.waitOutput), not refused.
     async function remoteWaitChild(waitOutput: ReturnType<typeof vi.fn>) {
       const { childId, socket } = await childWithSocket();
-      const hostRes = await seedHostResponse(app!, {
+      const hostRes = await seedHostResponse(app, {
         name: "mac",
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
       const hostId = hostRes.json().id as string;
       if (!hostId) throw new Error(`host create: ${hostRes.statusCode} ${hostRes.body}`);
-      app!.db.update(sessions).set({ hostId }).where(eq(sessions.id, childId)).run();
+      app.db.update(sessions).set({ hostId }).where(eq(sessions.id, childId)).run();
       const realResolveBackend = sessionBackendModule.resolveBackend;
       vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation(((
         appArg: Parameters<typeof realResolveBackend>[0],
@@ -591,8 +558,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     }
 
     it("waits on the child's own host when it runs on another one (#1951)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const waitOutput = vi.fn().mockResolvedValue({
         matched: true,
         text: "BUILD OK",
@@ -618,8 +584,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("relays a remote wait's failure and not-running outcomes (#1951)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const waitOutput = vi
         .fn()
         .mockResolvedValueOnce({ failed: true, status: 502, error: "host unreachable" })
@@ -639,8 +604,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("resolves with the matching line when the child prints the text", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await childWithSocket();
       socket.write(
         `${JSON.stringify({ id: 1, op: "sessions.wait_for_output", body: { sessionId: childId, match: "Tests: 5 passed" } })}\n`,
@@ -657,8 +621,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("afterOffset covers output printed between the prompt and the wait", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await childWithSocket();
       const offset = app.pty.get(String(childId))!.outputOffset;
       pty.emitData("early DONE marker\r\n"); // before the wait starts
@@ -679,19 +642,17 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("sessions.prompt returns the outputOffset to chain into the wait", async () => {
-      app = await buildApp();
-      await app.ready();
-      const parent = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, parent.hookToken, "opencode");
-      const socket = await sessionScopeSocket(app!, parent.hookToken);
+      await start();
+      const parent = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, parent.hookToken, "opencode");
+      const socket = await sessionScopeSocket(app, parent.hookToken);
       const reply = await ask(socket, "sessions.prompt", { sessionId: childId, text: "hi" });
       expect(typeof (reply.result as { outputOffset: unknown }).outputOffset).toBe("number");
       socket.destroy();
     });
 
     it("validates its arguments and rejects unsafe regexes", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, socket } = await childWithSocket();
       const bad = (body: Record<string, unknown>) =>
         ask(socket, "sessions.wait_for_output", { sessionId: childId, ...body });
@@ -715,11 +676,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("is children-only: self, a stranger and a missing target are all 403", async () => {
-      app = await buildApp();
-      await app.ready();
-      const mine = await createRealSession(app!, ptyMock);
-      const stranger = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, mine.hookToken);
+      await start();
+      const mine = await createRealSession(app, ptyMock);
+      const stranger = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, mine.hookToken);
       for (const body of [{}, { sessionId: mine.sessionId }, { sessionId: stranger.sessionId }]) {
         expect(
           await ask(socket, "sessions.wait_for_output", { ...body, match: "x" }),
@@ -729,8 +689,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("aborts and releases its slot when the socket closes mid-wait", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { childId, pty, socket } = await childWithSocket();
       const listenersBefore = pty.dataListeners.length;
       socket.write(
@@ -750,10 +709,9 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
 
     /** A child whose turn just ended on a Claude Code usage limit. */
     async function rateLimitedChild(autoResume: boolean) {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken, "claude");
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken, "claude");
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -766,7 +724,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
         errorType: "rate_limit",
         errorDetails: "You've hit your 5-hour limit · resets in 2h 0m",
       });
-      return { childId, socket: await sessionScopeSocket(app!, hookToken) };
+      return { childId, socket: await sessionScopeSocket(app, hookToken) };
     }
 
     it("reports a rate-limited child as waiting, with its reset and a scheduled resume", async () => {
@@ -803,24 +761,23 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
       const off = await ask(socket, "sessions.wait", { sessionId: childId });
       expect(off.result).toMatchObject({ status: "rate_limited", autoResume: "off" });
 
-      await app!.inject({
+      await app.inject({
         method: "PATCH",
         url: "/api/settings",
-        headers: { authorization: `Bearer ${app!.config.MULLION_AUTH_TOKEN}` },
+        headers: { authorization: `Bearer ${app.config.MULLION_AUTH_TOKEN}` },
         payload: { sessions: { autoResumeAfterRateLimit: true } },
       });
-      app!.db.update(sessions).set({ autoResumeAttempts: 3 }).where(eq(sessions.id, childId)).run();
+      app.db.update(sessions).set({ autoResumeAttempts: 3 }).where(eq(sessions.id, childId)).run();
       const exhausted = await ask(socket, "sessions.wait", { sessionId: childId });
       expect(exhausted.result).toMatchObject({ autoResume: "exhausted" });
       socket.destroy();
     });
 
     it("a parent waits on its child; returns the derived status and the child's eventSeq", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const reply = await ask(socket, "sessions.wait", { sessionId: childId, until: ANY });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({
@@ -833,10 +790,9 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("a hook-covered child going quiet does not end a default wait; its turn end does", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken, "claude");
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken, "claude");
       const childPty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
       const session = app.pty.get(String(childId))!;
       // A sustained work streak, then silence past the 60 s watchdog.
@@ -852,7 +808,7 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
       }
       expect(session.toInfo().attentionKind).toBe("silence");
 
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const quiet = await ask(socket, "sessions.wait", { sessionId: childId, timeoutMs: 100 });
       expect(quiet.result).toMatchObject({
         timedOut: true,
@@ -871,13 +827,12 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     // Issue #4197 — the default `until` includes `waiting`, which a silent
     // child used to reach in the middle of a long tool call.
     it("keeps waiting on a child with a tool in flight past 60s of silence", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken, "claude");
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken, "claude");
       const child = app.pty.get(String(childId))!;
       const childPty = ptyMock.spawnedPtys.at(-1)!;
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
         const start = Date.now();
@@ -915,11 +870,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("times out with timedOut:true when the status never matches", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const reply = await ask(socket, "sessions.wait", {
         sessionId: childId,
         until: ["awaiting_elicitation"],
@@ -931,11 +885,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("afterSeq equal to the child's current head holds a match back; a stale (ahead) cursor is ignored", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const first = await ask(socket, "sessions.wait", { sessionId: childId, until: ANY });
       const head = (first.result as { eventSeq: number }).eventSeq;
       const held = await ask(socket, "sessions.wait", {
@@ -956,11 +909,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("caps pending waits per connection with a 429", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const frames = collectFrames(socket);
       for (let id = 1; id <= 5; id++) {
         socket.write(
@@ -975,11 +927,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("ends a pending wait with 403 once the waiting parent is no longer active", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      await start();
+      const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       socket.write(
         `${JSON.stringify({ id: 1, op: "sessions.wait", body: { sessionId: childId, until: ["awaiting_elicitation"], timeoutMs: 60_000 } })}\n`,
       );
@@ -991,12 +942,11 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("a wait on an exited child resolves as gone regardless of afterSeq", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken);
       app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, childId)).run();
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const reply = await ask(socket, "sessions.wait", {
         sessionId: childId,
         afterSeq: 1_000_000,
@@ -1007,11 +957,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("rejects bad arguments with 400", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       for (const extra of [
         { until: [] },
         { until: ["bogus"] },
@@ -1029,11 +978,8 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("session scope may not wait on itself, a stranger, or nothing", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: stranger } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const { sessionId, socket, otherSessionId: stranger } = await pair();
+
       expect(await ask(socket, "sessions.wait", { sessionId })).toMatchObject({
         ok: false,
         status: 403,
@@ -1047,10 +993,9 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("full scope: waits on any session by id; 400 without one", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const full = await fullScopeSocket(app!);
+      await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const full = await fullScopeSocket(app);
       expect(await ask(full, "sessions.wait")).toMatchObject({ ok: false, status: 400 });
       const reply = await ask(full, "sessions.wait", { sessionId, until: ANY });
       expect(reply.result).toMatchObject({ timedOut: false });
@@ -1058,9 +1003,8 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("full scope: a nonexistent session is a 404", async () => {
-      app = await buildApp();
-      await app.ready();
-      const full = await fullScopeSocket(app!);
+      await start();
+      const full = await fullScopeSocket(app);
       expect(await ask(full, "sessions.wait", { sessionId: 999999 })).toMatchObject({
         ok: false,
         status: 404,
@@ -1069,11 +1013,10 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     });
 
     it("a closed connection abandons the wait without error or reply", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { childId } = await spawnChildOf(app!, hookToken);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { childId } = await spawnChildOf(app, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       socket.write(
         `${JSON.stringify({ id: 1, op: "sessions.wait", body: { sessionId: childId, until: ["awaiting_elicitation"] } })}\n`,
       );
@@ -1081,19 +1024,18 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
       socket.destroy();
       await new Promise((resolve) => setTimeout(resolve, 150));
       // Server still serves a fresh connection normally.
-      const again = await sessionScopeSocket(app!, hookToken);
+      const again = await sessionScopeSocket(app, hookToken);
       expect((await ask(again, "sessions.get")).ok).toBe(true);
       again.destroy();
     });
   });
 
   it("events.query: a parent may name its child's id, a stranger's is 403", async () => {
-    app = await buildApp();
-    await app.ready();
-    const { hookToken } = await createRealSession(app!, ptyMock);
-    const { sessionId: stranger } = await createRealSession(app!, ptyMock);
-    const { childId } = await spawnChildOf(app!, hookToken);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    await start();
+    const { hookToken } = await createRealSession(app, ptyMock);
+    const { sessionId: stranger } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
     expect((await ask(socket, "events.query", { sessionId: childId })).ok).toBe(true);
     expect(await ask(socket, "events.query", { sessionId: stranger })).toEqual({
       id: 1,

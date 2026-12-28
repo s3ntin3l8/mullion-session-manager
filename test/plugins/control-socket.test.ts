@@ -20,6 +20,7 @@ import {
   waitForReply,
   waitUntil,
   collectFrames,
+  ask,
 } from "../helpers/control-socket.js";
 import { seedAgentIdentity } from "../helpers/internal-routes.js";
 
@@ -178,9 +179,8 @@ describe("controlSocketPlugin (issue #185)", () => {
       await app.ready();
       const socket = await connect(app.pty.controlSocketPath);
       socket.write("{}\n");
-      socket.write(`${JSON.stringify({ id: 1, op: "ping" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "ping");
       expect(reply).toEqual({ id: 1, ok: true, status: 200, result: { pong: true } });
       socket.destroy();
     });
@@ -190,9 +190,8 @@ describe("controlSocketPlugin (issue #185)", () => {
       await app.ready();
       const socket = await connect(app.pty.controlSocketPath);
       socket.write("{}\n");
-      socket.write(`${JSON.stringify({ id: 2, op: "sessions.list" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "sessions.list", undefined, 2);
       expect(reply.id).toBe(2);
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
@@ -205,9 +204,8 @@ describe("controlSocketPlugin (issue #185)", () => {
       await app.ready();
       const socket = await connect(app.pty.controlSocketPath);
       socket.write("{}\n");
-      socket.write(`${JSON.stringify({ id: 3, op: "projects.list" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "projects.list", undefined, 3);
       expect(reply.id).toBe(3);
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
@@ -220,11 +218,8 @@ describe("controlSocketPlugin (issue #185)", () => {
       await app.ready();
       const socket = await connect(app.pty.controlSocketPath);
       socket.write("{}\n");
-      socket.write(
-        `${JSON.stringify({ id: 4, op: "sessions.list", body: { kind: "not-a-real-kind" } })}\n`,
-      );
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "sessions.list", { kind: "not-a-real-kind" }, 4);
       // The REST route's own ajv schema rejects an invalid `kind` — proof
       // the query string round-tripped into the real route rather than
       // being silently dropped.
@@ -238,9 +233,8 @@ describe("controlSocketPlugin (issue #185)", () => {
       await app.ready();
       const socket = await connect(app.pty.controlSocketPath);
       socket.write("{}\n");
-      socket.write(`${JSON.stringify({ id: 5, op: "nonexistent.op" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "nonexistent.op", undefined, 5);
       expect(reply).toEqual({ id: 5, ok: false, status: 404, error: "unknown op: nonexistent.op" });
       socket.destroy();
     });
@@ -252,14 +246,13 @@ describe("controlSocketPlugin (issue #185)", () => {
         await app.ready();
         const socket = await connect(app.pty.controlSocketPath);
         socket.write("{}\n");
-        socket.write(`${JSON.stringify({ id: 6, op })}\n`);
 
-        const reply = await waitForReply(socket);
+        const reply = await ask(socket, op, undefined, 6);
         expect(reply).toEqual({ id: 6, ok: false, status: 404, error: `unknown op: ${op}` });
 
         // The connection (and process) must still be serving real ops.
-        socket.write(`${JSON.stringify({ id: 7, op: "ping" })}\n`);
-        const pong = await waitForReply(socket);
+
+        const pong = await ask(socket, "ping", undefined, 7);
         expect(pong.id).toBe(7);
         expect(pong.ok).toBe(true);
         socket.destroy();
@@ -315,9 +308,8 @@ describe("controlSocketPlugin (issue #185)", () => {
       await app.ready();
       const socket = await connect(app.pty.controlSocketPath);
       socket.write(`${JSON.stringify({ token: "totally-not-a-real-token" })}\n`);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.list" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "sessions.list");
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       socket.destroy();
@@ -660,9 +652,8 @@ describe("controlSocketPlugin (issue #185)", () => {
       await app.ready();
       const socket = await connect(app.pty.controlSocketPath);
       socket.write(`${JSON.stringify({ token: TEST_TOKEN })}\n`);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.list" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "sessions.list");
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       socket.destroy();
@@ -682,9 +673,8 @@ describe("controlSocketPlugin (issue #185)", () => {
       await app.ready();
       const socket = await connect(app.pty.controlSocketPath);
       socket.write(`${JSON.stringify({ token: TEST_TOKEN })}\n`);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.list" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "sessions.list");
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       socket.destroy();
@@ -704,36 +694,9 @@ describe("controlSocketPlugin (issue #185)", () => {
 
       const socket = await connect(app.pty.controlSocketPath);
       socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-      socket.write(`${JSON.stringify({ id: 1, op: "ping" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "ping");
       expect(reply).toEqual({ id: 1, ok: true, status: 200, result: { pong: true } });
-      socket.destroy();
-    });
-
-    it("rejects a session-scoped connection calling a full-scope-only op", async () => {
-      enableControlSocketAuthEnv();
-      app = await buildApp();
-      await app.ready();
-      const session = app.pty.getOrCreate({
-        id: "2",
-        cwd: "/tmp",
-        command: "bash",
-        cols: 80,
-        rows: 24,
-      });
-
-      const socket = await connect(app.pty.controlSocketPath);
-      socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-      socket.write(`${JSON.stringify({ id: 1, op: "projects.list" })}\n`);
-
-      const reply = await waitForReply(socket);
-      expect(reply).toEqual({
-        id: 1,
-        ok: false,
-        status: 403,
-        error: "not permitted for this connection's scope",
-      });
       socket.destroy();
     });
   });
@@ -774,9 +737,8 @@ describe("controlSocketPlugin (issue #185)", () => {
 
       const socket = await connect(app.pty.controlSocketPath);
       socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-      socket.write(`${JSON.stringify({ id: 1, op: "ping" })}\n`);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "ping");
       expect(reply).toEqual({ id: 1, ok: true, status: 200, result: { pong: true } });
       socket.destroy();
     });

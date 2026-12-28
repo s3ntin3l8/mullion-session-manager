@@ -6,12 +6,12 @@ import {
   mockControlSocketChildProcess,
   createControlSocketPlaywrightMock,
   TEST_TOKEN,
-  waitForReply,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
+  useControlSocketApp,
+  ask,
+  SCOPE_REFUSED,
 } from "../helpers/control-socket.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -37,17 +37,9 @@ const { devices } = await import("../../src/db/schema.js");
 const { listAvds } = await import("../../src/services/avd-manager.js");
 
 describe("browser and device ops (Phase 4, #189)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  const { start, caller, pair } = useControlSocketApp(buildApp, ptyMock, (ready) => {
+    app = ready as typeof app;
   });
 
   describe("browser ops (Phase 4, #189)", () => {
@@ -59,18 +51,15 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("browser.action (full scope): dispatches to POST /api/sessions/:id/browser and shapes the response", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "browser.action",
-          body: { sessionId, action: "navigate", url: "http://example.com/" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "browser.action", {
+        sessionId,
+        action: "navigate",
+        url: "http://example.com/",
+      });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       expect(reply.result).toMatchObject({ ok: true, url: "http://example.com/" });
@@ -78,32 +67,20 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("browser.action (session scope): omits sessionId, defaults to the connection's own pinned session", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "browser.action", body: { action: "snapshot" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "browser.action", { action: "snapshot" });
       expect(reply.ok).toBe(true);
       socket.destroy();
     });
 
     it("browser.action (session scope): naming a DIFFERENT session's id gets a 403, never a silent redirect", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "browser.action",
-          body: { sessionId: otherSessionId, action: "snapshot" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "browser.action", {
+        sessionId: otherSessionId,
+        action: "snapshot",
+      });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -114,18 +91,15 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("browser.action (full scope): a non-navigate action (eval) forwards its own body fields correctly", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "browser.action",
-          body: { sessionId, action: "eval", script: "1+1" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "browser.action", {
+        sessionId,
+        action: "eval",
+        script: "1+1",
+      });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ result: "eval-result" });
       socket.destroy();
@@ -133,55 +107,35 @@ describe("browser and device ops (Phase 4, #189)", () => {
 
     it("browser.action 400s when BROWSER_ENABLED is false", async () => {
       delete process.env.BROWSER_ENABLED;
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "browser.action",
-          body: { sessionId, action: "snapshot" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "browser.action", { sessionId, action: "snapshot" });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(400);
       socket.destroy();
     });
 
     it("browser.find (full scope): dispatches to POST /api/sessions/:id/browser/find", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "browser.find",
-          body: { sessionId, by: "text", value: "Submit" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "browser.find", { sessionId, by: "text", value: "Submit" });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ ok: true, matchCount: 0, elements: [] });
       socket.destroy();
     });
 
     it("browser.find (session scope): naming a DIFFERENT session's id gets a 403", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "browser.find",
-          body: { sessionId: otherSessionId, by: "text", value: "x" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "browser.find", {
+        sessionId: otherSessionId,
+        by: "text",
+        value: "x",
+      });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -192,23 +146,21 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("browser.bindings (full scope): dispatches to GET /api/sessions/:id/browser", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "browser.bindings", body: { sessionId } })}\n`);
-      const reply = await waitForReply(socket);
+      await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "browser.bindings", { sessionId });
       expect(reply.ok).toBe(true);
       expect(reply.result).toEqual([]);
       socket.destroy();
     });
 
     it("browser.bindings (full scope): 400s when sessionId is omitted", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "browser.bindings" })}\n`);
-      const reply = await waitForReply(socket);
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "browser.bindings");
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -219,15 +171,9 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("browser.bindings (session scope): naming a DIFFERENT session's id gets a 403, never a silent redirect", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "browser.bindings", body: { sessionId: otherSessionId } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "browser.bindings", { sessionId: otherSessionId });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -265,7 +211,7 @@ describe("browser and device ops (Phase 4, #189)", () => {
 
     async function createRealDevice(): Promise<number> {
       const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
-      const created = await app!.inject({
+      const created = await app.inject({
         method: "POST",
         url: "/api/devices",
         headers: authHeaders,
@@ -275,12 +221,11 @@ describe("browser and device ops (Phase 4, #189)", () => {
     }
 
     it("device.list (full scope): dispatches to GET /api/devices", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       await createRealDevice();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.list" })}\n`);
-      const reply = await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "device.list");
       expect(reply.ok).toBe(true);
       expect(Array.isArray(reply.result)).toBe(true);
       expect(reply.result).toHaveLength(1);
@@ -288,18 +233,11 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.action (full scope): dispatches to POST /api/devices/:id/action with an explicit deviceId", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const deviceId = await createRealDevice();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "device.action",
-          body: { deviceId, action: "screenshot" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "device.action", { deviceId, action: "screenshot" });
       // No live adb connection in this test environment — the point of
       // this test is that the op DISPATCHES with deviceId correctly
       // stripped from the forwarded action body, not that the action
@@ -310,14 +248,11 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.action 400s with 'deviceId is required' when omitted, at either scope", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const fullSocket = await fullScopeSocket(app!);
-      fullSocket.write(
-        `${JSON.stringify({ id: 1, op: "device.action", body: { action: "screenshot" } })}\n`,
-      );
-      expect(await waitForReply(fullSocket)).toEqual({
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const fullSocket = await fullScopeSocket(app);
+
+      expect(await ask(fullSocket, "device.action", { action: "screenshot" })).toEqual({
         id: 1,
         ok: false,
         status: 400,
@@ -325,11 +260,9 @@ describe("browser and device ops (Phase 4, #189)", () => {
       });
       fullSocket.destroy();
 
-      const sessionSocket = await sessionScopeSocket(app!, hookToken);
-      sessionSocket.write(
-        `${JSON.stringify({ id: 1, op: "device.action", body: { action: "screenshot" } })}\n`,
-      );
-      expect(await waitForReply(sessionSocket)).toEqual({
+      const sessionSocket = await sessionScopeSocket(app, hookToken);
+
+      expect(await ask(sessionSocket, "device.action", { action: "screenshot" })).toEqual({
         id: 1,
         ok: false,
         status: 400,
@@ -339,19 +272,12 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.action (session scope): an explicit deviceId is NOT restricted to any 'own' device — devices have no per-session ownership", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const deviceId = await createRealDevice();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "device.action",
-          body: { deviceId, action: "screenshot" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "device.action", { deviceId, action: "screenshot" });
       // Reaches the real route (400 for "no live adb connection", not 403
       // for an ownership check that doesn't exist for devices) — see
       // control-socket.ts's own comment on device.action for why.
@@ -362,14 +288,9 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.create (session scope): reachable with no full-scope requirement for an EMULATOR", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "device.create", body: { avdName: "dev35" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "device.create", { avdName: "dev35" });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(201);
       socket.destroy();
@@ -381,18 +302,11 @@ describe("browser and device ops (Phase 4, #189)", () => {
     // never had — so it gets the same full-scope-only gate as device.pair
     // below, unlike every other device.* op's session-scope reachability.
     it("device.create (session scope): rejected for kind: physical — a bigger blast radius than the emulator path", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "device.create",
-          body: { kind: "physical", address: "192.168.1.23:37251" },
-        })}\n`,
-      );
-      expect(await waitForReply(socket)).toEqual({
+      const { socket } = await caller();
+
+      expect(
+        await ask(socket, "device.create", { kind: "physical", address: "192.168.1.23:37251" }),
+      ).toEqual({
         id: 1,
         ok: false,
         status: 403,
@@ -402,34 +316,26 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.create (full scope): kind: physical dispatches to POST /api/devices", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "device.create",
-          body: { kind: "physical", address: "192.168.1.23:37251" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "device.create", {
+        kind: "physical",
+        address: "192.168.1.23:37251",
+      });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(201);
       socket.destroy();
     });
 
     it("device.pair (full scope): dispatches to POST /api/devices/pair", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "device.pair",
-          body: { pairingAddress: "192.168.1.23:41234", pairingCode: "123456" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "device.pair", {
+        pairingAddress: "192.168.1.23:41234",
+        pairingCode: "123456",
+      });
       // No real adb server in this test environment — pair() itself
       // rejects, surfacing as a 400 from routes/devices.ts's own catch.
       // The point of this test is that the op DISPATCHES at full scope at
@@ -439,84 +345,54 @@ describe("browser and device ops (Phase 4, #189)", () => {
       socket.destroy();
     });
 
-    it("device.pair (session scope): rejected — unlike every other device.* op, this one is full-scope only", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "device.pair",
-          body: { pairingAddress: "192.168.1.23:41234", pairingCode: "123456" },
-        })}\n`,
-      );
-      expect(await waitForReply(socket)).toEqual({
-        id: 1,
-        ok: false,
-        status: 403,
-        error: "not permitted for this connection's scope",
-      });
-      socket.destroy();
-    });
-
     it("device.pair-and-connect (full scope): dispatches to POST /api/devices/pair-and-connect", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "device.pair-and-connect",
-          body: {
-            pairingAddress: "192.168.1.23:41234",
-            connectAddress: "192.168.1.23:37251",
-            pairingCode: "123456",
-          },
-        })}\n`,
-      );
+      await start();
+      const socket = await fullScopeSocket(app);
+
       // No real adb server in this test env — the route's own validation,
       // a stale row collision from a sibling test, or pair()'s own
       // network failure can each surface as 400/409/500. The point is
       // that the op DISPATCHES at full scope, not that the pairing
       // succeeds (that's covered end-to-end by test/routes/
       // devices-discovery.test.ts with mocked adb).
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "device.pair-and-connect", {
+        pairingAddress: "192.168.1.23:41234",
+        connectAddress: "192.168.1.23:37251",
+        pairingCode: "123456",
+      });
       expect([200, 201, 400, 409, 500]).toContain(reply.status);
       socket.destroy();
     });
 
-    it("device.pair-and-connect (session scope): rejected — same full-only gate as device.pair", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "device.pair-and-connect",
-          body: {
-            pairingAddress: "192.168.1.23:41234",
-            connectAddress: "192.168.1.23:37251",
-            pairingCode: "123456",
-          },
-        })}\n`,
-      );
-      expect(await waitForReply(socket)).toEqual({
-        id: 1,
-        ok: false,
-        status: 403,
-        error: "not permitted for this connection's scope",
-      });
+    it.each([
+      {
+        name: "device.pair (session scope): rejected — unlike every other device.* op, this one is full-scope only",
+        op: "device.pair",
+        body: {
+          pairingAddress: "192.168.1.23:41234",
+          pairingCode: "123456",
+        },
+      },
+      {
+        name: "device.pair-and-connect (session scope): rejected — same full-only gate as device.pair",
+        op: "device.pair-and-connect",
+        body: {
+          pairingAddress: "192.168.1.23:41234",
+          connectAddress: "192.168.1.23:37251",
+          pairingCode: "123456",
+        },
+      },
+    ])("$name", async ({ op, body }) => {
+      const { socket } = await caller();
+      expect(await ask(socket, op, body)).toEqual(SCOPE_REFUSED);
       socket.destroy();
     });
 
     it("device.discovered (full scope): dispatches to GET /api/devices/discovered and returns an array", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.discovered" })}\n`);
-      const reply = await waitForReply(socket);
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "device.discovered");
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       expect(Array.isArray(reply.result)).toBe(true);
@@ -524,13 +400,10 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.discovered forwards hostId as the route's query: an unknown host is the route's 400 (#3399)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "device.discovered", body: { hostId: "no-such host" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "device.discovered", { hostId: "no-such host" });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(400);
       expect(String(reply.error)).toContain("Unknown host no-such host");
@@ -538,12 +411,9 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.discovered (session scope): dispatches at session scope — read-only, no network side-effects", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.discovered" })}\n`);
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "device.discovered");
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       expect(Array.isArray(reply.result)).toBe(true);
@@ -551,11 +421,10 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.terminate 400s with 'deviceId is required' when omitted", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.terminate" })}\n`);
-      expect(await waitForReply(socket)).toEqual({
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      expect(await ask(socket, "device.terminate")).toEqual({
         id: 1,
         ok: false,
         status: 400,
@@ -571,13 +440,12 @@ describe("browser and device ops (Phase 4, #189)", () => {
     // true, so the wire API doesn't break, while DELETE becomes the
     // irreversible, full-scope-only remove further down.
     it("device.terminate (session scope): dispatches to POST /api/devices/:id/stop and KEEPS the row", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const deviceId = await createRealDevice();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.terminate", body: { deviceId } })}\n`);
-      const reply = await waitForReply(socket);
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "device.terminate", { deviceId });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(204);
       socket.destroy();
@@ -593,11 +461,10 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.start 400s with 'deviceId is required' when omitted", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.start" })}\n`);
-      expect(await waitForReply(socket)).toEqual({
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      expect(await ask(socket, "device.start")).toEqual({
         id: 1,
         ok: false,
         status: 400,
@@ -607,8 +474,7 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.start (session scope): dispatches to POST /api/devices/:id/start with an explicit deviceId", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const deviceId = await createRealDevice();
       // Park it in the stopped state so start has something to reverse.
       const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
@@ -617,10 +483,10 @@ describe("browser and device ops (Phase 4, #189)", () => {
         url: `/api/devices/${deviceId}/stop`,
         headers: authHeaders,
       });
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.start", body: { deviceId } })}\n`);
-      const reply = await waitForReply(socket);
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "device.start", { deviceId });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       expect((reply.result as { status: string }).status).toBe("active");
@@ -628,11 +494,10 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.delete 400s with 'deviceId is required' when omitted", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.delete" })}\n`);
-      expect(await waitForReply(socket)).toEqual({
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      expect(await ask(socket, "device.delete")).toEqual({
         id: 1,
         ok: false,
         status: 400,
@@ -645,13 +510,15 @@ describe("browser and device ops (Phase 4, #189)", () => {
     // one is irreversible (the row is gone) rather than stop's reversible
     // flip, so a session-scoped agent gets the same 403.
     it("device.delete (session scope): rejected — full scope only", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const deviceId = await createRealDevice();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.delete", body: { deviceId } })}\n`);
-      expect(await waitForReply(socket)).toMatchObject({ ok: false, status: 403 });
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      expect(await ask(socket, "device.delete", { deviceId })).toMatchObject({
+        ok: false,
+        status: 403,
+      });
       socket.destroy();
 
       const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
@@ -664,12 +531,11 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.delete (full scope): dispatches to DELETE /api/devices/:id and the row is gone", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const deviceId = await createRealDevice();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.delete", body: { deviceId } })}\n`);
-      const reply = await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "device.delete", { deviceId });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(204);
       socket.destroy();
@@ -684,11 +550,10 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.get 400s with 'deviceId is required' when omitted", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.get" })}\n`);
-      expect(await waitForReply(socket)).toEqual({
+      await start();
+      const socket = await fullScopeSocket(app);
+
+      expect(await ask(socket, "device.get")).toEqual({
         id: 1,
         ok: false,
         status: 400,
@@ -698,13 +563,12 @@ describe("browser and device ops (Phase 4, #189)", () => {
     });
 
     it("device.get (session scope): dispatches to GET /api/devices/:id with an explicit deviceId", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const deviceId = await createRealDevice();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "device.get", body: { deviceId } })}\n`);
-      const reply = await waitForReply(socket);
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "device.get", { deviceId });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       expect((reply.result as { id: number }).id).toBe(deviceId);

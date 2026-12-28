@@ -6,7 +6,7 @@ import {
   cleanupControlSocketEnv,
   enableControlSocketAuthEnv,
   connect,
-  waitForReply,
+  ask,
 } from "../helpers/control-socket.js";
 
 // `connection.info` — the scope a connection authenticated at. The MCP
@@ -35,9 +35,8 @@ describe("control socket: connection.info", () => {
     await app.ready();
     const socket = await connect(app.pty.controlSocketPath);
     socket.write("{}\n");
-    socket.write(`${JSON.stringify({ id: 1, op: "connection.info" })}\n`);
 
-    const reply = await waitForReply(socket);
+    const reply = await ask(socket, "connection.info");
     expect(reply).toEqual({ id: 1, ok: true, status: 200, result: { scope: "full" } });
     socket.destroy();
   });
@@ -56,9 +55,8 @@ describe("control socket: connection.info", () => {
 
     const socket = await connect(app.pty.controlSocketPath);
     socket.write(`${JSON.stringify({ token: session.hookToken })}\n`);
-    socket.write(`${JSON.stringify({ id: 1, op: "connection.info" })}\n`);
 
-    const reply = await waitForReply(socket);
+    const reply = await ask(socket, "connection.info");
     expect(reply).toEqual({ id: 1, ok: true, status: 200, result: { scope: "session" } });
     socket.destroy();
   });

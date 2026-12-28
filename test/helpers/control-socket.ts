@@ -1,9 +1,10 @@
-import { vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import net from "node:net";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import type { FastifyInstance } from "fastify";
 import type { ConnectionState } from "../../src/plugins/control-socket.js";
+import { projects, sessions } from "../../src/db/schema.js";
 import { waitUntil } from "./wait-until.js";
 export { waitUntil };
 
@@ -26,6 +27,14 @@ export const NOT_MINE = {
   ok: false,
   status: 403,
   error: "session-scoped connections may only target their own session or its children",
+};
+
+/** The full reply to a session-scoped connection asking for a full-scope-only op. */
+export const SCOPE_REFUSED = {
+  id: 1,
+  ok: false,
+  status: 403,
+  error: "not permitted for this connection's scope",
 };
 
 /**
@@ -314,8 +323,9 @@ export async function ask(
   socket: net.Socket,
   op: string,
   body?: Record<string, unknown>,
+  id = 1,
 ): Promise<Record<string, unknown>> {
-  socket.write(`${JSON.stringify({ id: 1, op, body })}\n`);
+  socket.write(`${JSON.stringify({ id, op, body })}\n`);
   return waitForReply(socket);
 }
 
@@ -335,4 +345,69 @@ export function makeConnectionState(
     activeWaits: 0,
   };
   return { conn, frames };
+}
+
+/**
+ * The app lifecycle the socket suites share: auth env before each test, then
+ * close and reset after it. A suite's own `afterEach` runs before this one, with
+ * the app still open. `buildApp` comes from the suite, which imports it after
+ * its `vi.mock` lines. A suite whose own helpers need the app takes it through
+ * `onStart`.
+ */
+export function useControlSocketApp(
+  buildApp: () => Promise<FastifyInstance>,
+  ptyMock: { spawnedPtys: FakePty[] },
+  onStart?: (app: FastifyInstance) => void,
+) {
+  let app: FastifyInstance | null = null;
+  beforeEach(() => enableControlSocketAuthEnv());
+  afterEach(async () => {
+    if (app) await app.close();
+    app = null;
+    ptyMock.spawnedPtys.length = 0;
+    cleanupControlSocketEnv();
+  });
+  /** A ready app. */
+  const start = async (): Promise<FastifyInstance> => {
+    app = await buildApp();
+    await app.ready();
+    onStart?.(app);
+    return app;
+  };
+  /** A ready app, a caller session and that session's session-scope socket. */
+  const caller = async () => {
+    const ready = await start();
+    const session = await createRealSession(ready, ptyMock);
+    const socket = await sessionScopeSocket(ready, session.hookToken);
+    return { app: ready, ...session, socket };
+  };
+  /** `caller`, plus a second session that is not the caller's. */
+  const pair = async () => {
+    const opened = await caller();
+    const other = await createRealSession(opened.app, ptyMock);
+    return { ...opened, otherSessionId: other.sessionId };
+  };
+  return { start, caller, pair };
+}
+
+/**
+ * The seed of the suites that dispatch without a socket: two projects, `a` and
+ * `b`, and an agent session in `a`.
+ */
+export async function seedAgentProjects(
+  buildTestApp: () => Promise<FastifyInstance>,
+  cwdA: string,
+  cwdB: string,
+) {
+  const app = await buildTestApp();
+  await app.ready();
+  const mk = (name: string, cwd: string) =>
+    Number(app.db.insert(projects).values({ name, cwd }).run().lastInsertRowid);
+  const projectA = mk("a", cwdA);
+  const projectB = mk("b", cwdB);
+  const agent = String(
+    app.db.insert(sessions).values({ projectId: projectA, command: "claude", cwd: cwdA }).run()
+      .lastInsertRowid,
+  );
+  return { app, projectA, projectB, agent };
 }

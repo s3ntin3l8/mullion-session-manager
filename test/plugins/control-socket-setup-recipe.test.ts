@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { buildTestApp } from "../helpers/app.js";
-import { makeConnectionState } from "../helpers/control-socket.js";
+import { makeConnectionState, seedAgentProjects } from "../helpers/control-socket.js";
 import { dispatch } from "../../src/plugins/control-socket.js";
 import { projects, sessions } from "../../src/db/schema.js";
 import { SETUP_RECIPE_MAX_LENGTH } from "../../src/services/setup-recipe-shared.js";
@@ -48,19 +48,9 @@ describe("projects.get_setup_recipe / set_setup_recipe (#3592)", () => {
   });
 
   async function setup() {
-    const app = await buildTestApp();
-    await app.ready();
-    const mk = (name: string, cwd: string) =>
-      Number(app.db.insert(projects).values({ name, cwd }).run().lastInsertRowid);
-    const projectA = mk("a", cwdA);
-    const projectB = mk("b", cwdB);
+    const { app, projectA, projectB, agent } = await seedAgentProjects(buildTestApp, cwdA, cwdB);
     app.db.update(projects).set({ setupRecipe: "make b" }).where(eq(projects.id, projectB)).run();
-    const agent = String(
-      Number(
-        app.db.insert(sessions).values({ projectId: projectA, command: "claude", cwd: cwdA }).run()
-          .lastInsertRowid,
-      ),
-    );
+
     const recipeOf = (id: number) =>
       app.db.select().from(projects).where(eq(projects.id, id)).get()!.setupRecipe;
     return { app, projectA, projectB, agent, recipeOf, ...makeConnectionState("session", agent) };

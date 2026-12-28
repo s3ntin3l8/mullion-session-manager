@@ -1,17 +1,16 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   type FakePty,
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
   NOT_MINE,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
   spawnChildOf,
   ask,
+  useControlSocketApp,
 } from "../helpers/control-socket.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -36,34 +35,28 @@ const sessionBackendModule = await import("../../src/services/session-backend.js
 const ESC = "\u001b";
 
 describe("parent→child ops: sessions.interrupt", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  const { start } = useControlSocketApp(buildApp, ptyMock, (ready) => {
+    app = ready as typeof app;
   });
 
   afterEach(async () => {
     vi.restoreAllMocks();
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
   });
 
   const lastPty = () => ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
   const writes = (pty: FakePty) => pty.writeSpy.mock.calls.map(([d]) => d as string);
 
   async function agentChild(command = "claude") {
-    const parent = await createRealSession(app!, ptyMock);
-    const { childId } = await spawnChildOf(app!, parent.hookToken, command);
+    const parent = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, parent.hookToken, command);
     const pty = lastPty();
-    const socket = await sessionScopeSocket(app!, parent.hookToken);
+    const socket = await sessionScopeSocket(app, parent.hookToken);
     return { ...parent, childId, pty, socket };
   }
 
   it("types Esc into a Claude Code child and a Codex child", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     for (const command of ["claude", "codex"]) {
       const { childId, pty, socket } = await agentChild(command);
       pty.writeSpy.mockClear();
@@ -75,8 +68,7 @@ describe("parent→child ops: sessions.interrupt", () => {
   });
 
   it("ends the in-flight turn, so a following prompt + wait is accepted", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const { childId, pty, socket } = await agentChild();
     const session = app.pty.get(String(childId))!;
     expect(await ask(socket, "sessions.prompt", { sessionId: childId, text: "go" })).toMatchObject({
@@ -106,8 +98,7 @@ describe("parent→child ops: sessions.interrupt", () => {
   });
 
   it("waits for a prompt that is mid-delivery: Esc never lands between its body and its Enter", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const { childId, pty, socket } = await agentChild();
     pty.writeSpy.mockClear();
     const prompting = ask(socket, "sessions.prompt", { sessionId: childId, text: "go" });
@@ -121,10 +112,9 @@ describe("parent→child ops: sessions.interrupt", () => {
   });
 
   it("session scope may only interrupt its own children — not itself, a stranger, or nothing", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const { sessionId, pty, socket } = await agentChild();
-    const stranger = await createRealSession(app!, ptyMock);
+    const stranger = await createRealSession(app, ptyMock);
     pty.writeSpy.mockClear();
     expect(await ask(socket, "sessions.interrupt", { sessionId })).toMatchObject({
       ok: false,
@@ -140,11 +130,10 @@ describe("parent→child ops: sessions.interrupt", () => {
   });
 
   it("full scope can interrupt any live agent session by id", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const { childId, pty, socket } = await agentChild();
     socket.destroy();
-    const full = await fullScopeSocket(app!);
+    const full = await fullScopeSocket(app);
     pty.writeSpy.mockClear();
     expect(await ask(full, "sessions.interrupt", { sessionId: childId })).toMatchObject({
       ok: true,
@@ -154,8 +143,7 @@ describe("parent→child ops: sessions.interrupt", () => {
   });
 
   it("501 for an agent with no declared interrupt sequence, and nothing is typed", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     for (const command of ["bash", "opencode"]) {
       const { childId, pty, socket } = await agentChild(command);
       pty.writeSpy.mockClear();
@@ -167,8 +155,7 @@ describe("parent→child ops: sessions.interrupt", () => {
   });
 
   it("409 agent_blocked on a permission dialog — Esc would answer it, so nothing is typed", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const { childId, pty, socket } = await agentChild();
     app.pty
       .get(String(childId))!
@@ -182,8 +169,7 @@ describe("parent→child ops: sessions.interrupt", () => {
   });
 
   it("409 agent_gone for an exited child and when its process is gone", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const exited = await agentChild();
     app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, exited.childId)).run();
     exited.pty.writeSpy.mockClear();
@@ -203,8 +189,7 @@ describe("parent→child ops: sessions.interrupt", () => {
   });
 
   it("503 when the write is dropped by backpressure", async () => {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const { childId, socket } = await agentChild();
     app.pty.get(String(childId))!.writeAgentInput("a".repeat(4 * 1024 * 1024));
     expect(await ask(socket, "sessions.interrupt", { sessionId: childId })).toMatchObject({
@@ -217,13 +202,13 @@ describe("parent→child ops: sessions.interrupt", () => {
   describe("a child on another host", () => {
     async function remoteChild(interrupt: ReturnType<typeof vi.fn>) {
       const { childId, socket, pty } = await agentChild();
-      const hostRes = await seedHostResponse(app!, {
+      const hostRes = await seedHostResponse(app, {
         name: "mac",
         baseUrl: "http://127.0.0.1:1",
         token: "t",
       });
       const hostId = hostRes.json().id as string;
-      app!.db.update(sessions).set({ hostId }).where(eq(sessions.id, childId)).run();
+      app.db.update(sessions).set({ hostId }).where(eq(sessions.id, childId)).run();
       const backend = {
         interrupt,
         liveStatus: vi.fn(async () => ({ [String(childId)]: { alive: true } })),
@@ -243,8 +228,7 @@ describe("parent→child ops: sessions.interrupt", () => {
     }
 
     it("proxies to the child's own host and types nothing into the primary's PTY", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const interrupt = vi.fn().mockResolvedValue({ ok: true });
       const { childId, socket, pty } = await remoteChild(interrupt);
       pty.writeSpy.mockClear();
@@ -258,8 +242,7 @@ describe("parent→child ops: sessions.interrupt", () => {
     });
 
     it("relays a refusal, including an agent too old for the route (501)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const interrupt = vi
         .fn()
         .mockResolvedValue({ ok: false, status: 501, error: "host mac does not support it" });
@@ -273,11 +256,10 @@ describe("parent→child ops: sessions.interrupt", () => {
     });
 
     it("still refuses an exited remote child before asking its host", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const interrupt = vi.fn();
       const { childId, socket } = await remoteChild(interrupt);
-      app!.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, childId)).run();
+      app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, childId)).run();
       expect(await ask(socket, "sessions.interrupt", { sessionId: childId })).toMatchObject({
         ok: false,
         status: 409,
