@@ -432,14 +432,22 @@ describe("claudeCodeAdapter.prepareLaunch — managedInstall bundle removal (iss
       expect(mockMergeClaudeTrustedPath).not.toHaveBeenCalled();
     });
 
-    it("still removes the bundle content when the trust write fails, then rethrows", async () => {
-      const err = new Error("config unparseable");
-      mockMergeClaudeTrustedPath.mockImplementationOnce(() => {
-        throw err;
-      });
+    it.each([
+      [
+        "a throwing write",
+        () => {
+          throw new Error("EPERM: rename");
+        },
+        "EPERM: rename",
+      ],
+      ["a held lock", () => "locked", "locked by another process"],
+    ])("logs one line for %s, and still removes the bundle content", async (_label, impl, why) => {
+      mockMergeClaudeTrustedPath.mockImplementationOnce(impl);
       const spy = vi.spyOn(console, "error").mockImplementation(() => {});
       const plan = claudeCodeAdapter.prepareLaunch({ ...unattended, injectMullionBundle: false });
-      await expect(plan.managedInstall?.()).rejects.toBe(err);
+      await expect(plan.managedInstall?.()).resolves.toBeUndefined();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(spy.mock.calls[0]?.[0]).toContain(why);
       expect(mockRemoveBundleContentForCli).toHaveBeenCalledWith("claude-code");
       spy.mockRestore();
     });
@@ -447,11 +455,9 @@ describe("claudeCodeAdapter.prepareLaunch — managedInstall bundle removal (iss
     it("still trusts the cwd when the bundle removal fails, then rethrows", async () => {
       const err = new Error("disk");
       mockRemoveBundleContentForCli.mockRejectedValueOnce(err);
-      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
       const plan = claudeCodeAdapter.prepareLaunch({ ...unattended, injectMullionBundle: false });
       await expect(plan.managedInstall?.()).rejects.toBe(err);
       expect(mockMergeClaudeTrustedPath).toHaveBeenCalledWith("/wt/a");
-      spy.mockRestore();
     });
   });
 });

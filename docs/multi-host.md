@@ -1532,6 +1532,19 @@ What is specific to them:
   after Git Bash's directories (its `find`/`sort` still win). No
   `~/.bash_profile` workaround is needed. A session's own `env` can still
   override the variable.
+- **Folder trust for unattended Claude sessions**
+  ([above](#dispatching-a-child-session-to-another-host); checked with Claude
+  Code 2.1.358). Claude keys a folder by the path the session was started with:
+  `/` separators, the directory casing as given (not the on-disk one), no
+  Unicode normalisation. It records that key with both `C:` and `c:`, and so
+  does Mullion. From a worktree it keys the main checkout in git's spelling,
+  unless the worktree was reached by a casing that differs from the disk's: then
+  it keys the worktree itself, so Mullion records both. The config is under
+  `%USERPROFILE%` (Git Bash's `$HOME` plays no part). Windows refuses to
+  replace a file that any process has open, so the write retries for 150 ms and
+  then gives up: the file is left as it was, the server log names the reason and
+  the dialog appears. Not checked: network shares and mapped or `subst` drives,
+  and a subdirectory of a wrongly-cased worktree, which may still ask.
 - **Session persistence** comes from a detached pty-host master per session
   — the Windows stand-in for `dtach`, added by
   [#2077](https://github.com/s3ntin3l8/mullion-session-manager/pull/2077)
