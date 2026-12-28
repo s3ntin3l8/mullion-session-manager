@@ -186,6 +186,16 @@ require("node:fs").writeFileSync(process.argv[1], pid);
 if (process.argv[2] === "stay") setTimeout(() => {}, 120000);
 `;
 
+/** The pids in the job of `endpoint`; none without such a job. */
+const inPids = (endpoint: string) => {
+  const job = openSessionJob(endpoint);
+  try {
+    return job?.pids() ?? [];
+  } finally {
+    job?.close();
+  }
+};
+
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -257,13 +267,25 @@ describe.runIf(onWindows)("a session's job object, with real processes", () => {
     const orphan = await startSession(s, "stay");
     const job = openSessionJob(s.endpoint);
     expect(job?.pids()).toContain(orphan);
+    // Read while they run: a dead process has no image name to read.
+    const held = (job?.pids() ?? []).map((pid) => ({ pid, image: job!.imageName(pid) }));
     job?.close();
+    const master = Number(fs.readFileSync(path.join(s.dir, "orphan-1.pid.master"), "utf8"));
+    // What a dead orphan's failure says (#4781): which of the job's processes
+    // still run, and whether they are still in it (a pid can be reused).
+    const report = () => {
+      const before = held.map((p) => `${p.pid} ${p.image} ${alive(p.pid) ? "alive" : "dead"}`);
+      return (
+        `orphan ${orphan}, master ${master}; in the job before the close: ${before.join(", ")}; ` +
+        `in it now: ${inPids(s.endpoint).join(", ") || "none read"}`
+      );
+    };
     // Time for a kill-on-close job to have taken its processes down.
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(await isServing(s.endpoint)).toBe(true);
-    expect(alive(orphan)).toBe(true);
+    expect(alive(orphan), report()).toBe(true);
     // The master's handle is the last one: losing it ends nothing either.
-    process.kill(Number(fs.readFileSync(path.join(s.dir, "orphan-1.pid.master"), "utf8")));
+    process.kill(master);
     // Close every probe: a handle kept here would itself keep the name.
     await vi.waitFor(
       () => {
@@ -274,7 +296,7 @@ describe.runIf(onWindows)("a session's job object, with real processes", () => {
       { timeout: 10_000 },
     );
     await new Promise((resolve) => setTimeout(resolve, 1_000));
-    expect(alive(orphan)).toBe(true);
+    expect(alive(orphan), report()).toBe(true);
   }, 60_000);
 
   it("nests inside an outer job, and stopping it leaves the outer one running", async () => {
@@ -306,14 +328,6 @@ describe.runIf(onWindows)("a session's job object, with real processes", () => {
     });
     const orphan = Number(fs.readFileSync(pidFile, "utf8"));
     cleanups.push(() => alive(orphan) && process.kill(orphan));
-    const inPids = (endpoint: string) => {
-      const job = openSessionJob(endpoint);
-      try {
-        return job?.pids() ?? [];
-      } finally {
-        job?.close();
-      }
-    };
     // Nested: the session's processes are in both jobs.
     expect(inPids(s.endpoint)).toContain(orphan);
     expect(inPids(outerEndpoint)).toContain(orphan);
