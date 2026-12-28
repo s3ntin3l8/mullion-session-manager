@@ -18,7 +18,7 @@ export default tseslint.config(
         "error",
         ...[
           "CallExpression[callee.object.name='chunk'][callee.property.name='toString'][arguments.length=0]",
-          "CallExpression[callee.object.name='chunk'][callee.property.name='toString'][arguments.0.value='utf8']",
+          "CallExpression[callee.object.name='chunk'][callee.property.name='toString'][arguments.0.value=/^utf-?8$/i]",
           "AssignmentExpression[operator='+='] > CallExpression.right[callee.name='String'][arguments.0.name='chunk']",
         ].map((selector) => ({
           selector,

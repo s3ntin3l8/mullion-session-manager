@@ -1,7 +1,6 @@
 import {
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   linkSync,
   lstatSync,
@@ -24,9 +23,10 @@ function publishNewFile(tmp: string, target: string): void {
   try {
     linkSync(tmp, target);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "EEXIST" || existsSync(target)) {
-      throw new FileChangedError();
-    }
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") throw new FileChangedError();
+    if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EMLINK" && code !== "EXDEV") throw err;
+    if (lstatSync(target, { throwIfNoEntry: false }) !== undefined) throw new FileChangedError();
     renameSync(tmp, target);
   }
 }

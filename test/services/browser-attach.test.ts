@@ -812,6 +812,14 @@ describe("browser route (/ws/browser/:sessionId)", () => {
       expect(result).toEqual({ copied: ["nested selection"], pressed: key });
     });
 
+    it("does not wait for a stuck sibling at each level once one has the focus", async () => {
+      const stuck = () => new FakeFrame({ evaluate: hangs });
+      const inner = focusedFrame({ selectionText: "nested selection" });
+      const outer = focusedFrame({ frames: [stuck(), inner] });
+      const result = await copyWith([stuck(), outer]);
+      expect(result).toEqual({ copied: ["nested selection"], pressed: "Control+c" });
+    });
+
     it("reads the main frame when no child frame has the focus", async () => {
       const result = await copyWith([new FakeFrame({ selectionText: "unfocused" })]);
       expect(result).toEqual({ copied: ["main selection"], pressed: "Control+c" });

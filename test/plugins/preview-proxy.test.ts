@@ -594,6 +594,7 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
       "app_session=keep-me",
       "x_authentik_proxy_1=substring",
       "my_gateway_theme=dark",
+      "=nameless",
     ].join("; "),
     "x-authentik-username": "operator",
     "x-authentik-groups": "admins",
@@ -608,7 +609,7 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
 
   function expectGatewayCredentialsStripped(upstreamHeaders: Record<string, string>) {
     expect(upstreamHeaders["cookie"]).toBe(
-      "app_session=keep-me; x_authentik_proxy_1=substring; my_gateway_theme=dark",
+      "app_session=keep-me; x_authentik_proxy_1=substring; my_gateway_theme=dark; =nameless",
     );
     expect(Object.keys(upstreamHeaders).filter((k) => /^(x-authentik|remote)-/.test(k))).toEqual(
       [],
@@ -616,7 +617,7 @@ describe("preview proxy plugin (issue #28, phase 2)", () => {
   }
 
   async function withStripCookies<T>(run: () => Promise<T>): Promise<T> {
-    process.env.PREVIEW_STRIP_COOKIES = "authentik_proxy_*, my_gateway";
+    process.env.PREVIEW_STRIP_COOKIES = "authentik_proxy_*, my_gateway,";
     try {
       return await run();
     } finally {

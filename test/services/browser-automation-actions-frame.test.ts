@@ -215,6 +215,24 @@ describe("browser automation API (issue #183)", () => {
         await app.close();
       });
 
+      it("says the page crashed when resolving the frame dies with it", async () => {
+        const { app, page, find } = await browserSession(buildApp);
+        const hostLocator = new FakeLocator();
+        hostLocator.elementHandleSpy.mockRejectedValue(
+          new Error("locator.elementHandle: Target crashed"),
+        );
+        page.selectorLocators.set("#iframe-host", hostLocator);
+
+        const res = await find({ by: "text", value: "x", frame: "#iframe-host" });
+
+        expect(res.statusCode).toBe(400);
+        expect(res.json().message).toBe(
+          "The page crashed. The next browser action starts a new one.",
+        );
+
+        await app.close();
+      });
+
       it("throws when frame doesn't resolve to an iframe", async () => {
         const { app, page, find } = await browserSession(buildApp);
         const hostLocator = new FakeLocator();

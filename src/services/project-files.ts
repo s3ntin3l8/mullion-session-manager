@@ -396,7 +396,7 @@ export function writeProjectFile(
   } catch (err) {
     return mapFsError(err, rel);
   }
-  const assertUnchanged = (mtimeMs: number) => {
+  const assertUnchanged = (mtimeMs: number | undefined) => {
     if (opts.expectedMtimeMs !== undefined && mtimeMs !== opts.expectedMtimeMs) {
       throw new ProjectFileError("conflict", `"${rel}" changed on disk since it was loaded`);
     }
@@ -413,7 +413,9 @@ export function writeProjectFile(
         assertFdInside(tmpFd, realRoot, rel);
         // Again by path: an edit made while the temp file was written must
         // not be renamed over.
-        assertUnchanged(lstatSync(abs).mtimeMs);
+        if (opts.expectedMtimeMs !== undefined) {
+          assertUnchanged(lstatSync(abs, { throwIfNoEntry: false })?.mtimeMs);
+        }
       },
     });
     return { size: after.size, mtimeMs: after.mtimeMs };
