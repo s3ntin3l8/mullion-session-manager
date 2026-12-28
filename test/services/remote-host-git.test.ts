@@ -441,6 +441,16 @@ describe("RemoteHostClient", () => {
       timeoutSpy.mockRestore();
     });
 
+    // A pull on the agent can outlast the mutation limit, a finish most of all.
+    it("gives pull and pull-finish 35 minutes", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, {})));
+      await client().git.pull("/x");
+      await client().git.finishPull("/x");
+      expect(timeoutSpy.mock.calls).toEqual([[35 * 60_000], [35 * 60_000]]);
+      timeoutSpy.mockRestore();
+    });
+
     // Issue #4783 — one limit for every request that changes a checkout.
     it.each<[string, (c: ReturnType<typeof client>) => Promise<unknown>]>([
       ["create", (c) => c.git.createWorktree("/x", "main", "seed")],
@@ -464,8 +474,6 @@ describe("RemoteHostClient", () => {
       ["rebase", (c) => c.git.rebase("/x", "main")],
       ["rebase-remote", (c) => c.git.rebaseRemote("/x", "feature", "main")],
       ["branch-pull", (c) => c.git.branchPull("/x", "main", null)],
-      ["pull", (c) => c.git.pull("/x")],
-      ["pull-finish", (c) => c.git.finishPull("/x")],
     ])("gives %s the mutation limit", async (_name, call) => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { ok: true })));

@@ -110,8 +110,12 @@ const GIT_WORKTREE_LIST_REQUEST_TIMEOUT_MS = GIT_REFS_TIMEOUT_MS + 5_000;
 
 /** The limit for a remote request that changes a checkout. The agent's own
  * per-command git limits stop a stuck command; this only guards against an
- * agent that never answers, so it is not a sum of them. */
+ * agent that never answers, so it is not a sum of them. A few changes still
+ * have shorter limits of their own (#4794). */
 export const GIT_MUTATION_REQUEST_TIMEOUT_MS = 15 * 60_000;
+/** pull and pull-finish: the agent may run past 15 minutes (a finish for about
+ * 31, with its checks, reset and merge), so these wait longer. */
+const GIT_PULL_REQUEST_TIMEOUT_MS = 35 * 60_000;
 /** pruneWorktrees: one prune, then each orphan in turn (a status and a removal,
  * about 280 s at worst), so this one grows with their number. */
 const gitPruneRequestTimeoutMs = (orphans: number, finishing: number): number =>
@@ -742,7 +746,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * Returns `{ pulled: boolean, reason?, detail? }` matching runGitPull's
      * GitPullResult shape. */
     pull(cwd: string): Promise<GitPullResult> {
-      return request("/internal/git-pull", jsonPost({ cwd }), GIT_MUTATION_REQUEST_TIMEOUT_MS);
+      return request("/internal/git-pull", jsonPost({ cwd }), GIT_PULL_REQUEST_TIMEOUT_MS);
     },
 
     /** Finishes a cut-off pull (#4549). Its own path, so that an agent too old
@@ -752,7 +756,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-pull-finish",
         jsonPost({ cwd, confirm }),
-        GIT_MUTATION_REQUEST_TIMEOUT_MS,
+        GIT_PULL_REQUEST_TIMEOUT_MS,
       );
     },
 

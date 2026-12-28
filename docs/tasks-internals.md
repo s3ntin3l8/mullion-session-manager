@@ -1320,7 +1320,7 @@ reviewing` transition itself — `task-reconciler.ts`'s
   **A removal that stops halfway, and a folder still in use (#4643).**
   `git worktree remove --force` has its own limit
   (`WORKTREE_REMOVE_TIMEOUT_MS`, 120 s); the primary waits
-  `GIT_MUTATION_REQUEST_TIMEOUT_MS` (15 minutes) for a remote change. When git fails or times
+  `GIT_MUTATION_REQUEST_TIMEOUT_MS` (15 minutes) for a remote removal. When git fails or times
   out with the folder still there, `removeWorktree` deletes the rest with
   `fs.rm` and prunes, only inside the project's `.mullion-worktrees/`
   (`git-worktree-leftover.ts`; a link there is removed, not followed, and a
