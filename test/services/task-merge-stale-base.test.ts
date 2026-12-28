@@ -178,8 +178,21 @@ describe("merge sweep: the base changed the PR's files after its checks ran", ()
     expect(row.mergeWaiting).toBe(true);
     expect(row.status).toBe("done");
 
-    // The new head's checks ran after A landed.
+    // A merge click while the new head's checks run keeps the reason (#4823).
     repo.head = "sha-new";
+    reconcilerMocks.mockGetPullRequestByNumber.mockResolvedValue(
+      mockPr({ headSha: repo.head, mergeableState: "blocked" }),
+    );
+    reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
+      { name: "lint", conclusion: null },
+    ]);
+    await app.inject({ method: "POST", url: `/api/tasks/${taskId}/merge` });
+    const held = await tick(app, taskId);
+    expect(held.mergeError).toBe(row.mergeError);
+    expect(held.mergeWaiting).toBe(true);
+
+    // The new head's checks ran after A landed.
+    reconcilerMocks.mockGetPullRequestByNumber.mockResolvedValue(mockPr({ headSha: repo.head }));
     repo.ranAt = at("19:10");
     const merged = await tick(app, taskId);
 
