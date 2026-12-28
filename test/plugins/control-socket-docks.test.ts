@@ -623,28 +623,40 @@ describe("docks.* ops (#2494)", () => {
     });
 
     it.each([
-      ["has no checkout", "elsewhere", false, [], "no checkout on host"],
-      ["is parked", "mac", true, [], "parked/drained"],
-      ["is outside the flags", "mac", false, ["local"], "project allows only chosen hosts"],
-    ])("switch stops nothing when the host %s", async (_, hostId, drained, allowed, why) => {
-      const { app, agentSession, projectA } = await setupMac();
-      const placementConstraints = JSON.stringify({ hosts: allowed });
-      app.db.update(projects).set({ placementConstraints }).where(eq(projects.id, projectA)).run();
-      app.db.update(hosts).set({ drained }).where(eq(hosts.id, "mac")).run();
-      const { conn, frames } = makeConnectionState("session", agentSession);
-      const dockControlId = "dev-server";
-      await dispatch(app, conn, { id: 1, op: "docks.start", body: { dockControlId } });
-      const running = (frames[0].result as { sessionId: number }).sessionId;
-      await dispatch(app, conn, {
-        id: 2,
-        op: "docks.switch",
-        body: { dockControlId, branch: "b", hostId },
-      });
-      expect(frames[1]).toMatchObject({ ok: false, status: 409 });
-      expect(JSON.stringify(frames[1])).toContain(why);
-      expect(app.db.select().from(sessions).where(eq(sessions.id, running)).get()?.status).toBe(
-        "active",
-      );
-    });
+      ["has no checkout", "elsewhere", false, null, "no checkout on host"],
+      ["is parked", "mac", true, null, "parked/drained"],
+      [
+        "is outside the flags",
+        "mac",
+        false,
+        JSON.stringify({ hosts: ["local"] }),
+        "project allows only chosen hosts",
+      ],
+    ])(
+      "switch stops nothing when the host %s",
+      async (_, hostId, drained, placementConstraints, why) => {
+        const { app, agentSession, projectA } = await setupMac();
+        app.db
+          .update(projects)
+          .set({ placementConstraints })
+          .where(eq(projects.id, projectA))
+          .run();
+        app.db.update(hosts).set({ drained }).where(eq(hosts.id, "mac")).run();
+        const { conn, frames } = makeConnectionState("session", agentSession);
+        const dockControlId = "dev-server";
+        await dispatch(app, conn, { id: 1, op: "docks.start", body: { dockControlId } });
+        const running = (frames[0].result as { sessionId: number }).sessionId;
+        await dispatch(app, conn, {
+          id: 2,
+          op: "docks.switch",
+          body: { dockControlId, branch: "b", hostId },
+        });
+        expect(frames[1]).toMatchObject({ ok: false, status: 409 });
+        expect(JSON.stringify(frames[1])).toContain(why);
+        expect(app.db.select().from(sessions).where(eq(sessions.id, running)).get()?.status).toBe(
+          "active",
+        );
+      },
+    );
   });
 });
