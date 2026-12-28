@@ -57,7 +57,7 @@ export function buildNitSweepBody(nits: Nit[]): { body: string; included: Nit[] 
     "",
     "<!-- visual-expect: none -->",
     "",
-    "Docs and nit suggestions from approved reviews, collected by Mullion.",
+    "Suggestions from approved reviews, collected by Mullion.",
     "",
     "Check each item against the current default branch before changing anything. Skip an item that no longer applies, and record it on a `Skipped:` line.",
     "",
@@ -106,7 +106,7 @@ async function sealBatch(
   const scope = commonScope(app, included);
   const count = included.length;
   const issue = await createIssue(ctx.token, ctx.owner, ctx.repo, {
-    title: `chore${scope ? `(${scope})` : ""}: apply ${count} collected review ${count === 1 ? "nit" : "nits"}`,
+    title: `chore${scope ? `(${scope})` : ""}: apply ${count} collected review ${count === 1 ? "suggestion" : "suggestions"}`,
     body,
     labels: [app.config.MULLION_TASK_LABEL],
   });

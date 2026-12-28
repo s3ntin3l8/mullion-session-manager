@@ -288,16 +288,10 @@ const row = async (app: Awaited<ReturnType<typeof openApp>>, taskId: number) =>
     .find((t) => t.id === taskId)!;
 
 describe("open review points", () => {
-  it("leaves none for collected nits, so the decision is merge", async () => {
-    const { app, taskId, decisions } = await ingest("nit");
+  it("leaves none for collected suggestions, a CI round later too", async () => {
+    const { app, taskId, decisions } = await ingest("test");
     expect((await row(app, taskId)).openReviewPoints).toBeNull();
     expect(decisions().at(-1)).toMatchObject({ step: "merge", sources: [] });
-  });
-
-  it("does not bring an applied suggestion back after a CI round", async () => {
-    const { app, taskId, decisions } = await ingest("test");
-    expect((await row(app, taskId)).lastAutoReturnReason).toBe("suggestions");
-    expect((await row(app, taskId)).openReviewPoints).toBeNull();
     await setTask(app, taskId, { status: "reviewing" });
     const project = app.db.select().from(projects).all().at(-1)!;
     await autoReturnTask(app, await row(app, taskId), project, { reason: "ci", seedPrompt: "x" });

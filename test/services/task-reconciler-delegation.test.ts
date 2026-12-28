@@ -90,7 +90,7 @@ describe("follow-up worker delegation", () => {
     vi.restoreAllMocks();
   });
 
-  for (const site of ["ci", "pr-comment", "approved-comment", "suggestions", "review"] as const) {
+  for (const site of ["ci", "pr-comment", "approved-comment", "review"] as const) {
     for (const delegateModel of ["sonnet", null]) {
       it(`${site}: ${delegateModel ? "includes configured delegation" : "omits unconfigured delegation"}`, async () => {
         const app = await openApp();
@@ -111,7 +111,7 @@ describe("follow-up worker delegation", () => {
           },
         });
         const projectId = created.json().id as number;
-        const ingest = site === "suggestions" || site === "review";
+        const ingest = site === "review";
         await app.inject({
           method: "PATCH",
           url: `/api/projects/${projectId}`,
@@ -197,13 +197,13 @@ describe("follow-up worker delegation", () => {
           fs.writeFileSync(
             findingsPath,
             JSON.stringify({
-              verdict: site === "suggestions" ? "approved" : "changes-requested",
+              verdict: "changes-requested",
               summary: "Review results",
               findings: [
                 {
                   path: "a.ts",
                   line: 3,
-                  severity: site === "suggestions" ? "suggestion" : "warning",
+                  severity: "warning",
                   body: "Rename this value",
                 },
               ],

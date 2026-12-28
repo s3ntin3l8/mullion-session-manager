@@ -142,7 +142,7 @@ describe("collected nit sweep", () => {
           prUrl: "https://github.com/o/r/pull/7",
           file: "src/a.ts",
           line: i + 1,
-          kind: "nit",
+          kind: i === 0 ? "test" : "nit",
           text: `nit number ${i}`,
           createdAt: new Date(Date.now() - ageMs),
         })
@@ -186,12 +186,14 @@ describe("collected nit sweep", () => {
 
     expect(createIssue).toHaveBeenCalledTimes(1);
     const params = createIssue.mock.calls[0][3];
-    expect(params.title).toBe("chore(tasks): apply 10 collected review nits");
+    expect(params.title).toBe("chore(tasks): apply 10 collected review suggestions");
     expect(params.labels).toEqual([app.config.MULLION_TASK_LABEL]);
     expect(params.body.match(/^- \[ \] /gm)).toHaveLength(10);
     expect(resolveTaskPriority(params.body)).toBe("low");
     expect(params.body).toContain("<!-- visual-expect: none -->");
-    expect(params.body).toContain("[PR #7](https://github.com/o/r/pull/7) · `src/a.ts:1` · nit");
+    expect(params.body).toContain("[PR #7](https://github.com/o/r/pull/7) · `src/a.ts:1` · test");
+    expect(params.body).toContain("`src/a.ts:2` · nit");
+    expect(params.body).toContain("Suggestions from approved reviews, collected by Mullion.");
     expect(params.body).toContain("> nit number 9");
     expect(unsealed()).toHaveLength(0);
     expect(sweepTask()).toMatchObject({ status: "backlog", proposalState: "proposed" });
@@ -202,7 +204,7 @@ describe("collected nit sweep", () => {
 
     await sweep();
 
-    expect(createIssue.mock.calls[0][3].title).toBe("chore: apply 1 collected review nit");
+    expect(createIssue.mock.calls[0][3].title).toBe("chore: apply 1 collected review suggestion");
   });
 
   it("keeps the proposal when the poll sees a trusted author on the issue", async () => {

@@ -553,7 +553,7 @@ describe("buildReviewPrompt", () => {
     expect(out).toContain("shared");
     // A backstop, not a budget to ration — and severity alone decides.
     expect(out).toContain("not a budget");
-    expect(out).toContain("suggestions are applied once without");
+    expect(out).toContain("suggestions are collected for a later");
   });
 
   // The zero case must not read as "so the verdict doesn't matter" — the
@@ -810,7 +810,7 @@ describe("buildReviewPrompt follow-up round", () => {
   it("states severity decides the outcome and what suggestions mean", () => {
     const out = buildReviewPrompt(base);
     expect(out).toContain('"severity": "critical" | "warning" | "suggestion"');
-    expect(out).toContain("applies them once and nobody reviews that again");
+    expect(out).toContain("collected for a later sweep and never block");
   });
 
   it("is a delta review of the range since the last reviewed commit", () => {

@@ -154,16 +154,30 @@ describe("PR review comment trust", () => {
     expect(row.lastPrReviewCommentAt?.toISOString()).toBe("2026-08-20T10:00:00.000Z");
   });
 
-  it("collects nit comments from an approving review and starts no round", async () => {
-    const body = "[suggestion · nit] rename x";
-    const { app, row, returned } = await tick([comment(maintainer, body, "APPROVED")]);
+  const approving = (bodies: string[]) =>
+    bodies.map((body, i) => comment(maintainer, body, "APPROVED", `2026-08-20T10:0${i}:00Z`));
+  const suggestions = ["[suggestion · test] cover x", "[suggestion] rename x"];
+
+  it("collects suggestion comments from an approving review and starts no round", async () => {
+    const { app, row, returned } = await tick(approving(suggestions));
     expect(returned).toBe(false);
     expect(row.lastAutoReturnReason).toBeNull();
-    expect(row.lastPrReviewCommentAt?.toISOString()).toBe("2026-08-20T10:00:00.000Z");
-    expect(row.reviewFindings).toContain("1 docs/nit suggestion(s) collected");
+    expect(row.lastPrReviewCommentAt?.toISOString()).toBe("2026-08-20T10:01:00.000Z");
+    expect(row.reviewFindings).toContain("2 suggestion(s) collected");
     expect(
       app.db.select().from(collectedNits).where(eq(collectedNits.taskId, row.id)).all(),
-    ).toMatchObject([{ file: "src/x.ts", line: 1, kind: "nit", text: body }]);
+    ).toMatchObject(
+      ["test", "other"].map((kind, i) => ({ file: "src/x.ts", kind, text: suggestions[i] })),
+    );
+  });
+
+  it("sends the task back when one comment of that review is untagged", async () => {
+    const { app, returned, prompt, row } = await tick(approving([...suggestions, TRUSTED_TEXT]));
+    expect(returned).toBe(true);
+    expect(prompt).toContain(TRUSTED_TEXT);
+    expect(
+      app.db.select().from(collectedNits).where(eq(collectedNits.taskId, row.id)).all(),
+    ).toEqual([]);
   });
 
   it.each<[string, Kind]>([

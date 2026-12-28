@@ -109,11 +109,11 @@ describe("task-reviewer skill — elaborates buildReviewPrompt, does not restate
 
   // The single most load-bearing external claim the whole severity
   // calibration section depends on — if the prompt ever stops saying that
-  // severity decides the outcome and that suggestions are applied once with
-  // no re-review, the skill's spine no longer describes the real contract.
-  it("the review prompt still says severity decides the outcome and suggestions are not re-reviewed", () => {
+  // severity decides the outcome and that suggestions are collected, never
+  // blocking, the skill's spine no longer describes the real contract.
+  it("the review prompt still says severity decides the outcome and suggestions never block", () => {
     expect(REVIEW_PROMPT).toContain("Severity is what decides the outcome");
-    expect(REVIEW_PROMPT).toContain("applies them once and nobody reviews that again");
+    expect(REVIEW_PROMPT).toContain("collected for a later sweep and never block");
   });
 
   // The skill and the prompt both carry the PR-metadata rule; if one is reworded

@@ -1,6 +1,6 @@
 ---
 name: task-reviewer
-description: "Read this if the prompt you were given opens 'Review this task's diff. You are not expected to make changes.' — it covers how a finding's severity decides the verdict (only a critical or warning sends the task back, and a suggestion tagged defect counts as a warning; other suggestions are applied once, with no re-review), how to run a follow-up round as a delta review, what an approved verdict should mean, and how to verify a diff from inside the worker's own worktree without dirtying it. Does not apply to a session a human is driving, and does not apply to the worker that produced the diff (a prompt that opens by telling you you're working a task as a Mullion Task Master worker)."
+description: "Read this if the prompt you were given opens 'Review this task's diff. You are not expected to make changes.' — it covers how a finding's severity decides the verdict (only a critical or warning sends the task back, and a suggestion tagged defect counts as a warning; other suggestions are collected for a later sweep and never block), how to run a follow-up round as a delta review, what an approved verdict should mean, and how to verify a diff from inside the worker's own worktree without dirtying it. Does not apply to a session a human is driving, and does not apply to the worker that produced the diff (a prompt that opens by telling you you're working a task as a Mullion Task Master worker)."
 ---
 
 # Reviewing a Task Master diff
@@ -51,8 +51,8 @@ or an unrun draft-only check is at most a suggestion, even when the issue or
 the repo's AGENTS.md asks for it; the worker's `Decision:` and `Not run
 locally:` lines are its PR notes.
 
-The flip side of "suggestions are applied once and never re-reviewed" is
-that a real defect filed as a suggestion ships unchecked. So severity is the
+The flip side of "suggestions are collected and never block" is that a real
+defect filed as a suggestion ships unfixed. So severity is the
 whole judgement:
 
 - **critical** — security, data loss, a crash, or broken core behavior.

@@ -145,7 +145,6 @@ export async function readNewPrComments(
     approvedBatch,
     nits: approvedBatch
       ? collectableNits(
-          app,
           newComments.map((c) => ({
             file: c.path,
             line: c.line,

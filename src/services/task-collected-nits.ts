@@ -1,12 +1,10 @@
-// An approval whose only suggestions are docs or nits starts no suggestions
-// round: each one is stored in `collected_nits` for a later sweep instead.
+// An approval's suggestions start no suggestions round: each one is stored in `collected_nits` for a later sweep instead.
 // See docs/tasks.md, "Collected nits".
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { collectedNits, type tasks } from "../db/schema.js";
-import { getStoredSettings } from "./settings.js";
 import { recordTaskTransition } from "./task-state.js";
-import { isCollectableKind, type CollectableKind, type FindingKind } from "./task-review-kind.js";
+import { isCollectableKind, type CollectableKind } from "./task-review-kind.js";
 
 export interface CollectedNit {
   file: string | null;
@@ -16,20 +14,18 @@ export interface CollectedNit {
 }
 
 /**
- * `suggestions` as nits to collect, or null when they still get a round: the
- * setting is off, there are none, or any one is not `docs`/`nit`. The caller
- * passes only suggestions, after any defect promotion.
+ * `suggestions` as nits to collect, or null when there are none or any one has
+ * no collectable kind. The caller passes only suggestions, after any defect
+ * promotion.
  */
 export function collectableNits(
-  app: FastifyInstance,
   suggestions: {
     file: string | null;
     line: number | null;
-    kind?: FindingKind | null;
+    kind?: string | null;
     text: string;
   }[],
 ): CollectedNit[] | null {
-  if (!getStoredSettings(app.db).taskMaster.collectNits) return null;
   const nits: CollectedNit[] = [];
   for (const s of suggestions) {
     if (!isCollectableKind(s.kind)) return null;
@@ -40,7 +36,7 @@ export function collectableNits(
 
 /** The line added to the task's review history. */
 export function collectedNitsNote(nits: CollectedNit[]): string {
-  return `_${nits.length} docs/nit suggestion(s) collected for a later sweep, not applied._`;
+  return `_${nits.length} suggestion(s) collected for a later sweep, not applied._`;
 }
 
 /** Stores the nits (one already stored for this task is skipped, so a re-review

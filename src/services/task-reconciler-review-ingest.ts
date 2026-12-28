@@ -46,6 +46,7 @@ import {
   isApprovingVerdict,
 } from "./task-prompt.js";
 import { buildRepairPrompt } from "./task-repair-prompt.js";
+import { effectiveSeverity } from "./task-review-kind.js";
 import { collectableNits, collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
 import { holdLimitedReviewSession } from "./task-review-session-hold.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
@@ -695,7 +696,7 @@ async function ingestReviewOutcome(
       headMoved = approving && reviewedHeadSha !== prHeadSha;
     }
   }
-  // Docs and nit suggestions are collected for a later sweep, not applied: the
+  // Suggestions are collected for a later sweep, not applied: the
   // verdict then proceeds like a plain approval. An unfinished run is held for a
   // human, so nothing is collected from it.
   const nits =
@@ -704,13 +705,9 @@ async function ingestReviewOutcome(
     parsed?.verdict === "approved-with-suggestions" &&
     resolvedTaskMaster.enabled
       ? collectableNits(
-          app,
-          parsed.findings.map((f) => ({
-            file: f.path,
-            line: f.line,
-            kind: f.kind,
-            text: f.body,
-          })),
+          parsed.findings
+            .filter((f) => effectiveSeverity(f) === "suggestion")
+            .map((f) => ({ file: f.path, line: f.line, kind: f.kind ?? "other", text: f.body })),
         )
       : null;
   // An approval that left only suggestions: same preconditions as any

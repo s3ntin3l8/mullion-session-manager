@@ -820,9 +820,6 @@ export interface AppSettings {
     // Let task sessions, and the commits Mullion makes for a task, sign as the
     // host's git config says. Off: they are never signed (issue #4378).
     signCommits: boolean;
-    // Collect an approval's docs/nit suggestions for a later sweep instead of
-    // spending a suggestions round on them.
-    collectNits: boolean;
     // The sweep that files collected nits as one issue per project, once there
     // are `minItems` of them or the oldest is `maxAgeDays` old. `autoApprove`
     // approves that issue's proposal too.

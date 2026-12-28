@@ -1137,9 +1137,8 @@ The review agent's own counterpart, `task-reviewer`
 elaborates on `buildReviewPrompt` the same way: what actually earns a
 `findings` entry (a finding's severity decides the verdict: only a
 `critical` or `warning` sends the task back and earns another review, while
-an all-`suggestion` review is _approved_ and its suggestions are applied once
-with no re-review — or, all `docs`/`nit`, collected instead (see tasks.md,
-"Collected nits") — though one tagged `kind: "defect"` counts as a
+an all-`suggestion` review is _approved_ and its suggestions are collected
+for a later sweep (see tasks.md, "Collected nits") — though one tagged `kind: "defect"` counts as a
 `warning`), how a follow-up round is a delta review of the range
 since the last reviewed commit (`reviewCoveredHeadSha`, written only when a
 verdict is ingested — not `lastReviewedHeadSha`, which a human-push re-arm
@@ -1733,11 +1732,11 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   from raw rows too. A row written before `#4488` has no `reason` and reads as
   `review`.
 
-- **An approval with suggestions gets one more round, and no re-review.** On
-  `approved-with-suggestions` (unless every suggestion is `docs`/`nit`, which are
-  collected and start no round: tasks.md, "Collected nits"),
-  `processReviewingTasks` calls `autoReturnTask`
-  with `reason: "suggestions"` and `buildRepairPrompt`'s suggestions point: the worker is told
+- **An approval's suggestions are collected, not applied** (tasks.md,
+  "Collected nits"): an `approved-with-suggestions` review starts no round. The
+  one return left with `reason: "suggestions"` is an approving GitHub review
+  with a comment that carries no suggestion tag. It uses `autoReturnTask` and
+  `buildRepairPrompt`'s suggestions point: the worker is told
   the work was approved, to apply what it agrees with, skip (and explain) the
   rest, and that nobody reviews the result. This round **spends no budget**
   (`autoReturnRounds` is not incremented, and it's allowed on a task that
