@@ -62,8 +62,8 @@ const TASK_ROW_COLUMNS = {
       'sessionId', session_id, 'prNumber', pr_number, 'prUrl', pr_url))
     from (select * from task_parts where task_parts.task_id = ${tasks.id} order by task_parts.id))`,
   // #4623 — `featureBuildHold` (task-feature-hold.ts) for a whole list at once.
-  // The project list only opens the (project_id, issue_number) index: without it
-  // every row of the list scans the whole table.
+  // The epic may be in any project. `project_id in (…)` is always true; it is what
+  // lets SQLite use the (project_id, issue_number) index instead of a scan per row.
   featureBuildOf: sql<number | null>`(select epic.issue_number from tasks as epic
     where epic.project_id in (select id from projects)
       and epic.feature_mode and epic.superseded_at is null

@@ -273,7 +273,9 @@ describe("feature mode (#4619)", () => {
 
   it("gives the board the parts and the sub-issues a build holds (#4623)", async () => {
     const id = add(7, { featureMode: true, status: "in_progress" });
-    const part = add(8, child);
+    // The sub-issue's task may be in another project than the epic's.
+    const second = app.db.insert(projects).values({ name: "q", cwd: "/srv/q" }).returning().get();
+    const part = add(8, { ...child, projectId: second.id });
     const other = add(30, { parentIssueRepo: "o/r", parentIssueNumber: 31 });
     app.db.insert(taskParts).values({ taskId: id, key: "api", title: "API" }).run();
     const read = async () => {
