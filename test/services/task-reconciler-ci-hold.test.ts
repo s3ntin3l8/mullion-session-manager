@@ -6,6 +6,8 @@
 // hands over; a park on a cancelled check is re-armed by a human push, and a
 // null workflow-run aggregate is never approved (task-ci-approval-gate.ts).
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import { PR_REVIEW_DEFAULTS } from "../helpers/pr-review-defaults.js";
 import * as h from "../helpers/task-reconciler-harness.js";
@@ -185,6 +187,38 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       expect(row.autoReturnRounds).toBe(1);
       expect(row.lastAutoReturnReason).toBe("ci");
       expect(row.approvalCarriedAt).not.toBeNull();
+    });
+
+    it("returns a carried fix to review without a new one, then approves it on green CI", async () => {
+      const { app, taskId } = await redCiTask({
+        lastReviewVerdict: "approved",
+        lastReviewVerdictAt: new Date(),
+      });
+      const returned = await tick(app, taskId);
+      // A file at the retired re-review request path is not read.
+      const key = Math.floor(returned.lastReviewVerdictAt!.getTime() / 1000);
+      fs.writeFileSync(path.join(app.pty.sessionsDir, `task-${taskId}.rereview.${key}`), "please");
+      h.mockFinishedSessionIds(app, returned.sessionId as number);
+      mockGetPullRequestByNumber.mockResolvedValue(mockPr({ headSha: "sha-fixed" }));
+      mockFetchRunsForHead.mockResolvedValue([
+        workflowRun("CI/CD", null, { status: "in_progress" }),
+      ]);
+
+      const back = await tick(app, taskId);
+      expect(back.status).toBe("reviewing");
+      expect(back.approvalCarriedAt).not.toBeNull();
+      expect(back.reviewSessionId).toBe(returned.reviewSessionId);
+      expect(back.autoReturnRounds).toBe(1);
+
+      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+      mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: "success" }]);
+      mockPromoteTaskToPR.mockResolvedValueOnce({
+        ok: true,
+        prUrl: "https://github.com/o/r/pull/9",
+        prNumber: 9,
+      });
+      resetAutoApproveBackoff(taskId);
+      expect((await tick(app, taskId)).status).toBe("done");
     });
 
     it("does not carry a verdict that isn't an approval through a red-CI fix", async () => {

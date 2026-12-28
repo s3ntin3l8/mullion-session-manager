@@ -33,15 +33,10 @@ import { postReviewFindingsComment } from "./task-github-sync.js";
 import { holdsForReviewPost } from "./task-review-post.js";
 import { endIfRebaseEmptied } from "./task-review-end.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
-import {
-  taskCommitTitlePath,
-  taskCiUnfixablePath,
-  taskRereviewRequestPath,
-  isApprovingVerdict,
-} from "./task-prompt.js";
+import { taskCommitTitlePath, taskCiUnfixablePath, isApprovingVerdict } from "./task-prompt.js";
 import { buildRepairPrompt, type PrReviewCommentInfo } from "./task-repair-prompt.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
-import { hasCurrentApproval, rereviewRequestKey } from "./task-review-signals.js";
+import { hasCurrentApproval } from "./task-review-signals.js";
 import { collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
 import { readNewPrComments, type PrCommentRead } from "./task-pr-comments.js";
 import { shouldReadCheckRuns, workerCiFailures } from "./task-ci-failures.js";
@@ -376,7 +371,7 @@ async function attemptReturnRedCiToWorker(
     // holds its worktree, so its sessions dir is resolved there.
     const workerHostId = resolveTaskWorkerHost(app, task);
     // Always resolved: the unfixable-declaration path below needs it on every
-    // CI return, not only when a commit title or a carried approval does.
+    // CI return, not only when a commit title does.
     const sessionsDir = await resolveSessionsDirWithFallback(
       app,
       resolveBackend(app, workerHostId),
@@ -413,21 +408,13 @@ async function attemptReturnRedCiToWorker(
       delegation: resolveWorkerDelegation(app, task.agentCommand, task, "ci"),
       issueLabel: app.config.MULLION_TASK_LABEL,
       hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-      rereviewRequestPath:
-        carryApproval && task.lastReviewVerdictAt
-          ? taskRereviewRequestPath(
-              sessionsDir,
-              task.id,
-              rereviewRequestKey(task.lastReviewVerdictAt),
-            )
-          : undefined,
+      approvalCarried: carryApproval,
     });
   };
   // A fix for a red check moves the head but does not make the reviewed work
   // any less approved — the same way a human fixing CI by hand on the PR
   // would not re-open an approval. The round is still spent (the cap bounds
-  // a CI loop); only the re-review is skipped. A worker whose fix grew into a
-  // real change can ask for one (the prompt names the file).
+  // a CI loop); only the re-review is skipped.
   const returned = await autoReturnTask(app, task, project, {
     reason: "ci",
     seedPrompt: prompt,

@@ -173,12 +173,12 @@ describe("buildRepairPrompt", () => {
     expect(out).not.toContain("Run `git fetch origin` first");
   });
 
-  it("names the re-review request file once, only when the approval is carried", () => {
-    const path = "/sessions/task-42.rereview.9";
-    const out = build(POINTS, { rereviewRequestPath: path });
-    expect(count(out, path)).toBe(1);
+  it("says a carried approval is not reviewed again", () => {
+    const out = build(POINTS, { approvalCarried: true });
     expect(out).toContain("already reviewed and approved");
+    expect(out).toContain("not reviewed again");
     expect(out).not.toContain("the review runs on the result");
+    expect(out).not.toContain(".rereview.");
   });
 });
 

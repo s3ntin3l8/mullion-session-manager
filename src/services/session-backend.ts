@@ -32,11 +32,7 @@ import { invalidateRemoteWorktreeCache } from "./remote-worktree-cache.js";
 import { readRestoreInfo, type RestoreInfo } from "./session-state-persistence.js";
 import { isUsableCwd } from "./scope/spawn.js";
 import { saveSessionFileUpload, saveSessionUpload, uploadRetentionMs } from "./session-upload.js";
-import {
-  taskReviewFindingsPath,
-  taskCommitTitlePath,
-  taskRereviewRequestPath,
-} from "./task-prompt.js";
+import { taskReviewFindingsPath, taskCommitTitlePath } from "./task-prompt.js";
 import { readCiUnfixableFile } from "./task-ci-unfixable-file.js";
 import {
   checkoutBranchWorktree,
@@ -588,15 +584,9 @@ export interface SessionBackend {
   // (unlike review findings) — see `taskCommitTitlePath`'s own doc comment
   // — so there is no matching delete method; the file is meant to persist.
   readTaskCommitTitle(taskId: number): Promise<string | null>;
-  // A carried-approval worker's "review this" request
-  // (`taskRereviewRequestPath`, task-prompt.ts): `null` ONLY for a genuinely
-  // absent file, throws for everything else (host unreachable, a peer 5xx,
-  // version skew — a peer build with no route included), same contract as
-  // `readTaskCommitTitle`. Keyed, never deleted — see the path helper.
-  readTaskRereviewRequest(taskId: number, key: number): Promise<string | null>;
   // A worker's "this red CI check cannot be fixed from this PR" declaration
   // (`taskCiUnfixablePath`, task-prompt.ts), keyed by the PR head it was
-  // returned for. Same contract as `readTaskRereviewRequest`: `null` ONLY for
+  // returned for. Same contract as `readTaskCommitTitle`: `null` ONLY for
   // a genuinely absent file, throws for everything else (host unreachable, a
   // peer 5xx, version skew — a peer build with no route included). `headSha`
   // must be a 40-char lowercase hex SHA; anything else throws before any path
@@ -977,13 +967,6 @@ class LocalBackend implements SessionBackend {
     if (!existsSync(titlePath)) return null;
     const content = readFileSync(titlePath, "utf8").trim();
     return content.length > 0 ? content : null;
-  }
-
-  async readTaskRereviewRequest(taskId: number, key: number): Promise<string | null> {
-    const requestPath = taskRereviewRequestPath(this.app.pty.sessionsDir, taskId, key);
-    if (!existsSync(requestPath)) return null;
-    // The file's existence is the request, so an empty file still counts.
-    return readFileSync(requestPath, "utf8").trim() || "(no reason given)";
   }
 
   async readTaskCiUnfixable(taskId: number, headSha: string): Promise<string | null> {
@@ -1625,10 +1608,6 @@ export class RemoteBackend implements SessionBackend {
 
   readTaskCommitTitle(taskId: number): Promise<string | null> {
     return this.client.sessions.readTaskCommitTitle(taskId);
-  }
-
-  readTaskRereviewRequest(taskId: number, key: number): Promise<string | null> {
-    return this.client.sessions.readTaskRereviewRequest(taskId, key);
   }
 
   readTaskCiUnfixable(taskId: number, headSha: string): Promise<string | null> {

@@ -62,8 +62,7 @@ nits"). A return that does carry an approval (a CI fix) keeps the review handle 
 `in_progress` to `reviewing`, so the auto-approve gate reads the
 already-ingested verdict. `hasCurrentApproval` (an approving verdict AND ingested
 for the current review handle) gates any carry. A human reject clears
-`approvalCarriedAt`; a fresh ingest overwrites it. A re-review asked for through
-the escape hatch spends a round, which is its only bound. An approval is not
+`approvalCarriedAt`; a fresh ingest overwrites it. An approval is not
 head-bound by design: do not flag that as new.
 
 **Breaks.** Carrying an approval from a non-approving verdict merges unreviewed
@@ -71,7 +70,7 @@ work; a carried approval surviving a rejection.
 
 **Check.** For any new head-moving auto-return path (CI fix, PR-comment return)
 read how it sets `carryApproval`, whether it requires `hasCurrentApproval`, and
-whether its prompt names the re-review request path.
+whether its prompt says so (`approvalCarried`).
 
 ## 4. A `return` inside a per-host loop ends that host's pass
 

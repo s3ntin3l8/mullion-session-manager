@@ -5,7 +5,6 @@ import {
   buildRejectPrompt,
   buildReviewPrompt,
   buildRebasePrompt,
-  taskRereviewRequestPath,
   renderCiSummary,
   wrapPromptText,
   type ReviewCiInfo,
@@ -795,12 +794,6 @@ describe("buildRebasePrompt (#2102)", () => {
     expect(out).toContain("fetch, rebase again");
     expect(out).toContain("needs the operator's approval");
     expect(out).toContain("end your turn and say so");
-  });
-});
-
-describe("taskRereviewRequestPath", () => {
-  it("is keyed by task and verdict time, outside any worktree", () => {
-    expect(taskRereviewRequestPath("/s", 7, 1234)).toBe("/s/task-7.rereview.1234");
   });
 });
 
