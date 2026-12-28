@@ -7,14 +7,7 @@ import type {
 } from "./git-task-worktree.js";
 import type { BaseMergeCheck } from "./git-merge-check.js";
 import { trackHostRequest } from "./host-holds.js";
-import {
-  REBASE_REMOTE_WORST_CASE_MS,
-  TASK_WORKTREE_REPAIR_WORST_CASE_MS,
-  WORKTREE_REMOVE_WORST_CASE_MS,
-  WORKTREE_CHECKOUT_WORST_CASE_MS,
-  WORKTREE_CREATE_WORST_CASE_MS,
-  WORKTREE_GIT_TIMEOUT_MS,
-} from "./git-worktree-timeouts.js";
+import { WORKTREE_GIT_TIMEOUT_MS } from "./git-worktree-timeouts.js";
 import type { CloneResult } from "./git-clone.js";
 import type { HostTransport } from "./agent-channel-tunnel.js";
 import {
@@ -65,7 +58,6 @@ import { GIT_CLONE_TIMEOUT_MS, GIT_FETCH_TIMEOUT_MS } from "./git-run.js";
 import { GIT_TIMEOUT_MS as GIT_DIFF_TIMEOUT_MS } from "./git-diff.js";
 import { GIT_TIMEOUT_MS as GIT_LOG_TIMEOUT_MS } from "./git-log.js";
 import { GIT_TIMEOUT_MS as GIT_BRANCH_DELETE_TIMEOUT_MS } from "./git-branch-delete.js";
-import { PULL_FINISH_WORST_CASE_MS, PULL_WORST_CASE_MS } from "./git-pull.js";
 import { LOCKFILE_LIST_TIMEOUT_MS, type TrackedLockfileList } from "./tracked-lockfiles.js";
 
 // RemoteHostClient git facet (issue #3289 / #3625; convention in
@@ -116,49 +108,21 @@ const GIT_BRANCHES_DETAIL_REQUEST_TIMEOUT_MS = 7 * GIT_REFS_TIMEOUT_MS + 10_000;
 /** `fromSubdirectory=1` is one `git worktree list`. */
 const GIT_WORKTREE_LIST_REQUEST_TIMEOUT_MS = GIT_REFS_TIMEOUT_MS + 5_000;
 
-// Mutations (#4328): each is the sum of the agent's sequential git limits, plus
-// headroom for their kill grace and the round trip.
-/** git-worktree.ts's removeWorktreeIfClean: a status, then removeWorktree. */
-const REMOVE_IF_CLEAN_WORST_CASE_MS = GIT_STATUS_TIMEOUT_MS + WORKTREE_REMOVE_WORST_CASE_MS;
-/** The above, behind one queued sync on the same path's lock. */
-const GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS =
-  REMOVE_IF_CLEAN_WORST_CASE_MS + WORKTREE_GIT_TIMEOUT_MS + 10_000;
-/** removeListedWorktree: `git worktree list`, then the removal above. */
-const GIT_REMOVE_LISTED_REQUEST_TIMEOUT_MS =
-  GIT_REFS_TIMEOUT_MS + GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS;
-/** pruneWorktrees: one prune, then removeWorktreeIfClean per orphan, in turn. */
+/** The limit for a remote request that changes a checkout. The agent's own
+ * per-command git limits stop a stuck command; this only guards against an
+ * agent that never answers, so it is not a sum of them. */
+export const GIT_MUTATION_REQUEST_TIMEOUT_MS = 15 * 60_000;
+/** pruneWorktrees: one prune, then each orphan in turn (a status and a removal,
+ * about 280 s at worst), so this one grows with their number. */
 const gitPruneRequestTimeoutMs = (orphans: number, finishing: number): number =>
   WORKTREE_GIT_TIMEOUT_MS +
-  orphans * REMOVE_IF_CLEAN_WORST_CASE_MS +
+  orphans * 280_000 +
   // A cut-off removal asks git twice more before it removes.
   finishing * 2 * WORKTREE_GIT_TIMEOUT_MS +
   30_000;
-/** pruneWorktreeMetadata: one `git worktree prune`. */
-const GIT_PRUNE_METADATA_REQUEST_TIMEOUT_MS = WORKTREE_GIT_TIMEOUT_MS + 10_000;
-/** clearOrphanedTaskWorktree (#4350), in git calls that run in sequence: one
- * status; removeWorktree; five git-worktree(-failed-add).ts calls (the branch
- * lookup, a second prune, and the delete's rev-parse, merge-base and
- * update-ref); five git-refs.ts reads (the default base ref's up to four
- * lookups and the delete's worktree list). The allowance is for the delete of a
- * leftover that is not a repository: it has no time limit, and one holding
- * node_modules is slow on a loaded Windows host. */
-const GIT_CLEAR_ORPHAN_DELETE_ALLOWANCE_MS = 180_000;
-const GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS =
-  GIT_STATUS_TIMEOUT_MS +
-  WORKTREE_REMOVE_WORST_CASE_MS +
-  5 * WORKTREE_GIT_TIMEOUT_MS +
-  5 * GIT_REFS_TIMEOUT_MS +
-  GIT_CLEAR_ORPHAN_DELETE_ALLOWANCE_MS;
 /** git-branch-delete.ts: up to four calls (probe, for-each-ref, worktree list,
  * `branch -d`). */
 const GIT_BRANCH_DELETE_REQUEST_TIMEOUT_MS = 4 * GIT_BRANCH_DELETE_TIMEOUT_MS + 15_000;
-/** git-pull.ts's worst cases, plus headroom. */
-export const GIT_PULL_REQUEST_TIMEOUT_MS = PULL_WORST_CASE_MS + 15_000;
-const GIT_PULL_FINISH_REQUEST_TIMEOUT_MS = PULL_FINISH_WORST_CASE_MS + 15_000;
-/** commitWipChanges: `rev-parse`, `add -u`, `ls-files`, `add`, `commit`. */
-const GIT_COMMIT_WIP_REQUEST_TIMEOUT_MS = 5 * WORKTREE_GIT_TIMEOUT_MS + 15_000;
-/** resyncStaleWorktree: eight git calls, ending in `reset --hard`. */
-const GIT_RESYNC_REQUEST_TIMEOUT_MS = 8 * WORKTREE_GIT_TIMEOUT_MS + 15_000;
 // A `fetch=1` diff-stats read runs `fetchOriginForGate` on the agent first. Its
 // worst case: up to 4 default-branch lookups (10 s each), a 60 s fetch of the
 // default branch, the 60 s full-fallback fetch and the 10 s origin probe
@@ -177,13 +141,9 @@ const GIT_REPAIR_REQUEST_TIMEOUT_MS = 180_000;
 // allowed for them) and the 15 s diff: 65 s, plus headroom. A shorter budget
 // reports a slow host as unreachable, which drops its branch files from the hold.
 const GIT_CHANGED_FILES_REQUEST_TIMEOUT_MS = 80_000;
-// Issue #1672 — guarded checkout/create/rebase sit above the agent's worst case
+// Issue #1672 — guarded checkout/create sit above the agent's worst case
 // so a proxy timeout never reports a healthy host as unreachable.
 const GIT_BRANCH_OP_REQUEST_TIMEOUT_MS = 60_000;
-// Issue #4333 — rebase-remote runs a `git worktree add`, so this waits longer
-// than its worst case, plus headroom. rebase and branch-pull share it.
-const GIT_REBASE_REQUEST_TIMEOUT_MS = REBASE_REMOTE_WORST_CASE_MS + 30_000;
-
 // #484 — the four task-git proxy calls each wrap an agent-side git
 // shell-out with its own timeout (git-push.ts/git-refs.ts/git-status.ts/
 // git-worktree.ts), every one of which is already well above the client's
@@ -231,17 +191,6 @@ const GIT_ADOPT_REMOTE_REQUEST_TIMEOUT_MS = 15 * 10_000 + 15_000;
 // the name collision).
 const GIT_WORKTREE_REQUEST_TIMEOUT_MS = 45_000;
 
-// Issue #4643 — force-remove waits longer than the host's worst case, so the
-// primary never gives up on a removal that is still running.
-const GIT_FORCE_REMOVE_REQUEST_TIMEOUT_MS = WORKTREE_REMOVE_WORST_CASE_MS + 30_000;
-
-// Issue #4329 — the two calls that run a `git worktree add` wait longer than
-// the agent's worst case, cleanup after a failed add included, plus headroom.
-const GIT_WORKTREE_CREATE_REQUEST_TIMEOUT_MS = WORKTREE_CREATE_WORST_CASE_MS + 30_000;
-const GIT_WORKTREE_CHECKOUT_REQUEST_TIMEOUT_MS = WORKTREE_CHECKOUT_WORST_CASE_MS + 30_000;
-
-const GIT_TASK_WORKTREE_REPAIR_REQUEST_TIMEOUT_MS = TASK_WORKTREE_REPAIR_WORST_CASE_MS + 30_000;
-
 // Issue #3428 — ensure-branch runs check-ref-format, rev-parse and a `git
 // fetch` from origin (git-worktree.ts's runGit allows 15 s each): a slow
 // remote needs more than the default, so the same budget as a branch op.
@@ -273,10 +222,6 @@ function jsonPost(body: unknown): RequestInit {
 
 /** #4682 — a `git status` per worktree, in turn. */
 const GIT_LEFTOVER_LIST_REQUEST_TIMEOUT_MS = 120_000;
-/** #4682 — the status, a walk of the tree for another volume (slow with a
- * node_modules on a loaded Windows host), then the removal. */
-const GIT_LEFTOVER_REMOVE_REQUEST_TIMEOUT_MS =
-  GIT_STATUS_TIMEOUT_MS + 180_000 + WORKTREE_REMOVE_WORST_CASE_MS + 30_000;
 
 export function createGitClient({ request, hostId, requestTransport }: GitClientDeps) {
   const q = (cwd: string) => `?cwd=${encodeURIComponent(cwd)}`;
@@ -407,7 +352,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * `created: false` result here isn't folded into an empty/absent value by
      * the caller — it means creation genuinely failed and the caller
      * (session-lifecycle.ts) must not proceed to spawn a session against a
-     * worktree that doesn't exist. Passes GIT_WORKTREE_CREATE_REQUEST_TIMEOUT_MS
+     * worktree that doesn't exist. Passes GIT_MUTATION_REQUEST_TIMEOUT_MS
      * explicitly (Hermes-style fix found during #677's research) — a
      * slow-but-legitimate remote `git worktree add` must not time out at the
      * client's 5s default well before the git call itself would have. */
@@ -423,7 +368,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         // An agent that predates copyWorktreeInclude strips it (ajv's
         // removeAdditional) and cuts the worktree without the copy.
         jsonPost({ cwd, baseRef, seed, branchName, ...opts }),
-        GIT_WORKTREE_CREATE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -434,7 +379,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-worktree/remove",
         jsonPost({ worktreePath, parentCwd }),
-        GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -457,7 +402,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-worktree/leftovers/remove",
         jsonPost({ cwd, name, force }),
-        GIT_LEFTOVER_REMOVE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -478,7 +423,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         // removeAdditional) and keeps answering null, which callers still
         // read as a detail-less failure.
         jsonPost({ cwd, branch, ...opts, reportFailure: true }),
-        GIT_WORKTREE_CHECKOUT_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -490,7 +435,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       const result = await request<{ removed: boolean }>(
         "/internal/git-worktree/force-remove",
         jsonPost({ worktreePath, parentCwd }),
-        GIT_FORCE_REMOVE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
       return result.removed;
     },
@@ -553,7 +498,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
             ? { abandonedBranchNames }
             : {}),
         }),
-        GIT_CLEAR_ORPHAN_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -588,7 +533,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-worktree/remove-listed",
         jsonPost({ cwd, worktreePath, force }),
-        GIT_REMOVE_LISTED_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -600,7 +545,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-worktree/prune-metadata",
         jsonPost({ cwd }),
-        GIT_PRUNE_METADATA_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -797,7 +742,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
      * Returns `{ pulled: boolean, reason?, detail? }` matching runGitPull's
      * GitPullResult shape. */
     pull(cwd: string): Promise<GitPullResult> {
-      return request("/internal/git-pull", jsonPost({ cwd }), GIT_PULL_REQUEST_TIMEOUT_MS);
+      return request("/internal/git-pull", jsonPost({ cwd }), GIT_MUTATION_REQUEST_TIMEOUT_MS);
     },
 
     /** Finishes a cut-off pull (#4549). Its own path, so that an agent too old
@@ -807,7 +752,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-pull-finish",
         jsonPost({ cwd, confirm }),
-        GIT_PULL_FINISH_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -840,7 +785,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-rebase",
         jsonPost({ cwd, onto }),
-        GIT_REBASE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -848,7 +793,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-rebase-remote",
         jsonPost({ cwd, branch, onto }),
-        GIT_REBASE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -862,8 +807,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-branch-pull",
         jsonPost({ cwd, branch, expectedWorktree }),
-        // A fetch and a fast-forward merge: the rebase's budget, not a checkout's.
-        GIT_REBASE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -958,7 +902,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-task-worktree/repair",
         jsonPost(body),
-        GIT_TASK_WORKTREE_REPAIR_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -1034,7 +978,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-commit-wip",
         jsonPost({ cwd, message, gitIdentity, unsigned }),
-        GIT_COMMIT_WIP_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -1045,7 +989,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-resync-stale",
         jsonPost({ cwd, branch }),
-        GIT_RESYNC_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -1060,7 +1004,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-setup-worktree/retire",
         jsonPost({ cwd, worktreePath, branch, keep }),
-        GIT_RESYNC_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 
@@ -1091,8 +1035,8 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
 
     /** Issue #3428 — clears a branch preview's leftover dock-preview worktree
      * on this agent's checkout — mirrors /internal/worktree-clear-stale's
-     * `{cwd, path}` -> ClearStalePreviewWorktreeResult. A force-remove: its
-     * timeout. */
+     * `{cwd, path}` -> ClearStalePreviewWorktreeResult. A force-remove, so
+     * a mutation. */
     clearStalePreviewWorktree(
       cwd: string,
       worktreePath: string,
@@ -1100,7 +1044,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/worktree-clear-stale",
         jsonPost({ cwd, path: worktreePath }),
-        GIT_FORCE_REMOVE_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 

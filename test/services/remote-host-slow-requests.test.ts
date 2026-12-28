@@ -159,6 +159,28 @@ describe("a slow host on an open channel (#4328)", () => {
     expect(g.hits).toHaveBeenCalledTimes(1);
   });
 
+  it("waits 6 minutes for a slow worktree create, and 15 for a silent agent (#4783)", async () => {
+    let g = gate();
+    const r = await rig((agent) => agent.post("/internal/git-worktree", () => g.handler()));
+    fakeClock();
+    const slow = r.client.git.createWorktree("/x", "main", "seed");
+    await g.arrived;
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    g.release();
+    await expect(slow).resolves.toEqual({ ok: true });
+
+    g = gate();
+    const silent = failure(r.client.git.createWorktree("/x", "main", "seed"));
+    await g.arrived;
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    const err = (await silent) as HostUnreachableError;
+    g.release();
+    // A create is a POST, so the timeout is worded as an unknown outcome.
+    expect(err).toBeInstanceOf(HostOutcomeUnknownError);
+    expect(err.timedOutAfterMs).toBe(15 * 60_000);
+    expect(err.message).toContain("Host h1 was slow to answer");
+  });
+
   it("keeps the old wording when the channel really closes", async () => {
     const g = gate();
     const r = await rig((agent) => agent.post("/internal/sessions/:id/terminate", g.handler));
