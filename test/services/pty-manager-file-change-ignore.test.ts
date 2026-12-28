@@ -119,6 +119,26 @@ function mkManager(): InstanceType<typeof PtyManager> {
   return manager;
 }
 
+/** A tmp repo that git-ignores its own `.claude/` directory. */
+function ignoringRepo(prefix: string) {
+  const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tmpDirs.push(projectCwd);
+  initRepo(projectCwd);
+  fs.writeFileSync(path.join(projectCwd, ".gitignore"), ".claude/\n");
+  fs.mkdirSync(path.join(projectCwd, ".claude"));
+  return projectCwd;
+}
+
+function openSession(cwd: string) {
+  return mkManager().getOrCreate({
+    id: String(nextId++),
+    cwd,
+    command: "bash",
+    cols: 80,
+    rows: 24,
+  });
+}
+
 // Regression guard for issue #1137: with node-pty/node:child_process mocked
 // above, this file's spawns should never reach a real `systemd-run`, so no
 // `crs-session-*.scope` unit should ever exist whose description names this
@@ -167,20 +187,9 @@ if (isSystemctlUserAvailable()) {
 
 describe("Session.emitHookEvent file_change git-ignore filtering (issue: sidebar worktree display, Part B)", () => {
   it("drops a file_change event for a path matched by .gitignore", async () => {
-    const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), "filechange-ignored-project-"));
-    tmpDirs.push(projectCwd);
-    initRepo(projectCwd);
-    fs.writeFileSync(path.join(projectCwd, ".gitignore"), ".claude/\n");
-    fs.mkdirSync(path.join(projectCwd, ".claude"));
+    const projectCwd = ignoringRepo("filechange-ignored-project-");
 
-    const manager = mkManager();
-    const session = manager.getOrCreate({
-      id: String(nextId++),
-      cwd: projectCwd,
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
+    const session = openSession(projectCwd);
 
     session.emitHookEvent({
       kind: "file_change",
@@ -198,19 +207,9 @@ describe("Session.emitHookEvent file_change git-ignore filtering (issue: sidebar
   });
 
   it("keeps a file_change event for a tracked (non-ignored) path", async () => {
-    const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), "filechange-tracked-project-"));
-    tmpDirs.push(projectCwd);
-    initRepo(projectCwd);
-    fs.writeFileSync(path.join(projectCwd, ".gitignore"), ".claude/\n");
+    const projectCwd = ignoringRepo("filechange-tracked-project-");
 
-    const manager = mkManager();
-    const session = manager.getOrCreate({
-      id: String(nextId++),
-      cwd: projectCwd,
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
+    const session = openSession(projectCwd);
 
     session.emitHookEvent({
       kind: "file_change",
@@ -229,20 +228,9 @@ describe("Session.emitHookEvent file_change git-ignore filtering (issue: sidebar
   });
 
   it("resolves a relative Codex-style path against the session's cwd before checking", async () => {
-    const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), "filechange-relative-project-"));
-    tmpDirs.push(projectCwd);
-    initRepo(projectCwd);
-    fs.writeFileSync(path.join(projectCwd, ".gitignore"), ".claude/\n");
-    fs.mkdirSync(path.join(projectCwd, ".claude"));
+    const projectCwd = ignoringRepo("filechange-relative-project-");
 
-    const manager = mkManager();
-    const session = manager.getOrCreate({
-      id: String(nextId++),
-      cwd: projectCwd,
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
+    const session = openSession(projectCwd);
 
     // Relative path, as Codex's apply_patch-derived payload would send.
     session.emitHookEvent({ kind: "file_change", path: ".claude/plan.md", action: "modify" });
@@ -256,14 +244,7 @@ describe("Session.emitHookEvent file_change git-ignore filtering (issue: sidebar
     const nonRepoCwd = fs.mkdtempSync(path.join(os.tmpdir(), "filechange-nonrepo-"));
     tmpDirs.push(nonRepoCwd);
 
-    const manager = mkManager();
-    const session = manager.getOrCreate({
-      id: String(nextId++),
-      cwd: nonRepoCwd,
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
+    const session = openSession(nonRepoCwd);
 
     session.emitHookEvent({ kind: "file_change", path: "whatever.ts", action: "modify" });
     await waitUntil(() => session.getEvents().some((e) => e.kind === "file_change"));
@@ -278,20 +259,9 @@ describe("Session.emitHookEvent file_change git-ignore filtering (issue: sidebar
   // memoization accidentally breaking the ignore filter for anything past
   // the first file in a directory.
   it("drops file_change events for MULTIPLE files in the same ignored directory (memoized path)", async () => {
-    const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), "filechange-multi-ignored-"));
-    tmpDirs.push(projectCwd);
-    initRepo(projectCwd);
-    fs.writeFileSync(path.join(projectCwd, ".gitignore"), ".claude/\n");
-    fs.mkdirSync(path.join(projectCwd, ".claude"));
+    const projectCwd = ignoringRepo("filechange-multi-ignored-");
 
-    const manager = mkManager();
-    const session = manager.getOrCreate({
-      id: String(nextId++),
-      cwd: projectCwd,
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
+    const session = openSession(projectCwd);
 
     session.emitHookEvent({
       kind: "file_change",
@@ -310,20 +280,9 @@ describe("Session.emitHookEvent file_change git-ignore filtering (issue: sidebar
   });
 
   it("preserves per-session event order across a rapid ignored-then-tracked pair", async () => {
-    const projectCwd = fs.mkdtempSync(path.join(os.tmpdir(), "filechange-order-project-"));
-    tmpDirs.push(projectCwd);
-    initRepo(projectCwd);
-    fs.writeFileSync(path.join(projectCwd, ".gitignore"), ".claude/\n");
-    fs.mkdirSync(path.join(projectCwd, ".claude"));
+    const projectCwd = ignoringRepo("filechange-order-project-");
 
-    const manager = mkManager();
-    const session = manager.getOrCreate({
-      id: String(nextId++),
-      cwd: projectCwd,
-      command: "bash",
-      cols: 80,
-      rows: 24,
-    });
+    const session = openSession(projectCwd);
 
     session.emitHookEvent({
       kind: "file_change",

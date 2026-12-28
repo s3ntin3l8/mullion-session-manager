@@ -20,6 +20,7 @@ import {
   waitForSpawn,
 } from "../helpers/pty-manager-harness.js";
 import type { Session } from "../../src/services/pty-manager.js";
+import type { HookMessage } from "../../src/services/hook-protocol.js";
 
 vi.mock("node-pty", () => nodePtyMock());
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncMock());
@@ -43,16 +44,30 @@ describe("PtyManager", () => {
     await destroyPtyManagerFixture({ sessionsDir, manager });
   });
 
+  /** Sessions "1" and "2", both asked for before either spawn settles. */
+  async function spawnTwoSessions() {
+    const first = manager.getOrCreate(sessionOpts());
+    const second = manager.getOrCreate(sessionOpts({ id: "2" }));
+    await waitForSpawn(first);
+    await waitForSpawn(second);
+    return [first, second] as const;
+  }
+
+  /** A claude session with the Explore subagent "sub-1" already started. */
+  async function spawnWithExploreSubagent() {
+    const session = await spawnSession(manager, { command: "claude" });
+    session.emitHookEvent({
+      kind: "subagent",
+      state: "started",
+      agentType: "Explore",
+      agentId: "sub-1",
+    });
+    return session;
+  }
+
   describe("emitHookEvent (issue #176)", () => {
     it("PtyManager.sweepStaleErrors: only local sessions past the TTL, returns cleared ids", async () => {
-      const stale = manager.getOrCreate(sessionOpts());
-      const fresh = manager.getOrCreate(
-        sessionOpts({
-          id: "2",
-        }),
-      );
-      await waitForSpawn(stale);
-      await waitForSpawn(fresh);
+      const [stale, fresh] = await spawnTwoSessions();
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -74,14 +89,7 @@ describe("PtyManager", () => {
     });
 
     it("PtyManager.sweepStaleStates: calls clearStaleBlockedIfOlderThan on each session, returns ids of stale sessions", async () => {
-      const stale = manager.getOrCreate(sessionOpts());
-      const fresh = manager.getOrCreate(
-        sessionOpts({
-          id: "2",
-        }),
-      );
-      await waitForSpawn(stale);
-      await waitForSpawn(fresh);
+      const [stale, fresh] = await spawnTwoSessions();
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -161,16 +169,7 @@ describe("PtyManager", () => {
 
     describe("subagent registry (Phase 5, Track A)", () => {
       it("with an agentId: creates, then closes, a named entry additive to subagentCount", async () => {
-        const session = await spawnSession(manager, {
-          command: "claude",
-        });
-
-        session.emitHookEvent({
-          kind: "subagent",
-          state: "started",
-          agentType: "Explore",
-          agentId: "sub-1",
-        });
+        const session = await spawnWithExploreSubagent();
         expect(session.toInfo().subagentCount).toBe(1);
         expect(session.toInfo().subagents).toEqual([
           expect.objectContaining({
@@ -215,16 +214,7 @@ describe("PtyManager", () => {
       });
 
       it("file_change/tool_failure with a matching agentId attribute to that subagent's counters", async () => {
-        const session = await spawnSession(manager, {
-          command: "claude",
-        });
-
-        session.emitHookEvent({
-          kind: "subagent",
-          state: "started",
-          agentType: "Explore",
-          agentId: "sub-1",
-        });
+        const session = await spawnWithExploreSubagent();
         session.emitHookEvent({
           kind: "file_change",
           path: "src/a.ts",
@@ -274,17 +264,8 @@ describe("PtyManager", () => {
       it("stale-clearing subagentCount also marks any still-open registry entries finished, with no summary", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = await spawnSession(manager, {
-            command: "claude",
-          });
-
+          const session = await spawnWithExploreSubagent();
           const now = Date.now();
-          session.emitHookEvent({
-            kind: "subagent",
-            state: "started",
-            agentType: "Explore",
-            agentId: "sub-1",
-          });
 
           expect(session.clearStaleBlockedIfOlderThan(1000, 1000, now + 5000)).toBe(true);
           const [entry] = session.toInfo().subagents;
@@ -333,16 +314,7 @@ describe("PtyManager", () => {
       });
 
       it("a duplicate/retried start for an already-tracked agentId is a no-op (doesn't reset counters or startedAt)", async () => {
-        const session = await spawnSession(manager, {
-          command: "claude",
-        });
-
-        session.emitHookEvent({
-          kind: "subagent",
-          state: "started",
-          agentType: "Explore",
-          agentId: "sub-1",
-        });
+        const session = await spawnWithExploreSubagent();
         session.emitHookEvent({
           kind: "file_change",
           path: "src/a.ts",
@@ -516,127 +488,79 @@ describe("PtyManager", () => {
         await waitForSpawn(session);
       }
 
-      it("settle-window cancel on exit/respawn: a pending permissionRequest deferred emit is dropped with ZERO events", async () => {
-        const session = await spawnSession(manager);
+      it.each<
+        [string, { message: HookMessage; latched: object; dropped: string[]; kept?: string }]
+      >([
+        [
+          "a pending permissionRequest deferred emit is dropped with ZERO events",
+          {
+            message: { kind: "permission_request", tool: "Bash", summary: "rm -rf /tmp/x" },
+            // permissionState is truthful immediately — the sidebar must reflect
+            // a blocked agent even though nothing has been reported yet.
+            latched: { permissionState: "pending" },
+            dropped: ["attention", "permission_request"],
+          },
+        ],
+        [
+          "a pending agentIdle deferred emit is dropped with ZERO events",
+          {
+            // progress:done arms the deferred agentIdle ping (3s window), which
+            // has no alsoEmit companion: only the ping would have fired.
+            message: { kind: "progress", phase: "done" },
+            latched: {},
+            dropped: ["attention"],
+          },
+        ],
+        // tool_failure and stop_failure emit their NotificationEvent at once and
+        // defer only the attention ping (D1: the agent's own next output chunk
+        // resolves it). So the row is expected; the ping is not.
+        [
+          "a pending toolFailure deferred ping is dropped (the immediate tool_failure row still fires)",
+          {
+            message: { kind: "tool_failure", tool: "Bash", error: "boom" },
+            latched: { errorState: "tool_failure" },
+            dropped: ["attention"],
+            kept: "tool_failure",
+          },
+        ],
+        [
+          "a pending apiError deferred ping is dropped (the immediate stop_failure row still fires)",
+          {
+            message: { kind: "stop_failure", error: "rate_limit" },
+            latched: { errorState: "api_error" },
+            dropped: ["attention"],
+            kept: "stop_failure",
+          },
+        ],
+      ])(
+        "settle-window cancel on exit/respawn: %s",
+        async (_title, { message, latched, dropped, kept }) => {
+          const session = await spawnSession(manager);
 
-        const eventsBefore = session.getEvents().length;
-        vi.useFakeTimers({ toFake: ["Date"] });
-        try {
-          const start = Date.now();
-          vi.setSystemTime(start);
+          const eventsBefore = session.getEvents().length;
+          vi.useFakeTimers({ toFake: ["Date"] });
+          try {
+            const start = Date.now();
+            vi.setSystemTime(start);
 
-          session.emitHookEvent({
-            kind: "permission_request",
-            tool: "Bash",
-            summary: "rm -rf /tmp/x",
-          });
-          // permissionState is truthful immediately — the sidebar must reflect
-          // the agent being genuinely blocked, even though nothing has been
-          // reported to the user yet.
-          expect(session.toInfo()).toMatchObject({ permissionState: "pending", attention: false });
+            session.emitHookEvent(message);
+            expect(session.toInfo()).toMatchObject({ ...latched, attention: false });
 
-          await spawnAndKillMidWindow(session);
+            await spawnAndKillMidWindow(session);
 
-          // Advance well past the original 2s deadline.
-          vi.setSystemTime(start + 5_000);
-          session.tick(Date.now());
-        } finally {
-          vi.useRealTimers();
-        }
+            // Advance well past the original deadline.
+            vi.setSystemTime(start + 5_000);
+            session.tick(Date.now());
+          } finally {
+            vi.useRealTimers();
+          }
 
-        const emitted = session.getEvents().slice(eventsBefore);
-        // No permission_request row, no attention ping — nothing at all
-        // escaped the settle window for a session that no longer exists.
-        expect(emitted.some((e) => e.kind === "attention")).toBe(false);
-        expect(emitted.some((e) => e.kind === "permission_request")).toBe(false);
-      });
-
-      it("settle-window cancel on exit/respawn: a pending agentIdle deferred emit is dropped with ZERO events", async () => {
-        const session = await spawnSession(manager);
-
-        const eventsBefore = session.getEvents().length;
-        vi.useFakeTimers({ toFake: ["Date"] });
-        try {
-          const start = Date.now();
-          vi.setSystemTime(start);
-
-          // progress:done arms the deferred agentIdle ping (3s window).
-          session.emitHookEvent({ kind: "progress", phase: "done" });
-          expect(session.toInfo().attention).toBe(false);
-
-          await spawnAndKillMidWindow(session);
-
-          // Advance well past the original 3s deadline.
-          vi.setSystemTime(start + 5_000);
-          session.tick(Date.now());
-        } finally {
-          vi.useRealTimers();
-        }
-
-        const emitted = session.getEvents().slice(eventsBefore);
-        // agentIdle carries no alsoEmit companion, so only the attention ping
-        // would have fired — and it must not.
-        expect(emitted.some((e) => e.kind === "attention")).toBe(false);
-      });
-
-      it("settle-window cancel on exit/respawn: a pending toolFailure deferred ping is dropped (the immediate tool_failure row still fires)", async () => {
-        const session = await spawnSession(manager);
-
-        const eventsBefore = session.getEvents().length;
-        vi.useFakeTimers({ toFake: ["Date"] });
-        try {
-          const start = Date.now();
-          vi.setSystemTime(start);
-
-          // Unlike permissionRequest, tool_failure emits its NotificationEvent
-          // IMMEDIATELY and only defers the attention ping (D1: the agent's own
-          // next output chunk resolves it). So the row is expected; the ping is not.
-          session.emitHookEvent({ kind: "tool_failure", tool: "Bash", error: "boom" });
-          expect(session.toInfo()).toMatchObject({ errorState: "tool_failure" });
-
-          await spawnAndKillMidWindow(session);
-
-          // Advance well past the original 2s deadline.
-          vi.setSystemTime(start + 5_000);
-          session.tick(Date.now());
-        } finally {
-          vi.useRealTimers();
-        }
-
-        const emitted = session.getEvents().slice(eventsBefore);
-        expect(emitted.some((e) => e.kind === "attention")).toBe(false);
-        // The immediate notification event must still be present — only the
-        // deferred ping was cancelled.
-        expect(emitted.some((e) => e.kind === "tool_failure")).toBe(true);
-      });
-
-      it("settle-window cancel on exit/respawn: a pending apiError deferred ping is dropped (the immediate stop_failure row still fires)", async () => {
-        const session = await spawnSession(manager);
-
-        const eventsBefore = session.getEvents().length;
-        vi.useFakeTimers({ toFake: ["Date"] });
-        try {
-          const start = Date.now();
-          vi.setSystemTime(start);
-
-          // stop_failure → api_error: NotificationEvent fires immediately, only
-          // the attention ping is deferred.
-          session.emitHookEvent({ kind: "stop_failure", error: "rate_limit" });
-          expect(session.toInfo()).toMatchObject({ errorState: "api_error" });
-
-          await spawnAndKillMidWindow(session);
-
-          // Advance well past the original 2s deadline.
-          vi.setSystemTime(start + 5_000);
-          session.tick(Date.now());
-        } finally {
-          vi.useRealTimers();
-        }
-
-        const emitted = session.getEvents().slice(eventsBefore);
-        expect(emitted.some((e) => e.kind === "attention")).toBe(false);
-        expect(emitted.some((e) => e.kind === "stop_failure")).toBe(true);
-      });
+          const emitted = session.getEvents().slice(eventsBefore);
+          const kinds = emitted.map((e) => e.kind);
+          for (const kind of dropped) expect(kinds).not.toContain(kind);
+          if (kept) expect(kinds).toContain(kept);
+        },
+      );
     });
   });
 });

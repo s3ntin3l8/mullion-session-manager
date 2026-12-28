@@ -13,6 +13,8 @@ import {
   createPtyManagerFixture,
   destroyPtyManagerFixture,
   fakePtyChildren,
+  exploreFinished,
+  exploreTask,
   nodePtyMock,
   resetPtyManagerMocks,
   spawnSession,
@@ -29,6 +31,11 @@ vi.mock("node:child_process", async (importOriginal) => childProcessMock(await i
 vi.mock("../../src/services/cgroup-inventory.js", () => cgroupInventoryMock());
 
 const { PtyManager, Session } = await import("../../src/services/pty-manager.js");
+
+/** Writes `state`, exactly as given, to the state file at `file`. */
+function writeStateFile(file: string, state: Record<string, unknown>, launchedAtVersion = "0.0.0") {
+  fs.writeFileSync(file, JSON.stringify({ v: 1, launchedAtVersion, state }));
+}
 
 describe("Session state file persistence (issue #323)", () => {
   let sessionsDir: string;
@@ -67,6 +74,46 @@ describe("Session state file persistence (issue #323)", () => {
     return path.join(sessionsDir, `${id}.sock`);
   }
 
+  /**
+   * The keys these tests' state files start from, each at its idle value. A
+   * partial fixture, not the schema: collectState() (pty-manager-session.ts)
+   * saves many more.
+   */
+  const DEFAULT_STATE = {
+    permissionState: "idle",
+    planState: "idle",
+    errorState: "idle",
+    errorAt: null,
+    errorDetail: null,
+    gateState: "idle",
+    gatePrompt: null,
+    promoteState: "idle",
+    promoteSummary: null,
+    promoteSuggestedBaseRef: null,
+    attentionKind: null,
+    compactState: "idle",
+    subagentCount: 0,
+    elicitationState: "idle",
+    elicitationServer: null,
+    lastTurnEndedAt: null,
+    lastAssistantMessage: null,
+  };
+
+  /**
+   * The default state with a test's own fields on top. It has no `subagents`,
+   * `backgroundTasks`, `termModes`, `ptySize` or `lastTitle` key unless a test
+   * names one; a key overridden with `undefined` is left out of the file too.
+   */
+  const fullState = (overrides: Record<string, unknown> = {}) => ({
+    ...DEFAULT_STATE,
+    ...overrides,
+  });
+
+  /** Writes `state`, exactly as given, as session `id`'s state file. */
+  function writeState(state: Record<string, unknown>, id = "1", launchedAtVersion = "0.0.0") {
+    writeStateFile(stateFilePath(id), state, launchedAtVersion);
+  }
+
   it("reports stateRestored=true for a fresh session with no state file on disk (nothing lost)", () => {
     const session = makeSession();
     const info = session.toInfo();
@@ -87,49 +134,21 @@ describe("Session state file persistence (issue #323)", () => {
   it("storedPtySize is null without a state file, or when it predates persisted sizes (#2271)", () => {
     expect(new PtyManager({ sessionsDir }).storedPtySize("1")).toBeNull();
 
-    fs.writeFileSync(
-      stateFilePath("1"),
-      JSON.stringify({ v: 1, launchedAtVersion: "0.0.0", state: { permissionState: "idle" } }),
-    );
+    writeState({ permissionState: "idle" });
     expect(new PtyManager({ sessionsDir }).storedPtySize("1")).toBeNull();
 
-    fs.writeFileSync(
-      stateFilePath("1"),
-      JSON.stringify({
-        v: 1,
-        launchedAtVersion: "0.0.0",
-        state: { ptySize: { cols: "x", rows: 2 } },
-      }),
-    );
+    writeState({ ptySize: { cols: "x", rows: 2 } });
     expect(new PtyManager({ sessionsDir }).storedPtySize("1")).toBeNull();
   });
 
   it("restores state from a valid file on construction", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
+    writeState(
+      fullState({
         permissionState: "pending",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
         subagentCount: 2,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
         turnPromptSource: "loop_wakeup",
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+      }),
+    );
 
     const session = makeSession("1");
     const info = session.toInfo();
@@ -160,18 +179,11 @@ describe("Session state file persistence (issue #323)", () => {
     // The on-disk shape is three sibling keys. A file from before the latch
     // was grouped must still restore every one of them, not just the ones a
     // newer writer would bother to emit.
-    fs.writeFileSync(
-      stateFilePath("1"),
-      JSON.stringify({
-        v: 1,
-        launchedAtVersion: "0.0.0",
-        state: {
-          errorState: "tool_failure",
-          errorAt: 1_700_000_000_000,
-          errorDetail: "Bash",
-        },
-      }),
-    );
+    writeState({
+      errorState: "tool_failure",
+      errorAt: 1_700_000_000_000,
+      errorDetail: "Bash",
+    });
 
     const info = makeSession("1").toInfo();
     expect(info.errorState).toBe("tool_failure");
@@ -180,40 +192,19 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("restores errorTransient with its error (#4399)", () => {
-    fs.writeFileSync(
-      stateFilePath("1"),
-      JSON.stringify({
-        v: 1,
-        launchedAtVersion: "0.0.0",
-        state: {
-          errorState: "api_error",
-          errorAt: 1_700_000_000_000,
-          errorDetail: "socket hang up",
-          errorTransient: true,
-        },
-      }),
-    );
+    writeState({
+      errorState: "api_error",
+      errorAt: 1_700_000_000_000,
+      errorDetail: "socket hang up",
+      errorTransient: true,
+    });
 
     expect(makeSession("1").toInfo().errorTransient).toBe(true);
   });
 
   it("restores a persisted subagent registry from state file, keyed correctly on reconstruction", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
+    writeState(
+      fullState({
         subagentCount: 1,
         subagents: [
           {
@@ -227,13 +218,8 @@ describe("Session state file persistence (issue #323)", () => {
             eventCount: 3,
           },
         ],
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+      }),
+    );
 
     const session = makeSession("1");
     const info = session.toInfo();
@@ -257,10 +243,8 @@ describe("Session state file persistence (issue #323)", () => {
   // Issue #3996 — the subagent's transcript path survives a restart on the server
   // side, and never reaches the client-facing info.
   it("restores a subagent's transcript path without exposing it", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0-test",
-      state: {
+    writeState(
+      {
         subagentCount: 0,
         subagents: [
           {
@@ -276,8 +260,9 @@ describe("Session state file persistence (issue #323)", () => {
           },
         ],
       },
-    };
-    fs.writeFileSync(stateFilePath("2"), JSON.stringify(state));
+      "2",
+      "0.0.0-test",
+    );
     const session = makeSession("2");
     const info = session.toInfo();
     expect(info.subagents).toHaveLength(1);
@@ -300,31 +285,11 @@ describe("Session state file persistence (issue #323)", () => {
   // restore of `termModes` by checking the one thing a reattaching client
   // actually observes: the synthesized getScrollback() preamble.
   it("restores tracked alt-screen/mouse-tracking state from state file into the scrollback preamble", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
+    writeState(
+      fullState({
         termModes: { inAltScreen: true, mouseTracking: { protocol: "ANY", encoding: "SGR" } },
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+      }),
+    );
 
     const session = makeSession("1");
 
@@ -334,31 +299,8 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("falls back to today's defaults when a pre-existing state file has no termModes key (upgrade, not corruption)", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
-        // No `termModes` key at all — a state file written before this fix.
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    // No `termModes` key at all — a state file written before this fix.
+    writeState(fullState());
 
     const session = makeSession("1");
 
@@ -366,34 +308,14 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("skips a malformed mouseTracking value instead of throwing, while still restoring a valid inAltScreen", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
+    writeState(
+      fullState({
         // A protocol/encoding outside xterm.js's own enum would otherwise
         // poison getScrollback()'s MOUSE_PROTOCOL_ENABLE/MOUSE_ENCODING_ENABLE
         // lookups rather than just falling back to "no tracking".
         termModes: { inAltScreen: true, mouseTracking: { protocol: "BOGUS", encoding: "SGR" } },
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+      }),
+    );
 
     const session = makeSession("1");
 
@@ -410,31 +332,7 @@ describe("Session state file persistence (issue #323)", () => {
   // `undefined` and `null` in one check, matching this method's own
   // documented "skip an unexpected shape, don't throw" posture.
   it("does not throw when a state file has a literal `termModes: null` — falls back to defaults", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
-        termModes: null,
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    writeState(fullState({ termModes: null }));
 
     let session: ReturnType<typeof makeSession> | undefined;
     expect(() => {
@@ -451,76 +349,25 @@ describe("Session state file persistence (issue #323)", () => {
   // be cleared by the staleness sweep at all, since isStale(null, ...) is
   // always false.
   it("restores a latched backgroundTasks list from state file, re-stamping backgroundTasksAt to restore time", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
+    writeState(
+      fullState({
         lastTurnEndedAt: 123,
-        lastAssistantMessage: null,
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+        backgroundTasks: [exploreTask()],
+      }),
+    );
 
     const before = Date.now();
     const session = makeSession("1");
     const info = session.toInfo();
 
-    expect(info.backgroundTasks).toEqual([
-      { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-    ]);
-    expect(info.outstandingBackgroundTasks).toEqual([
-      { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-    ]);
+    expect(info.backgroundTasks).toEqual([exploreTask()]);
+    expect(info.outstandingBackgroundTasks).toEqual([exploreTask()]);
     expect(info.backgroundTasksAt).not.toBeNull();
     expect(info.backgroundTasksAt as number).toBeGreaterThanOrEqual(before);
   });
 
   it("restores an all-terminal backgroundTasks list from state file with backgroundTasksAt left null", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "completed", description: "Explore agent" },
-        ],
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    writeState(fullState({ backgroundTasks: [exploreTask("completed")] }));
 
     const session = makeSession("1");
     const info = session.toInfo();
@@ -536,45 +383,17 @@ describe("Session state file persistence (issue #323)", () => {
   // behaviorally (turnEndPingSent has no toInfo() field of its own) via
   // whether a later drain-reporting event fires a fresh agentIdle.
   it("restoring an already-latched, already-drained turn does not re-fire agentIdle on a later duplicate drain report", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
+    writeState(
+      fullState({
         lastTurnEndedAt: 123,
-        lastAssistantMessage: null,
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "completed", description: "Explore agent" },
-        ],
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+        backgroundTasks: [exploreTask("completed")],
+      }),
+    );
 
     const session = makeSession("1");
     // A late/reordered duplicate SubagentStop re-reports the same
     // already-drained state post-restart.
-    session.emitHookEvent({
-      kind: "subagent",
-      state: "finished",
-      agentType: "Explore",
-      backgroundTasks: [
-        { id: "t1", type: "subagent", status: "completed", description: "Explore agent" },
-      ],
-    });
+    session.emitHookEvent(exploreFinished());
 
     expect(
       session.getEvents().filter((e) => e.kind === "attention" && e.payload.attention === true),
@@ -582,43 +401,15 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("restoring an already-latched but still-outstanding turn still fires agentIdle exactly once when it later drains", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
+    writeState(
+      fullState({
         lastTurnEndedAt: 123,
-        lastAssistantMessage: null,
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+        backgroundTasks: [exploreTask()],
+      }),
+    );
 
     const session = makeSession("1");
-    session.emitHookEvent({
-      kind: "subagent",
-      state: "finished",
-      agentType: "Explore",
-      backgroundTasks: [
-        { id: "t1", type: "subagent", status: "completed", description: "Explore agent" },
-      ],
-    });
+    session.emitHookEvent(exploreFinished());
     // The drain SCHEDULES the deferred agentIdle ping; confirm it.
     session.tick(Date.now() + 3_000);
 
@@ -628,30 +419,7 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("a state file written before backgroundTasks existed (no key at all) restores with the empty default", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    writeState(fullState());
 
     const session = makeSession("1");
     const info = session.toInfo();
@@ -661,30 +429,7 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("restores permissionState pending from state file", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "pending",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
-        gateState: "idle",
-        gatePrompt: null,
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    writeState(fullState({ permissionState: "pending" }));
 
     const session = makeSession("1");
     expect(session.toInfo().permissionState).toBe("pending");
@@ -697,30 +442,12 @@ describe("Session state file persistence (issue #323)", () => {
   // "waiting" gate that a `POST /api/sessions/:id/review-gate` click would
   // always 409 against.
   it("resolves a restored 'waiting' gate to 'lapsed' on reattach, not a live-looking zombie (issue #844)", async () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: {
-        permissionState: "idle",
-        planState: "idle",
-        errorState: "idle",
-        errorAt: null,
-        errorDetail: null,
+    writeState(
+      fullState({
         gateState: "waiting",
         gatePrompt: "rm -rf /tmp/scratch",
-        promoteState: "idle",
-        promoteSummary: null,
-        promoteSuggestedBaseRef: null,
-        attentionKind: null,
-        compactState: "idle",
-        subagentCount: 0,
-        elicitationState: "idle",
-        elicitationServer: null,
-        lastTurnEndedAt: null,
-        lastAssistantMessage: null,
-      },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+      }),
+    );
     // The dtach master surviving a restart is what makes this a genuine
     // reattach rather than a fresh session — see the "reports
     // stateRestored=false..." tests below for the file this mirrors.
@@ -771,8 +498,7 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("handles a state file with missing fields by using defaults for those fields", () => {
-    const state = { v: 1, launchedAtVersion: "0.0.0", state: {} };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    writeState({});
 
     const session = makeSession("1");
     const info = session.toInfo();
@@ -803,12 +529,7 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("reports staleHooks=true when current version differs from launchedAtVersion", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.0.0",
-      state: { permissionState: "idle" },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    writeState({ permissionState: "idle" });
 
     const session = makeSession("1");
     const info = session.toInfo();
@@ -818,12 +539,7 @@ describe("Session state file persistence (issue #323)", () => {
 
   it("reports staleHooks=false when launchedAtVersion matches current version", () => {
     const { version } = JSON.parse(fs.readFileSync("package.json", "utf8")) as { version: string };
-    const state = {
-      v: 1,
-      launchedAtVersion: version,
-      state: { permissionState: "idle" },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    writeState({ permissionState: "idle" }, "1", version);
 
     const session = makeSession("1");
     const info = session.toInfo();
@@ -832,12 +548,7 @@ describe("Session state file persistence (issue #323)", () => {
   });
 
   it("reports restoredVersion from the state file", () => {
-    const state = {
-      v: 1,
-      launchedAtVersion: "0.1.0",
-      state: { permissionState: "idle" },
-    };
-    fs.writeFileSync(stateFilePath("1"), JSON.stringify(state));
+    writeState({ permissionState: "idle" }, "1", "0.1.0");
     const session = makeSession("1");
     expect(session.toInfo().restoredVersion).toBe("0.1.0");
   });
@@ -951,10 +662,7 @@ describe("terminal title across a restart (issue #4331)", () => {
   });
 
   it("loads a state file written without a title", async () => {
-    fs.writeFileSync(
-      statePath(),
-      JSON.stringify({ v: 1, launchedAtVersion: "0.0.0", state: { permissionState: "pending" } }),
-    );
+    writeStateFile(statePath(), { permissionState: "pending" });
 
     const session = await spawnSession(fixture.manager, { command: "claude" });
 

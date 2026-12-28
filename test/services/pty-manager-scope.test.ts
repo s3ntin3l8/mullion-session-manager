@@ -33,6 +33,27 @@ pinLinuxPlatform();
 const { PtyManager } = await import("../../src/services/pty-manager.js");
 const { listScopeProcesses } = await import("../../src/services/cgroup-inventory.js");
 
+// Issue #988 widened --state to include "deactivating" alongside "active"; see
+// session-process.test.ts for the dedicated coverage of why.
+const LIST_UNITS_ARGS = [
+  "--user",
+  "list-units",
+  "--type=scope",
+  "--state=active,deactivating",
+  "--no-legend",
+  "--plain",
+  "crs-session-*.scope",
+];
+
+/** The next spawn fails outright, as a missing binary would. */
+function failNextSpawn() {
+  vi.mocked(spawnChildProcess).mockImplementationOnce(() => {
+    const ee = new EventEmitter();
+    setImmediate(() => ee.emit("error", new Error("ENOENT")));
+    return ee as unknown as ReturnType<typeof spawnChildProcess>;
+  });
+}
+
 describe("PtyManager", () => {
   let sessionsDir: string;
   let manager: InstanceType<typeof PtyManager>;
@@ -60,15 +81,7 @@ describe("PtyManager", () => {
       // own delegating method threads sessionsDir/instanceId through.
       expect(vi.mocked(spawnChildProcess)).toHaveBeenCalledWith(
         "systemctl",
-        [
-          "--user",
-          "list-units",
-          "--type=scope",
-          "--state=active,deactivating",
-          "--no-legend",
-          "--plain",
-          "crs-session-*.scope",
-        ],
+        LIST_UNITS_ARGS,
         expect.objectContaining({ stdio: ["ignore", "pipe", "ignore"] }),
       );
     });
@@ -84,11 +97,7 @@ describe("PtyManager", () => {
     });
 
     it('resolves "unknown", never rejects, even if the probe itself fails to spawn', async () => {
-      vi.mocked(spawnChildProcess).mockImplementationOnce(() => {
-        const ee = new EventEmitter();
-        setImmediate(() => ee.emit("error", new Error("ENOENT")));
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
+      failNextSpawn();
       await expect(manager.isMasterAliveState("1")).resolves.toBe("unknown");
     });
 
@@ -268,11 +277,7 @@ describe("PtyManager", () => {
     });
 
     it('resolves "unknown" for every requested id (not "dead") when the spawn itself fails', async () => {
-      vi.mocked(spawnChildProcess).mockImplementationOnce(() => {
-        const ee = new EventEmitter();
-        setImmediate(() => ee.emit("error", new Error("ENOENT")));
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
+      failNextSpawn();
       await expect(manager.isMasterAliveStateBatch(["1", "2"])).resolves.toEqual({
         "1": "unknown",
         "2": "unknown",
@@ -300,17 +305,7 @@ describe("PtyManager", () => {
       expect(vi.mocked(spawnChildProcess)).toHaveBeenCalledTimes(1);
       expect(vi.mocked(spawnChildProcess)).toHaveBeenCalledWith(
         "systemctl",
-        [
-          "--user",
-          "list-units",
-          "--type=scope",
-          // Issue #988 — widened alongside "active"; see
-          // session-process.test.ts for the dedicated coverage of why.
-          "--state=active,deactivating",
-          "--no-legend",
-          "--plain",
-          "crs-session-*.scope",
-        ],
+        LIST_UNITS_ARGS,
         expect.objectContaining({ stdio: ["ignore", "pipe", "ignore"] }),
       );
     });
@@ -337,11 +332,7 @@ describe("PtyManager", () => {
     // branch instead (the same one that already protects the
     // remote-host/partial-response case).
     it("resolves an empty record (not all-false) when the spawn itself fails", async () => {
-      vi.mocked(spawnChildProcess).mockImplementationOnce(() => {
-        const ee = new EventEmitter();
-        setImmediate(() => ee.emit("error", new Error("ENOENT")));
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
+      failNextSpawn();
       await expect(manager.isMasterAliveBatch(["1", "2"])).resolves.toEqual({});
     });
 

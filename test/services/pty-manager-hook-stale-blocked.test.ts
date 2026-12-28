@@ -17,6 +17,7 @@ import {
   nodePtyMock,
   resetPtyManagerMocks,
   spawnSession,
+  progressDone,
 } from "../helpers/pty-manager-harness.js";
 import { deriveSessionStatus } from "../../src/services/session-status.js";
 
@@ -123,16 +124,7 @@ describe("PtyManager", () => {
         const session = await spawnSession(manager);
         const now = Date.now() - 5_000;
 
-        session.emitHookEvent(
-          {
-            kind: "progress",
-            phase: "done",
-            backgroundTasks: [
-              { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-            ],
-          },
-          now,
-        );
+        session.emitHookEvent(progressDone(), now);
 
         expect(session.clearStaleBlockedIfOlderThan(600_000, 600_000, now + 600_001)).toBe(true);
         expect(session.toInfo().outstandingBackgroundTasks).toHaveLength(0);
@@ -300,13 +292,7 @@ describe("PtyManager", () => {
           const session = await spawnSession(manager);
           const now = Date.now();
 
-          session.emitHookEvent({
-            kind: "progress",
-            phase: "done",
-            backgroundTasks: [
-              { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-            ],
-          });
+          session.emitHookEvent(progressDone());
           expect(session.toInfo().outstandingBackgroundTasks).toHaveLength(1);
           // The deferred-turn-end gate held: no attention event fired yet.
           expect(session.getEvents().map((e) => e.kind)).not.toContain("attention");

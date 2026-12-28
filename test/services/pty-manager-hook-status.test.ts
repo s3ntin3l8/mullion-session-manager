@@ -16,6 +16,7 @@ import {
   nodePtyMock,
   resetPtyManagerMocks,
   spawnSession,
+  progressDone,
 } from "../helpers/pty-manager-harness.js";
 
 vi.mock("node-pty", () => nodePtyMock());
@@ -476,13 +477,7 @@ describe("PtyManager", () => {
     it("issue #428: a genuine keystroke clears a latched outstanding backgroundTasks set", async () => {
       const session = await spawnSession(manager);
 
-      session.emitHookEvent({
-        kind: "progress",
-        phase: "done",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(progressDone());
       expect(session.toInfo().outstandingBackgroundTasks).toHaveLength(1);
 
       const eventsBefore = session.getEvents().length;

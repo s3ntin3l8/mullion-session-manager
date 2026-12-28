@@ -15,6 +15,9 @@ import {
   nodePtyMock,
   resetPtyManagerMocks,
   spawnSession,
+  exploreFinished,
+  exploreTask,
+  progressDone,
 } from "../helpers/pty-manager-harness.js";
 
 vi.mock("node-pty", () => nodePtyMock());
@@ -211,42 +214,22 @@ describe("PtyManager", () => {
     it("progress (done) with outstanding backgroundTasks: latches lastTurnEndedAt but gates agentIdle", async () => {
       const session = await spawnSession(manager);
 
-      session.emitHookEvent({
-        kind: "progress",
-        phase: "done",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(progressDone());
 
       const events = session.getEvents();
       expect(events.map((e) => e.kind)).toEqual(["status_change"]);
       expect(session.toInfo().attention).toBe(false);
       expect(session.toInfo().lastTurnEndedAt).not.toBeNull();
-      expect(session.toInfo().outstandingBackgroundTasks).toEqual([
-        { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-      ]);
+      expect(session.toInfo().outstandingBackgroundTasks).toEqual([exploreTask()]);
     });
 
     it("a later progress message whose backgroundTasks have all drained fires the deferred agentIdle", async () => {
       const session = await spawnSession(manager);
 
-      session.emitHookEvent({
-        kind: "progress",
-        phase: "done",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(progressDone());
       expect(session.toInfo().attention).toBe(false);
 
-      session.emitHookEvent({
-        kind: "progress",
-        phase: "done",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "completed", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(progressDone("completed"));
       // The drain resolves resolveDeferredTurnEnd()'s guards and SCHEDULES
       // the ping (ATTENTION_SETTLE_MS's 3s agentIdle window) rather than
       // firing it immediately — advance past it.
@@ -266,23 +249,10 @@ describe("PtyManager", () => {
       const session = await spawnSession(manager);
 
       session.emitHookEvent({ kind: "subagent", state: "started", agentType: "Explore" });
-      session.emitHookEvent({
-        kind: "progress",
-        phase: "done",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(progressDone());
       expect(session.toInfo().attention).toBe(false);
 
-      session.emitHookEvent({
-        kind: "subagent",
-        state: "finished",
-        agentType: "Explore",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "completed", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(exploreFinished());
       // Same as the previous test — the drain SCHEDULES the deferred ping;
       // advance past its 3s settle window.
       session.tick(Date.now() + 3_000);
@@ -336,18 +306,10 @@ describe("PtyManager", () => {
     it("a SubagentStop re-reporting an already-drained backgroundTasks state does not re-fire agentIdle", async () => {
       const session = await spawnSession(manager);
 
-      session.emitHookEvent({
-        kind: "progress",
-        phase: "done",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(progressDone());
       expect(session.toInfo().attention).toBe(false);
 
-      const drainedTasks = [
-        { id: "t1", type: "subagent", status: "completed", description: "Explore agent" },
-      ];
+      const drainedTasks = [exploreTask("completed")];
       session.emitHookEvent({
         kind: "subagent",
         state: "finished",
@@ -400,33 +362,19 @@ describe("PtyManager", () => {
     it("a progress:done with no backgroundTasks field (e.g. idle_prompt) does not wipe a previously-latched outstanding set", async () => {
       const session = await spawnSession(manager);
 
-      session.emitHookEvent({
-        kind: "progress",
-        phase: "done",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(progressDone());
       // A second "done" with no backgroundTasks field at all (the
       // idle_prompt-mapped notification path never carries one).
       session.emitHookEvent({ kind: "progress", phase: "done" });
 
-      expect(session.toInfo().outstandingBackgroundTasks).toEqual([
-        { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-      ]);
+      expect(session.toInfo().outstandingBackgroundTasks).toEqual([exploreTask()]);
       expect(session.toInfo().attention).toBe(false);
     });
 
     it("turn_start clears a latched outstanding backgroundTasks set", async () => {
       const session = await spawnSession(manager);
 
-      session.emitHookEvent({
-        kind: "progress",
-        phase: "done",
-        backgroundTasks: [
-          { id: "t1", type: "subagent", status: "running", description: "Explore agent" },
-        ],
-      });
+      session.emitHookEvent(progressDone());
       expect(session.toInfo().outstandingBackgroundTasks).toHaveLength(1);
 
       session.emitHookEvent({ kind: "turn_start" });

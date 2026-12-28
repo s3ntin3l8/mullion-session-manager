@@ -40,8 +40,34 @@ describe("PtyManager", () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await destroyPtyManagerFixture({ sessionsDir, manager });
   });
+
+  /** Fakes Date (afterEach restores it) and returns the instant it starts at. */
+  function fakeClock() {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    vi.setSystemTime(start);
+    return start;
+  }
+
+  /**
+   * A genuine work streak: two chunks 1.2s apart, past SUSTAIN_MS. Returns the
+   * instant of the last one, which a silence tick is measured from.
+   */
+  function emitStreak(first = "work output 1", second = "work output 2") {
+    const start = fakeClock();
+    fakePtyChildren[0].emitData(first);
+    vi.setSystemTime(start + 1_200);
+    fakePtyChildren[0].emitData(second);
+    return start + 1_200;
+  }
+
+  /** The context on the session's confirmed "silence" attention event. */
+  const silenceContext = (session: ClaudeSession) =>
+    session.getEvents().find((e) => e.kind === "attention" && e.payload.signal === "silence")
+      ?.payload.context;
 
   describe("activity/attention signals (WS-6)", () => {
     it("reports idle with no activity yet, and stays idle for a single spawn-time burst", async () => {
@@ -61,135 +87,93 @@ describe("PtyManager", () => {
     it("reports working once output has persisted for at least the sustain window", async () => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("some output");
-        expect(session.toInfo().activity).toBe("idle"); // single burst, not sustained yet
+      const start = fakeClock();
+      fakePtyChildren[0].emitData("some output");
+      expect(session.toInfo().activity).toBe("idle"); // single burst, not sustained yet
 
-        // More output arrives well within the streak-gap window, 1.2s into
-        // the same streak — past the 1s sustain threshold, so now "working".
-        vi.setSystemTime(start + 1200);
-        fakePtyChildren[0].emitData("more output");
-        expect(session.toInfo().activity).toBe("working");
-      } finally {
-        vi.useRealTimers();
-      }
+      // More output arrives well within the streak-gap window, 1.2s into
+      // the same streak — past the 1s sustain threshold, so now "working".
+      vi.setSystemTime(start + 1200);
+      fakePtyChildren[0].emitData("more output");
+      expect(session.toInfo().activity).toBe("working");
     });
 
     it("reads as idle while output closely follows a keystroke, e.g. a TUI echoing what the user types (#97)", async () => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        session.write("h");
-        fakePtyChildren[0].emitData("h"); // echoed keystroke
-        expect(session.toInfo().activity).toBe("idle"); // single burst anyway
+      const start = fakeClock();
+      session.write("h");
+      fakePtyChildren[0].emitData("h"); // echoed keystroke
+      expect(session.toInfo().activity).toBe("idle"); // single burst anyway
 
-        // A second keystroke 1.2s later would normally push this streak past
-        // SUSTAIN_MS into "working" (see the previous test) — but each write()
-        // is followed immediately by its echo, so the streak never stops
-        // looking like echo rather than autonomous output.
-        vi.setSystemTime(start + 1200);
-        session.write("e");
-        fakePtyChildren[0].emitData("e");
-        expect(session.toInfo().activity).toBe("idle");
-      } finally {
-        vi.useRealTimers();
-      }
+      // A second keystroke 1.2s later would normally push this streak past
+      // SUSTAIN_MS into "working" (see the previous test) — but each write()
+      // is followed immediately by its echo, so the streak never stops
+      // looking like echo rather than autonomous output.
+      vi.setSystemTime(start + 1200);
+      session.write("e");
+      fakePtyChildren[0].emitData("e");
+      expect(session.toInfo().activity).toBe("idle");
     });
 
     it("resumes reading as working once output persists well past the echo window, e.g. real agent output after a submit", async () => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        session.write("prompt\n"); // user submits, no further input after this
+      const start = fakeClock();
+      session.write("prompt\n"); // user submits, no further input after this
 
-        vi.setSystemTime(start + 1200);
-        fakePtyChildren[0].emitData("agent output 1"); // streak just started
-        expect(session.toInfo().activity).toBe("idle"); // not sustained yet
+      vi.setSystemTime(start + 1200);
+      fakePtyChildren[0].emitData("agent output 1"); // streak just started
+      expect(session.toInfo().activity).toBe("idle"); // not sustained yet
 
-        // 2.4s past the submit — well outside USER_INPUT_ECHO_MS — so this
-        // sustained streak is genuine autonomous work, not echo.
-        vi.setSystemTime(start + 2400);
-        fakePtyChildren[0].emitData("agent output 2");
-        expect(session.toInfo().activity).toBe("working");
-      } finally {
-        vi.useRealTimers();
-      }
+      // 2.4s past the submit — well outside USER_INPUT_ECHO_MS — so this
+      // sustained streak is genuine autonomous work, not echo.
+      vi.setSystemTime(start + 2400);
+      fakePtyChildren[0].emitData("agent output 2");
+      expect(session.toInfo().activity).toBe("working");
     });
 
     it("keeps accruing a single streak across gaps shorter than STREAK_GAP_MS, e.g. periodic status pings", async () => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("status: 1");
-        expect(session.toInfo().activity).toBe("idle"); // streak just started
+      const start = fakeClock();
+      fakePtyChildren[0].emitData("status: 1");
+      expect(session.toInfo().activity).toBe("idle"); // streak just started
 
-        // A gap of 3s between chunks is longer than IDLE_THRESHOLD_MS (2s)
-        // but shorter than STREAK_GAP_MS (4s) — the streak must carry over
-        // rather than reset, so it keeps accruing toward "working".
-        vi.setSystemTime(start + 3000);
-        fakePtyChildren[0].emitData("status: 2");
-        expect(session.toInfo().activity).toBe("working");
-      } finally {
-        vi.useRealTimers();
-      }
+      // A gap of 3s between chunks is longer than IDLE_THRESHOLD_MS (2s)
+      // but shorter than STREAK_GAP_MS (4s) — the streak must carry over
+      // rather than reset, so it keeps accruing toward "working".
+      vi.setSystemTime(start + 3000);
+      fakePtyChildren[0].emitData("status: 2");
+      expect(session.toInfo().activity).toBe("working");
     });
 
     it("re-enters working after endAgentTurn() when output keeps flowing (no wedged streak)", async () => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("a");
-        vi.setSystemTime(start + 1200);
-        fakePtyChildren[0].emitData("b");
-        expect(session.toInfo().activity).toBe("working");
+      const lastOutput = emitStreak("a", "b");
+      expect(session.toInfo().activity).toBe("working");
 
-        session.endAgentTurn();
-        expect(session.toInfo().activity).toBe("idle");
+      session.endAgentTurn();
+      expect(session.toInfo().activity).toBe("idle");
 
-        vi.setSystemTime(start + 2400);
-        fakePtyChildren[0].emitData("c");
-        vi.setSystemTime(start + 3600);
-        fakePtyChildren[0].emitData("d");
-        expect(session.toInfo().activity).toBe("working");
-      } finally {
-        vi.useRealTimers();
-      }
+      vi.setSystemTime(lastOutput + 1_200);
+      fakePtyChildren[0].emitData("c");
+      vi.setSystemTime(lastOutput + 2_400);
+      fakePtyChildren[0].emitData("d");
+      expect(session.toInfo().activity).toBe("working");
     });
 
     it("accepts a caller-supplied idle threshold (Settings -> Notifications & status)", async () => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("some output");
-        vi.setSystemTime(start + 1200);
-        fakePtyChildren[0].emitData("more output"); // now sustained
+      const lastOutput = emitStreak("some output", "more output");
 
-        vi.setSystemTime(start + 1210);
-        // A 1ms threshold: definitely idle by now.
-        expect(session.toInfo(1).activity).toBe("idle");
-        // A 60s threshold: still well within the window, so still "working".
-        expect(session.toInfo(60_000).activity).toBe("working");
-      } finally {
-        vi.useRealTimers();
-      }
+      vi.setSystemTime(lastOutput + 10);
+      // A 1ms threshold: definitely idle by now.
+      expect(session.toInfo(1).activity).toBe("idle");
+      // A 60s threshold: still well within the window, so still "working".
+      expect(session.toInfo(60_000).activity).toBe("working");
     });
 
     // Issue #171/#98: the ad-hoc "bell followed by another chunk within
@@ -258,24 +242,19 @@ describe("PtyManager", () => {
       // each one must just re-arm the pending window, never confirm.
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
+      const start = fakeClock();
       let lastBellAt = 0;
-      try {
-        const start = Date.now();
-        for (let i = 0; i < 20; i++) {
-          lastBellAt = start + i * 200;
-          vi.setSystemTime(lastBellAt);
-          fakePtyChildren[0].emitData(`frame ${i}\x07`);
-          expect(session.toInfo().attention).toBe(false);
-        }
-
-        // Even ticking shortly after the LAST bell in the burst — before
-        // ITS OWN 2s debounce has elapsed — must not confirm.
-        session.tick(lastBellAt + 500);
+      for (let i = 0; i < 20; i++) {
+        lastBellAt = start + i * 200;
+        vi.setSystemTime(lastBellAt);
+        fakePtyChildren[0].emitData(`frame ${i}\x07`);
         expect(session.toInfo().attention).toBe(false);
-      } finally {
-        vi.useRealTimers();
       }
+
+      // Even ticking shortly after the LAST bell in the burst — before
+      // ITS OWN 2s debounce has elapsed — must not confirm.
+      session.tick(lastBellAt + 500);
+      expect(session.toInfo().attention).toBe(false);
 
       // Only once the burst genuinely STOPS and stays quiet for the bell's
       // full debounce window does it confirm — the correct "eventually
@@ -349,39 +328,23 @@ describe("PtyManager", () => {
     it("sets attention after a sustained work streak goes silent for long enough (#98 sustained-silence-after-work)", async () => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("agent output 1"); // streak starts
+      const lastOutput = emitStreak("agent output 1", "agent output 2");
+      expect(session.toInfo().activity).toBe("working");
+      expect(session.toInfo().attention).toBe(false); // not silent yet
 
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        fakePtyChildren[0].emitData("agent output 2");
-        expect(session.toInfo().activity).toBe("working");
-        expect(session.toInfo().attention).toBe(false); // not silent yet
-
-        // No further output at all — tick well past SUSTAINED_SILENCE_MS
-        // since the last chunk. This is a purely time-driven signal (see
-        // Session.tick's own doc comment) — nothing byte-driven triggers it.
-        session.tick(start + 1_200 + 10_000);
-      } finally {
-        vi.useRealTimers();
-      }
+      // No further output at all — tick well past SUSTAINED_SILENCE_MS
+      // since the last chunk. This is a purely time-driven signal (see
+      // Session.tick's own doc comment) — nothing byte-driven triggers it.
+      session.tick(lastOutput + 10_000);
       expect(session.toInfo().attention).toBe(true);
     });
 
     it("does not fire the sustained-silence signal for a single spawn-time burst (not a real work streak)", async () => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("prompt draw"); // single burst, never sustained
-        session.tick(start + 15_000);
-      } finally {
-        vi.useRealTimers();
-      }
+      const start = fakeClock();
+      fakePtyChildren[0].emitData("prompt draw"); // single burst, never sustained
+      session.tick(start + 15_000);
       expect(session.toInfo().attention).toBe(false);
     });
 
@@ -401,99 +364,49 @@ describe("PtyManager", () => {
       });
       session.markHooksProven();
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("splash frame 1"); // streak starts
+      const lastOutput = emitStreak("splash frame 1", "splash frame 2");
+      expect(session.toInfo().activity).toBe("working");
 
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- looks "sustained"
-        fakePtyChildren[0].emitData("splash frame 2");
-        expect(session.toInfo().activity).toBe("working");
-
-        // Left untouched (no keystroke, no hook signal) well past
-        // SUSTAINED_SILENCE_MS — a hookless session would flag here (see
-        // the "sustained-silence-after-work" test above).
-        session.tick(start + 1_200 + 10_000);
-      } finally {
-        vi.useRealTimers();
-      }
+      // Left untouched (no keystroke, no hook signal) well past
+      // SUSTAINED_SILENCE_MS — a hookless session would flag here (see
+      // the "sustained-silence-after-work" test above).
+      session.tick(lastOutput + 10_000);
       expect(session.toInfo().attention).toBe(false);
     });
 
-    it("a MATCHED-but-never-PROVEN hooksActive session uses the slow watchdog, same as a proven session", async () => {
+    it.each([
       // Models the untrusted-codex scenario: hooksActive true (an adapter
-      // matched), but no hook has ever actually fired, so hooksProven never
-      // latches. Before this fix, tick() used the fast 10s bound here,
-      // causing repeated "needs input" cycles (every 10s of silence after
-      // a work streak). Now hooksActive alone gates the long watchdog — the
-      // hook pipeline gets 60s to prove itself, avoiding the false-alarm
-      // cycle for sessions whose hooks arrived at least once before a
-      // restart. Uses "claude" (not "codex") purely to avoid codex's
-      // real-$CODEX_HOME managedInstall filesystem write — see the
-      // dedicated "Codex (issue #252)" describe block below for that
-      // adapter's own install coverage; the latch logic under test here is
-      // adapter-agnostic.
-      const session = await spawnSession(manager, {
-        command: "claude",
-      });
+      // matched), but no hook has ever fired, so hooksProven never latches. tick()
+      // once used the fast 10s bound here, causing repeated "needs input" cycles
+      // after every work streak. hooksActive alone gates the long watchdog: the
+      // hook pipeline gets 60s to prove itself. Uses "claude" (not "codex") purely
+      // to avoid codex's real-$CODEX_HOME managedInstall filesystem write; the
+      // latch logic under test is adapter-agnostic.
+      [
+        "a MATCHED-but-never-PROVEN hooksActive session uses the slow watchdog, same as a proven session",
+        false,
+        60_000 - 1,
+      ],
+      // The same "claude" session proven via markHooksProven(), but silent for
+      // far longer than any legitimate startup render: a killed agent or crashed
+      // forwarder that never sends its Stop/"done" hook must still surface.
+      [
+        "does eventually fire the fallback sustained-silence signal for a PROVEN hook-active session after HOOK_FALLBACK_SILENCE_MS (dead/wedged hook pipeline safety net)",
+        true,
+        10_000,
+      ],
+    ])("%s", async (_title, proven, stillQuietAfterMs) => {
+      const session = await spawnSession(manager, { command: "claude" });
+      if (proven) session.markHooksProven();
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("work output 1");
+      const lastOutput = emitStreak();
+      expect(session.toInfo().attention).toBe(false);
+      // Past the fast 10s bound, but short of HOOK_FALLBACK_SILENCE_MS.
+      session.tick(lastOutput + stillQuietAfterMs);
+      expect(session.toInfo().attention).toBe(false);
 
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        fakePtyChildren[0].emitData("work output 2");
-        expect(session.toInfo().attention).toBe(false);
-
-        // Well past the fast 10s bound — must NOT fire, because hooksActive
-        // gates the 60s watchdog regardless of hooksProven.
-        session.tick(start + 1_200 + 60_000 - 1);
-        expect(session.toInfo().attention).toBe(false);
-
-        // Past the 60s HOOK_FALLBACK_SILENCE_MS bound — fires.
-        session.tick(start + 1_200 + 60_000);
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(session.toInfo().attention).toBe(true);
-    });
-
-    it("does eventually fire the fallback sustained-silence signal for a PROVEN hook-active session after HOOK_FALLBACK_SILENCE_MS (dead/wedged hook pipeline safety net)", async () => {
-      // Same "claude" hooksActive session as the splash-render test above,
-      // proven via markHooksProven() (see that test's comment), but silent
-      // for much longer than any legitimate startup render could ever take
-      // — this must still surface attention eventually, covering a killed
-      // agent process or crashed forwarder that never sends its Stop/"done"
-      // hook message at all, despite having proven itself once already.
-      const session = await spawnSession(manager, {
-        command: "claude",
-      });
-      session.markHooksProven();
-
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("work output 1");
-
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        fakePtyChildren[0].emitData("work output 2");
-        expect(session.toInfo().attention).toBe(false); // not silent long enough yet
-
-        // Still well short of HOOK_FALLBACK_SILENCE_MS -- must not fire yet
-        // (unlike the never-proven codex case above, which fires here).
-        session.tick(start + 1_200 + 10_000);
-        expect(session.toInfo().attention).toBe(false);
-
-        // Past HOOK_FALLBACK_SILENCE_MS with no hook signal ever arriving --
-        // the fallback watchdog must now fire.
-        session.tick(start + 1_200 + 60_000);
-      } finally {
-        vi.useRealTimers();
-      }
+      // Past the 60s HOOK_FALLBACK_SILENCE_MS bound — fires.
+      session.tick(lastOutput + 60_000);
       expect(session.toInfo().attention).toBe(true);
     });
 
@@ -501,14 +414,9 @@ describe("PtyManager", () => {
     // session waiting for input. Driven through the hook ingest and tick().
     async function runSilentToolCall(end: (session: ClaudeSession) => void) {
       const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
-      vi.useFakeTimers({ toFake: ["Date"] });
-      const start = Date.now();
-      vi.setSystemTime(start);
-      fakePtyChildren[0].emitData("work output 1");
-      vi.setSystemTime(start + 1_200);
-      fakePtyChildren[0].emitData("work output 2");
+      const lastOutput = emitStreak();
       session.emitHookEvent({ kind: "tool_start", tool: "Bash", summary: "make test" });
-      vi.setSystemTime(start + 71_200);
+      vi.setSystemTime(lastOutput + 70_000);
       session.tick();
       expect(session.toInfo().attention).toBe(false);
       expect(deriveSessionStatus({ dbStatus: "active", info: session.toInfo() })).toMatchObject({
@@ -528,13 +436,9 @@ describe("PtyManager", () => {
     ] as const)(
       "raises no silence while a tool is in flight, and does again after %s",
       async (_name, message) => {
-        try {
-          const info = await runSilentToolCall((session) => session.emitHookEvent(message));
-          expect(info.toolInFlight).toBeNull();
-          expect(info.attentionKind).toBe("silence");
-        } finally {
-          vi.useRealTimers();
-        }
+        const info = await runSilentToolCall((session) => session.emitHookEvent(message));
+        expect(info.toolInFlight).toBeNull();
+        expect(info.attentionKind).toBe("silence");
       },
     );
 
@@ -557,40 +461,26 @@ describe("PtyManager", () => {
         (s: ClaudeSession) => s.clearStaleBlockedIfOlderThan(1_000, 60_000, Date.now()),
       ],
     ])("releases the tool latch on %s", async (_name, release) => {
-      try {
-        const info = await runSilentToolCall((session) => void release(session));
-        expect(info.toolInFlight).toBeNull();
-      } finally {
-        vi.useRealTimers();
-      }
+      const info = await runSilentToolCall((session) => void release(session));
+      expect(info.toolInFlight).toBeNull();
     });
 
     it("raises silence again after genuine user input interrupts the tool", async () => {
-      try {
-        const info = await runSilentToolCall((session) => void session.write("\x1b"));
-        expect(info.attentionKind).toBe("silence");
-      } finally {
-        vi.useRealTimers();
-      }
+      const info = await runSilentToolCall((session) => void session.write("\x1b"));
+      expect(info.attentionKind).toBe("silence");
     });
 
     it("sweeps a latch whose end was lost only once the tool's output has aged out", async () => {
       const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        session.emitHookEvent({ kind: "tool_start", tool: "Bash" });
-        vi.setSystemTime(start + 30_000);
-        fakePtyChildren[0].emitData("build step 1\r\n");
+      const start = fakeClock();
+      session.emitHookEvent({ kind: "tool_start", tool: "Bash" });
+      vi.setSystemTime(start + 30_000);
+      fakePtyChildren[0].emitData("build step 1\r\n");
 
-        session.clearStaleBlockedIfOlderThan(1_000, 60_000, start + 89_000);
-        expect(session.toInfo().toolInFlight).not.toBeNull();
-        session.clearStaleBlockedIfOlderThan(1_000, 60_000, start + 90_000);
-        expect(session.toInfo().toolInFlight).toBeNull();
-      } finally {
-        vi.useRealTimers();
-      }
+      session.clearStaleBlockedIfOlderThan(1_000, 60_000, start + 89_000);
+      expect(session.toInfo().toolInFlight).not.toBeNull();
+      session.clearStaleBlockedIfOlderThan(1_000, 60_000, start + 90_000);
+      expect(session.toInfo().toolInFlight).toBeNull();
     });
 
     it("releases the tool latch when the process exits", async () => {
@@ -606,104 +496,118 @@ describe("PtyManager", () => {
       });
       session.markHooksProven();
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("work output 1");
-        vi.setSystemTime(start + 1_200);
-        fakePtyChildren[0].emitData("work output 2");
+      const lastOutput = emitStreak();
 
-        // A second, later hook message (not just the first) must not
-        // somehow "un-prove" the session -- still on the slow bound.
-        session.emitHookEvent({ kind: "file_change", path: "/tmp/x.ts", action: "modify" });
-        session.tick(start + 1_200 + 10_000);
-        expect(session.toInfo().attention).toBe(false); // still short of the slow bound
-        session.tick(start + 1_200 + 60_000);
-        expect(session.toInfo().attention).toBe(true); // slow bound still applies
-      } finally {
-        vi.useRealTimers();
-      }
+      // A second, later hook message (not just the first) must not
+      // somehow "un-prove" the session -- still on the slow bound.
+      session.emitHookEvent({ kind: "file_change", path: "/tmp/x.ts", action: "modify" });
+      session.tick(lastOutput + 10_000);
+      expect(session.toInfo().attention).toBe(false); // still short of the slow bound
+      session.tick(lastOutput + 60_000);
+      expect(session.toInfo().attention).toBe(true); // slow bound still applies
     });
 
-    it("issue #1228: a hookless session's silence event carries the last real scrollback line as context", async () => {
+    // Each row is a work streak followed by silence. `chunks[0]` starts the
+    // streak and the rest arrive 1.2s later; `clearsExit` rows then type a key,
+    // which dismisses the alt-screen-exit confirmation so the silence signal can
+    // fire at all (without it the test would pass with no event), and `after` is
+    // output that arrives once it is dismissed.
+    const TUI_1 = "\x1b[?1049hTUI frame 1"; // enters alt-screen
+    it.each<[string, { chunks: string[]; clearsExit?: boolean; after?: string; context?: string }]>(
+      [
+        [
+          "issue #1228: a hookless session's silence event carries the last real scrollback line as context",
+          {
+            // \r\n, not bare \n — a real pty's line terminator. Regression coverage
+            // for the trailing \r being misread as an overwrite marker, which
+            // discarded every ordinary line as blank.
+            chunks: ["build step 1\r\n", "\x1b[1mbuild succeeded\x1b[22m\r\n"],
+            context: "build succeeded",
+          },
+        ],
+        [
+          "issue #1228: attaches real context even when total buffered scrollback exactly equals the scan cap (not a truncated read)",
+          {
+            // 8180 + 12 = 8192, exactly SILENCE_SCAN_TAIL_BYTES. The tail's length
+            // alone can't tell a cut-short read from a session that has exactly that
+            // much buffered; the final line was once dropped as a partial fragment.
+            chunks: [`${"x".repeat(8178)}\r\n`, "final line\r\n"],
+            context: "final line",
+          },
+        ],
+        [
+          "issue #1228: does not attach scrollback context for an alt-screen session (a TUI's redraw is not a meaningful line)",
+          {
+            chunks: [TUI_1, "TUI frame 2"],
+            context: undefined,
+          },
+        ],
+        [
+          "issue #1296: does not surface a stale alt-screen redraw fragment as silence context after exiting alt-screen with no further output",
+          {
+            // getScrollbackTail() reads raw bytes whatever the screen mode, so a
+            // session that exits alt-screen and then prints nothing could still walk
+            // back into TUI redraw bytes sitting in the ring.
+            chunks: [TUI_1, "TUI frame 2", "\x1b[?1049l"],
+            clearsExit: true,
+            context: undefined,
+          },
+        ],
+        [
+          "issue #1296: still surfaces a real line written after exiting alt-screen (the watermark doesn't over-suppress)",
+          {
+            chunks: [TUI_1, "\x1b[?1049l"],
+            clearsExit: true,
+            after: "build succeeded\r\n",
+            context: "build succeeded",
+          },
+        ],
+        [
+          "issue #1303: still surfaces a real line that shares the SAME PTY chunk as the alt-screen exit sequence",
+          {
+            // #1296's fix first watermarked at the whole chunk's end, which excluded
+            // this line along with the escape sequence.
+            chunks: [TUI_1, "\x1b[?1049lbuild succeeded\r\n"],
+            clearsExit: true,
+            context: "build succeeded",
+          },
+        ],
+        [
+          "issue #1303: still surfaces a real line when the exit sequence itself is split across two PTY reads via detectCarry",
+          {
+            // Exercises `offsetInData = endIndex - this.detectCarry.length`: the
+            // closing "l" arrives in a separate read, with the real line.
+            chunks: [TUI_1, "\x1b[?1049", "lbuild succeeded\r\n"],
+            clearsExit: true,
+            context: "build succeeded",
+          },
+        ],
+        [
+          "issue #1303: does not surface an escape-only trailing fragment as context when the exit sequence's trailing bytes are just a teardown repaint",
+          {
+            // Clear-screen/cursor-home beside the exit, no real text:
+            // lastMeaningfulLine's CSI stripping must collapse it to nothing.
+            chunks: [TUI_1, "\x1b[?1049l\x1b[2J\x1b[H"],
+            clearsExit: true,
+            context: undefined,
+          },
+        ],
+      ],
+    )("%s", async (_title, { chunks, clearsExit, after, context }) => {
       const session = await spawnSession(manager);
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        // \r\n, not bare \n — a real pty's actual line terminator (node-pty,
-        // this repo's own backend). Regression coverage for a prior bug
-        // where the trailing \r before \n was misread as an overwrite
-        // marker, discarding every ordinary line as blank.
-        fakePtyChildren[0].emitData("build step 1\r\n"); // streak starts
-
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        fakePtyChildren[0].emitData(`${"\x1b[1m"}build succeeded${"\x1b[22m"}\r\n`);
-
-        session.tick(start + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
-      } finally {
-        vi.useRealTimers();
+      const [first, second, ...rest] = chunks;
+      const lastOutput = emitStreak(first, second);
+      for (const chunk of rest) fakePtyChildren[0].emitData(chunk);
+      if (clearsExit) {
+        session.write("y"); // a genuine, non-immune userInput
+        expect(session.toInfo().attention).toBe(false);
       }
+      if (after) fakePtyChildren[0].emitData(after);
+      session.tick(lastOutput + 10_000); // past SUSTAINED_SILENCE_MS
+
       expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBe("build succeeded");
-    });
-
-    it("issue #1228: attaches real context even when total buffered scrollback exactly equals the scan cap (not a truncated read)", async () => {
-      // Regression test: getScrollbackTail(SILENCE_SCAN_TAIL_BYTES).length
-      // alone can't tell "the read was cut short" apart from "the session
-      // simply has exactly that many bytes buffered, no more" — both
-      // produce a tail of that same length. Sized so the two chunks below
-      // sum to EXACTLY 8192 (SILENCE_SCAN_TAIL_BYTES) in total, with a real,
-      // non-blank final line — a prior version of this code mistook this
-      // for a truncated read and discarded that final line as a possibly
-      // partial fragment, losing it entirely.
-      const session = await spawnSession(manager);
-
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        const filler = `${"x".repeat(8178)}\r\n`; // 8180 bytes
-        fakePtyChildren[0].emitData(filler); // streak starts
-
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        const finalLine = "final line\r\n"; // 12 bytes -- 8180 + 12 = 8192
-        fakePtyChildren[0].emitData(finalLine);
-
-        session.tick(start + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBe("final line");
-    });
-
-    it("issue #1228: does not attach scrollback context for an alt-screen session (a TUI's redraw is not a meaningful line)", async () => {
-      const session = await spawnSession(manager);
-
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("\x1b[?1049hTUI frame 1"); // enters alt-screen, streak starts
-
-        vi.setSystemTime(start + 1_200);
-        fakePtyChildren[0].emitData("TUI frame 2");
-
-        session.tick(start + 1_200 + 10_000);
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBeUndefined();
+      expect(silenceContext(session)).toBe(context);
     });
 
     it("issue #1228: does not attach scrollback context for a hooksActive session (sessionContextMap already covers it on the frontend)", async () => {
@@ -716,148 +620,11 @@ describe("PtyManager", () => {
       });
       session.markHooksProven();
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("work output 1");
+      const lastOutput = emitStreak();
 
-        vi.setSystemTime(start + 1_200);
-        fakePtyChildren[0].emitData("work output 2");
-
-        session.tick(start + 1_200 + 60_000); // past HOOK_FALLBACK_SILENCE_MS
-      } finally {
-        vi.useRealTimers();
-      }
+      session.tick(lastOutput + 60_000); // past HOOK_FALLBACK_SILENCE_MS
       expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBeUndefined();
-    });
-
-    it("issue #1296: does not surface a stale alt-screen redraw fragment as silence context after exiting alt-screen with no further output", async () => {
-      // Regression test for the gap #1228's own !this.inAltScreen gate left
-      // open: that check is signal-time only, but getScrollbackTail() reads
-      // raw bytes regardless of screen mode — so a session that exits
-      // alt-screen and then produces genuinely zero further output could
-      // still walk backward into TUI redraw bytes physically still sitting
-      // in the ring.
-      const session = await spawnSession(manager);
-
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("\x1b[?1049hTUI frame 1"); // enters alt-screen, streak starts
-
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        fakePtyChildren[0].emitData("TUI frame 2");
-
-        // Exits alt-screen with no further output. altScreenExited sets
-        // candidateKind = "altScreenExit", which CONFIRMS attention — tick()'s
-        // silence branch only ever runs from `state === "idle"`, so without
-        // clearing that confirmation first, the silence signal would never
-        // fire and this test would pass vacuously (no event at all) whether
-        // or not the fix actually works.
-        fakePtyChildren[0].emitData("\x1b[?1049l");
-        session.write("y"); // a genuine, non-immune userInput clears it
-        expect(session.toInfo().attention).toBe(false);
-
-        session.tick(start + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBeUndefined();
-    });
-
-    it("issue #1296: still surfaces a real line written after exiting alt-screen (the watermark doesn't over-suppress)", async () => {
-      const session = await spawnSession(manager);
-
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("\x1b[?1049hTUI frame 1"); // enters alt-screen, streak starts
-
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        fakePtyChildren[0].emitData("\x1b[?1049l"); // exits alt-screen, no trailing text in this chunk
-        session.write("y"); // clears the altScreenExit confirmation
-        expect(session.toInfo().attention).toBe(false);
-
-        fakePtyChildren[0].emitData("build succeeded\r\n"); // real output after the exit
-
-        session.tick(start + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBe("build succeeded");
-    });
-
-    it("issue #1303: still surfaces a real line that shares the SAME PTY chunk as the alt-screen exit sequence", async () => {
-      // Unlike the #1296 regression test above (exit sequence and the real
-      // line arrive in two separate onData chunks), this puts them in ONE
-      // chunk — exactly the shape #1296's own fix was conservative about:
-      // it watermarked at the whole chunk's end, so "build succeeded" here
-      // would have been excluded right along with the escape sequence.
-      const session = await spawnSession(manager);
-
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("\x1b[?1049hTUI frame 1"); // enters alt-screen, streak starts
-
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        // Exit sequence AND the shell's next prompt text share one PTY read.
-        fakePtyChildren[0].emitData("\x1b[?1049lbuild succeeded\r\n");
-        session.write("y"); // clears the altScreenExit confirmation
-        expect(session.toInfo().attention).toBe(false);
-
-        session.tick(start + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBe("build succeeded");
-    });
-
-    it("issue #1303: still surfaces a real line when the exit sequence itself is split across two PTY reads via detectCarry", async () => {
-      // Exercises the offsetInData = endIndex - this.detectCarry.length term
-      // directly: the exit sequence's closing byte arrives in a SEPARATE
-      // chunk from where it started, so detectChunk (this carry + data) is
-      // longer than `data` itself when the match is found. Getting the carry
-      // subtraction wrong (or dropping it) would misalign endIndex against
-      // `data` and either throw or chop into "build succeeded" itself.
-      const session = await spawnSession(manager);
-
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("\x1b[?1049hTUI frame 1"); // enters alt-screen, streak starts
-
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        fakePtyChildren[0].emitData("\x1b[?1049"); // exit sequence missing its closing "l" -- carried
-        fakePtyChildren[0].emitData("lbuild succeeded\r\n"); // completes the exit, same read as the real line
-        session.write("y"); // clears the altScreenExit confirmation
-        expect(session.toInfo().attention).toBe(false);
-
-        session.tick(start + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBe("build succeeded");
+      expect(silenceContext(session)).toBeUndefined();
     });
 
     it("issue #1303: does not rewind the watermark into an earlier, already-buffered chunk when the exit itself lands during a redraw-nudge suppression window", async () => {
@@ -869,77 +636,39 @@ describe("PtyManager", () => {
       // backward into the PREVIOUS (already pushed, still alt-screen)
       // chunk — reopening #1296's bug from the other direction.
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-      try {
-        const session = await spawnSession(manager);
-        const pty = fakePtyChildren[0];
-
-        // Flush the spawn-time nudge so it doesn't interfere below.
-        await vi.advanceTimersByTimeAsync(700 + 500);
-
-        const start = Date.now();
-        vi.setSystemTime(start);
-        pty.emitData("\x1b[?1049hTUI frame 1"); // enters alt-screen, streak starts
-
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        pty.emitData("TUI frame 2"); // pushed normally, no suppression active yet
-
-        // Starts a suppression window -- `suppressed` flips synchronously,
-        // before the dip/restore timers even fire.
-        session.requestRedraw();
-        await vi.advanceTimersByTimeAsync(300); // dip: repaint in flight; exit + repaint bytes must not land in the ring
-        pty.emitData("\x1b[?1049lstale");
-        session.write("y"); // clears the altScreenExit confirmation
-        expect(session.toInfo().attention).toBe(false);
-
-        // Let the whole dip (300ms) + restore (400ms) + grace (500ms) cycle
-        // elapse so capture resumes as normal. Faking "Date" alongside the
-        // timers advances the mocked clock by the same amount, so the real
-        // post-nudge chunk below lands at start + 1_200 + 1_200, not
-        // start + 1_200 -- the final tick() target accounts for that.
-        await vi.advanceTimersByTimeAsync(400 + 500);
-
-        pty.emitData("build succeeded\r\n"); // genuine post-nudge output
-
-        session.tick(start + 1_200 + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
-        expect(session.toInfo().attention).toBe(true);
-        const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-        const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-        expect(confirmed?.payload.context).toBe("build succeeded");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("issue #1303: does not surface an escape-only trailing fragment as context when the exit sequence's trailing bytes are just a teardown repaint", async () => {
-      // A real TUI's teardown commonly writes clear-screen/cursor-home right
-      // alongside the alt-screen exit itself (e.g. `\x1b[?1049l\x1b[2J\x1b[H`,
-      // no real text at all). Narrowing the watermark to the sequence's own
-      // end offset (rather than the whole chunk) makes `sinceAltExit`
-      // positive here where it used to be exactly 0 -- this only stays safe
-      // because lastMeaningfulLine's own CSI-stripping (terminal-text.ts)
-      // already collapses pure escape bytes to nothing, same as it would for
-      // any other escape-only scrollback content.
       const session = await spawnSession(manager);
+      const pty = fakePtyChildren[0];
 
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const start = Date.now();
-        vi.setSystemTime(start);
-        fakePtyChildren[0].emitData("\x1b[?1049hTUI frame 1"); // enters alt-screen, streak starts
+      // Flush the spawn-time nudge so it doesn't interfere below.
+      await vi.advanceTimersByTimeAsync(700 + 500);
 
-        vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
-        fakePtyChildren[0].emitData("\x1b[?1049l\x1b[2J\x1b[H"); // exit + escape-only teardown, no real text
-        session.write("y"); // clears the altScreenExit confirmation
-        expect(session.toInfo().attention).toBe(false);
+      const start = Date.now();
+      vi.setSystemTime(start);
+      pty.emitData("\x1b[?1049hTUI frame 1"); // enters alt-screen, streak starts
 
-        session.tick(start + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
-      } finally {
-        vi.useRealTimers();
-      }
+      vi.setSystemTime(start + 1_200); // past SUSTAIN_MS -- a genuine streak
+      pty.emitData("TUI frame 2"); // pushed normally, no suppression active yet
+
+      // Starts a suppression window -- `suppressed` flips synchronously,
+      // before the dip/restore timers even fire.
+      session.requestRedraw();
+      await vi.advanceTimersByTimeAsync(300); // dip: repaint in flight; exit + repaint bytes must not land in the ring
+      pty.emitData("\x1b[?1049lstale");
+      session.write("y"); // clears the altScreenExit confirmation
+      expect(session.toInfo().attention).toBe(false);
+
+      // Let the whole dip (300ms) + restore (400ms) + grace (500ms) cycle
+      // elapse so capture resumes as normal. Faking "Date" alongside the
+      // timers advances the mocked clock by the same amount, so the real
+      // post-nudge chunk below lands at start + 1_200 + 1_200, not
+      // start + 1_200 -- the final tick() target accounts for that.
+      await vi.advanceTimersByTimeAsync(400 + 500);
+
+      pty.emitData("build succeeded\r\n"); // genuine post-nudge output
+
+      session.tick(start + 1_200 + 1_200 + 10_000); // past SUSTAINED_SILENCE_MS
       expect(session.toInfo().attention).toBe(true);
-      const silenceEvents = session.getEvents().filter((e) => e.kind === "attention");
-      const confirmed = silenceEvents.find((e) => e.payload.signal === "silence");
-      expect(confirmed?.payload.context).toBeUndefined();
+      expect(silenceContext(session)).toBe("build succeeded");
     });
 
     it("tracks the most recent OSC 0/2 title-change payload", async () => {
