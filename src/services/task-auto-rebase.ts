@@ -110,7 +110,7 @@ export function resetRebaseHolds(): void {
 /**
  * Why a rebase worker must not be spawned into the task's worktree right now,
  * or null. Another worker round (a task not yet `reviewing`/`done`, or a
- * suggestions round whose worker has not finished) or a pending review post
+ * carried-approval worker that has not finished) or a pending review post
  * (which may still change the verdict) would race the rebase's push.
  */
 async function findRebaseBlocker(
@@ -126,17 +126,12 @@ async function findRebaseBlocker(
   if (task.status !== "reviewing" && task.status !== "done") {
     return `the task is ${task.status}, a worker round is in flight`;
   }
-  // A rebase attempt of our own (past its window here) is not a suggestions round.
+  // A rebase attempt of our own (past its window here) is not such a worker.
   // Nor is the session of a rebase worker the rapid-exit sweep itself aborted
   // (`rapidExitRetryAfter` is stamped by that abort and cleared only when the
   // retry spawns): its terminate is best-effort and may have thrown or been
   // skipped, leaving a dead session with a null `workFinishedAt` in the map,
   // which must not hold the retry for REBASE_HOLD_MAX_MS on top of the backoff.
-  // The suggestions-round rapid-exit path stamps the same marker; that is safe
-  // only because every live suggestions round starts through autoReturnTask,
-  // which clears it (pinned by "resets the rapid-exit ledger whenever
-  // autoReturnTask seeds a suggestions round"). A new path that re-seeds a
-  // worker must clear it too, or this check skips for a live round.
   if (
     task.status === "reviewing" &&
     task.approvalCarriedAt !== null &&
@@ -149,7 +144,7 @@ async function findRebaseBlocker(
       const info = (await backend.liveStatus([String(task.sessionId)], idleMs))[
         String(task.sessionId)
       ];
-      if (info && info.workFinishedAt === null) return "a suggestions round is in flight";
+      if (info && info.workFinishedAt === null) return "a worker round is still running";
     } catch {
       // No signal: fail open rather than hold forever.
     }

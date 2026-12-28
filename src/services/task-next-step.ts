@@ -4,7 +4,7 @@
 
 export type TaskNextStep = "wait" | "repair" | "review" | "merge" | "human";
 
-export type NextStepSourceName = "conflict" | "ci" | "review" | "pr-comment" | "suggestion";
+export type NextStepSourceName = "conflict" | "ci" | "review" | "pr-comment";
 
 export interface NextStepSource {
   source: NextStepSourceName;
@@ -29,8 +29,6 @@ export interface NextStepFacts {
   firstBlockingAt: number | null;
   roundsUsed: number;
   roundsLimit: number;
-  /** An approval left suggestions no round has taken up yet. */
-  suggestionsOpen: boolean;
   maxCollectMs?: number;
   commentQuietMs?: number;
 }
@@ -46,16 +44,13 @@ export const DEFAULT_COMMENT_QUIET_MS = 5 * 60_000;
 
 /** The open points of a pull request. */
 export function openPoints(
-  facts: Pick<NextStepFacts, "conflict" | "ci" | "review" | "prComments" | "suggestionsOpen">,
+  facts: Pick<NextStepFacts, "conflict" | "ci" | "review" | "prComments">,
 ): NextStepSource[] {
   const points: NextStepSource[] = [];
   if (facts.conflict === true) points.push({ source: "conflict", blocking: true });
   if (facts.ci === "failed") points.push({ source: "ci", blocking: true });
   if (facts.review === "changes-requested") points.push({ source: "review", blocking: true });
   if ((facts.prComments ?? 0) > 0) points.push({ source: "pr-comment", blocking: true });
-  if (facts.suggestionsOpen) {
-    points.push({ source: "suggestion", blocking: false });
-  }
   return points;
 }
 
@@ -100,9 +95,6 @@ export function decideNextStep(facts: NextStepFacts): NextStepDecision {
   if (facts.review === "none") return decide("review", "needs-review");
   if (facts.review === "running") return decide("wait", "review-running");
   if (facts.ci === "pending" || facts.ci === "unknown") return decide("wait", "ci-pending");
-  if (sources.some((s) => s.source === "suggestion")) {
-    return decide("repair", "suggestions");
-  }
   if (facts.prComments === null) return decide("wait", "pr-comments-unknown");
   return decide("merge", "ready");
 }

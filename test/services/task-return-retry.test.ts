@@ -84,7 +84,7 @@ function comments(reviewState: string, body = "Please rename this.") {
   };
 }
 
-type Trigger = "pr-comment" | "suggestions" | "ci";
+type Trigger = "pr-comment" | "ci";
 
 /** A reviewing task that `trigger` keeps wanting to send back. */
 async function triggered(trigger: Trigger) {
@@ -99,7 +99,7 @@ async function triggered(trigger: Trigger) {
   m.mockFetchPullRequestReviewThreads.mockResolvedValue(
     trigger === "ci"
       ? { viewerLogin: "mullion-bot", truncated: false, threads: [] }
-      : comments(trigger === "suggestions" ? "APPROVED" : "COMMENTED"),
+      : comments("COMMENTED"),
   );
   const app = await openApp();
   const { taskId, projectId } = await createAutoApproveCandidate(app, {
@@ -137,7 +137,7 @@ function transitions(app: TestApp) {
   return () => info.mock.calls.filter((c) => (c as unknown[])[1] === "task transition").length;
 }
 
-describe.each<Trigger>(["pr-comment", "suggestions", "ci"])(
+describe.each<Trigger>(["pr-comment", "ci"])(
   "reconcileTasks — a %s return whose restart fails",
   (trigger) => {
     it("waits a minute before the next attempt, touching nothing meanwhile", async () => {

@@ -833,8 +833,8 @@ describe("reconcileTasks — auto-approve sweep", () => {
           .where(eq(projects.id, row.projectId))
           .all();
         const returned = await autoReturnTask(app, row, project, {
-          reason: "suggestions",
-          seedPrompt: "apply the nits",
+          reason: "ci",
+          seedPrompt: "fix the red check",
         });
         expect(returned.ok).toBe(true);
         await setTask(app, taskId, {

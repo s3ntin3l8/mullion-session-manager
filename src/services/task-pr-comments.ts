@@ -24,9 +24,8 @@ export type PrCommentRead =
       kind: "read";
       newComments: ReviewComment[];
       newestCommentAt: Date;
-      /** Every one sits inside an approving review of an approved task. */
-      approvedBatch: boolean;
-      /** Set when that batch is collected for a later sweep instead. */
+      /** Set when every one sits inside an approving review of an approved task
+       * and all are collected for a later sweep instead of a round. */
       nits: CollectedNit[] | null;
       /** A thread of theirs also holds an untrusted comment. */
       withheld: boolean;
@@ -126,15 +125,11 @@ export async function readNewPrComments(
   const newComments = trusted.filter((c) => c.author !== null && !mullionLogins.has(c.author));
   if (newComments.length === 0) return { kind: "none" };
 
-  // Comments a reviewer posted INSIDE an approving review are suggestions, not
-  // a request for changes: apply them once, spend no round, and let the
-  // approval stand — but only on a task Task Master itself currently
-  // approves (`hasCurrentApproval`, the rule an approved-with-suggestions
-  // round needs too). Otherwise an external APPROVED review could resume a
-  // changes-requested task past its cap, and the worker would be told nobody
-  // reviews a round that the return gate does re-review. A reply under an
-  // approval belongs to its own COMMENTED review, so it — and any batch
-  // mixing the two — takes the ordinary path.
+  // Comments a reviewer posted INSIDE an approving review are suggestions:
+  // they are collected, but only on a task Task Master itself currently
+  // approves (`hasCurrentApproval`). A reply under an approval belongs to its
+  // own COMMENTED review, so it — and any batch mixing the two — takes the
+  // ordinary path.
   const approvedBatch =
     hasCurrentApproval(task) && newComments.every((c) => c.reviewState === "APPROVED");
 
@@ -142,7 +137,6 @@ export async function readNewPrComments(
     kind: "read",
     newComments,
     newestCommentAt: new Date(Math.max(...newComments.map((c) => new Date(c.createdAt).getTime()))),
-    approvedBatch,
     nits: approvedBatch
       ? collectableNits(
           newComments.map((c) => ({

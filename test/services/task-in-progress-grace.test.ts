@@ -198,7 +198,7 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     expect(row.autoReturnRounds).toBe(1);
   });
 
-  type Reason = "review" | "suggestions" | "pr-comment" | "conflict" | null;
+  type Reason = "review" | "ci" | "pr-comment" | "conflict" | null;
   const start = (reason: Reason, head: string | null) =>
     roundStartCompareSha({ lastAutoReturnReason: reason, roundStartHeadSha: head, baseSha: "abc" });
   const gate = (reason: Reason, head: string | null) =>
@@ -221,7 +221,7 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     expect(gate("review", null)).toBe("abc");
   });
 
-  it.each(["suggestions", "pr-comment", "conflict"] as const)(
+  it.each(["ci", "pr-comment", "conflict"] as const)(
     "measures a %s round from the reviewed head, not the original base",
     (reason) => {
       expect(start(reason, REVIEWED)).toBe(REVIEWED);
@@ -229,19 +229,18 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     },
   );
 
-  // Longer than RAPID_EXIT_MS (60s). The live suggestions case took 63s, so a
+  // Longer than RAPID_EXIT_MS (60s). The live case took 63s, so a
   // guard on elapsed time would not hold it.
-  async function suggestionsRound(opts?: { rateLimited?: boolean }) {
+  async function carriedRound(opts?: { rateLimited?: boolean }) {
     const claimedAt = new Date(Date.now() - 90_000);
     const rateLimitAt = new Date(claimedAt.getTime() + 60_000);
     const { app, taskId, sessionId } = await fixup("review", { claimedAt, rateLimitAt });
     await setTask(app, taskId, {
-      lastAutoReturnReason: "suggestions",
+      lastAutoReturnReason: "ci",
       approvalCarriedAt: claimedAt,
       reviewSessionId: sessionId,
       lastReviewVerdict: "approved-with-suggestions",
       lastReviewVerdictAt: new Date(claimedAt.getTime() - 60_000),
-      suggestionsSeedPrompt: "apply the nits",
       prNumber: 9,
       agentCommand: "claude",
       ...(opts?.rateLimited === false ? { lastRateLimitAt: null } : {}),
@@ -250,8 +249,8 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     return { app, taskId, sessionId };
   }
 
-  it("does not complete a rate-limited suggestions round whose head did not move", async () => {
-    const { app, taskId } = await suggestionsRound();
+  it("does not complete a rate-limited carried-approval round whose head did not move", async () => {
+    const { app, taskId } = await carriedRound();
     mockResolveHostGitStatus.mockResolvedValue(gitStatus(REVIEWED_SHORT, true));
 
     await reconcileTasks(app);
@@ -260,11 +259,10 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     // Held, not handed to review, so the carried approval cannot auto-approve.
     expect(row.status).toBe("in_progress");
     expect(row.approvalCarriedAt).not.toBeNull();
-    expect(row.suggestionsSeedPrompt).toBe("apply the nits");
   });
 
-  it("parks that suggestions round when a reset is known, instead of completing it", async () => {
-    const { app, taskId, sessionId } = await suggestionsRound();
+  it("parks that round when a reset is known, instead of completing it", async () => {
+    const { app, taskId, sessionId } = await carriedRound();
     stopFailure(app, sessionId);
     mockResolveHostGitStatus.mockResolvedValue(gitStatus(REVIEWED_SHORT, true));
 
@@ -276,8 +274,8 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     expect(row.approvalCarriedAt).not.toBeNull();
   });
 
-  it("advances a suggestions round that committed before the limit", async () => {
-    const { app, taskId } = await suggestionsRound();
+  it("advances a carried-approval round that committed before the limit", async () => {
+    const { app, taskId } = await carriedRound();
     mockResolveHostGitStatus.mockResolvedValue(gitStatus(NEW_COMMIT, true));
 
     await reconcileTasks(app);
@@ -407,8 +405,8 @@ describe("reconcileTasks — a rate-limited round must not advance (#3807)", () 
     expect(row.autoReturnRounds).toBe(1);
   });
 
-  it("completes a suggestions round that agreed with nothing and was not rate-limited", async () => {
-    const { app, taskId } = await suggestionsRound({ rateLimited: false });
+  it("completes a carried-approval round that changed nothing and was not rate-limited", async () => {
+    const { app, taskId } = await carriedRound({ rateLimited: false });
     // Past base, at the reviewed head: a legitimately empty return. Only a
     // rate-limited one may not complete.
     mockResolveHostGitStatus.mockResolvedValue(gitStatus(REVIEWED_SHORT, true));

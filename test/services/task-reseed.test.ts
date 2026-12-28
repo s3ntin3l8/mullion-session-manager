@@ -185,17 +185,17 @@ describe("reseedTaskIfSessionExited", () => {
     );
   });
 
-  it("uses roundModels for a suggestions round, not for a review round (#4165)", async () => {
+  it("uses roundModels for a CI round, not for a review round (#4165)", async () => {
     const patch = async (roundModels: object) =>
       app.inject({
         method: "PATCH",
         url: "/api/settings",
         payload: { taskMaster: { roundModels } },
       });
-    await patch({ suggestions: { claude: "sonnet" } });
+    await patch({ ci: { claude: "sonnet" } });
     try {
       for (const [roundReason, model] of [
-        ["suggestions", "sonnet"],
+        ["ci", "sonnet"],
         ["review", undefined],
       ] as const) {
         const { task } = insertTaskWithSession("exited");

@@ -48,7 +48,7 @@ describe("Task Master round models", () => {
     expect(codex.hasAttribute("open")).toBe(false);
     expect(within(codex).getByText("Task Master rounds · 2 set")).toBeTruthy();
     expect(dropdownValue(field("Codex CI fix round model"))).toBe("gpt-6-sol");
-    expect(dropdownValue(field("Codex Suggestions round model"))).toBe("");
+    expect(dropdownValue(field("Codex Merge conflict round model"))).toBe("");
   });
 
   it("changes one agent's round and keeps the other entries; clearing removes it", async () => {
@@ -57,14 +57,14 @@ describe("Task Master round models", () => {
     const claude = screen.getByTestId("models-rounds-claude");
     await user.click(claude.querySelector("summary")!);
 
-    pickDropdownOption(field("Claude Code Suggestions round model"), "opus");
+    pickDropdownOption(field("Claude Code Merge conflict round model"), "opus");
     expect(roundModels()).toEqual({
-      suggestions: { claude: "opus" },
+      conflict: { claude: "opus" },
       ci: { claude: "sonnet", codex: "gpt-6-sol" },
       rebase: { codex: "x-1" },
     });
 
-    pickDropdownOption(field("Claude Code Suggestions round model"), "");
+    pickDropdownOption(field("Claude Code Merge conflict round model"), "");
     pickDropdownOption(field("Claude Code CI fix round model"), "");
     expect(roundModels()).toEqual({ ci: { codex: "gpt-6-sol" }, rebase: { codex: "x-1" } });
     expect(within(claude).getByText("Task Master rounds · all same as implementer")).toBeTruthy();
@@ -80,7 +80,7 @@ describe("Task Master round models", () => {
     expect(onOpenModels).toHaveBeenCalledOnce();
   });
 
-  it.each(["round", "CI fix", "rebase", "suggestions"])("search finds %s on Models", (query) => {
+  it.each(["round", "CI fix", "rebase"])("search finds %s on Models", (query) => {
     expect(filterSettingsSections(SECTIONS, query).map((s) => s.id)).toContain("models");
   });
 });

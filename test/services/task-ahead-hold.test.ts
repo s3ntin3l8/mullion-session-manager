@@ -375,7 +375,7 @@ describe("hold before the push for an approved task", () => {
       expect(mockDispatchTaskReview).not.toHaveBeenCalled();
     });
 
-    /** Held first, then the handle a suggestions round keeps for its carried approval. */
+    /** Held first, then the handle a CI round keeps for its carried approval. */
     async function heldWithCarriedApproval() {
       fake.unpushed.mockResolvedValue({ ahead: true });
       const built = await heldWithPr();

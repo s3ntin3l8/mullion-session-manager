@@ -287,6 +287,19 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       return returned;
     }
 
+    it("reviews again a task that was in a suggestions round when the round was removed", async () => {
+      const { app, taskId, reviewSessionId } = await inReview();
+      await carryApproval(app, taskId);
+      await setTask(app, taskId, { lastAutoReturnReason: "suggestions" });
+
+      await reconcileTasks(app);
+
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("reviewing");
+      expect(row.approvalCarriedAt).toBeNull();
+      expect(row.reviewSessionId).not.toBe(reviewSessionId);
+    });
+
     it("skips the re-review when the worker returns: same review session, approval kept", async () => {
       const { app, taskId, reviewSessionId } = await inReview();
       await carryApproval(app, taskId);

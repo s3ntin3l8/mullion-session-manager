@@ -40,7 +40,6 @@ import { ingestLateFindings, staleReviewFlagPatch } from "./task-late-findings.j
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import {
   taskCommitTitlePath,
-  taskRereviewRequestPath,
   parseReviewFindings,
   renderReviewFindingsMarkdown,
   isApprovingVerdict,
@@ -50,7 +49,6 @@ import { effectiveSeverity } from "./task-review-kind.js";
 import { collectableNits, collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
 import { holdLimitedReviewSession } from "./task-review-session-hold.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
-import { rereviewRequestKey } from "./task-review-signals.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { resolveRepoRef } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
@@ -526,7 +524,7 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
 /**
  * Everything that happens once a review's outcome is known, whoever produced
  * it: the round comment, the durable verdict write, the PR review, the
- * suggestions round or the auto-return. Split out of `processReviewingTasks`
+ * auto-return. Split out of `processReviewingTasks`
  * so a review that is not a local session can finish through the same path.
  *
  * `parsed` is null when the reviewer produced nothing usable (the verdict is
@@ -580,8 +578,6 @@ async function ingestReviewOutcome(
     latch,
     cleanupFindingsFile,
   } = input;
-  // A suggestions round spends no round, so a re-review after one (the
-  // worker asked for it) shares its counter with the review before it.
   const roundLabel = reviewRoundLabel(task, input.supersedeInconclusive, task.reviewFindings);
 
   const commentBody = parsed
@@ -710,20 +706,6 @@ async function ingestReviewOutcome(
             .map((f) => ({ file: f.path, line: f.line, kind: f.kind ?? "other", text: f.body })),
         )
       : null;
-  // An approval that left only suggestions: same preconditions as any
-  // auto-return (a finished review, a worker that can take a seed) but
-  // NOT capped — the round it sends costs nothing.
-  const wantsSuggestionsRound =
-    !headMoved &&
-    nits === null &&
-    finished &&
-    parsed !== null &&
-    parsed.verdict === "approved-with-suggestions" &&
-    resolvedTaskMaster.enabled &&
-    task.worktreePath !== null &&
-    task.agentCommand !== null &&
-    commandSupportsSeed(task.agentCommand);
-
   // Hermes review, PR #576 — record BEFORE posting the PR comment
   // (previously the reverse), and CAS on `status = "reviewing"` even
   // for the non-transitioning write: a concurrent approve/reject/
@@ -772,7 +754,7 @@ async function ingestReviewOutcome(
   // output is being ingested (isUsableSignal above), so `capReached`
   // alone already means "a capped task's findings were just
   // ingested" — no separate ingest-pointer comparison needed here.
-  const announcingCap = (capReached || stall !== null) && !wantsSuggestionsRound && !headMoved;
+  const announcingCap = (capReached || stall !== null) && !headMoved;
   const needsHumanReason: "cap" | ReviewStallReason | null = announcingCap
     ? capReached
       ? "cap"
@@ -839,8 +821,7 @@ async function ingestReviewOutcome(
         : { reviewRunIngestedId: latch.runId }),
       lastReviewVerdict: verdict,
       openReviewPoints:
-        parsed &&
-        (verdict === "changes-requested" || (verdict === "approved-with-suggestions" && !nits))
+        parsed && verdict === "changes-requested"
           ? renderReviewFindingsMarkdown(parsed, "worker-prompt")
           : null,
       // A new review ends any hold for a round that added no commit.
@@ -958,49 +939,6 @@ async function ingestReviewOutcome(
     );
   }
 
-  if (wantsSuggestionsRound) {
-    const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-    const sessionsDir = await resolveSessionsDirWithFallback(app, backend, {
-      taskId: task.id,
-      hostId: resolveTaskWorkerHost(app, task),
-    });
-    const suggestionsPrompt = buildRepairPrompt({
-      task: {
-        ...task,
-        comments: issueContext?.comments,
-        parent: issueContext?.parent,
-      },
-      branchName: task.branchName ?? deriveTaskBranchName(task),
-      worktreePath: task.worktreePath!,
-      budgetMinutes: resolvedTaskMaster.budgetMinutes,
-      agentCommand: task.agentCommand,
-      delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
-      issueLabel: app.config.MULLION_TASK_LABEL,
-      hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-      points: {
-        suggestions: { suggestions: renderReviewFindingsMarkdown(parsed!, "worker-prompt") },
-      },
-      rereviewRequestPath: taskRereviewRequestPath(
-        sessionsDir,
-        task.id,
-        rereviewRequestKey(new Date(now)),
-      ),
-      commitTitlePath: project.conventionalCommitTitles
-        ? taskCommitTitlePath(sessionsDir, task.id)
-        : undefined,
-    });
-    await autoReturnTask(app, task, project, {
-      reason: "suggestions",
-      seedPrompt: suggestionsPrompt,
-      // Nothing re-reads an ingested review: a failed restart keeps the prompt.
-      expectedReview: { reviewSessionId: task.reviewSessionId, reviewRunId: task.reviewRunId },
-      // The row still carries the previous spell's head: this ingest already
-      // wrote the head the worker is about to build on.
-      roundStartHeadSha: reviewedHeadSha ?? task.lastReviewedHeadSha,
-    });
-    return;
-  }
-
   if (!shouldAutoReturn) return;
 
   // #939/#1016 — resolved once per spawn, fail-open — see
@@ -1040,9 +978,8 @@ async function ingestReviewOutcome(
     seedPrompt: prompt,
     // A Re-review during the awaits above must win over these findings.
     expectedReview: { reviewSessionId: task.reviewSessionId, reviewRunId: task.reviewRunId },
-    // Same as the suggestions return above: the in-memory row's
-    // lastReviewedHeadSha is the head this spell started from, not the head
-    // the worker is being sent back to.
+    // The row still carries the previous spell's head: this ingest already
+    // wrote the head the worker is about to build on.
     roundStartHeadSha: reviewedHeadSha ?? task.lastReviewedHeadSha,
   });
 }

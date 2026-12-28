@@ -21,7 +21,6 @@ function period(over: Partial<TaskStatsPeriod> = {}, tokens = {}): TaskStatsPeri
     working: { count: 95, median: 2 * HOUR, p90: 3 * HOUR },
     reviewToMerge: { count: 80, median: 17 * 60_000, p90: HOUR },
     noFixRound: { count: 97, share: 0.53 },
-    suggestionsRound: { count: 60, share: 0.57 },
     tokens: {
       count: 49,
       medianNewInput: 200_000,
@@ -150,7 +149,6 @@ describe("factory stats page", () => {
             merged: 3,
             waiting: { count: 3, median: HOUR, p90: HOUR },
             working: { count: 0, median: null, p90: null },
-            suggestionsRound: { count: 0, share: null },
           },
           { count: 0, medianNewInputAndOutput: null, byRound: [], byAgent: [] },
         ),

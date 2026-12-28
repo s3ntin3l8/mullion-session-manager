@@ -174,7 +174,7 @@ async function writeRejectSpell(
       // A fresh budget starts with no push-time ancestry fact.
       rebasePushContainedBaseTip: null,
       rebaseInterruptedBy: null,
-      // A human sent it back: whatever approval a suggestions round was
+      // A human sent it back: whatever approval a worker round was
       // carrying no longer covers the work, so the next finish re-reviews.
       approvalCarriedAt: null,
       openThreadsAccepted: null,

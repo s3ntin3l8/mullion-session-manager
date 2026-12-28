@@ -4,7 +4,6 @@
 // declined to). Every former `continue` in this branch is a `return`:
 // the sweep has nothing left to do for this task afterwards.
 
-import { freshBudget } from "./task-budget.js";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks, type projects, type sessions } from "../db/schema.js";
@@ -25,19 +24,9 @@ import {
 } from "./task-review-handle.js";
 import { rereviewRequestKey } from "./task-review-signals.js";
 import { reattachBeforeRound } from "./task-off-branch.js";
-import { reseedTaskIfSessionExited } from "./task-reseed.js";
-import { parkOffBranch } from "./task-off-branch.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { recordTaskTransition } from "./task-state.js";
-import {
-  MAX_RAPID_SUGGESTION_EXITS,
-  RAPID_EXIT_BACKOFF_MS,
-  sessionEndedAt,
-  workerExitedRapidly,
-} from "./worker-rapid-exit.js";
-import { turnEndedOnApiError } from "./session-status.js";
 import { decideUnchangedRound, workerLastMessage } from "./task-unchanged-round.js";
-import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -141,17 +130,19 @@ export async function handoffInProgressWorker(args: {
       );
     }
   }
-  // A suggestions round (an APPROVED review's leftover nits) comes back here
-  // with its approval carried: the review keeps its session pointer, so
-  // nothing respawns, and the auto-approve gate sees the same ingested
-  // verdict it already trusted. The worker can ask for a real review instead
-  // by writing the re-review request file; an unreadable one is read as "no
-  // request" — small nit fixes are exactly what the approval was granted for.
-  // An escape-hatch re-review spends a round like any other review fix-up.
+  // A round that carries its approval (a CI fix) comes back here with it: the
+  // review keeps its session pointer, so nothing respawns, and the
+  // auto-approve gate sees the same ingested verdict it already trusted. The
+  // worker can ask for a real review instead by writing the re-review request
+  // file; an unreadable one is read as "no request". An escape-hatch re-review
+  // spends a round like any other review fix-up.
   let rereviewRequested = false;
   let carryApproval =
     offBranch === null &&
     task.approvalCarriedAt !== null &&
+    // A round started before the suggestions round was removed: its approval
+    // does not cover the head it returns with.
+    task.lastAutoReturnReason !== "suggestions" &&
     hasReviewHandle(task) &&
     task.lastReviewVerdictAt !== null &&
     isApprovingVerdict(task.lastReviewVerdict);
@@ -166,7 +157,7 @@ export async function handoffInProgressWorker(args: {
         rereviewRequested = true;
         app.log.info(
           { taskId: task.id, reason: request },
-          "task reconcile: suggestions-round worker asked for a re-review — not carrying the approval",
+          "task reconcile: the worker asked for a re-review — not carrying the approval",
         );
       }
     } catch (err) {
@@ -185,76 +176,6 @@ export async function handoffInProgressWorker(args: {
         { err, taskId: task.id },
         "task reconcile: failed to read the worker's re-review request — carrying the approval",
       );
-    }
-  }
-  // A suggestions round whose worker's agent died at once (a quota error
-  // exits in seconds and reads as "done") applied nothing, so it must not
-  // complete the round: wait out a backoff and re-seed once; a second rapid
-  // exit hands the task to a human with the approval still carried.
-  let rapidExitNeedsHuman = false;
-  if (carryApproval && task.lastAutoReturnReason === "suggestions") {
-    if (task.rapidExitRetryAfter !== null) {
-      if (now.getTime() < task.rapidExitRetryAfter.getTime()) return;
-      if (task.suggestionsSeedPrompt !== null) {
-        const reseeded = await reseedTaskIfSessionExited(
-          app,
-          task,
-          project,
-          task.suggestionsSeedPrompt,
-          "task suggestions round (rapid-exit re-seed)",
-          {
-            force: true,
-            roundReason: "suggestions",
-            onFailure: ({ offBranch }) => {
-              if (offBranch !== undefined) parkOffBranch(app, task, offBranch);
-            },
-          },
-        );
-        app.db
-          .update(tasks)
-          .set(
-            reseeded
-              ? {
-                  claimedAt: new Date(),
-                  ...freshBudget(),
-                  rapidExitRetryAfter: null,
-                  ...NO_LOST_CONNECTION,
-                }
-              : { rapidExitRetryAfter: new Date(now.getTime() + RAPID_EXIT_BACKOFF_MS) },
-          )
-          .where(eq(tasks.id, task.id))
-          .run();
-        return;
-      }
-    } else if (
-      await workerExitedRapidly(app, task, project, {
-        sessionId: session.id,
-        spawnedAt: task.claimedAt,
-        // The rate-limit-grace admission (neither finished, shell tail nor
-        // api_error) is excluded on purpose: it only falls through here when
-        // the worker has commits past base, i.e. it made progress, and it
-        // carries no end-of-session signal. Judging it rapid would discard
-        // that work.
-        endedAt:
-          derivedStatus === "finished" || shellTail || turnEndedOnApiError(derivedStatus)
-            ? sessionEndedAt(info)
-            : null,
-        headAtSpawn: task.lastReviewedHeadSha,
-      })
-    ) {
-      const exits = task.suggestionsRapidExits + 1;
-      if (exits < MAX_RAPID_SUGGESTION_EXITS && task.suggestionsSeedPrompt !== null) {
-        app.db
-          .update(tasks)
-          .set({
-            suggestionsRapidExits: exits,
-            rapidExitRetryAfter: new Date(now.getTime() + RAPID_EXIT_BACKOFF_MS),
-          })
-          .where(eq(tasks.id, task.id))
-          .run();
-        return;
-      }
-      rapidExitNeedsHuman = true;
     }
   }
   // A verdict or "Send back" round that added no commit waits for a person.
@@ -287,25 +208,14 @@ export async function handoffInProgressWorker(args: {
       // instant this lands.
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
-      // The round is over either way: its stored seed prompt must not outlive
-      // it and be replayed into an unrelated round.
-      suggestionsSeedPrompt: null,
-      // #3809 — same for the park-resume marker of every round reason.
+      // #3809 — the round is over either way: its park-resume prompt must not
+      // outlive it and be replayed into an unrelated round.
       resumeSeedPrompt: null,
       // The backoff stamp is shared with the rebase consumer: a round that
       // ends must not leave it to delay a later auto-rebase.
       rapidExitRetryAfter: null,
       // …nor the auto-rebase's rate-limit marker beside it.
       rateLimitMessage: null,
-      // Both rapid exits of a suggestions round: the nits were never applied.
-      // The approval stays carried; "no-progress" is the nearest visible reason.
-      ...(rapidExitNeedsHuman
-        ? {
-            autoReturnCapAnnouncedAt: new Date(),
-            needsHumanReason: "no-progress" as const,
-            suggestionsRapidExits: task.suggestionsRapidExits + 1,
-          }
-        : {}),
       // #4626 — a worker round ran, so the next verdict judges it as usual.
       humanPushRearmed: false,
       // The flag outlives the round only while it holds the task.
@@ -314,8 +224,8 @@ export async function handoffInProgressWorker(args: {
       ...(unchanged !== null
         ? { needsHumanReason: unchanged, autoReturnCapAnnouncedAt: now, approvalCarriedAt: null }
         : {}),
-      // #3553 — wins over the rapid-exit reason: the uncommitted files are
-      // what a human has to deal with.
+      // #3553 — wins over the reason above: the uncommitted files are what a
+      // human has to deal with.
       ...(gate.needsHumanReason ? { needsHumanReason: gate.needsHumanReason } : {}),
       // #4523 — wins over both: nothing of this round can be delivered.
       ...(offBranch !== null

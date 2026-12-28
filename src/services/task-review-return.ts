@@ -97,9 +97,8 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
     return;
   }
 
-  // A suggestions round spends none, so the cap does not apply to it.
   const maxRounds = resolveMaxAutoReturnRounds(project, taskMaster.maxAutoReturnRounds);
-  if (record.reason !== "suggestions" && task.autoReturnRounds >= maxRounds) {
+  if (task.autoReturnRounds >= maxRounds) {
     const parked = app.db
       .update(tasks)
       .set({

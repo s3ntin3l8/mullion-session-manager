@@ -26,7 +26,7 @@ export function hasCurrentApproval(task: typeof tasks.$inferSelect): boolean {
 }
 
 /** Epoch seconds of an ingested verdict — the key `taskRereviewRequestPath`
- * hangs a suggestions-round worker's "review this" request on. Seconds, not
+ * hangs a carried-approval worker's "review this" request on. Seconds, not
  * ms, because `lastReviewVerdictAt` round-trips through a `timestamp` column
  * that stores whole seconds; the writer and the reader must agree. */
 export function rereviewRequestKey(verdictAt: Date): number {

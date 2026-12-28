@@ -147,16 +147,7 @@ export function nextStepFacts(
     ci: classifyCi(current),
     review,
     prComments:
-      comments?.kind === "none"
-        ? 0
-        : batch
-          ? batch.approvedBatch
-            ? 0
-            : batch.newComments.length
-          : null,
-    suggestionsOpen:
-      (batch?.approvedBatch === true && batch.nits === null) ||
-      (review === "approved-with-suggestions" && task.openReviewPoints !== null),
+      comments?.kind === "none" ? 0 : batch ? (batch.nits ? 0 : batch.newComments.length) : null,
   };
 
   let seen = firstBlocking.get(task.id);

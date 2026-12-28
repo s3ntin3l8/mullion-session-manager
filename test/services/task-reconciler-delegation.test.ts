@@ -90,7 +90,7 @@ describe("follow-up worker delegation", () => {
     vi.restoreAllMocks();
   });
 
-  for (const site of ["ci", "pr-comment", "approved-comment", "review"] as const) {
+  for (const site of ["ci", "pr-comment", "review"] as const) {
     for (const delegateModel of ["sonnet", null]) {
       it(`${site}: ${delegateModel ? "includes configured delegation" : "omits unconfigured delegation"}`, async () => {
         const app = await openApp();
@@ -167,7 +167,7 @@ describe("follow-up worker delegation", () => {
           viewerLogin: "mullion[bot]",
           truncated: false,
           threads:
-            site === "pr-comment" || site === "approved-comment"
+            site === "pr-comment"
               ? [
                   {
                     isResolved: false,
@@ -180,7 +180,7 @@ describe("follow-up worker delegation", () => {
                         path: "a.ts",
                         line: 3,
                         createdAt: "2026-08-20T10:00:00Z",
-                        reviewState: site === "approved-comment" ? "APPROVED" : "COMMENTED",
+                        reviewState: "COMMENTED",
                       },
                     ],
                   },
@@ -218,11 +218,7 @@ describe("follow-up worker delegation", () => {
           expect.objectContaining({
             delegation: { workerModel: "opus", delegateModel },
             points: {
-              [site === "approved-comment"
-                ? "suggestions"
-                : site === "pr-comment"
-                  ? "prComments"
-                  : site]: expect.anything(),
+              [site === "pr-comment" ? "prComments" : site]: expect.anything(),
             },
           }),
         );

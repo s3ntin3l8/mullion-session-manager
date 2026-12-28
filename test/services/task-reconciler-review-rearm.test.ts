@@ -446,10 +446,6 @@ describe("reconcileTasks — review round cap and re-arm", () => {
     });
   });
 
-  // An APPROVED review that left only suggestions: the worker applies them
-  // once, the task does NOT spend a round the worker's return skips the
-  // review — the nit loop this verdict exists to end.
-
   // Issue #1039 — the follow-up half of #1038's fix: a capped, parked task
   // ("needs a human") genuinely never gets touched again today unless a
   // human clicks Reject in the UI. This covers reannounceCappedTasksAfter

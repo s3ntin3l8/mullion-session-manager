@@ -46,7 +46,6 @@ const AUTO_RETURN_VIA: Record<AutoReturnReason, string> = {
   review: "review-feedback",
   ci: "ci-feedback",
   "pr-comment": "pr-comment-feedback",
-  suggestions: "suggestions-feedback",
   conflict: "conflict-feedback",
 };
 
@@ -230,15 +229,9 @@ export async function autoReturnTask(
     expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
   },
 ): Promise<{ ok: boolean; skipped?: boolean }> {
-  // A suggestions round (an approved review's leftover nits) spends nothing:
-  // it's not a fix-up the cap is rationing, and it must stay possible even on
-  // a task that has used every round it had. It also marks the approval as
-  // carried, so the worker's return skips the review (see the
-  // `in_progress -> reviewing` transition).
   // A "conflict" return (a PR that cannot merge, handed back before its review
-  // was dispatched) spends nothing either: no review ran, so no fix-up round
-  // was used. Unlike a suggestions round it carries no approval — the head the
-  // worker pushes has never been reviewed.
+  // was dispatched) spends nothing: no review ran, so no fix-up round was used.
+  // It carries no approval — the head the worker pushes was never reviewed.
   const readRow = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get() ?? task;
   const replay = opts.expectedReview !== undefined;
   // #4488 — an earlier attempt failed and the next is not due (or none will
@@ -274,7 +267,7 @@ export async function autoReturnTask(
   if (waiting && isReviewReturnHeld(app, task.id)) return { ok: false, skipped: true };
   const seedPrompt =
     typeof opts.seedPrompt === "string" ? opts.seedPrompt : await opts.seedPrompt();
-  const spendsRound = opts.reason !== "suggestions" && opts.reason !== "conflict";
+  const spendsRound = opts.reason !== "conflict";
   const roundAfter = task.autoReturnRounds + (spendsRound ? 1 : 0);
   // #3807 — freeze the head this spell starts from. Ingest and a human-push
   // re-arm rewrite lastReviewedHeadSha for the same head later, so a read
@@ -314,17 +307,14 @@ export async function autoReturnTask(
       // here would let this worker run uncounted against the host's limit.
       workerHostId: resolveTaskWorkerHost(app, task, { hostId: project.hostId }),
       autoReturnRounds: roundAfter,
-      approvalCarriedAt:
-        (opts.carryApproval ?? false) || opts.reason === "suggestions" ? new Date() : null,
+      approvalCarriedAt: opts.carryApproval ? new Date() : null,
       lastAutoReturnReason: opts.reason,
       roundOwesCommit: opts.reason === "review",
       workerLastMessage: null,
       // #4353 — a new conflict return is judged afresh.
       ...(opts.reason === "conflict" ? { conflictReturnProgress: null } : {}),
       // This round takes up the review's open points.
-      ...(opts.reason === "review" || opts.reason === "suggestions"
-        ? { openReviewPoints: null }
-        : {}),
+      ...(opts.reason === "review" ? { openReviewPoints: null } : {}),
       // Issue #1038 — every caller of autoReturnTask already gated on
       // !capReached, so this is null already in every designed path; clear
       // it explicitly anyway so this write is the one place that can never
@@ -354,18 +344,6 @@ export async function autoReturnTask(
       // Cleared when the round ends (handoffInProgressWorker).
       resumeSeedPrompt: seedPrompt,
       resumeRoundReason: opts.reason,
-      // A suggestions round starts its rapid-exit ledger over, for every
-      // caller that seeds one (nits and approved comment batches alike), and
-      // keeps its prompt so a rapid exit can re-seed the same text. The
-      // backoff stamp is shared with the rebase consumer, so it is cleared too.
-      ...(opts.reason === "suggestions"
-        ? {
-            suggestionsSeedPrompt: seedPrompt,
-            suggestionsRapidExits: 0,
-            rapidExitRetryAfter: null,
-            rateLimitMessage: null,
-          }
-        : {}),
     })
     .where(
       and(
@@ -475,15 +453,6 @@ export async function autoReturnTask(
         workerLastMessage: task.workerLastMessage,
         resumeSeedPrompt: task.resumeSeedPrompt,
         resumeRoundReason: task.resumeRoundReason,
-        // The suggestions rapid-exit ledger rolls back with the round: a
-        // round that never started leaves no ledger behind.
-        ...(opts.reason === "suggestions"
-          ? {
-              suggestionsSeedPrompt: task.suggestionsSeedPrompt,
-              suggestionsRapidExits: task.suggestionsRapidExits,
-              rapidExitRetryAfter: task.rapidExitRetryAfter,
-            }
-          : {}),
       })
       // Adding `status = "in_progress"` here (issue #973) is a real
       // semantic change, not just a tighter guard: status and the round now

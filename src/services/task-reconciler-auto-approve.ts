@@ -78,7 +78,6 @@ import {
   clearHoldOnNewHead,
   recordAutoApproveHold,
 } from "./task-auto-approve-hold.js";
-import { isReturnCurrent } from "./task-review-return-record.js";
 import { logActualStep } from "./task-next-step-log.js";
 import { pruneNextStepShadow, shadowNextStep } from "./task-next-step-shadow.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
@@ -428,8 +427,7 @@ async function attemptReturnRedCiToWorker(
   // any less approved — the same way a human fixing CI by hand on the PR
   // would not re-open an approval. The round is still spent (the cap bounds
   // a CI loop); only the re-review is skipped. A worker whose fix grew into a
-  // real change can ask for one the way a suggestions round can (the prompt
-  // names the file).
+  // real change can ask for one (the prompt names the file).
   const returned = await autoReturnTask(app, task, project, {
     reason: "ci",
     seedPrompt: prompt,
@@ -482,13 +480,13 @@ async function attemptReturnPrCommentsToWorker(
   // an earlier hold (a parked conflict) keeps its place on the card here.
   if (read.kind === "truncated" && task.mergeError === null) holdForUnreadComments(app, task);
   if (read.kind !== "read") return false;
-  const { newComments, newestCommentAt, approvedBatch, nits, withheld } = read;
+  const { newComments, newestCommentAt, nits, withheld } = read;
 
   const resolvedTaskMaster = resolveTaskMasterConfig(app);
   if (!resolvedTaskMaster.enabled) return false;
 
   const maxRounds = resolveMaxAutoReturnRounds(project, resolvedTaskMaster.maxAutoReturnRounds);
-  if (!approvedBatch && task.autoReturnRounds >= maxRounds) {
+  if (!nits && task.autoReturnRounds >= maxRounds) {
     if (prCommentCapCommentedRounds.get(task.id) === task.autoReturnRounds) return true;
     // Issue #1038 — same reasoning as the red-CI cap notice above: no other
     // durable write to piggyback on, so its own CAS'd write, set before the
@@ -519,7 +517,7 @@ async function attemptReturnPrCommentsToWorker(
     return true;
   }
 
-  // All suggestions: collect them and start no round. False lets the approval
+  // All collectable: store them and start no round. False lets the approval
   // go on to merge in this same pass.
   if (nits) {
     recordCollectedNits(app, task, nits);
@@ -536,76 +534,24 @@ async function attemptReturnPrCommentsToWorker(
   }
 
   // Built only when the attempt goes ahead (#4488): it asks the worker's host.
-  const promptContext = async () => {
+  const prompt = async () => {
     // #778 — resolved against the OWNING host's own sessionsDir; see
     // spawnReviewAgentNow's own comment for the full rationale.
     // Issue #1724 — the worker these notes go back to runs on the host that
     // holds its worktree, so its sessions dir is resolved there.
     const workerHostId = resolveTaskWorkerHost(app, task);
-    const sessionsDir = await resolveSessionsDirWithFallback(
-      app,
-      resolveBackend(app, workerHostId),
-      {
-        taskId: task.id,
-        hostId: workerHostId,
-      },
-    );
     const commitTitlePath = project.conventionalCommitTitles
-      ? taskCommitTitlePath(sessionsDir, task.id)
+      ? taskCommitTitlePath(
+          await resolveSessionsDirWithFallback(app, resolveBackend(app, workerHostId), {
+            taskId: task.id,
+            hostId: workerHostId,
+          }),
+          task.id,
+        )
       : undefined;
     // #939/#1016 — resolved once per spawn, fail-open — see
     // task-issue-context.ts's own doc comment.
     const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-    return { commitTitlePath, issueContext, sessionsDir };
-  };
-  if (approvedBatch) {
-    const returned = await autoReturnTask(app, task, project, {
-      reason: "suggestions",
-      seedPrompt: async () => {
-        const { commitTitlePath, issueContext, sessionsDir } = await promptContext();
-        return buildRepairPrompt({
-          task: {
-            ...task,
-            comments: issueContext?.comments,
-            parent: issueContext?.parent,
-          },
-          branchName: task.branchName ?? deriveTaskBranchName(task),
-          worktreePath: task.worktreePath!,
-          budgetMinutes: resolvedTaskMaster.budgetMinutes,
-          commitTitlePath,
-          agentCommand: task.agentCommand,
-          delegation: resolveWorkerDelegation(app, task.agentCommand, task, "suggestions"),
-          issueLabel: app.config.MULLION_TASK_LABEL,
-          hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-          points: {
-            suggestions: {
-              suggestions: newComments
-                .map(
-                  (c) =>
-                    `- **${c.path ?? "(general)"}${c.line ? `:${c.line}` : ""}** (${c.author}) — ${c.body}`,
-                )
-                .join("\n"),
-            },
-          },
-          rereviewRequestPath: taskRereviewRequestPath(
-            sessionsDir,
-            task.id,
-            task.lastReviewVerdictAt ? rereviewRequestKey(task.lastReviewVerdictAt) : 0,
-          ),
-        });
-      },
-    });
-    if (returned.ok) {
-      app.db
-        .update(tasks)
-        .set({ lastPrReviewCommentAt: newestCommentAt })
-        .where(eq(tasks.id, task.id))
-        .run();
-    }
-    return true;
-  }
-  const prompt = async () => {
-    const { commitTitlePath, issueContext } = await promptContext();
     return buildRepairPrompt({
       task: {
         ...task,
@@ -817,12 +763,6 @@ async function attemptAutoApprove(
   if (current) await releaseGreenRedCiPark(app, task, current);
   const read = await commentRead;
   if (read && (await attemptReturnPrCommentsToWorker(app, task, project, read))) {
-    return held("pr-comments");
-  }
-  // #4488 — an approval's suggestions still waiting for a worker that could not
-  // be restarted: approving now would drop them.
-  const waiting = task.pendingReviewReturn;
-  if (waiting?.replay && waiting.reason === "suggestions" && isReturnCurrent(waiting, task)) {
     return held("pr-comments");
   }
   if (!current) return held("github-unavailable");
@@ -1077,8 +1017,8 @@ const MAX_APPROVAL_NOTIFICATIONS_PER_SWEEP = 20;
  * Reads the same predicate the board's "approved, needs your approval" state
  * uses (`deriveApprovalState`), so the two cannot disagree. A sweep rather
  * than a call inside verdict ingestion: it sees exactly the state the board
- * shows, and an `approved-with-suggestions` verdict that is about to go back
- * to the worker is never announced because the next tick sees it as returned.
+ * shows, and a verdict about to go back to the worker is never announced
+ * because the next tick sees it as returned.
  *
  * Once per verdict, durably: `approvalNotifiedVerdictAt` holds the
  * `lastReviewVerdictAt` already announced, recorded BEFORE the send with a

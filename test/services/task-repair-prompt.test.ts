@@ -35,7 +35,6 @@ const POINTS = {
     comments: [{ author: "ann", path: "a.ts", line: 3, body: "Rename this value" }],
     withheld: true,
   },
-  suggestions: { suggestions: "- [suggestion] **a.ts:1** — rename x" },
 } satisfies Required<RepairPoints>;
 
 const build = (points: RepairPoints, extra: Partial<RepairPromptOptions> = {}) =>
@@ -115,17 +114,6 @@ describe("buildRepairPrompt", () => {
         "resolve the thread yourself",
       ],
     ],
-    [
-      "suggestions",
-      "## Suggestions",
-      [
-        "APPROVED your work",
-        "rename x",
-        "Skip any you judge wrong or out of scope",
-        "say why in your final message",
-        "do not widen the",
-      ],
-    ],
   ])("carries every instruction of a single %s point", (key, heading, parts) => {
     const out = build({ [key]: POINTS[key] });
     expect(out).toContain("There is 1 open point on this task's pull request.");
@@ -146,15 +134,14 @@ describe("buildRepairPrompt", () => {
     expect(out).not.toContain("not reviewed again");
   });
 
-  it("orders all five points and says the shared parts once", () => {
+  it("orders all four points and says the shared parts once", () => {
     const out = build(POINTS);
-    expect(out).toContain("There are 5 open points");
+    expect(out).toContain("There are 4 open points");
     const order = [
       "## Merge conflict",
       "## Failing CI",
       "## Review findings",
       "## PR review comments",
-      "## Suggestions",
       "Once every point above is dealt with",
     ].map((part) => out.indexOf(part));
     expect(order).toEqual([...order].sort((a, b) => a - b));

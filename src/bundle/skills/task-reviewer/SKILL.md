@@ -31,10 +31,9 @@ severity, and the highest one decides:
 
 - **Any critical or warning finding** → the diff is sent back to the worker
   and, once it returns, reviewed again. That costs a fix-up round.
-- **Only suggestions** → the diff is _approved_. The worker is sent the
-  suggestions once, applies what it agrees with, and the task goes straight
-  to CI and approval. **Nobody reviews that again.** This is on purpose: a
-  review of a one-line nit fix finds the next nit, and the cycle never ends.
+- **Only suggestions** → the diff is _approved_. Nothing goes back to the
+  worker: the suggestions are collected for a later sweep. This is on purpose:
+  a review of a one-line nit fix finds the next nit, and the cycle never ends.
 - **No findings** → approved.
 
 Approving is the right verdict whenever nothing in the diff _must_ be fixed

@@ -14,15 +14,9 @@ const ready: NextStepFacts = {
   firstBlockingAt: null,
   roundsUsed: 0,
   roundsLimit: 10,
-  suggestionsOpen: false,
 };
 const blocked: Partial<NextStepFacts> = { ci: "failed", firstBlockingAt: 59 * MIN };
 const running: Partial<NextStepFacts> = { ...blocked, review: "running" };
-const suggested: Partial<NextStepFacts> = {
-  review: "approved-with-suggestions",
-  suggestionsOpen: true,
-};
-
 describe("decideNextStep", () => {
   it.each<[string, Partial<NextStepFacts>, string, string]>([
     ["1", { operatorHold: "cap" }, "human", "operator"],
@@ -39,8 +33,6 @@ describe("decideNextStep", () => {
     ["4b none", { review: "none" }, "review", "needs-review"],
     ["4b running", { review: "running" }, "wait", "review-running"],
     ["4c", { ci: "unknown" }, "wait", "ci-pending"],
-    ["4d", suggested, "repair", "suggestions"],
-    ["4e", { ...suggested, suggestionsOpen: false }, "merge", "ready"],
     ["a capped, approved task", { roundsUsed: 10 }, "merge", "ready"],
     ["unread comments", { prComments: null }, "wait", "pr-comments-unknown"],
     [

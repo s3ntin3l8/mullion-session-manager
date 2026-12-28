@@ -397,10 +397,9 @@ waiting for a free concurrency slot. It never holds a session; see the
   (`in_progress → ready`; see the "Longest rate-limit park" setting) keeps
   the branch with `resumeQueued`, so its next claim also comes through
   `dispatchQueuedRetry`. When the park interrupted an automatic round
-  (review feedback, a red CI check, PR comments, an approved review's
-  suggestions, a merge conflict), that dispatch replays the round's own
-  prompt, and a suggestions round keeps its carried approval, so the worker
-  finishes the suggestions without a fresh review. A park during a Reject
+  (review feedback, a red CI check, PR comments, a merge conflict), that
+  dispatch replays the round's own prompt, and a round that carries its
+  approval (a CI fix) keeps it, so the worker finishes without a fresh review. A park during a Reject
   spell replays the human's feedback with the task spec and worker
   instructions. A move to another host uses the retry prompt if the stored
   prompt names the old worktree, as the Reject prompt does. A park during the
@@ -430,7 +429,7 @@ waiting for a free concurrency slot. It never holds a session; see the
   [`tasks-internals.md`](tasks-internals.md#review-agent-mechanics) and
   [`tasks-internals.md`](tasks-internals.md#auto-approve). Both land on the
   same target status; `recordTaskTransition`'s `via` tag (`"reject"` vs.
-  `"review-feedback"`/`"suggestions-feedback"`/`"ci-feedback"`/`"pr-comment-feedback"`) is what tells
+  `"review-feedback"`/`"ci-feedback"`/`"pr-comment-feedback"`) is what tells
   them apart in the transition log and the `/ws/tasks` stream.
 - **`* → failed`** fires automatically on session exit (a `claimed`/
   `in_progress` task whose session dies is failed, not left pointing at a
@@ -607,9 +606,9 @@ unresolved dependency state.
 
 ### Collected nits
 
-A suggestions round costs a fresh worker session and a CI run, so an approval
-starts none. The task proceeds like an approval with no suggestions, and each
-one is stored in the `collected_nits` table (project, task, PR, file, line,
+An approval's suggestions send nothing back to the worker: that would cost a
+fresh session and a CI run. The task proceeds like an approval with no
+suggestions, and each one is stored in the `collected_nits` table (project, task, PR, file, line,
 kind, text) for a later sweep; `sweep_issue_number` stays empty until a sweep
 covers it. A suggestion with no kind is stored as `other`. The task's review
 history says how many were collected, and the event is logged with the task's
@@ -619,7 +618,8 @@ A suggestion tagged `defect` counts as a warning and sends the task back.
 Comments inside an approving GitHub review are collected only if every body
 opens with a suggestion tag (`[suggestion]`, `[suggestion · test]`,
 `[suggestion · docs]`, `[suggestion · nit]`, `[docs]` or `[nit]`). One comment
-with another tag, or none, returns the whole batch to the worker.
+with another tag, or none, returns the whole batch to the worker as an ordinary
+PR comment round, which spends a round and carries no approval.
 
 Nothing is collected from a review run that did not finish.
 
@@ -1284,7 +1284,7 @@ approval` (generic on purpose, no title: a notification tray is outside the
 ### Rounds
 
 A task can run several rounds: the first implementation, then review fixes,
-suggestions, CI fixes, PR comments, conflict fixes, a rebase or a retry. Each
+CI fixes, PR comments, conflict fixes, a rebase or a retry. Each
 round is a task session, and `session_usage` records what started it
 (`frontend/src/lib/roundLabels.ts` holds the names).
 
@@ -1322,7 +1322,7 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   the task detail shows **The worker's last message**. **Re-review** reviews the
   same commit; **Send back** starts the worker again.
 - `review-return-failed` — Mullion could not restart the worker for feedback
-  waiting on it (review findings or suggestions, new PR comments, a failed
+  waiting on it (review findings, new PR comments, a failed
   check), five times with its host reachable. The card names the host. Use
   **Send back** to try again, or re-review or approve the task. While it is
   still retrying, the card says "retrying the worker", or that it is waiting for
@@ -1784,17 +1784,15 @@ than 5 tasks the page shows the task count instead of a median.
 | First start to merge       | First session to `merged_at`                                          | tasks with no session                                                                           |
 | Last review start to merge | `reviewing_at` to `merged_at`                                         | tasks never reviewed                                                                            |
 | Merged with no fix round   | Share whose automatic round counter is 0                              | —                                                                                               |
-| Had a suggestions round    | Share with a session started for suggestions                          | tasks with no usage record                                                                      |
 | Tokens per merged task     | Median of each task's sum over its sessions                           | tasks with no session, or with a session that has no usage record or whose usage was never read |
 
 The first start is the earliest session of the task, because `claimed_at` is
 set again every time a task goes back to a worker.
 
 The fix round counter goes up when a task returns to a worker for review
-findings, a red CI check or PR comments, and when a suggestions round asks for
-another review. Conflict and rebase rounds, plain suggestions rounds (unless the
-worker asks for a re-review), retries and a human's **Send back** do not raise
-it.
+findings, a red CI check or PR comments, and when a worker whose round carried
+its approval asks for another review. Conflict and rebase rounds, retries and a
+human's **Send back** do not raise it.
 
 Tokens keep **new input** (input plus cache writes), **cache reads** and
 **output** apart. The shares by round type and agent are shares of new input
@@ -1928,8 +1926,8 @@ each spawn site checks to pick the right resolver.
 
 **Models per round.** `taskMaster.roundModels` (Settings → Models, each agent's
 "Task Master rounds" part) gives a follow-up round its own worker model per
-agent, for the `suggestions`, `ci`, `conflict`, `rebase` and `pr-comment` rounds,
-for example `{ "suggestions": { "claude": "sonnet" } }`. An empty value reads
+agent, for the `ci`, `conflict`, `rebase` and `pr-comment` rounds, for example
+`{ "ci": { "claude": "sonnet" } }`. An empty value reads
 "Same as implementer", for opencode too. It sits below the task's
 model override and the issue's `Model:` line and above the install-wide
 default. It is empty by default. A claim, a Retry, a Reject and a
@@ -2272,9 +2270,9 @@ per thread) past untrusted comments, so an outsider flood can't crowd out an
 earlier maintainer comment. A missing association is treated as untrusted.
 
 The same rule covers **pull request review comments**. Only trusted authors'
-unresolved comments return a task to its worker, or count toward the
-"approved, with suggestions" round (or are [collected](#collected-nits) when
-all are tagged as suggestions). A comment from anyone else starts no round,
+unresolved comments return a task to its worker (or are
+[collected](#collected-nits) when they sit in an approving review and all are
+tagged as suggestions). A comment from anyone else starts no round,
 spends none, and is logged by author. If the repository requires conversations
 to be resolved, its thread still blocks the merge, and the task then shows as
 needing a human ("blocked on unresolved review conversations"). The PR view's

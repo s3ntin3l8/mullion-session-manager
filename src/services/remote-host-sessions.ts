@@ -755,7 +755,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     },
 
     /**
-     * Reads a suggestions-round worker's re-review request file off this
+     * Reads a carried-approval worker's re-review request file off this
      * agent's own filesystem (`taskRereviewRequestPath`). Same shape and
      * version-skew posture as `readTaskCommitTitle`: a 404 from a peer
      * build without the route throws HostRequestError, never collapses into

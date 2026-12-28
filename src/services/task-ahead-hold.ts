@@ -315,7 +315,7 @@ export async function holdForTaskAhead(
 
   if (heldThisRound(task) || !project.mergeOnApprove) return false;
   // A review that already reads this head must not have it rebased under it. A
-  // suggestions round keeps its handle for the carried approval: nothing runs.
+  // carried approval keeps its handle: nothing runs.
   const reviewed = task.reviewSessionId !== null || task.reviewRunId !== null;
   if (reviewed && task.approvalCarriedAt === null) return false;
   // Parked for a human already: nothing to wait out.

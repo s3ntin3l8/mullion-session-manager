@@ -147,8 +147,7 @@ describe("PR review comment trust", () => {
       comment(maintainer, TRUSTED_TEXT, "APPROVED"),
       comment(outsider, UNTRUSTED_TEXT, "COMMENTED", "2026-08-21T10:00:00Z"),
     ]);
-    // Every trusted comment is an approval, so this stays a suggestions round.
-    expect(row.lastAutoReturnReason).toBe("suggestions");
+    expect(row.lastAutoReturnReason).toBe("pr-comment");
     expect(prompt).toContain(TRUSTED_TEXT);
     expect(prompt).not.toContain(UNTRUSTED_TEXT);
     expect(row.lastPrReviewCommentAt?.toISOString()).toBe("2026-08-20T10:00:00.000Z");

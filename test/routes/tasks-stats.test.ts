@@ -110,7 +110,6 @@ describe("GET /api/tasks/stats", () => {
     expect(current.working.median).toBe(4 * HOUR);
     expect(current.reviewToMerge.median).toBe(HOUR);
     expect(current.noFixRound).toEqual({ count: 1, share: 0 });
-    expect(current.suggestionsRound).toEqual({ count: 1, share: 1 });
     expect(current.tokens).toMatchObject({
       count: 1,
       medianNewInput: 600,
@@ -156,7 +155,6 @@ describe("GET /api/tasks/stats", () => {
     expect(current.waiting).toEqual({ count: 0, median: null, p90: null });
     expect(current.working.count).toBe(3);
     expect(current.reviewToMerge.count).toBe(0);
-    expect(current.suggestionsRound.count).toBe(3);
     // Only the retried task has every session read.
     expect(current.tokens.count).toBe(1);
   });
