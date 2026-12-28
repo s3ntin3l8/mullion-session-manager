@@ -114,6 +114,7 @@ export function stubFakeWebSocket(openImmediately: boolean) {
 export function getLatestTermInstance() {
   const results = (Terminal as unknown as ReturnType<typeof vi.fn>).mock.results;
   return results[results.length - 1]!.value as {
+    open: ReturnType<typeof vi.fn>;
     paste: ReturnType<typeof vi.fn>;
     attachCustomKeyEventHandler: ReturnType<typeof vi.fn>;
     hasSelection: ReturnType<typeof vi.fn>;
@@ -203,8 +204,7 @@ export function oscRegex() {
   );
 }
 
-// Once the fake socket reports OPEN, the component's own "open" handler also
-// fires a resize JSON send (see TerminalPane.tsx's sendResizeIfOpen) — so the
+// The component also sends resize JSON over this socket — so the
 // OSC push is not reliably `mock.calls[0]`. Scan every send for the one that
 // decodes to the OSC 10/11 format instead of assuming call order.
 //

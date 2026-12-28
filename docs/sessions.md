@@ -281,6 +281,21 @@ quota Mullion already has cached and never waits for Runway, so an install where
 nothing else polls it (Task Master off, no quota view open) can give its first
 spawn after a restart no warning.
 
+## Two screens on one session
+
+A session has one terminal size, shared by every screen that shows it. The size follows the screen in
+use:
+
+- A dashboard that opens a session nobody else is showing sets the size, as does one whose pane is
+  resized while the size is still the one it set.
+- Clicking, tapping or typing in a terminal shown at another size takes it over. Opening, scrolling,
+  hovering or restoring a workspace does not.
+- The other screens show the terminal at that size: with a smaller font if it does not fit (down to
+  8px, then it is cut off), with empty space if there is room to spare.
+
+When the other screen is closed, the terminal keeps its size until you click or type in it.
+`mullion session attach` in a terminal always sends its own size.
+
 ## Ending a session
 
 Killing a session ends its program and closes its pane. **Close pane** (and a

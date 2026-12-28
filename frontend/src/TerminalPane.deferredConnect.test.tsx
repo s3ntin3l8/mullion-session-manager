@@ -74,7 +74,7 @@ describe("TerminalPane deferred initial connect (issue #676 frontend follow-up)"
     // openImmediately=false: the fake socket's readyState starts at
     // CONNECTING, same as a real handshake — collapsing that gap (as
     // openImmediately=true does) would hide the very race this test exists
-    // to catch, since sendResizeIfOpen()'s readyState gate would trivially
+    // to catch, since the send's readyState gate would trivially
     // pass the instant `ws` is assigned instead of only once truly "open."
     stubFakeWebSocket(false);
     const resizeObserver = stubManualResizeObserver();
@@ -125,10 +125,14 @@ describe("TerminalPane deferred initial connect (issue #676 frontend follow-up)"
     act(() => {
       fakeSocket.readyState = 1;
       for (const handler of fakeSocket._openHandlers) handler();
+      // The size is sent on the first geometry, not on open.
+      for (const handler of fakeSocket._messageHandlers) {
+        handler({ data: JSON.stringify({ type: "geometry", cols: 80, rows: 24 }) });
+      }
     });
 
     // The frame that actually reached session 330's pty in the incident was
-    // this resize (from the `open` handler's sendResizeIfOpen), not the WS
+    // this resize (sent once the socket is up), not the WS
     // URL — getOrCreate() (pty-manager.ts) ignores cols/rows for a session
     // that's already alive, which a promoted session always is by the time
     // its pane attaches.

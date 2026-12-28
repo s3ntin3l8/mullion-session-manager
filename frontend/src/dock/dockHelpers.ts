@@ -680,7 +680,7 @@ export function dockMonitorFullMinHeightPx(fontSize: number, padding: number): n
 
 // Dock master-detail rework — dockMonitorMinHeightPx (above) is a hard FLOOR:
 // the minimum that avoids pty-manager.ts's MIN_TERMINAL_ROWS clamp latching
-// TerminalPane's cappedBelowFloor permanently true. It is not a comfortable
+// TerminalPane's "Pane too small" hint on for good. It is not a comfortable
 // DEFAULT — the server clamps UP to MIN_TERMINAL_ROWS regardless of what the
 // client asks for (pty-manager.ts's clampTerminalSize), so a pane sized to
 // exactly this floor has room for the minimum four rows. COMFORT_LOG_ROWS

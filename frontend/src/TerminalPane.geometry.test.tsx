@@ -133,125 +133,6 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     expect(screen.getByText("Pane too small")).toBeInTheDocument();
   });
 
-  // Narrow-pane font auto-fit — when the container is too small for the
-  // server's floor at the configured font size but WOULD fit it at a
-  // smaller one, TerminalPane should shrink the font (rather than leave the
-  // grid clipped past the pane's own edge), and the "Pane too small" hint
-  // should clear once that shrink actually resolves things. Unlike every
-  // other test in this file — which treats proposeDimensions() as a flat
-  // container-size knob (`mockInitialTermSize`) — this test makes it
-  // font-size-aware, because that's the one dimension this feature actually
-  // depends on: a smaller font must report more achievable columns for the
-  // same physical container.
-  it("shrinks the font instead of leaving the grid clipped, and clears the hint once it fits", () => {
-    stubFakeWebSocket(true);
-    renderPane();
-
-    const baseCols = 25;
-    const baseRows = 9;
-    const proposedAt = (fontSize: number) => ({
-      cols: Math.floor(baseCols * (14 / fontSize)),
-      rows: Math.floor(baseRows * (14 / fontSize)),
-    });
-    getLatestFitAddonInstance().proposeDimensions.mockImplementation(() => {
-      const fontSize = (getLatestTermInstance().options.fontSize as number | undefined) ?? 14;
-      // Cell width scales ~linearly with font size — the same assumption
-      // computeFitFontSize's own ratio math makes, mirrored here so this
-      // stand-in behaves like a real container would.
-      return proposedAt(fontSize);
-    });
-    // Stands in for the real FitAddon.fit(): applies whatever
-    // proposeDimensions() would report at the font size current when it
-    // fires — same "queue one callback to model the real resize side
-    // effect" pattern every other geometry test in this file uses.
-    fitCallbackQueue.push(() => {
-      const term = getLatestTermInstance();
-      const fontSize = (term.options.fontSize as number | undefined) ?? 14;
-      const proposed = proposedAt(fontSize);
-      term.cols = proposed.cols;
-      term.rows = proposed.rows;
-    });
-
-    act(() => {
-      for (const handler of fakeSocket._messageHandlers) {
-        handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 9, minCols: 40, minRows: 4 }),
-        });
-      }
-    });
-
-    const term = getLatestTermInstance();
-    // 25/40 = 0.625 cols ratio (the binding constraint over 9/4);
-    // 14 * 0.625 = 8.75, floored to 8 — at MIN_RENDER_FONT_SIZE, not below
-    // it, so still achievable.
-    expect(term.options.fontSize).toBe(8);
-    // At fontSize 8 the container now proposes floor(25 * 14/8) = 43 cols,
-    // clearing the 40-col floor — refit()'s own pre-existing capped-branch
-    // re-check (unmodified by this feature) is what clears the hint here.
-    expect(screen.queryByText("Pane too small")).not.toBeInTheDocument();
-  });
-
-  // Independent code review — the shrink test above proves the font goes
-  // DOWN; this proves it comes back UP once the pane is genuinely spacious
-  // again, via a pure container resize with no settings/theme change
-  // involved (refit()'s own fitRetryTick bump, not the geometry handler —
-  // see that bump's own comment for why a resize-only path needs it too).
-  it("restores the configured font once the container grows back past the floor", () => {
-    stubFakeWebSocket(true);
-    const resizeObserver = stubManualResizeObserver();
-    renderPane();
-    act(() => {
-      resizeObserver.fire(); // deferred initial connect (issue #676)
-    });
-
-    let baseCols = 25;
-    let baseRows = 9;
-    const proposedAt = (fontSize: number) => ({
-      cols: Math.floor(baseCols * (14 / fontSize)),
-      rows: Math.floor(baseRows * (14 / fontSize)),
-    });
-    getLatestFitAddonInstance().proposeDimensions.mockImplementation(() => {
-      const fontSize = (getLatestTermInstance().options.fontSize as number | undefined) ?? 14;
-      return proposedAt(fontSize);
-    });
-    const settle = () => {
-      const term = getLatestTermInstance();
-      const fontSize = (term.options.fontSize as number | undefined) ?? 14;
-      const proposed = proposedAt(fontSize);
-      term.cols = proposed.cols;
-      term.rows = proposed.rows;
-    };
-    fitCallbackQueue.push(settle);
-
-    act(() => {
-      for (const handler of fakeSocket._messageHandlers) {
-        handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 9, minCols: 40, minRows: 4 }),
-        });
-      }
-    });
-    const term = getLatestTermInstance();
-    expect(term.options.fontSize).toBe(8); // same shrink as the test above
-
-    // The container genuinely widens — 50x20 comfortably fits the 40x4
-    // floor even at the full configured 14px font, unlike the earlier
-    // 25x9 (which only fit once shrunk). Several settle callbacks queued
-    // since the resize->tick->re-measure->resize chain can take a few
-    // internal passes to converge (see fitRetryTick's own comment) — see
-    // that settle-cascade converging is exactly what this test is
-    // verifying, not a fixed call count.
-    baseCols = 50;
-    baseRows = 20;
-    for (let i = 0; i < 5; i++) fitCallbackQueue.push(settle);
-
-    act(() => {
-      resizeObserver.fire();
-    });
-
-    expect(term.options.fontSize).toBe(14);
-    expect(screen.queryByText("Pane too small")).not.toBeInTheDocument();
-  });
-
   it("is a no-op when the server echoes a fitted five-row grid", () => {
     stubFakeWebSocket(true);
     mockInitialTermSize.cols = 40;
@@ -293,9 +174,9 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     expect(screen.getByText("Pane too small")).toBeInTheDocument();
   });
 
-  // mullion-reviewer, PR "target the PTY floor" — fitFloorRef is now set
+  // mullion-reviewer, PR "target the PTY floor" — the floor is now known
   // from every pane's very first geometry echo (it's just the constant
-  // floor), so applyFontFit runs on every settings/theme change for every
+  // floor), so the font fit runs on every settings/theme change for every
   // pane, INCLUDING a `display:none` one dockview keeps mounted (a restored
   // workspace's inactive tabs — see the settings-sync effect's own comment
   // on that). FitAddon.proposeDimensions() reads `getComputedStyle(...)
@@ -310,7 +191,7 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     stubFakeWebSocket(true);
     renderPane();
 
-    // Establishes fitFloorRef (any valid echo does, post-fix) without
+    // Establishes the floor (any valid echo does, post-fix) without
     // implying the pane is actually too small.
     act(() => {
       for (const handler of fakeSocket._messageHandlers) {
@@ -392,156 +273,6 @@ describe("TerminalPane geometry sync (issue: small panes/floating windows ignori
     // lastRows captured at mount (20/8) and re-send an already-redundant
     // {cols:40,rows:10} frame right back to the server it just came from.
     expect(fakeWsSend.mock.calls.length).toBe(sendsAfterGeometry);
-  });
-
-  // Hermes review, PR #708 — the previous test above simulates the server's
-  // resize "taking effect" by manually overwriting term.cols/rows, which is
-  // accurate for the mock's own no-op fit() but hides a real interaction:
-  // on a genuinely too-small CONTAINER, the real fitAddon.fit() re-measures
-  // and shrinks xterm back down on every subsequent layout event, no matter
-  // what term.resize() just set it to — so without the refit()-side guard,
-  // every later ResizeObserver delivery (not just a real resize of this
-  // pane) would re-trigger fit() -> shrink -> mismatch -> a fresh resize
-  // send, forever bouncing between the container's real size and the
-  // server's floor. This test's fitCallbackQueue entry stands in for that
-  // real fit()-shrinks-back behavior; the guard's job is to never let it run
-  // at all while capped below the floor and the container hasn't grown.
-  it("does not re-fit (and re-shrink) a still-too-small container on a later layout event", () => {
-    stubFakeWebSocket(true);
-    const resizeObserver = stubManualResizeObserver();
-    // The container can only ever fit 20x3 — unlike the previous test, this
-    // stays true for the rest of the test (nothing widens the container),
-    // so proposeDimensions() keeps reporting the same too-small size.
-    mockInitialTermSize.cols = 20;
-    mockInitialTermSize.rows = 3;
-
-    renderPane();
-    act(() => {
-      resizeObserver.fire(); // deferred initial connect (issue #676)
-    });
-
-    act(() => {
-      for (const handler of fakeSocket._messageHandlers) {
-        handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
-        });
-      }
-    });
-    const term = getLatestTermInstance();
-    expect(term.resize).toHaveBeenCalledWith(40, 4);
-    term.cols = 40;
-    term.rows = 4;
-
-    const fitAddon = getLatestFitAddonInstance();
-    const fitCallsAfterGeometry = fitAddon.fit.mock.calls.length;
-    const sendsAfterGeometry = fakeWsSend.mock.calls.length;
-    // Stands in for the real xterm.js FitAddon: if refit() ever calls
-    // fit() again while still capped, this callback fires and shrinks the
-    // terminal right back down to what the (unchanged) container reports.
-    fitCallbackQueue.push(() => {
-      term.cols = 20;
-      term.rows = 3;
-    });
-
-    act(() => {
-      resizeObserver.fire(); // e.g. an unrelated sibling pane's own resize
-    });
-
-    expect(fitAddon.fit.mock.calls.length).toBe(fitCallsAfterGeometry);
-    expect(term.cols).toBe(40);
-    expect(term.rows).toBe(4);
-    expect(fakeWsSend.mock.calls.length).toBe(sendsAfterGeometry);
-  });
-
-  // The counterpart to the test above — once the container genuinely grows
-  // past the floor, refit() must stop skipping and resume normal fit()/
-  // resize-send behavior.
-  it("resumes normal fit()/resize once the container grows past the floor", () => {
-    stubFakeWebSocket(true);
-    const resizeObserver = stubManualResizeObserver();
-    mockInitialTermSize.cols = 20;
-    mockInitialTermSize.rows = 3;
-
-    renderPane();
-    act(() => {
-      resizeObserver.fire();
-    });
-    act(() => {
-      for (const handler of fakeSocket._messageHandlers) {
-        handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
-        });
-      }
-    });
-    const term = getLatestTermInstance();
-    term.cols = 40;
-    term.rows = 4;
-
-    // The container widens past the floor — proposeDimensions() (and the
-    // real fit() it stands in for) now reports 80x24.
-    mockInitialTermSize.cols = 80;
-    mockInitialTermSize.rows = 24;
-    fitCallbackQueue.push(() => {
-      term.cols = 80;
-      term.rows = 24;
-    });
-    const sendsBeforeGrow = fakeWsSend.mock.calls.length;
-
-    act(() => {
-      resizeObserver.fire();
-    });
-
-    expect(term.cols).toBe(80);
-    expect(term.rows).toBe(24);
-    const resizeMessages = fakeWsSend.mock.calls
-      .slice(sendsBeforeGrow)
-      .map(([data]) => JSON.parse(data as string) as { type?: string; cols?: number });
-    expect(resizeMessages.some((m) => m.type === "resize" && m.cols === 80)).toBe(true);
-  });
-
-  // Independent code review, PR #708 — the growth test above lands strictly
-  // ABOVE the floor, which sends a real resize and lets the geometry
-  // handler clear the hint the ordinary way. This test grows the container
-  // to land EXACTLY on the floor: refit()'s own `term.cols === lastCols &&
-  // term.rows === lastRows` guard means no resize is ever sent for that
-  // case (nothing about the applied size actually changed), so no fresh
-  // geometry echo ever arrives either — without refit() re-evaluating
-  // cappedBelowFloor itself, the hint would stay stuck up forever even
-  // though the pane is no longer too small.
-  it('clears "Pane too small" when the container grows to exactly the floor, with no resize round trip', () => {
-    stubFakeWebSocket(true);
-    const resizeObserver = stubManualResizeObserver();
-    mockInitialTermSize.cols = 20;
-    mockInitialTermSize.rows = 3;
-
-    renderPane();
-    act(() => {
-      resizeObserver.fire();
-    });
-    act(() => {
-      for (const handler of fakeSocket._messageHandlers) {
-        handler({
-          data: JSON.stringify({ type: "geometry", cols: 40, rows: 4, minCols: 40, minRows: 4 }),
-        });
-      }
-    });
-    const term = getLatestTermInstance();
-    term.cols = 40;
-    term.rows = 4;
-    expect(screen.getByText("Pane too small")).toBeInTheDocument();
-
-    // The container grows to EXACTLY the floor — fit() would compute the
-    // same 40x4 the pty is already running at, a true no-op.
-    mockInitialTermSize.cols = 40;
-    mockInitialTermSize.rows = 4;
-    const sendsBeforeGrow = fakeWsSend.mock.calls.length;
-
-    act(() => {
-      resizeObserver.fire();
-    });
-
-    expect(screen.queryByText("Pane too small")).not.toBeInTheDocument();
-    expect(fakeWsSend.mock.calls.length).toBe(sendsBeforeGrow);
   });
 
   it("fits a 45x5 mobile pane at the configured font after a stale attach echo", () => {

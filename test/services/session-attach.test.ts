@@ -165,6 +165,28 @@ describe("a terminal attach only connects", () => {
     ws.close();
   });
 
+  it("tells every attached client the size, and a newcomer that it is not alone", async () => {
+    const port = await listen();
+    const id = await untrackedRow();
+    await listenOnMaster(id);
+    liveness("alive");
+    const geometry = (others?: boolean, cols = 80) =>
+      expect.objectContaining({ type: "geometry", cols, ...(others !== undefined && { others }) });
+
+    const first = attach(port, id);
+    await vi.waitFor(() => expect(first.text).toEqual([geometry(false)]));
+    const second = attach(port, id);
+    await vi.waitFor(() => expect(second.text).toEqual([geometry(true)]));
+
+    second.ws.send(JSON.stringify({ type: "resize", cols: 111, rows: 33 }));
+    await vi.waitFor(() => {
+      expect(first.text.at(-1)).toEqual(geometry(undefined, 111));
+      expect(second.text.at(-1)).toEqual(geometry(undefined, 111));
+    });
+    first.ws.close();
+    second.ws.close();
+  });
+
   it("drops input past the queue cap while liveness is being read", async () => {
     const port = await listen();
     const id = await untrackedRow();

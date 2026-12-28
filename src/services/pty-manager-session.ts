@@ -2566,8 +2566,8 @@ export class SessionRuntime {
     // Deliberately does NOT cancel a pending redraw-nudge cycle (unlike
     // kill()/onExit below). It's tempting to think a real resize already
     // forces its own repaint, making a pending synthetic dip/restore
-    // redundant — but the frontend's on-open resize (TerminalPane.tsx,
-    // sendResizeIfOpen) has no delta guard and fires on every attach even
+    // redundant — but the frontend's resize on attaching alone
+    // (terminal-pane/mountSizing.ts) has no delta guard and fires even
     // when the size is unchanged, which lands here as a same-size resize().
     // A same-size resize is a kernel-level TIOCSWINSZ no-op (no SIGWINCH) —
     // see redraw-nudge.ts's own header comment. If this cancelled the

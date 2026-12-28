@@ -8,6 +8,11 @@
 // the effect uses `bag.*`. The settings-sync effect's refs (`termRef`,
 // `prefsRef`, `wsRef`) are a different channel and are not this object.
 
+export interface GridSize {
+  cols: number;
+  rows: number;
+}
+
 export interface MountBag {
   destroyed: boolean;
   ws: WebSocket | null;
@@ -19,7 +24,14 @@ export interface MountBag {
   replayCompleteGeneration: number;
   lastCols: number;
   lastRows: number;
-  cappedBelowFloor: boolean;
+  /** The server's MIN_TERMINAL_COLS/ROWS floor, once a geometry named or implied it. */
+  floor: GridSize | null;
+  /** The size the server last named on this connection. */
+  serverGrid: GridSize | null;
+  /** Whether the current size is the one this pane set (see mountSizing.ts). */
+  owns: boolean;
+  /** Sizes sent whose geometry echo has not arrived yet. */
+  sent: GridSize[];
   copyToastTimer: ReturnType<typeof setTimeout> | null;
   copyFailedToastTimer: ReturnType<typeof setTimeout> | null;
 }

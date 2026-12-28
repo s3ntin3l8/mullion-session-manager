@@ -4,12 +4,10 @@
 // atlas sequence, OSC 10/11/12 registration, and the cleanup list stayed
 // in the effect. Shared mutable locals are the explicit MountBag, not refs.
 
-import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import type { Dispatch, SetStateAction } from "react";
 import type { GeometryMessage } from "../../../src/shared/ws-protocol.js";
 import type { AppSettings } from "../api/types.js";
-import { clampTerminalGridSize } from "../lib/terminalGridSize.js";
 import { useDashboardStore } from "../store/index.js";
 import type { MountBag } from "./mountBag.js";
 
@@ -18,16 +16,12 @@ type ConnectionStatus = "connecting" | "open" | "reconnecting" | "failed" | "end
 
 export interface MountConnectionDeps {
   term: Terminal;
-  fitAddon: FitAddon;
-  sendResizeIfOpen: () => void;
+  onGeometry: (geo: GeometryMessage) => void;
   setStatus: Dispatch<SetStateAction<ConnectionStatus>>;
   setReconnectAttempt: Dispatch<SetStateAction<number>>;
   setAttachIncompatible: Dispatch<SetStateAction<boolean>>;
-  setPaneTooSmall: Dispatch<SetStateAction<boolean>>;
-  setFitRetryTick: Dispatch<SetStateAction<number>>;
   wsRef: { current: WebSocket | null };
   pendingOscRef: { current: string | null };
-  fitFloorRef: { current: { cols: number; rows: number } | null };
   prefsRef: { readonly current: AppSettings["terminal"] };
   props: { params: { sessionId: number } };
   isGeometryMessage: (value: unknown) => value is GeometryMessage;
@@ -36,16 +30,12 @@ export interface MountConnectionDeps {
 export function attachMountConnection(bag: MountBag, deps: MountConnectionDeps) {
   const {
     term,
-    fitAddon,
-    sendResizeIfOpen,
+    onGeometry,
     setStatus,
     setReconnectAttempt,
     setAttachIncompatible,
-    setPaneTooSmall,
-    setFitRetryTick,
     wsRef,
     pendingOscRef,
-    fitFloorRef,
     prefsRef,
     props,
     isGeometryMessage,
@@ -78,6 +68,10 @@ export function attachMountConnection(bag: MountBag, deps: MountConnectionDeps) 
     bag.connectionGeneration += 1;
     const myGeneration = bag.connectionGeneration;
     let sawGeometry = false;
+    // No size is sent until the first geometry says who else is attached.
+    bag.serverGrid = null;
+    bag.owns = false;
+    bag.sent = [];
 
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${protocol}//${location.host}/ws/terminal?sessionId=${props.params.sessionId}&cols=${term.cols}&rows=${term.rows}`;
@@ -88,12 +82,6 @@ export function attachMountConnection(bag: MountBag, deps: MountConnectionDeps) 
 
     socket.addEventListener("open", () => {
       setStatus("open");
-      // The URL's cols/rows were captured when this connect() call was
-      // made, which can be stale if a deferred refit (below) corrected
-      // the terminal's size in the meantime — send whatever the terminal's
-      // current size actually is now that the socket is open, rather than
-      // waiting for the next real resize to reach the backend PTY.
-      sendResizeIfOpen();
       // Drain any OSC color push that was queued while the socket was
       // not OPEN (theme toggle during a reconnect).  The running program
       // always sees the latest theme once the connection is restored.
@@ -140,16 +128,6 @@ export function attachMountConnection(bag: MountBag, deps: MountConnectionDeps) 
         setStatus("ended");
         return;
       }
-      // Issue: small panes/floating windows ignoring input — the server
-      // floors a too-small resize (pty-manager.ts's MIN_TERMINAL_COLS/
-      // ROWS) and echoes back whatever it actually applied (see
-      // GeometryMessage's own doc comment). If that differs from this
-      // terminal's current grid, resize xterm to match — otherwise the
-      // program keeps drawing to columns/rows this viewport never shows,
-      // and typed input appears to do nothing even though it's reaching
-      // the pty. Also mirrored into lastCols/lastRows so the next refit()
-      // (ResizeObserver-driven) computes its own delta against reality
-      // instead of immediately trying to fight this back down.
       // Issue #1520 — the server dropped output for this connection under
       // backpressure; what's on screen may be garbled. Reset xterm and
       // re-arm the replay guards: the next binary frame is a fresh full
@@ -184,57 +162,7 @@ export function attachMountConnection(bag: MountBag, deps: MountConnectionDeps) 
               bag.replayCompleteGeneration = myGeneration;
           });
         }
-        // Narrow-pane font auto-fit — fitFloorRef holds the server's
-        // constant MIN_TERMINAL_COLS/ROWS floor (see that ref's own
-        // comment for why this must be the floor, not `geo.cols`/
-        // `geo.rows` themselves — those are this session's CURRENT
-        // applied geometry, which the client's own resizes below keep
-        // changing, and targeting a moving value like that is what fed
-        // the pre-fix feedback loop). `typeof` guards degrade a stale
-        // browser tab talking to a pre-floor-echo server safely: the
-        // fields are simply absent, fitFloorRef stays null, and the
-        // narrow-pane fit is inert rather than throwing.
-        if (typeof geo.minCols === "number" && typeof geo.minRows === "number") {
-          fitFloorRef.current = { cols: geo.minCols, rows: geo.minRows };
-        }
-        if (geo.cols !== term.cols || geo.rows !== term.rows) {
-          // Hermes review — geo.cols/rows come straight off the wire (an
-          // untyped GeometryMessage routes/terminal.ts forwards verbatim)
-          // and are trusted as already within MAX_TERMINAL_COLS/ROWS
-          // because the SAME-version backend's own clampTerminalSize()
-          // bounds session.size before ever echoing it. A remote-hosted
-          // session (this frame's own comment in TerminalPane.tsx) could be talking to a
-          // different-version host whose echo predates that ceiling —
-          // clamp here too so this path can't reintroduce the exact
-          // runaway TerminalPane.tsx and terminalGridSize.ts guard against. A no-op in the
-          // aligned case (geo is already within bounds by construction).
-          const clampedGeo = clampTerminalGridSize(geo.cols, geo.rows);
-          term.resize(clampedGeo.cols, clampedGeo.rows);
-          bag.lastCols = clampedGeo.cols;
-          bag.lastRows = clampedGeo.rows;
-          // A genuine floor override (as opposed to an echo merely
-          // confirming a resize this client initiated) is the signal that
-          // the settings-sync effect's font-fit check should (re-)run —
-          // this is the trigger for ENTERING a shrunk state; `refit()`
-          // in TerminalPane.tsx handles the trigger for LEAVING one.
-          setFitRetryTick((tick) => tick + 1);
-        }
-        // Hermes review, PR #708 — proposeDimensions() returns undefined
-        // when the container can't fit even one full character cell (a
-        // near-collapsed pane, or the brief zero-height layout state
-        // during a drag). Treating that as "not too small" hid the hint
-        // exactly when the pane was most unusable; undefined now counts
-        // as too small, same as a proposed size that's genuinely smaller
-        // than the floor.
-        const proposed = fitAddon.proposeDimensions();
-        const floorCols =
-          fitFloorRef.current?.cols ?? (typeof geo.minCols === "number" ? geo.minCols : geo.cols);
-        const floorRows =
-          fitFloorRef.current?.rows ?? (typeof geo.minRows === "number" ? geo.minRows : geo.rows);
-        const tooSmall =
-          proposed === undefined || proposed.cols < floorCols || proposed.rows < floorRows;
-        bag.cappedBelowFloor = tooSmall;
-        setPaneTooSmall(tooSmall);
+        onGeometry(geo);
       }
     });
 

@@ -25,8 +25,8 @@
 //
 // Verified by reading the whole handler (not just grepping for "type:")
 // that these three are the only JSON frame shapes that exist on this socket:
-// ResizeMessage flows browser->server only (TerminalPane.tsx's
-// sendResizeIfOpen), ExitedMessage and GeometryMessage flow server->browser
+// ResizeMessage flows browser->server only (terminal-pane/
+// mountSizing.ts), ExitedMessage and GeometryMessage flow server->browser
 // only (`session.onExit`'s handler and the post-clamp geometry echo in
 // attachSocketToSession, respectively).
 
@@ -51,8 +51,8 @@ export interface ExitedMessage {
 // dockview's own 300x300 default floating-group size) is silently clamped
 // server-side, so a ResizeMessage's cols/rows can never be trusted as the
 // terminal's actual applied geometry. This is the server's echo of what was
-// actually applied, sent once on attach and again after every resize() call
-// — see attachSocketToSession's own comment for why. The frontend uses it to
+// actually applied, sent once on attach and, to every attached client, again
+// after every resize() call — see attachSocketToSession's own comment for why. The frontend uses it to
 // keep xterm's own grid (and its "pane too small" hint) in sync with the PTY
 // it's actually attached to, rather than the size it asked for.
 //
@@ -63,8 +63,8 @@ export interface ExitedMessage {
 // `rows` instead (this session's current geometry, which the client's own
 // resizes keep changing) closes a feedback loop where each round trip
 // re-arms the fit against its own prior output and the font collapses to a
-// value independent of the user's configured size (see TerminalPane.tsx's
-// `applyFontFit`/`fitFloorRef` for the full story). Sent on every geometry
+// value independent of the user's configured size (see the frontend's
+// terminal-pane/mountSizing.ts). Sent on every geometry
 // echo rather than a separate one-shot message so the frontend never needs
 // its own fetch/negotiation just to learn a value that's already constant
 // server-side.
@@ -74,8 +74,8 @@ export interface ExitedMessage {
 // frames as an opaque, unvalidated pass-through (see isGeometryMessage's own
 // comment in TerminalPane.tsx) — a remote host still on a pre-this-fix wire
 // format genuinely omits these. Keep this optional so that contract stays
-// honest; TerminalPane.tsx's own `typeof geo.minCols === "number"` runtime
-// guard, not this type, is what actually enforces it — do not "simplify"
+// honest; the frontend's own `typeof geo.minCols === "number"` runtime
+// guard (in mountSizing.ts), not this type, is what actually enforces it — do not "simplify"
 // that guard away by making these fields required, or a version-skewed
 // remote host silently reintroduces the NaN-forever bug this file's own
 // history describes.
@@ -85,6 +85,8 @@ export interface GeometryMessage {
   rows: number;
   minCols?: number;
   minRows?: number;
+  /** Only on attach: other clients are attached too. Absent from older agents. */
+  others?: boolean;
 }
 
 // Issue #1520 — server->browser only. Sent after the server dropped PTY

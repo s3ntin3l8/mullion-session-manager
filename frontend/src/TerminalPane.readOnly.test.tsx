@@ -116,16 +116,19 @@ function latestTerm(): MockTerm {
 
 let wsSend: ReturnType<typeof vi.fn>;
 let openHandlers: Array<() => void>;
+let messageHandlers: Array<(event: { data: string }) => void>;
 function stubSocket() {
   wsSend = vi.fn();
   openHandlers = [];
+  messageHandlers = [];
   const socket = {
     readyState: 1,
     binaryType: "",
     send: wsSend,
     close: vi.fn(),
-    addEventListener: vi.fn((type: string, handler: () => void) => {
+    addEventListener: vi.fn((type: string, handler: (event?: unknown) => void) => {
       if (type === "open") openHandlers.push(handler);
+      if (type === "message") messageHandlers.push(handler);
     }),
   };
   vi.stubGlobal(
@@ -197,6 +200,8 @@ describe("TerminalPane readOnly (#3012)", () => {
     useDashboardStore.setState({ theme: "dark" });
     renderPane({ readOnly: true });
     act(() => openHandlers.forEach((open) => open()));
+    const geometry = JSON.stringify({ type: "geometry", cols: 80, rows: 24 });
+    act(() => messageHandlers.forEach((message) => message({ data: geometry })));
     act(() => useDashboardStore.setState({ theme: "light" }));
     const term = latestTerm() as MockTerm & {
       parser: { registerOscHandler: ReturnType<typeof vi.fn> };
