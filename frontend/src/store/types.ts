@@ -707,6 +707,10 @@ export interface WorkspacesSlice {
   layoutConflicts: Record<number, Record<string, unknown>>;
   // Set to make the restore effect load that workspace again.
   layoutReload: { id: number } | null;
+  // Restores that workspace's layout again if it is the one on screen.
+  reloadLayout: (id: number) => void;
+  // The server's copy, only when its revision is not the one on screen.
+  fetchNewerLayout: (id: number) => Promise<Workspace | undefined>;
   resolveLayoutConflict: (id: number, choice: "load" | "keep") => Promise<void>;
   // #3537 — replaces a workspace's pinned projects. Applied optimistically,
   // then the server's row; rolled back and rethrown on failure.

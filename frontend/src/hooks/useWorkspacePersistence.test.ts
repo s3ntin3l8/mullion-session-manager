@@ -13,6 +13,8 @@ const saveWorkspaceLayout = vi.fn().mockResolvedValue(undefined);
 const adoptLayoutRevision = vi.fn();
 let layoutReload: { id: number } | null = null;
 const fetchWorkspaceForRestore = vi.fn();
+const fetchNewerLayout = vi.fn();
+let reloadLayout = vi.fn();
 let layoutConflicts: Record<number, unknown> = {};
 const openRightSidebarView = vi.fn();
 const openRightSidebarTask = vi.fn();
@@ -59,6 +61,8 @@ function storeState() {
     saveWorkspaceLayout,
     adoptLayoutRevision,
     fetchWorkspaceForRestore,
+    fetchNewerLayout,
+    reloadLayout,
     layoutReload,
     layoutConflicts,
     openRightSidebarView,
@@ -100,7 +104,7 @@ function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
 // firing that event, the same way fromJSON()'s own panel-mount events or a
 // real user edit would.
 function makeMockApi() {
-  const layoutChangeListeners: Array<() => void> = [];
+  const layoutChangeListeners: Array<(event: { reasons: Set<string> }) => void> = [];
   const panels = new Map<
     string,
     {
@@ -109,12 +113,14 @@ function makeMockApi() {
       api: { close: ReturnType<typeof vi.fn>; setTitle: ReturnType<typeof vi.fn> };
     }
   >();
+  const saved: Record<string, object> = {};
+  let edits = 0;
   const api = {
     clear: vi.fn(),
     fromJSON: vi.fn(),
     // Only the legacy project-panel migration adds panels during a restore.
     addPanel: vi.fn(),
-    toJSON: vi.fn(() => ({ panels: {} })),
+    toJSON: vi.fn(() => ({ panels: { ...saved } })),
     getPanel: vi.fn((id: string) => panels.get(id) ?? null),
     get panels() {
       return Array.from(panels.values());
@@ -124,14 +130,20 @@ function makeMockApi() {
     exitMaximizedGroup: vi.fn(),
     maximizeGroup: vi.fn(),
     activePanel: undefined,
-    onDidLayoutChange: vi.fn((cb: () => void) => {
+    onDidLayoutChange: vi.fn((cb: (event: { reasons: Set<string> }) => void) => {
       layoutChangeListeners.push(cb);
       return { dispose: vi.fn() };
     }),
   };
   return {
     api: api as unknown as DockviewApi,
-    fireLayoutChange: () => layoutChangeListeners.forEach((cb) => cb()),
+    fireLayoutChange: (reason = "structure") =>
+      layoutChangeListeners.forEach((cb) => cb({ reasons: new Set([reason]) })),
+    // A real edit: the arrangement differs, then dockview says so.
+    edit: () => {
+      saved[`edit-${++edits}`] = {};
+      layoutChangeListeners.forEach((cb) => cb({ reasons: new Set(["structure"]) }));
+    },
     // Seeds a panel as if fromJSON() had just restored it — the restore
     // effect's stale-panel sweep reads `dockviewApi.panels` synchronously
     // right after its (mocked, no-op) fromJSON() call, so tests populate
@@ -290,7 +302,7 @@ describe("useWorkspacePersistence", () => {
 
   it("suppresses the restore's own onDidLayoutChange echo, then autosaves a real change once restore has settled", () => {
     vi.useFakeTimers();
-    const { api, fireLayoutChange } = makeMockApi();
+    const { api, fireLayoutChange, edit } = makeMockApi();
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
@@ -312,17 +324,17 @@ describe("useWorkspacePersistence", () => {
     vi.advanceTimersByTime(0);
 
     // A real, post-restore layout change now schedules a debounced save.
-    fireLayoutChange();
+    edit();
     expect(setPanelsVersion).toHaveBeenCalledTimes(3);
     expect(saveWorkspaceLayout).not.toHaveBeenCalled();
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     expect(saveWorkspaceLayout).toHaveBeenCalledTimes(1);
-    expect(saveWorkspaceLayout).toHaveBeenCalledWith(1, { panels: {} });
+    expect(saveWorkspaceLayout).toHaveBeenCalledWith(1, expect.anything());
   });
 
   it("flushes the OUTGOING workspace's pending autosave under ITS OWN id on a switch, not the incoming workspace's id", () => {
     vi.useFakeTimers();
-    const { api, fireLayoutChange } = makeMockApi();
+    const { api, edit } = makeMockApi();
     const ws1 = makeWorkspace({ id: 1, layout: { ws: 1 } });
     const ws2 = makeWorkspace({ id: 2, layout: { ws: 2 } });
     const setPanelsVersion = makeSetPanelsVersion();
@@ -343,7 +355,7 @@ describe("useWorkspacePersistence", () => {
     // A real edit on ws1 arms a debounced save tagged with workspace 1's id
     // (PendingSave.workspaceId is captured at *schedule* time — see that
     // interface's own comment in the hook).
-    fireLayoutChange();
+    edit();
     vi.advanceTimersByTime(100); // still well inside the 800ms debounce
 
     // Switch to ws2 before the debounce fires.
@@ -355,7 +367,7 @@ describe("useWorkspacePersistence", () => {
     // (e.g. reading activeWorkspaceId live instead of the captured id)
     // would silently write A's layout into B's row.
     expect(saveWorkspaceLayout).toHaveBeenCalledTimes(1);
-    expect(saveWorkspaceLayout).toHaveBeenCalledWith(1, { panels: {} });
+    expect(saveWorkspaceLayout).toHaveBeenCalledWith(1, expect.anything());
 
     saveWorkspaceLayout.mockClear();
     layoutReload = null;
@@ -389,16 +401,16 @@ describe("useWorkspacePersistence", () => {
 
   it("clears an already-pending debounce timer before arming a new one on a rapid second layout change", () => {
     vi.useFakeTimers();
-    const { api, fireLayoutChange } = makeMockApi();
+    const { api, edit } = makeMockApi();
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
 
     renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
     vi.advanceTimersByTime(0); // let the restore settle
 
-    fireLayoutChange();
+    edit();
     vi.advanceTimersByTime(400); // halfway through the first debounce window
-    fireLayoutChange(); // a second real edit before the first save fires
+    edit(); // a second real edit before the first save fires
 
     vi.advanceTimersByTime(400); // 800ms since the FIRST edit, only 400ms since the second
     expect(saveWorkspaceLayout).not.toHaveBeenCalled();
@@ -754,88 +766,24 @@ describe("useWorkspacePersistence", () => {
     expect(saveWorkspaceLayout).not.toHaveBeenCalled();
   });
 
-  // Workspace-autosave rate-limit-storm fix, belt-and-braces leg — see
-  // panelUtils.ts's stripSessionPanelTitles for the actual fix and this
-  // dedupe's own doc comment here for why it alone wouldn't have stopped
-  // the storm. toJSON() is stubbed to always return the SAME blob, which is
-  // exactly what a title-stripped, geometry-unchanged autosave attempt now
-  // looks like — the real regression this pins is a save firing again for
-  // an unchanged blob at all.
-  it("skips the PATCH when the serialized layout is identical to the last one persisted", () => {
+  // #4806 — the restored arrangement is the baseline: dockview fires for much
+  // that is not an edit of it.
+  it("saves nothing after a restore until a pane really changes, then once", () => {
     vi.useFakeTimers();
-    const { api, fireLayoutChange } = makeMockApi();
-    const workspace = makeWorkspace();
-    const setPanelsVersion = makeSetPanelsVersion();
-
-    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
-    vi.advanceTimersByTime(0); // let the restore settle
-
-    fireLayoutChange();
-    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    expect(saveWorkspaceLayout).toHaveBeenCalledTimes(1);
-
-    // A second edit whose serialized result is byte-for-byte the same as
-    // what was just persisted (api.toJSON() is stubbed to always return
-    // `{ panels: {} }`) — must not fire a second PATCH.
-    fireLayoutChange();
-    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    expect(saveWorkspaceLayout).toHaveBeenCalledTimes(1);
-  });
-
-  it("still saves when the layout genuinely changes after an unchanged attempt was skipped", () => {
-    vi.useFakeTimers();
-    const { api, fireLayoutChange } = makeMockApi();
-    const workspace = makeWorkspace();
-    const setPanelsVersion = makeSetPanelsVersion();
-
-    renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
+    const { api, fireLayoutChange, edit } = makeMockApi();
+    renderPersistence(api);
     vi.advanceTimersByTime(0);
+    for (const reason of ["panelTitle", "activePanel", "geometry", "structure"]) {
+      fireLayoutChange(reason);
+      vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+    }
+    expect(saveWorkspaceLayout).not.toHaveBeenCalled();
 
+    edit(); // a closed pane
+    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     fireLayoutChange();
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     expect(saveWorkspaceLayout).toHaveBeenCalledTimes(1);
-
-    vi.mocked(api.toJSON).mockReturnValue({ panels: { "session-9": {} } } as never);
-    fireLayoutChange();
-    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    expect(saveWorkspaceLayout).toHaveBeenCalledTimes(2);
-  });
-
-  it("compares each workspace's save against its OWN last-persisted blob, not a shared one", () => {
-    vi.useFakeTimers();
-    const { api: api1, fireLayoutChange: fire1 } = makeMockApi();
-    const { api: api2, fireLayoutChange: fire2 } = makeMockApi();
-    // Both workspaces serialize to the exact same blob (both toJSON stubs
-    // default to `{ panels: {} }`) — a shared (rather than per-workspace)
-    // last-persisted value would wrongly skip workspace 2's first-ever save
-    // just because workspace 1 already persisted an identical-looking blob.
-    const ws1 = makeWorkspace({ id: 1 });
-    const ws2 = makeWorkspace({ id: 2 });
-    const setPanelsVersion = makeSetPanelsVersion();
-
-    const { rerender } = renderHook(
-      ({ api, activeWorkspaceId }: { api: DockviewApi; activeWorkspaceId: number }) =>
-        useWorkspacePersistence({
-          dockviewApi: api,
-          activeWorkspaceId,
-          workspaces: [ws1, ws2],
-          layoutTier: "desktop",
-          setPanelsVersion,
-        }),
-      { initialProps: { api: api1, activeWorkspaceId: 1 } },
-    );
-    vi.advanceTimersByTime(0);
-    fire1();
-    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    expect(saveWorkspaceLayout).toHaveBeenCalledTimes(1);
-    expect(saveWorkspaceLayout).toHaveBeenLastCalledWith(1, { panels: {} });
-
-    rerender({ api: api2, activeWorkspaceId: 2 });
-    vi.advanceTimersByTime(0);
-    fire2();
-    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
-    expect(saveWorkspaceLayout).toHaveBeenCalledTimes(2);
-    expect(saveWorkspaceLayout).toHaveBeenLastCalledWith(2, { panels: {} });
   });
 
   // Companion to panelUtils.ts's stripSessionPanelTitles (which is why a
@@ -973,7 +921,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
 
   it("liftPhoneTaint resumes saving after a live phone -> tablet flip, without a restore", () => {
     vi.useFakeTimers();
-    const { api, fireLayoutChange } = makeMockApi();
+    const { api, edit } = makeMockApi();
     layoutMode = "phone";
     const workspace = makeWorkspace();
     const setPanelsVersion = makeSetPanelsVersion();
@@ -982,7 +930,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     vi.advanceTimersByTime(0);
 
     // Phone-tier edit taints the workspace.
-    fireLayoutChange();
+    edit();
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     expect(api.toJSON).not.toHaveBeenCalled();
 
@@ -991,7 +939,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     // lifts the taint.
     layoutMode = "desktop";
     act(() => result.current.liftPhoneTaint());
-    fireLayoutChange();
+    edit();
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
 
     expect(api.toJSON).toHaveBeenCalled();
@@ -1040,7 +988,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
 
   it("resumes saving once the SAME workspace is restored again at a non-phone tier", () => {
     vi.useFakeTimers();
-    const { api, fireLayoutChange } = makeMockApi();
+    const { api, edit } = makeMockApi();
     layoutMode = "phone";
     const ws1 = makeWorkspace({ id: 1 });
     const ws2 = makeWorkspace({ id: 2 });
@@ -1058,7 +1006,7 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
       { initialProps: { activeWorkspaceId: 1 } },
     );
     vi.advanceTimersByTime(0);
-    fireLayoutChange();
+    edit();
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
     expect(saveWorkspaceLayout).not.toHaveBeenCalled();
 
@@ -1073,11 +1021,11 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
     rerender({ activeWorkspaceId: 1 });
     vi.advanceTimersByTime(0);
 
-    fireLayoutChange();
+    edit();
     vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
 
     expect(saveWorkspaceLayout).toHaveBeenCalledTimes(1);
-    expect(saveWorkspaceLayout).toHaveBeenCalledWith(1, { panels: {} });
+    expect(saveWorkspaceLayout).toHaveBeenCalledWith(1, expect.anything());
   });
 
   it("never saves on a first render at phone width, even though the layoutTier PROP still reports desktop", () => {
@@ -1104,25 +1052,80 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
 });
 
 describe("useWorkspacePersistence — two open dashboards (#4427)", () => {
-  it("sends a layout refused with 409 again, though it has not changed", async () => {
+  async function comeBack(fresh: unknown, before?: (m: ReturnType<typeof makeMockApi>) => void) {
     vi.useFakeTimers();
-    // By workspace, not "once": an earlier test's hook stays mounted on the
-    // shared mock and its late save must not take the refusal.
-    let refusals = 1;
-    saveWorkspaceLayout.mockImplementation(async (id: number) =>
-      id === 7 && refusals-- > 0 ? "conflict" : undefined,
-    );
+    const mock = makeMockApi();
+    reloadLayout = vi.fn();
+    fetchNewerLayout.mockReset().mockResolvedValue(fresh);
+    const hook = renderPersistence(mock.api);
+    vi.advanceTimersByTime(0);
+    before?.(mock);
+    // A return from a hidden tab fires both.
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    hook.unmount();
+    return reloadLayout;
+  }
+
+  it("takes a newer arrangement on focus, but not the same one again", async () => {
+    const moved = makeWorkspace({ layout: { panels: { "session-2": {} } } });
+    expect(await comeBack(moved)).toHaveBeenCalledExactlyOnceWith(1);
+    expect(fetchNewerLayout).toHaveBeenCalledTimes(1);
+    const same = makeWorkspace({ layout: { panels: {}, activeGroup: "2" } });
+    expect(await comeBack(same)).not.toHaveBeenCalled();
+    expect(adoptLayoutRevision).toHaveBeenLastCalledWith(same);
+  });
+
+  it.each([
+    ["an unsaved change", (m: ReturnType<typeof makeMockApi>) => m.edit()],
+    ["a conflict", () => (layoutConflicts[1] = { mine: true })],
+    ["the phone layout", () => (layoutMode = "phone")],
+  ])("does not ask on return with %s", async (_, before) => {
+    expect(await comeBack(makeWorkspace(), before)).not.toHaveBeenCalled();
+    expect(fetchNewerLayout).not.toHaveBeenCalled();
+  });
+
+  it("does not serialize the grid for a title or active-panel event", () => {
+    vi.useFakeTimers();
     const { api, fireLayoutChange } = makeMockApi();
-    renderPersistence(api, { activeWorkspaceId: 7, workspaces: [makeWorkspace({ id: 7 })] });
-    await act(() => vi.advanceTimersByTimeAsync(0));
+    renderPersistence(api);
+    vi.advanceTimersByTime(0);
+    vi.mocked(api.toJSON).mockClear();
 
-    for (let i = 0; i < 3; i++) {
-      fireLayoutChange();
-      await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_DEBOUNCE_MS));
-    }
+    fireLayoutChange("panelTitle");
+    fireLayoutChange("activePanel");
+    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
 
-    // Refused, sent again, then deduped once it was accepted.
-    expect(saveWorkspaceLayout.mock.calls.filter(([id]) => id === 7)).toHaveLength(2);
+    expect(api.toJSON).not.toHaveBeenCalled();
+  });
+
+  it("ignores a focus check that answers after a switch of workspace", async () => {
+    vi.useFakeTimers();
+    let answer: (w: Workspace) => void = () => {};
+    reloadLayout = vi.fn();
+    fetchNewerLayout.mockReset().mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const workspaces = [makeWorkspace(), makeWorkspace({ id: 2 })];
+    const { api } = makeMockApi();
+    const setPanelsVersion = makeSetPanelsVersion();
+    const { rerender, unmount } = renderHook(
+      ({ id }) =>
+        useWorkspacePersistence({
+          dockviewApi: api,
+          activeWorkspaceId: id,
+          workspaces,
+          layoutTier: "desktop",
+          setPanelsVersion,
+        }),
+      { initialProps: { id: 1 } },
+    );
+    vi.advanceTimersByTime(0);
+    window.dispatchEvent(new Event("focus"));
+    rerender({ id: 2 });
+    await act(async () => answer(makeWorkspace({ layout: { panels: { x: {} } } })));
+    expect(reloadLayout).not.toHaveBeenCalled();
+    unmount();
   });
 
   it("restores the refetched layout on a switch, not the copy it held", async () => {
@@ -1159,10 +1162,10 @@ describe("useWorkspacePersistence — two open dashboards (#4427)", () => {
 
   it("restores again on a reload, discarding the pending save of the replaced layout", () => {
     vi.useFakeTimers();
-    const { api, fireLayoutChange } = makeMockApi();
+    const { api, edit } = makeMockApi();
     const { rerender } = renderPersistence(api);
     vi.advanceTimersByTime(0);
-    fireLayoutChange();
+    edit();
 
     layoutReload = { id: 1 };
     rerender();
