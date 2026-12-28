@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process";
 import {
+  closeSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -310,11 +313,18 @@ export function mergeClaudeTrustedPath(
     }
     const merged: ClaudeGlobalConfig = { ...config, projects };
     // An atomic replace: a failure throws, the temp file is removed, the
-    // config is untouched and the dialog appears.
+    // config is untouched and the dialog appears. The temp file is flushed
+    // first, or a crash could publish it empty.
     const mode = statSync(realConfig).mode & 0o777;
     const tmp = `${realConfig}.tmp-${process.pid}`;
     try {
-      writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, { mode });
+      const fd = openSync(tmp, "w", mode);
+      try {
+        writeFileSync(fd, `${JSON.stringify(merged, null, 2)}\n`);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
       renameWithRetry(tmp, realConfig);
     } catch (err) {
       try {

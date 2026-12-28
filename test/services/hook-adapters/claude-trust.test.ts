@@ -13,6 +13,7 @@ import {
   writeFileSync,
   chmodSync,
   readdirSync,
+  fsyncSync,
   renameSync,
 } from "node:fs";
 import type * as NodeFs from "node:fs";
@@ -26,10 +27,10 @@ import {
   resolveClaudeGlobalConfigPath,
 } from "../../../src/services/hook-adapters/claude-trust.js";
 
-// A passthrough, so a test can make one rename fail the way Windows does.
+// A passthrough, so a test can watch the publish and fail a rename the way Windows does.
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFs>();
-  return { ...actual, renameSync: vi.fn(actual.renameSync) };
+  return { ...actual, fsyncSync: vi.fn(actual.fsyncSync), renameSync: vi.fn(actual.renameSync) };
 });
 
 // Real fs and real git in a temp dir — the behaviour under test is the file
@@ -96,12 +97,18 @@ describe("mergeClaudeTrustedPath", () => {
     expect(written.projects[worktree]).toBeUndefined();
   });
 
-  it("keeps the config's mode and leaves no lock or temp file behind", () => {
+  it("flushes before publishing, keeps the mode and leaves no lock or temp file", () => {
     writeConfig({ projects: {} });
     chmodSync(configPath, 0o600);
 
+    vi.mocked(fsyncSync).mockClear();
+    vi.mocked(renameSync).mockClear();
     mergeClaudeTrustedPath(worktree, configPath);
 
+    // An unflushed temp file can be published empty by a crash.
+    expect(vi.mocked(fsyncSync).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(renameSync).mock.invocationCallOrder[0]!,
+    );
     expect(statSync(configPath).mode & 0o777).toBe(0o600);
     expect(readdirSync(tmp).filter((f) => f.includes(".lock") || f.includes(".tmp-"))).toEqual([]);
   });
