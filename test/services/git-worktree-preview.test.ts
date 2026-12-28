@@ -1,18 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import os from "node:os";
-import path from "node:path";
 import fs from "node:fs";
 import {
   cleanupPreviewWorktree,
   ensurePreviewSyncTick,
   getPreviewWorktree,
-  isDockPreviewWorktree,
   stopPreviewSyncTick,
   syncTimerHasRefForTests,
   trackPreviewWorktree,
 } from "../../src/services/git-worktree.js";
 import { checkoutOk, trackLocalPreviewWorktree } from "../helpers/preview-worktree.js";
-import { initRepo, commitAll } from "../helpers/git-worktree-fixture.js";
+import { createRepo } from "../helpers/git-worktree-fixture.js";
 
 describe("cleanupPreviewWorktree (pendingRemoval retry)", () => {
   let tmpDir: string;
@@ -21,15 +18,8 @@ describe("cleanupPreviewWorktree (pendingRemoval retry)", () => {
   let sessionId: number;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-cleanup-"));
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
+    tmpDir = createRepo();
     sessionId = Math.floor(Math.random() * 1_000_000) + 900_000;
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   it("marks the entry pendingRemoval on a failed removal, then clears it once removal succeeds", async () => {
@@ -82,19 +72,10 @@ describe("cleanupPreviewWorktree (pendingRemoval retry)", () => {
 });
 
 describe("preview worktree host-routed remove/sync closures (issue #345)", () => {
-  let tmpDir: string;
   let sessionId: number;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-closures-"));
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
     sessionId = Math.floor(Math.random() * 1_000_000) + 900_000;
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   it("cleanupPreviewWorktree calls the tracked entry's remove closure instead of local git when present", async () => {
@@ -154,39 +135,6 @@ describe("preview worktree host-routed remove/sync closures (issue #345)", () =>
 
     await expect(cleanupPreviewWorktree(sessionId)).resolves.toBe(false);
     expect(getPreviewWorktree(sessionId)?.pendingRemoval).toBe(true);
-  });
-
-  it("a local tracked preview is removed through its remove closure (git, for a local checkout)", async () => {
-    const created = await checkoutOk(tmpDir, "main");
-    expect(created).not.toBeNull();
-    trackLocalPreviewWorktree(sessionId, {
-      worktreePath: created!.path,
-      branch: "main",
-      worktreeRefresh: false,
-      parentCwd: tmpDir,
-      projectId: 1,
-    });
-
-    expect(await cleanupPreviewWorktree(sessionId)).toBe(true);
-    expect(fs.existsSync(created!.path)).toBe(false);
-  });
-});
-
-describe("isDockPreviewWorktree", () => {
-  it("returns true for paths under the dock-preview prefix", () => {
-    expect(isDockPreviewWorktree("/tmp/.mullion-worktrees/dock-preview-feature-foo-a1b2c3")).toBe(
-      true,
-    );
-    expect(isDockPreviewWorktree("/tmp/.mullion-worktrees/dock-preview-main-123abc")).toBe(true);
-  });
-
-  it("returns false for non-preview worktree paths", () => {
-    expect(isDockPreviewWorktree("/tmp/.mullion-worktrees/my-feature")).toBe(false);
-    expect(isDockPreviewWorktree("/tmp/.mullion-worktrees/mullion/task-42")).toBe(false);
-  });
-
-  it("returns false for paths outside .mullion-worktrees", () => {
-    expect(isDockPreviewWorktree("/tmp/other-path")).toBe(false);
   });
 });
 

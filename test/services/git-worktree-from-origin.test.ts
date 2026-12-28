@@ -6,64 +6,43 @@
 // ordinary resume must fail when the branch is missing locally (there the
 // branch really is gone — fetching it would silently restart the task from
 // a different commit).
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import os from "node:os";
+import { describe, it, expect, beforeEach } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
-import { createWorktree, resumeTaskWorktree } from "../../src/services/git-worktree.js";
-import { gitEnv } from "../../src/services/git-env.js";
-
-function git(cwd: string, args: string[]) {
-  execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
-}
+import { resumeTaskWorktree } from "../../src/services/git-worktree.js";
+import {
+  git,
+  addWorktree,
+  commitFile,
+  createRepoWithOrigin,
+  initRepo,
+  tempDir,
+} from "../helpers/git-worktree-fixture.js";
 
 describe("resumeTaskWorktree from origin (#3194)", () => {
   let origin: string;
-  let remote: string;
   let clone: string;
 
   beforeEach(async () => {
-    // The shared remote both "hosts" push to and fetch from.
-    remote = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-remote-"));
-    git(remote, ["init", "--bare", "-b", "main"]);
+    // `origin` is the original host's checkout; `remote` is the shared origin
+    // both "hosts" push to and fetch from.
+    const { repo, origin: remote } = createRepoWithOrigin();
+    origin = repo;
 
-    origin = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-origin-"));
-    git(origin, ["init", "-b", "main"]);
-    git(origin, ["remote", "add", "origin", remote]);
-    fs.writeFileSync(path.join(origin, "a.txt"), "a");
-    git(origin, ["add", "-A"]);
-    git(origin, ["commit", "-m", "initial", "--no-verify"]);
-    git(origin, ["push", "origin", "main"]);
-
-    // The branch only ever exists on the "original" host: it is committed
-    // there and pushed to origin from there.
+    // The branch only ever exists on the original host: committed there and
+    // pushed to origin from there.
     const branch = "mullion/task-8-from-origin";
-    const created = await createWorktree({
-      cwd: origin,
-      baseRef: "main",
-      seed: branch,
-      branchName: branch,
-    });
-    expect(created.created).toBe(true);
-    fs.writeFileSync(path.join(created.path as string, "wip.txt"), "work");
-    git(created.path as string, ["add", "-A"]);
-    git(created.path as string, ["commit", "-m", "agent work", "--no-verify"]);
-    git(created.path as string, ["push", "origin", branch]);
+    const worktreePath = await addWorktree(origin, branch, branch);
+    commitFile(worktreePath, "wip.txt", "work", "agent work");
+    git(worktreePath, ["push", "origin", branch]);
 
     // The replacement host: a fresh clone that has the branch on origin but
     // never fetched it into a local ref.
-    clone = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-clone-"));
-    git(clone, ["init", "-b", "main"]);
+    clone = tempDir();
+    initRepo(clone);
     git(clone, ["remote", "add", "origin", remote]);
     git(clone, ["fetch", "--quiet", "origin", "main"]);
     git(clone, ["reset", "--hard", "origin/main"]);
-  });
-
-  afterEach(() => {
-    fs.rmSync(origin, { recursive: true, force: true });
-    fs.rmSync(remote, { recursive: true, force: true });
-    fs.rmSync(clone, { recursive: true, force: true });
   });
 
   it("checks the branch out from origin when the host does not have it", async () => {
@@ -97,9 +76,7 @@ describe("resumeTaskWorktree from origin (#3194)", () => {
 
     // The original host pushes one more commit, so origin's tip moves on.
     git(origin, ["checkout", "-q", "--detach", `refs/heads/${branch}`]);
-    fs.writeFileSync(path.join(origin, "wip.txt"), "work2");
-    git(origin, ["add", "-A"]);
-    git(origin, ["commit", "-m", "more work", "--no-verify"]);
+    commitFile(origin, "wip.txt", "work2", "more work");
     // The commit is on a detached HEAD — push THAT onto the branch.
     git(origin, ["push", "origin", `HEAD:refs/heads/${branch}`]);
 
@@ -120,9 +97,7 @@ describe("resumeTaskWorktree from origin (#3194)", () => {
     // A local commit the origin does not have, on the branch itself — and
     // the branch is NOT checked out anywhere.
     git(clone, ["checkout", "-q", "-b", "local-only", "origin/main"]);
-    fs.writeFileSync(path.join(clone, "local.txt"), "local");
-    git(clone, ["add", "-A"]);
-    git(clone, ["commit", "-m", "local only", "--no-verify"]);
+    commitFile(clone, "local.txt", "local", "local only");
     git(clone, ["branch", "-f", branch, "local-only"]);
     git(clone, ["checkout", "-q", "main"]);
 
@@ -132,11 +107,7 @@ describe("resumeTaskWorktree from origin (#3194)", () => {
     expect(result).not.toBeNull();
     expect(fs.readFileSync(path.join(result!.path, "wip.txt"), "utf8")).toBe("work");
     expect(fs.readFileSync(path.join(result!.path, "local.txt"), "utf8")).toBe("local");
-    const merges = execFileSync("git", ["rev-list", "--merges", "origin/main..HEAD"], {
-      cwd: result!.path,
-      encoding: "utf8",
-      env: gitEnv(),
-    }).trim();
+    const merges = git(result!.path, ["rev-list", "--merges", "origin/main..HEAD"]);
     expect(merges).toBe("");
   });
 
@@ -144,24 +115,14 @@ describe("resumeTaskWorktree from origin (#3194)", () => {
     const branch = "mullion/task-8-from-origin";
     git(clone, ["fetch", "--quiet", "origin", "main"]);
     git(clone, ["checkout", "-q", "-b", "local-conflict", "origin/main"]);
-    fs.writeFileSync(path.join(clone, "wip.txt"), "local-conflict");
-    git(clone, ["add", "-A"]);
-    git(clone, ["commit", "-m", "conflicting local work", "--no-verify"]);
-    const localSha = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: clone,
-      encoding: "utf8",
-      env: gitEnv(),
-    }).trim();
+    commitFile(clone, "wip.txt", "local-conflict", "conflicting local work");
+    const localSha = git(clone, ["rev-parse", "HEAD"]);
     git(clone, ["branch", "-f", branch, "local-conflict"]);
     git(clone, ["checkout", "-q", "main"]);
 
     const result = await resumeTaskWorktree(clone, branch, { fromOrigin: true });
     expect(result).toBeNull();
-    const afterSha = execFileSync("git", ["rev-parse", `refs/heads/${branch}`], {
-      cwd: clone,
-      encoding: "utf8",
-      env: gitEnv(),
-    }).trim();
+    const afterSha = git(clone, ["rev-parse", `refs/heads/${branch}`]);
     expect(afterSha).toBe(localSha);
   });
 

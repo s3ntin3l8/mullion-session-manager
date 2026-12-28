@@ -1,10 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gitEnv } from "../../src/services/git-env.js";
 import { GIT_FETCH_TIMEOUT_MS } from "../../src/services/git-run.js";
 import { WORKTREE_ADD_ATTEMPT_MS } from "../../src/services/git-worktree-timeouts.js";
 import {
@@ -26,21 +24,8 @@ import {
 import { MAX_UPLOAD_BYTES, MAX_WORKTREE_BUNDLE_BYTES } from "../../src/shared/constants.js";
 import { buildApp } from "../../src/app.js";
 import { relayWorktreeState, resolveBackend } from "../../src/services/session-backend.js";
+import { git, commitAll, initRepo, tempDir } from "../helpers/git-worktree-fixture.js";
 import { agentAuth, clearAgentIdentity, seedAgentIdentity } from "../helpers/internal-routes.js";
-
-function git(cwd: string, args: string[]): string {
-  return execFileSync("git", args, {
-    cwd,
-    env: {
-      ...gitEnv(),
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-    encoding: "utf8",
-  }).trim();
-}
 
 /** Recursively hash every regular file under `dir` (relative path -> sha256). */
 function snapshotDirectory(dir: string): Map<string, string> {
@@ -69,19 +54,17 @@ interface FixtureRepos {
 }
 
 function createFixtureRepos(): FixtureRepos {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-wt-transfer-"));
+  const root = tempDir();
   const bare = path.join(root, "origin.git");
   const source = path.join(root, "source");
   const target = path.join(root, "target");
 
-  fs.mkdirSync(source);
-  git(source, ["init", "-q", "-b", "main"]);
+  initRepo(source);
   fs.writeFileSync(path.join(source, ".gitignore"), ".env\n*.ignored\n");
   fs.writeFileSync(path.join(source, "tracked.txt"), "initial line\n");
   fs.writeFileSync(path.join(source, "to-delete.txt"), "delete me\n");
   fs.writeFileSync(path.join(source, "bin.dat"), Buffer.from([0x00, 0x01, 0x02, 0xff]));
-  git(source, ["add", "."]);
-  git(source, ["commit", "-q", "-m", "initial commit"]);
+  commitAll(source, "initial commit");
 
   git(root, ["clone", "-q", "--bare", source, bare]);
   git(source, ["remote", "add", "origin", bare]);
@@ -113,10 +96,6 @@ describe("git-worktree-transfer", () => {
 
   beforeEach(() => {
     repos = createFixtureRepos();
-  });
-
-  afterEach(() => {
-    fs.rmSync(repos.root, { recursive: true, force: true });
   });
 
   it("keeps MAX_WORKTREE_BUNDLE_BYTES separate from MAX_UPLOAD_BYTES", () => {
@@ -463,10 +442,6 @@ describe("internal worktree transfer routes via app.inject()", () => {
     repos = createFixtureRepos();
     process.env.MULLION_ROLE = "agent";
     process.env.PROJECTS_ROOTS = repos.root;
-  });
-
-  afterEach(() => {
-    fs.rmSync(repos.root, { recursive: true, force: true });
   });
 
   it("relays a worktree bundle through /internal/git-worktree/export and /import", async () => {

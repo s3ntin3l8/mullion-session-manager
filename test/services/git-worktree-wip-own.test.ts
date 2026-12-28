@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { commitWipChanges } from "../../src/services/git-worktree.js";
 import { brokenWorktreeFixture as fixture } from "../helpers/broken-worktree.js";
-import { git } from "../helpers/off-branch-repo.js";
+import { git } from "../helpers/git-worktree-fixture.js";
 
 /** The user's own unfinished work in the main checkout: one staged change, one
  * unstaged, one untracked file. */

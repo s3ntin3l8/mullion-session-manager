@@ -1,42 +1,29 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
 import {
   checkoutBranchWorktree,
   clearOrphanedTaskWorktree,
   createWorktree,
   deriveWorktreePath,
-  gitStderrTail,
   isCheckoutFailure,
 } from "../../src/services/git-worktree.js";
-import { gitEnv, longPathArgs } from "../../src/services/git-env.js";
+import { longPathArgs } from "../../src/services/git-env.js";
 import { removeFailedAdd } from "../../src/services/git-worktree-failed-add.js";
+import { git, commitFile, createRepo } from "../helpers/git-worktree-fixture.js";
 
 // Issue #4272 — a failed `git worktree add -b` must not leave a branch (or a
 // directory) behind that blocks every later attempt.
-
-function git(cwd: string, args: string[]): string {
-  return execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() }).toString();
-}
 
 describe("a failed worktree add", () => {
   let repo: string;
 
   beforeEach(() => {
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-failed-add-"));
-    git(repo, ["init", "-b", "main"]);
-    fs.writeFileSync(path.join(repo, ".gitattributes"), "a.txt filter=boom\n");
-    fs.writeFileSync(path.join(repo, "a.txt"), "a");
-    git(repo, ["add", "-A"]);
-    git(repo, ["commit", "-m", "initial", "--no-verify"]);
-  });
-  afterEach(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
+    repo = createRepo();
+    commitFile(repo, ".gitattributes", "a.txt filter=boom\n");
   });
 
-  const branches = () => git(repo, ["branch", "--format=%(refname:short)"]).trim().split("\n");
+  const branches = () => git(repo, ["branch", "--format=%(refname:short)"]).split("\n");
   const registrations = () => git(repo, ["worktree", "list", "--porcelain"]);
   const breakCheckout = () => {
     git(repo, ["config", "filter.boom.smudge", "false"]);
@@ -140,21 +127,5 @@ describe("longPathArgs", () => {
   it("is empty off Windows", () => {
     expect(longPathArgs("linux")).toEqual([]);
     expect(longPathArgs("win32")).toEqual(["-c", "core.longpaths=true"]);
-  });
-});
-
-describe("gitStderrTail with progress output", () => {
-  it("drops carriage-return progress and keeps the errors", () => {
-    const progress = Array.from({ length: 40 }, (_, i) => `Updating files:  ${i}% (${i}/40)`);
-    const stderr =
-      `Preparing worktree (new branch 'x')\n${progress.join("\r")}\r` +
-      "error: unable to create file a/b: Filename too long\n" +
-      "Updating files: 100% (40/40)\rUpdating files: 100% (40/40), done.\n" +
-      "fatal: Could not reset index file to revision 'HEAD'.\r\n";
-    expect(gitStderrTail(stderr)).toBe(
-      "Preparing worktree (new branch 'x')\n" +
-        "error: unable to create file a/b: Filename too long\n" +
-        "fatal: Could not reset index file to revision 'HEAD'.",
-    );
   });
 });

@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
 import {
   checkoutBranchWorktree,
   createWorktree,
@@ -10,7 +8,7 @@ import {
   isCheckoutFailure,
   resumeTaskWorktree,
 } from "../../src/services/git-worktree.js";
-import { gitEnv } from "../../src/services/git-env.js";
+import { git, createRepo } from "../helpers/git-worktree-fixture.js";
 import { checkoutFailureDetail } from "../../src/services/dock-branch-checkout.js";
 
 const requestViaChannelMock = vi.hoisted(() => vi.fn());
@@ -25,26 +23,35 @@ const { RemoteHostClient } = await import("../../src/services/remote-host-client
 // (the tail of its stderr) and the command, on every host, instead of a bare
 // null that every caller turned into "Failed to create worktree".
 
-function git(cwd: string, args: string[]) {
-  execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
-}
-
 describe("gitStderrTail", () => {
-  it("keeps the last lines, where git prints its fatal reason", () => {
-    const stderr = "hint: one\nhint: two\n\nPreparing worktree\nfatal: invalid reference: x\n";
-    expect(gitStderrTail(stderr)).toBe(
+  const progress = Array.from({ length: 40 }, (_, i) => `Updating files:  ${i}% (${i}/40)`);
+
+  it.each<[string, Parameters<typeof gitStderrTail>, string]>([
+    [
+      "keeps the last lines, where git prints its fatal reason",
+      ["hint: one\nhint: two\n\nPreparing worktree\nfatal: invalid reference: x\n"],
       "hint: two\nPreparing worktree\nfatal: invalid reference: x",
-    );
-  });
-
-  it("caps from the end, so the reason survives a long message", () => {
-    const tail = gitStderrTail(`${"a".repeat(500)}\nfatal: no`, 3, 20);
-    expect(tail).toHaveLength(20);
-    expect(tail.endsWith("fatal: no")).toBe(true);
-  });
-
-  it("is empty when git printed nothing", () => {
-    expect(gitStderrTail("\n  \n")).toBe("");
+    ],
+    [
+      "caps from the end, so the reason survives a long message",
+      [`${"a".repeat(500)}\nfatal: no`, 3, 20],
+      `${"a".repeat(10)}\nfatal: no`,
+    ],
+    ["is empty when git printed nothing", ["\n  \n"], ""],
+    [
+      "drops carriage-return progress and keeps the errors",
+      [
+        `Preparing worktree (new branch 'x')\n${progress.join("\r")}\r` +
+          "error: unable to create file a/b: Filename too long\n" +
+          "Updating files: 100% (40/40)\rUpdating files: 100% (40/40), done.\n" +
+          "fatal: Could not reset index file to revision 'HEAD'.\r\n",
+      ],
+      "Preparing worktree (new branch 'x')\n" +
+        "error: unable to create file a/b: Filename too long\n" +
+        "fatal: Could not reset index file to revision 'HEAD'.",
+    ],
+  ])("%s", (_name, args, expected) => {
+    expect(gitStderrTail(...args)).toBe(expected);
   });
 });
 
@@ -52,14 +59,7 @@ describe("git's reason from a failed checkout or create", () => {
   let repo: string;
 
   beforeEach(() => {
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), "git-checkout-failure-"));
-    git(repo, ["init", "-b", "main"]);
-    fs.writeFileSync(path.join(repo, "a.txt"), "a");
-    git(repo, ["add", "-A"]);
-    git(repo, ["commit", "-m", "initial", "--no-verify"]);
-  });
-  afterEach(() => {
-    fs.rmSync(repo, { recursive: true, force: true });
+    repo = createRepo();
   });
 
   // Issue #3762 — the three entry points share safe-path.ts's guard, which
