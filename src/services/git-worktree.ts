@@ -1783,7 +1783,7 @@ const inflightSyncPaths = new Set<string>();
 /** Same guard as `inflightSyncPaths` above, for the `pendingRemoval` retry
  * branch below (Hermes review, this PR — this branch originally had no
  * such guard, unlike the sync branch it sits next to). A remote removal
- * that takes close to GIT_FORCE_REMOVE_REQUEST_TIMEOUT_MS
+ * that takes close to GIT_MUTATION_REQUEST_TIMEOUT_MS
  * (remote-host-git.ts) to fail would otherwise re-fire on every 5s tick,
  * stacking up concurrent `/internal/git-worktree/force-remove` requests to
  * the same path — the agent's own per-path lock (`pathOps`/`removingPaths`

@@ -1,8 +1,4 @@
-import {
-  WORKTREE_CREATE_WORST_CASE_MS,
-  WORKTREE_GIT_TIMEOUT_MS,
-  WORKTREE_RESUME_WORST_CASE_MS,
-} from "./git-worktree-timeouts.js";
+import { GIT_MUTATION_REQUEST_TIMEOUT_MS } from "./remote-host-git.js";
 import { renderScrollback } from "./scrollback-render.js";
 import type { TranscriptQuery, TranscriptResult } from "./session-transcript.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
@@ -71,9 +67,6 @@ const LIVE_STATUS_DOWN_COOLDOWN_MS = 10_000;
 // enough for. 25 MiB needs ~3.5 Mbit/s to finish inside this window.
 const UPLOAD_REQUEST_TIMEOUT_MS = 60_000;
 
-/** The agent's worst case for a resume plus headroom, so this proxy never
- * preempts a resume the agent is still running (#484, #4329). */
-const GIT_WORKTREE_RESUME_REQUEST_TIMEOUT_MS = WORKTREE_RESUME_WORST_CASE_MS + 30_000;
 /** A bounded batch may resolve hundreds of paths on a slow agent filesystem. */
 const WORKTREE_PATH_COMPARE_TIMEOUT_MS = 30_000;
 
@@ -106,11 +99,10 @@ const WAIT_OUTPUT_REQUEST_SLACK_MS = 10_000;
 // future change to that constant can't silently shrink the margin below —
 // a mullion-reviewer pass on PR #1134 found the original literal 420_000
 // would have kept this margin fixed even if the turn budget it's meant to
-// cover changed. Sized as the turn budget + the worktree lifecycle (the create's
-// worst case and most of a slow teardown) + 60s network/HTTP round-trip margin,
+// cover changed. Sized as the turn budget + the worktree lifecycle (a slow
+// create and most of a slow teardown) + 60s network/HTTP round-trip margin,
 // the same "agent-side budget plus headroom" reasoning as GIT_PUSH_REQUEST_TIMEOUT_MS's own comment.
-const GENERATION_TURN_WORKTREE_LIFECYCLE_MARGIN_MS =
-  WORKTREE_CREATE_WORST_CASE_MS + 3 * WORKTREE_GIT_TIMEOUT_MS;
+const GENERATION_TURN_WORKTREE_LIFECYCLE_MARGIN_MS = 310_000;
 const GENERATION_TURN_NETWORK_MARGIN_MS = 60_000;
 // Issue #2245 — the setup-recipe request outlives the run it carries by a
 // network margin, the same "agent-side budget plus headroom" shape.
@@ -287,7 +279,7 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
             unsigned: opts?.unsigned,
           }),
         },
-        GIT_WORKTREE_RESUME_REQUEST_TIMEOUT_MS,
+        GIT_MUTATION_REQUEST_TIMEOUT_MS,
       );
     },
 

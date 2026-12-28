@@ -2,7 +2,6 @@ import fs from "node:fs";
 import { gitEnv, gitReadOnlyEnv } from "./git-env.js";
 import {
   GIT_LOCK_RETRY_DELAYS_MS,
-  GIT_TREE_KILL_WAIT_MS,
   isLockError,
   runGitResult,
   type GitResult,
@@ -35,22 +34,6 @@ export const PULL_FETCH_TIMEOUT_MS = 30_000;
 // writes thousands of files (#4549).
 export const PULL_MERGE_TIMEOUT_MS = 300_000;
 export const PULL_STATUS_TIMEOUT_MS = 5_000;
-/** The reads and ref writes around the merge: the record, the cut-off check
- * and the tree-is-clean check, each at most PULL_CHECK_TIMEOUT_MS. */
-const PULL_CHECKS_WORST_CASE_MS = 10 * PULL_CHECK_TIMEOUT_MS;
-/** A pull's longest run: status, fetch, status, merge, the checks around it,
- * both lock-retry backoffs and a tree kill. */
-export const PULL_WORST_CASE_MS =
-  2 * PULL_STATUS_TIMEOUT_MS +
-  PULL_FETCH_TIMEOUT_MS +
-  PULL_MERGE_TIMEOUT_MS +
-  PULL_CHECKS_WORST_CASE_MS +
-  2 * GIT_LOCK_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) +
-  GIT_TREE_KILL_WAIT_MS;
-/** The finish action: the check, its file hashing and the reset, then a pull. */
-export const PULL_FINISH_WORST_CASE_MS =
-  PULL_WORST_CASE_MS + PULL_CHECKS_WORST_CASE_MS + PULL_MERGE_TIMEOUT_MS + GIT_TREE_KILL_WAIT_MS;
-
 const INTERRUPTED_DETAIL = "An earlier pull was cut off before it finished.";
 
 function runGit(

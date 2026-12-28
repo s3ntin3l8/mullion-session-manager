@@ -1,13 +1,4 @@
 import { GIT_CLONE_TIMEOUT_MS } from "../../src/services/git-run.js";
-import {
-  REBASE_REMOTE_WORST_CASE_MS,
-  TASK_WORKTREE_REPAIR_WORST_CASE_MS,
-  WORKTREE_CHECKOUT_WORST_CASE_MS,
-  WORKTREE_CREATE_WORST_CASE_MS,
-  WORKTREE_GIT_TIMEOUT_MS,
-  WORKTREE_REMOVE_WORST_CASE_MS,
-  WORKTREE_RESUME_WORST_CASE_MS,
-} from "../../src/services/git-worktree-timeouts.js";
 import { describe, it, expect, vi } from "vitest";
 import {
   client,
@@ -26,6 +17,7 @@ vi.mock("../../src/services/agent-channel-tunnel.js", async (importOriginal) => 
 
 const { HostUnreachableError, HostRequestError } =
   await import("../../src/services/remote-host-client.js");
+const { GIT_MUTATION_REQUEST_TIMEOUT_MS } = await import("../../src/services/remote-host-git.js");
 
 describe("RemoteHostClient", () => {
   useRemoteHostClientFetch();
@@ -219,22 +211,15 @@ describe("RemoteHostClient", () => {
       }
     });
 
-    it("git.clearOrphanedTaskWorktree waits past a slow agent-side delete and returns the agent's own result (#4350)", async () => {
-      const timeout = vi.spyOn(AbortSignal, "timeout");
+    it("git.clearOrphanedTaskWorktree returns the agent's own result (#4350)", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { cleared: false, reason: "dirty" }));
-      try {
-        await expect(
-          client().git.clearOrphanedTaskWorktree("/r", "/r/w", "mullion/task-1-a"),
-        ).resolves.toEqual({ cleared: false, reason: "dirty" });
-        expect(fetchMock).toHaveBeenCalledWith(
-          "http://example.invalid:1234/internal/git-worktree/clear-orphan",
-          expect.objectContaining({ method: "POST" }),
-        );
-        // The removal, 150 s of other git calls and 180 s for the delete.
-        expect(timeout).toHaveBeenLastCalledWith(WORKTREE_REMOVE_WORST_CASE_MS + 310_000);
-      } finally {
-        timeout.mockRestore();
-      }
+      await expect(
+        client().git.clearOrphanedTaskWorktree("/r", "/r/w", "mullion/task-1-a"),
+      ).resolves.toEqual({ cleared: false, reason: "dirty" });
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://example.invalid:1234/internal/git-worktree/clear-orphan",
+        expect.objectContaining({ method: "POST" }),
+      );
     });
 
     it("resolveRunSetup POSTs the recipe to /internal/run-setup with a timeout above the run budget, and resolveSetupLog GETs the log", async () => {
@@ -456,27 +441,48 @@ describe("RemoteHostClient", () => {
       timeoutSpy.mockRestore();
     });
 
-    // Issue #4329 — each call that runs a `git worktree add` outlives the
-    // agent's own worst case, cleanup after a failed add included.
-    it("waits longer than the agent can take for every call that adds a worktree", async () => {
+    // A pull on the agent can outlast the mutation limit, a finish most of all.
+    it("gives pull and pull-finish 35 minutes", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, {})));
+      await client().git.pull("/x");
+      await client().git.finishPull("/x");
+      expect(timeoutSpy.mock.calls).toEqual([[35 * 60_000], [35 * 60_000]]);
+      timeoutSpy.mockRestore();
+    });
+
+    // Issue #4783 — one limit for every request that changes a checkout.
+    it.each<[string, (c: ReturnType<typeof client>) => Promise<unknown>]>([
+      ["create", (c) => c.git.createWorktree("/x", "main", "seed")],
+      ["checkout", (c) => c.git.checkoutBranchWorktree("/x", "main")],
+      ["resume", (c) => c.sessions.resumeTaskWorktree("/x", "mullion/task-1")],
+      [
+        "repair",
+        (c) =>
+          c.git.repairTaskWorktree({ cwd: "/x", worktreePath: "/x/w", branchName: "mullion/t" }),
+      ],
+      ["remove", (c) => c.git.removeWorktreeIfClean("/x/w")],
+      ["remove-listed", (c) => c.git.removeListedWorktree("/x", "/x/w")],
+      ["remove-leftover", (c) => c.git.removeLeftoverWorktree("/x", "w", false)],
+      ["force-remove", (c) => c.git.removeWorktree("/x/w")],
+      ["clear-stale", (c) => c.git.clearStalePreviewWorktree("/x", "/x/w")],
+      ["clear-orphan", (c) => c.git.clearOrphanedTaskWorktree("/x", "/x/w", "mullion/t")],
+      ["prune-metadata", (c) => c.git.pruneWorktreeMetadata("/x")],
+      ["commit-wip", (c) => c.git.commitWipChanges("/x")],
+      ["resync", (c) => c.git.resyncStaleWorktree("/x", "main")],
+      ["retire-setup", (c) => c.git.retireSetupWorktree("/x", "/x/w", "main", false)],
+      ["rebase", (c) => c.git.rebase("/x", "main")],
+      ["rebase-remote", (c) => c.git.rebaseRemote("/x", "feature", "main")],
+      ["branch-pull", (c) => c.git.branchPull("/x", "main", null)],
+    ])("gives %s the mutation limit", async (_name, call) => {
       const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
       fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { ok: true })));
-      const last = () => timeoutSpy.mock.calls.at(-1)?.[0] as number;
-
-      await client().git.createWorktree("/x", "main", "seed");
-      expect(last()).toBeGreaterThan(WORKTREE_CREATE_WORST_CASE_MS);
-      await client().git.checkoutBranchWorktree("/x", "main");
-      expect(last()).toBeGreaterThan(WORKTREE_CHECKOUT_WORST_CASE_MS);
-      await client().sessions.resumeTaskWorktree("/x", "mullion/task-1");
-      expect(last()).toBeGreaterThan(WORKTREE_RESUME_WORST_CASE_MS);
-      await client().git.repairTaskWorktree({
-        cwd: "/x",
-        worktreePath: "/x/.mullion-worktrees/w",
-        branchName: "mullion/task-1",
-      });
-      expect(last()).toBeGreaterThan(TASK_WORKTREE_REPAIR_WORST_CASE_MS);
-
-      timeoutSpy.mockRestore();
+      try {
+        await call(client());
+        expect(timeoutSpy).toHaveBeenLastCalledWith(GIT_MUTATION_REQUEST_TIMEOUT_MS);
+      } finally {
+        timeoutSpy.mockRestore();
+      }
     });
 
     it("resolveRunGenerationTurn posts the full {cwd, slug, baseRef, agentCommand, prompt, timeoutMs} body and returns the outcome-discriminated result verbatim", async () => {
@@ -532,23 +538,8 @@ describe("RemoteHostClient", () => {
       // bump to DEFAULT_GENERATION_TIMEOUT_MS silently ate into the
       // (worktree lifecycle + 60s network) margin the constant's own
       // comment documents. This pins that margin exactly.
-      expect(generationTurnTimeout).toBe(
-        DEFAULT_GENERATION_TIMEOUT_MS +
-          WORKTREE_CREATE_WORST_CASE_MS +
-          3 * WORKTREE_GIT_TIMEOUT_MS +
-          60_000,
-      );
+      expect(generationTurnTimeout).toBe(DEFAULT_GENERATION_TIMEOUT_MS + 310_000 + 60_000);
 
-      timeoutSpy.mockRestore();
-    });
-
-    it("waits longer for git.removeWorktree than the host's worst case (#4643)", async () => {
-      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
-      fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { removed: true })));
-
-      await client().git.removeWorktree("/x/y");
-
-      expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBeGreaterThan(WORKTREE_REMOVE_WORST_CASE_MS);
       timeoutSpy.mockRestore();
     });
 
@@ -630,15 +621,6 @@ describe("RemoteHostClient", () => {
         JSON.stringify({ cwd: "/x/y", onto: "origin/main" }),
       ],
     ]);
-  });
-
-  // Issue #4333 — the rebase route's `git worktree add` has the slow-host limit.
-  it("waits longer than the agent can take to rebase a remote branch", async () => {
-    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
-    fetchMock.mockResolvedValue(jsonResponse(200, { ok: true }));
-    await client().git.rebaseRemote("/x/y", "feature", "main");
-    expect(timeoutSpy.mock.calls.at(-1)?.[0]).toBeGreaterThan(REBASE_REMOTE_WORST_CASE_MS);
-    timeoutSpy.mockRestore();
   });
 
   it("deletes a remote branch via /internal/git-branch-delete (issue #442)", async () => {
