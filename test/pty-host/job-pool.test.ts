@@ -271,8 +271,8 @@ import(jobModule).then(({ createSessionJob }) => {
 });
 `;
 
-/** The CPU rate set on the job called `name`, in hundredths of a percent. */
-function rateOf(name: string): number {
+/** The CPU rate of the job called `name`, in hundredths of a percent; null without such a job. */
+function rateOf(name: string): number | null {
   const { functions: k } = process.getBuiltinModule("node:ffi").dlopen("kernel32.dll", {
     OpenJobObjectW: { arguments: ["uint32", "int32", "buffer"], return: "pointer" },
     QueryInformationJobObject: {
@@ -282,6 +282,7 @@ function rateOf(name: string): number {
     CloseHandle: { arguments: ["pointer"], return: "int32" },
   });
   const handle = k.OpenJobObjectW!(4, 0, Buffer.from(`${name}\0`, "utf16le"));
+  if (!handle) return null;
   const info = Buffer.alloc(8);
   k.QueryInformationJobObject!(handle, 15, info, 8, 0n);
   k.CloseHandle!(handle);
@@ -347,7 +348,7 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
     startFromOuterJob("2");
     expect(sessionIn(second, "2")).toBe(true);
     // Divided by the master itself, before its program started.
-    expect(rateOf(first) + rateOf(second)).toBeLessThanOrEqual(rate);
+    expect(rateOf(first)! + rateOf(second)!).toBeLessThanOrEqual(rate);
     const used = await coresUsed(backend, ["1", "2"]);
     expect(used[0]! + used[1]!).toBeLessThan(cores + 0.25);
 
@@ -364,8 +365,16 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
     // The agent now holds the parent job.
     await backend.sampleCpu(["1"]);
     await backend.stop("1");
-    await vi.waitFor(() => expect(pidsOf(openPoolJob(first))).toEqual([]), { timeout: 10_000 });
-    await backend.sampleCpu([]);
+    // Not only for the job to empty: a process leaves its list before its
+    // handles are closed, and until the last one is, the name still leads to
+    // the job nested in the first outer job. The next master would then take
+    // the second slot, as designed. Each reading releases the agent's handle
+    // once the job is empty.
+    const released = async () => {
+      await backend.sampleCpu([]);
+      expect(rateOf(first)).toBeNull();
+    };
+    await vi.waitFor(released, { timeout: 10_000 });
 
     startFromOuterJob("2");
     expect(sessionIn(first, "2")).toBe(true);
