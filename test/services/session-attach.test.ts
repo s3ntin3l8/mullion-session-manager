@@ -165,6 +165,30 @@ describe("a terminal attach only connects", () => {
     ws.close();
   });
 
+  it("drops input past the queue cap while liveness is being read", async () => {
+    const port = await listen();
+    const id = await untrackedRow();
+    await listenOnMaster(id);
+    let answer!: (state: "alive") => void;
+    const check = vi
+      .spyOn(app.pty, "isMasterAliveState")
+      .mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    const { ws, text } = attach(port, id);
+    await once(ws, "open");
+    ws.send(Buffer.from("kept"));
+    ws.send(Buffer.alloc(64 * 1024, "x"));
+    await vi.waitFor(() => expect(check).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    answer("alive");
+
+    await vi.waitFor(() =>
+      expect(text).toContainEqual(expect.objectContaining({ type: "geometry" })),
+    );
+    expect(ptyMock.spawnedPtys.at(-1)!.write.mock.calls).toEqual([["kept"]]);
+    ws.close();
+  });
+
   it("leaves a launch in progress its own prompt", async () => {
     const port = await listen();
     const projectId = await createProject();

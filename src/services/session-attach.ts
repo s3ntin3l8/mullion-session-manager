@@ -63,6 +63,14 @@ export function launchingSessionIds(app: FastifyInstance): Set<number> {
   return ids;
 }
 
+// Input bytes buffered per socket while its far end is not ready yet.
+export const INPUT_QUEUE_MAX_BYTES = 64 * 1024;
+
+export const frameBytes = (data: unknown): number =>
+  Array.isArray(data)
+    ? data.reduce((n: number, b: Buffer) => n + b.length, 0)
+    : (data as { byteLength: number }).byteLength;
+
 type Deliver = (data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean) => void;
 
 /**
@@ -84,10 +92,12 @@ export function attachSocketToSession(
 ): void {
   // Frames sent while the liveness check is pending are replayed once wired.
   const early: Parameters<Deliver>[] = [];
+  let earlyBytes = 0;
   let deliver: Deliver | undefined;
   socket.on("message", (data, isBinary) => {
-    if (deliver) deliver(data, isBinary);
-    else early.push([data, isBinary]);
+    if (deliver) return deliver(data, isBinary);
+    earlyBytes += frameBytes(data);
+    if (earlyBytes <= INPUT_QUEUE_MAX_BYTES) early.push([data, isBinary]);
   });
   const wire = (session: Session, wasAlive: boolean) => {
     deliver = wireSocket(app, socket, attach, session, wasAlive);

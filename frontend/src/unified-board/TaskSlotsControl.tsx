@@ -202,7 +202,7 @@ export function TaskSlotsPanel({
           <li className="task-slots-host">
             <div className="task-slots-host-head">
               <span className="task-slots-host-name">Unknown host</span>
-              <span className="task-slots-host-used">{slots.unknownHost.length} used</span>
+              <span className="task-slots-host-used">{slots.unknownUsed} used</span>
             </div>
             <TaskLinks tasks={slots.unknownHost} onOpen={onOpenTask} />
           </li>

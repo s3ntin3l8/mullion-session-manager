@@ -126,6 +126,16 @@ describe("pushFinishedRebases", () => {
     expect(m.push).toHaveBeenCalledTimes(1);
   });
 
+  it("pushes a late attempt on the first tick after the GitHub pause lifts", async () => {
+    const { app, task } = await setup("p-rp-paused-late", 24 * 60 * 60_000);
+    m.paused.mockResolvedValue(true);
+    await pushFinishedRebases(app);
+    m.paused.mockResolvedValue(false);
+    await pushFinishedRebases(app);
+    expect(m.push).toHaveBeenCalledTimes(1);
+    expect(m.push.mock.calls[0]![1]).toMatchObject({ id: task.id });
+  });
+
   it("leaves the push for after the release while the host is held", async () => {
     const { app } = await setup("p-rp-held");
     holdHost(LOCAL_HOST_ID, "box");

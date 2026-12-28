@@ -223,7 +223,7 @@ async function sweepTask(
   // #4285 — while the pause lasts no read below is even attempted.
   if (await isProjectGitHubPaused(app, project)) {
     noteRebaseOutage(app, task, "github-rate-limit");
-    return skipForNow("GitHub's rate limit is in effect");
+    return skip("GitHub's rate limit is in effect");
   }
   if (Date.now() < state.retryAfter) return false;
   if (!task.worktreePath || !task.branchName) {

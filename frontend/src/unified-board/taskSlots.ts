@@ -64,8 +64,10 @@ export interface SlotCounts {
 export interface TaskSlots extends SlotCounts {
   autoClaimPaused: boolean;
   hosts: HostSlots[];
-  /** Running tasks whose host is not recorded or no longer registered. */
+  /** Tasks holding a slot on a host that is not recorded or no longer registered. */
   unknownHost: Task[];
+  /** How many slots they hold there: their own sessions plus their parts'. */
+  unknownUsed: number;
   waitingTasks: { task: Task; reason: string }[];
 }
 
@@ -197,13 +199,16 @@ export function computeTaskSlots(
 ): TaskSlots {
   const running = orderTasksForColumn(tasks, "in_progress");
   const known = new Set(hosts.map((h) => h.id));
+  const own = running.filter(
+    (t) => holdsSlot(t) && (t.workerHostId === null || !known.has(t.workerHostId)),
+  );
+  const strayParts = (t: Task) => t.workingParts?.filter((p) => !known.has(p.hostId)).length ?? 0;
   return {
     ...countTaskSlots(tasks, config),
     autoClaimPaused: config.autoClaimPaused,
     hosts: computeHostSlots(running, hosts, nowMs, tasks),
-    unknownHost: running.filter(
-      (t) => holdsSlot(t) && (t.workerHostId === null || !known.has(t.workerHostId)),
-    ),
+    unknownHost: [...own, ...tasks.filter((t) => strayParts(t) > 0 && !own.includes(t))],
+    unknownUsed: tasks.reduce((n, t) => n + strayParts(t), own.length),
     waitingTasks: orderTasksForColumn(tasks, "claimed").map((task) => ({
       task,
       reason: task.failureReason ?? DEFAULT_WAIT_REASON,

@@ -190,14 +190,14 @@ function suggestionsSection(point: NonNullable<RepairPoints["suggestions"]>): st
 /** What holds for the round as a whole, whichever points it carries. */
 function closingPart(opts: Options): string {
   const { conflict } = opts.points;
-  // A feature branch is merged, never rebased, and its orchestrator finishes
-  // through Mullion's own command: `featureMergeInstructions` covers the remote.
+  // Either conflict section covers the remote itself. A feature branch's
+  // orchestrator finishes through Mullion's own command.
   const featureMerge = conflict?.featureMode === true;
   const finish = featureMerge
     ? "run `mullion task done` (`finish_feature_task`) and end your turn"
     : "finish again";
   return (
-    (featureMerge ? "" : `${fetchBranchHint(opts.branchName)}.\n\n`) +
+    (conflict ? "" : `${fetchBranchHint(opts.branchName)}.\n\n`) +
     "Once every point above is dealt with, run the repo's own verification gate once, after " +
     `all of them, then commit and ${finish}. Mullion pushes the branch itself` +
     (conflict && !opts.rereviewRequestPath ? " and the review runs on the result" : "") +
