@@ -54,14 +54,14 @@ a clear at each work-resuming write. A change to the CAP reads
 project value wins over the install-wide one, and 0 means unlimited at
 either level.
 
-## 3. An approval carried through a suggestions round needs a current approval
+## 3. A carried approval needs a current approval
 
-**Invariant.** An `approved-with-suggestions` review returns the task to the
-worker without spending a round and without a new review: the `in_progress` to
-`reviewing` transition keeps the review handle so the auto-approve gate reads the
-already-ingested verdict. The exception: when every suggestion is `docs`/`nit` and
-`taskMaster.collectNits` is on, no return happens; they go to `collected_nits`
-(`collectableNits`, docs/tasks.md "Collected nits"). `hasCurrentApproval` (an approving verdict AND ingested
+**Invariant.** An `approved-with-suggestions` review returns nothing: its
+suggestions go to `collected_nits` (`collectableNits`, docs/tasks.md "Collected
+nits"). A return that does carry an approval (CI fix, PR comments, an approving
+GitHub review with an untagged comment) keeps the review handle through
+`in_progress` to `reviewing`, so the auto-approve gate reads the
+already-ingested verdict. `hasCurrentApproval` (an approving verdict AND ingested
 for the current review handle) gates any carry. A human reject clears
 `approvalCarriedAt`; a fresh ingest overwrites it. A re-review asked for through
 the escape hatch spends a round, which is its only bound. An approval is not

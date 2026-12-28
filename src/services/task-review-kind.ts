@@ -13,18 +13,20 @@ export function normalizeFindingKind(raw: unknown): FindingKind | null {
 }
 
 /** The kinds an approval may leave unapplied, to be collected for a sweep. */
-export type CollectableKind = Extract<FindingKind, "docs" | "nit">;
+export type CollectableKind = Extract<FindingKind, "test" | "docs" | "nit"> | "other";
 
 export function isCollectableKind(kind: unknown): kind is CollectableKind {
-  return kind === "docs" || kind === "nit";
+  return kind === "test" || kind === "docs" || kind === "nit" || kind === "other";
 }
 
-/** The `docs`/`nit` tag opening a PR comment's body, in the form
- * `severityPrefix` writes. A comment tagged with anything else, a higher
- * severity included, or with nothing has no kind here. */
+/** The suggestion tag opening a PR comment's body, in the form
+ * `severityPrefix` writes; a bare `[suggestion]` is `other`. A comment tagged
+ * with anything else, a higher severity included, or with nothing has no kind
+ * here. */
 export function collectableKindOfComment(body: string): CollectableKind | null {
-  const tag = /^\s*\[(?:suggestion · )?(docs|nit)\]/.exec(body);
-  return tag ? (tag[1] as CollectableKind) : null;
+  const tag = /^\s*\[(suggestion(?: · (?:test|docs|nit))?|docs|nit)\]/.exec(body)?.[1];
+  if (!tag) return null;
+  return tag === "suggestion" ? "other" : (tag.replace("suggestion · ", "") as CollectableKind);
 }
 
 /** `ReviewFinding`'s two rating fields, spelled out so this module imports

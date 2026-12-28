@@ -45,8 +45,10 @@ vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, sessions, projects, collectedNits } = await import("../../src/db/schema.js");
+const { tasks, sessions, projects, collectedNits, settings } =
+  await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
+const { SETTINGS_ROW_ID } = await import("../../src/services/settings.js");
 const { taskReviewFindingsPath, taskRereviewRequestPath } =
   await import("../../src/services/task-prompt.js");
 const { setRepoPRsStatus, invalidatePRsCache } = await import("../../src/services/github.js");
@@ -188,45 +190,37 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       findings: [{ path: "a.ts", line: 3, severity: "suggestion", body: "rename x to count" }],
     });
 
-    it("returns the task to the worker without spending a round, carrying the approval", async () => {
-      const { app, taskId, workerSessionId, reviewSessionId } = await inReview();
-      writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("in_progress");
-      expect(row.autoReturnRounds).toBe(0);
-      expect(row.lastAutoReturnReason).toBe("suggestions");
-      expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
-      expect(row.approvalCarriedAt).not.toBeNull();
-      expect(row.reviewSessionId).toBe(reviewSessionId);
-      expect(row.reviewFindings).toContain("rename x to count");
-      expect(row.sessionId).not.toBe(workerSessionId);
-    });
-
     // The database is shared by this file's tests.
     const nitsOf = (app: TestApp, taskId: number) =>
       app.db.select().from(collectedNits).where(eq(collectedNits.taskId, taskId)).all();
 
-    function suggestionsOfKinds(...kinds: string[]) {
-      return JSON.stringify({
-        verdict: "approved",
-        summary: "Looks good.",
-        findings: kinds.map((kind, i) => ({
-          path: "a.ts",
-          line: i + 1,
-          severity: "suggestion",
-          kind,
-          body: `${kind} remark`,
-        })),
-      });
-    }
+    const approval = (findings: Record<string, unknown>[]) =>
+      JSON.stringify({ verdict: "approved-with-suggestions", summary: "Looks good.", findings });
 
-    it("collects docs and nit suggestions instead of spawning a worker", async () => {
+    it.each([
+      ["with no stored setting", undefined],
+      ["with a stored collectNits: false", false],
+    ])("collects every suggestion and starts no round, %s", async (_name, collectNits) => {
       const { app, taskId, workerSessionId } = await inReview();
       await setTask(app, taskId, { prNumber: 9, prUrl: "https://github.com/o/r/pull/9" });
-      writeFindings(app, taskId, 0, suggestionsOfKinds("docs", "nit"));
+      if (collectNits !== undefined) {
+        const data = JSON.stringify({ taskMaster: { collectNits } });
+        app.db
+          .insert(settings)
+          .values({ id: SETTINGS_ROW_ID, data })
+          .onConflictDoUpdate({ target: settings.id, set: { data } })
+          .run();
+      }
+      const kinds = ["test", undefined, "nit"];
+      const findings = kinds.map((kind, i) => ({
+        path: "a.ts",
+        line: i + 1,
+        severity: "suggestion",
+        kind,
+        body: `remark ${i}`,
+      }));
+      writeFindings(app, taskId, 0, approval(findings));
+      const log = vi.spyOn(app.log, "info");
 
       await reconcileTasks(app);
 
@@ -235,9 +229,13 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.sessionId).toBe(workerSessionId);
       expect(row.lastAutoReturnReason).toBeNull();
       expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
-      expect(row.reviewFindings).toContain("2 docs/nit suggestion(s) collected");
+      expect(row.reviewFindings).toContain("3 suggestion(s) collected");
+      expect(log).toHaveBeenCalledWith(
+        expect.objectContaining({ via: "nits-collected" }),
+        "task transition",
+      );
       expect(nitsOf(app, taskId)).toMatchObject(
-        ["docs", "nit"].map((kind, i) => ({
+        ["test", "other", "nit"].map((kind, i) => ({
           projectId: row.projectId,
           taskId,
           prNumber: 9,
@@ -245,44 +243,22 @@ describe("reconcileTasks — approved-with-suggestions", () => {
           file: "a.ts",
           line: i + 1,
           kind,
-          text: `${kind} remark`,
+          text: `remark ${i}`,
           sweepIssueNumber: null,
         })),
       );
     });
 
-    it("still spawns the round, collecting nothing, when one suggestion is a test", async () => {
+    it("treats an approval with suggestions but no findings as a plain approval", async () => {
       const { app, taskId } = await inReview();
-      writeFindings(app, taskId, 0, suggestionsOfKinds("nit", "test"));
+      writeFindings(app, taskId, 0, approval([]));
 
       await reconcileTasks(app);
 
       const row = await getTask(app, taskId);
-      expect(row.status).toBe("in_progress");
-      expect(row.lastAutoReturnReason).toBe("suggestions");
-      expect(nitsOf(app, taskId)).toEqual([]);
-    });
-
-    it("applies nits in a round when taskMaster.collectNits is off", async () => {
-      const { app, taskId } = await inReview();
-      const collect = (collectNits: boolean) =>
-        app.inject({
-          method: "PATCH",
-          url: "/api/settings",
-          payload: { taskMaster: { collectNits } },
-        });
-      await collect(false);
-      try {
-        writeFindings(app, taskId, 0, suggestionsOfKinds("nit"));
-
-        await reconcileTasks(app);
-
-        expect((await getTask(app, taskId)).lastAutoReturnReason).toBe("suggestions");
-        expect(nitsOf(app, taskId)).toEqual([]);
-      } finally {
-        // The settings row outlives a test.
-        await collect(true);
-      }
+      expect(row.status).toBe("reviewing");
+      expect(row.lastReviewVerdict).toBe("approved");
+      expect(row.lastAutoReturnReason).toBeNull();
     });
 
     it("sends a suggestion tagged as a defect back as a review round", async () => {
@@ -300,13 +276,20 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.reviewFindings).toContain("[suggestion → warning · defect]");
     });
 
-    it("skips the re-review when the worker returns: same review session, approval kept", async () => {
-      const { app, taskId, reviewSessionId } = await inReview();
+    // A worker sent back with its approval carried, as a CI or PR-comment
+    // return leaves it. Its turn has finished.
+    async function carryApproval(app: TestApp, taskId: number) {
       writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
       await reconcileTasks(app);
+      await setTask(app, taskId, { status: "in_progress", approvalCarriedAt: new Date() });
       const returned = await getTask(app, taskId);
-      // The re-spawned worker finishes its turn.
       mockFinishedSessionIds(app, returned.sessionId as number);
+      return returned;
+    }
+
+    it("skips the re-review when the worker returns: same review session, approval kept", async () => {
+      const { app, taskId, reviewSessionId } = await inReview();
+      await carryApproval(app, taskId);
 
       await reconcileTasks(app);
       await reconcileTasks(app);
@@ -325,9 +308,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
 
     it("re-reviews when the worker asks for it by writing the re-review request file", async () => {
       const { app, taskId, reviewSessionId } = await inReview();
-      writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
-      await reconcileTasks(app);
-      const returned = await getTask(app, taskId);
+      const returned = await carryApproval(app, taskId);
       fs.writeFileSync(
         taskRereviewRequestPath(
           path.dirname(app.pty.hookSocketPath),
@@ -336,7 +317,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
         ),
         "the fix grew into a refactor",
       );
-      mockFinishedSessionIds(app, returned.sessionId as number);
 
       await reconcileTasks(app);
 
@@ -351,33 +331,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.reviewFindingsIngestedSessionId).not.toBe(row.reviewSessionId);
     });
 
-    it("still returns the suggestions on a task that has used every round it had", async () => {
-      const { app, taskId } = await inReview();
-      await setTask(app, taskId, { autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS });
-      writeFindings(app, taskId, DEFAULT_MAX_AUTO_RETURN_ROUNDS, SUGGESTIONS_JSON);
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("in_progress");
-      expect(row.autoReturnRounds).toBe(DEFAULT_MAX_AUTO_RETURN_ROUNDS);
-      // Not parked as "needs a human": the task is moving.
-      expect(row.autoReturnCapAnnouncedAt).toBeNull();
-    });
-
-    it("does not return an all-suggestions review whose worker can't take a seeded prompt", async () => {
-      const { app, taskId } = await inReview();
-      await setTask(app, taskId, { agentCommand: "bash" });
-      writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("reviewing");
-      expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
-      expect(row.approvalCarriedAt).toBeNull();
-    });
-
     // The read goes through the backend, which for a remote host can fail.
     // A host that is only unreachable may hold a request the worker wrote,
     // so wait; any other failure (an old peer, a 5xx) can't heal, so carry.
@@ -386,10 +339,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       readRequest: (taskId: number, key: number) => Promise<string | null>,
     ) {
       const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
-      writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
-      await reconcileTasks(app);
-      const returned = await getTask(app, taskId);
-      mockFinishedSessionIds(app, returned.sessionId as number);
+      await carryApproval(app, taskId);
       await stubBackend({ readTaskRereviewRequest: readRequest });
       return { taskId, reviewSessionId };
     }
@@ -467,11 +417,8 @@ describe("reconcileTasks — approved-with-suggestions", () => {
 
     it("a human Reject clears the carried approval so the next finish is reviewed", async () => {
       const { app, taskId } = await inReview();
-      writeFindings(app, taskId, 0, SUGGESTIONS_JSON);
-      await reconcileTasks(app);
+      await carryApproval(app, taskId);
       // Back in reviewing with the approval carried…
-      const returned = await getTask(app, taskId);
-      mockFinishedSessionIds(app, returned.sessionId as number);
       await reconcileTasks(app);
       expect((await getTask(app, taskId)).approvalCarriedAt).not.toBeNull();
 

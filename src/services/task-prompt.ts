@@ -649,7 +649,7 @@ export function resolvePrTitle(task: { title: string; prTitle: string | null }):
  * through to `createPullRequestReview` with no reshaping.
  *
  * `severity` is the one thing that decides the verdict (`deriveVerdict`):
- * `critical`/`warning` block, `suggestion` is applied once with no re-review.
+ * `critical`/`warning` block, `suggestion` is collected for a later sweep.
  * `null` (the reviewer gave none, or an unknown word) is treated as a
  * `warning` — it fails safe toward a human-visible `changes-requested`. */
 export interface ReviewFinding {
@@ -664,8 +664,8 @@ export interface ReviewFinding {
 }
 
 /** The verdict a parsed review carries. `approved-with-suggestions` is an
- * approval whose only findings are suggestions: the worker applies them once
- * and the task does NOT get another review. "inconclusive" (an
+ * approval whose only findings are suggestions: they are collected for a later
+ * sweep and never block. "inconclusive" (an
  * inconclusive/missing review) is deliberately NOT a member: it's a
  * `task-reconciler.ts`-level fact about the absence of a parseable file,
  * never something `parseReviewFindings` itself returns, so a caller can't
@@ -1329,8 +1329,8 @@ function renderRoundsRemaining(roundsRemaining: number): string {
       `This task has ${roundsRemaining} automatic fix-up round(s) left — a backstop`,
       "shared with a red CI check or an unresolved PR review comment, not a budget",
       "to ration. Judge each finding by its severity alone: only a critical or",
-      "warning finding sends the task back; suggestions are applied once without",
-      "another review.",
+      "warning finding sends the task back; suggestions are collected for a later",
+      "sweep and never block.",
     ].join("\n");
   }
   return [
@@ -1562,8 +1562,8 @@ export function buildReviewPrompt(opts: {
     "- suggestion — a preference, a refactor idea, a style point, or a genuinely",
     "  speculative concern you cannot turn into a failing scenario.",
     "Any critical or warning finding sends the task back to the worker and earns",
-    "another review. If you only have suggestions the work is APPROVED: the worker",
-    "applies them once and nobody reviews that again — so do not hold back a real",
+    "another review. If you only have suggestions the work is APPROVED: they are",
+    "collected for a later sweep and never block — so do not hold back a real",
     "defect as a suggestion, and do not inflate a preference into a warning. Mullion",
     "derives the final verdict from your findings, so keep `verdict` consistent",
     "with them.",
@@ -1606,8 +1606,8 @@ export function buildReviewPrompt(opts: {
           ...(opts.priorRound.approved
             ? [
                 "That review APPROVED the work: everything above was an optional suggestion,",
-                "which the worker was free to skip. List NONE of it in `previous` — an",
-                "unapplied suggestion never blocks. Review only what changed since.",
+                "which is collected for a later sweep. List NONE of it in `previous` — it",
+                "never blocks. Review only what changed since.",
               ]
             : [
                 "In `previous`, give every earlier critical or warning finding a status —",

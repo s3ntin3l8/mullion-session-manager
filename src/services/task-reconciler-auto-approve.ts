@@ -519,7 +519,7 @@ async function attemptReturnPrCommentsToWorker(
     return true;
   }
 
-  // All docs or nits: collect them and start no round. False lets the approval
+  // All suggestions: collect them and start no round. False lets the approval
   // go on to merge in this same pass.
   if (nits) {
     recordCollectedNits(app, task, nits);

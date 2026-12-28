@@ -56,7 +56,7 @@ function restoreGitRefs() {
 
 const { reconcileTasks, resetDraftPrRetryBackoff } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, projects, sessions } = await import("../../src/db/schema.js");
+const { tasks, projects, sessions, collectedNits } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const {
@@ -1151,6 +1151,22 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
         } finally {
           delete process.env.MULLION_TASK_MASTER_ENABLED;
         }
+      });
+
+      it("collects nothing from an unfinished run's approval", async () => {
+        const { app, taskId } = await dispatched();
+        const output = JSON.stringify({
+          verdict: "approved",
+          summary: "Fine.",
+          findings: [{ path: "src/foo.ts", line: 1, severity: "suggestion", body: "Rename it." }],
+        });
+        replies({ status: "failed", error: "max_iterations_reached", output });
+
+        await reconcileTasks(app);
+
+        expect((await getTask(app, taskId)).lastReviewVerdict).toBe("approved-with-suggestions");
+        const rows = app.db.select().from(collectedNits).all();
+        expect(rows.filter((n) => n.taskId === taskId)).toEqual([]);
       });
 
       it("keeps a capped tail of an unparseable failed reply in the inconclusive note", async () => {

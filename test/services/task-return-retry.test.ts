@@ -10,8 +10,6 @@ import {
   openApp,
   setTask,
   createAutoApproveCandidate,
-  mockFinishedSessionIds,
-  writeFindings,
   mockPr,
   ciRun,
 } from "../helpers/task-reconciler-harness.js";
@@ -324,37 +322,5 @@ describe("reconcileTasks — a return whose restart fails (#4488)", () => {
     const row = await tick(app, taskId);
     expect(row.status).toBe(status);
     expect(row.pendingReviewReturn).toBeNull();
-  });
-
-  it("sends an approval's suggestions again, and does not approve meanwhile", async () => {
-    const { app, taskId } = await triggered("suggestions");
-    m.mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      truncated: false,
-      threads: [],
-    });
-    const { reviewSessionId } = await getTask(app, taskId);
-    await setTask(app, taskId, { lastReviewVerdict: null, reviewFindingsIngestedSessionId: null });
-    mockFinishedSessionIds(app, reviewSessionId!);
-    writeFindings(
-      app,
-      taskId,
-      0,
-      JSON.stringify({
-        verdict: "approved-with-suggestions",
-        summary: "Good.",
-        findings: [{ path: "a.ts", line: 1, severity: "suggestion", body: "UNIQUE-SUGGESTION" }],
-      }),
-    );
-    const first = await tick(app, taskId);
-    expect(first.pendingReviewReturn).toMatchObject({ reason: "suggestions", replay: true });
-    await tick(app, taskId);
-    expect(m.mockPromoteTaskToPR).not.toHaveBeenCalled();
-
-    mockTerminate.mockResolvedValue(undefined);
-    later(MINUTE);
-    const sent = await tick(app, taskId);
-    expect(sent).toMatchObject({ status: "in_progress", autoReturnRounds: 0 });
-    expect(sent.suggestionsSeedPrompt).toContain("UNIQUE-SUGGESTION");
   });
 });
