@@ -549,6 +549,40 @@ describe("internal routes: git worktree and branch operations", () => {
       await app.close();
     });
 
+    it("lists and removes leftover folders, only under PROJECTS_ROOTS (#4682)", async () => {
+      const { repoRoot, cwd } = await makeRepo();
+      const folder = path.join(cwd, ".mullion-worktrees", "old");
+      fs.mkdirSync(folder, { recursive: true });
+      const previousRoots = process.env.PROJECTS_ROOTS;
+      process.env.PROJECTS_ROOTS = repoRoot;
+      const app = await buildApp();
+      const list = (dir: string) =>
+        app.inject({
+          method: "GET",
+          url: `/internal/git-worktree/leftovers?cwd=${encodeURIComponent(dir)}`,
+          headers: agentAuth(app),
+        });
+      const remove = (dir: string) =>
+        app.inject({
+          method: "POST",
+          url: "/internal/git-worktree/leftovers/remove",
+          headers: agentAuth(app),
+          payload: { cwd: dir, name: "old" },
+        });
+
+      expect((await list("/etc")).statusCode).toBe(400);
+      expect((await remove("/etc")).statusCode).toBe(400);
+      expect((await list(cwd)).json()).toMatchObject({
+        folders: [{ name: "old", path: folder, kind: "no-git" }],
+      });
+      expect((await remove(cwd)).json()).toEqual({ removed: true });
+      expect(fs.existsSync(folder)).toBe(false);
+
+      process.env.PROJECTS_ROOTS = previousRoots;
+      fs.rmSync(repoRoot, { recursive: true, force: true });
+      await app.close();
+    });
+
     it("prunes stale worktree administrative metadata on this host's own filesystem", async () => {
       const { repoRoot, cwd, run } = await makeRepo();
       const worktreePath = path.join(cwd, ".mullion-worktrees", "oob-removed");

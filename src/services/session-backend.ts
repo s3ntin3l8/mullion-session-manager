@@ -59,6 +59,8 @@ import {
   type WorktreeResult,
 } from "./git-worktree.js";
 import type { WorktreeIncludeOpts } from "./worktree-include.js";
+import { listLeftoverWorktrees, removeLeftoverWorktree } from "./leftover-worktrees.js";
+import type { LeftoverFolder, LeftoverRemoveResult } from "../shared/leftover-worktrees.js";
 import { deleteBranch, type DeleteBranchResult } from "./git-branch-delete.js";
 import { listWorktrees } from "./git-refs.js";
 import type { GitWorktreeInfo } from "./git-refs.js";
@@ -440,6 +442,9 @@ export interface SessionBackend {
   // worktree" means here and why this can't distinguish orphan from in-use
   // on its own.
   listTaskWorktreeDirs(cwd: string): Promise<string[]>;
+  // #4682 — see leftover-worktrees.ts. `name` narrows the list to one folder.
+  listLeftoverWorktrees(cwd: string, name?: string): Promise<LeftoverFolder[]>;
+  removeLeftoverWorktree(cwd: string, name: string, force: boolean): Promise<LeftoverRemoveResult>;
   // Issue #271 — stashes a seed prompt for a NEW session's SessionStart hook
   // to pick up, on whichever host that session actually runs on.
   stashSeed(id: string, seed: string): Promise<void>;
@@ -840,6 +845,14 @@ class LocalBackend implements SessionBackend {
 
   listTaskWorktreeDirs(cwd: string): Promise<string[]> {
     return Promise.resolve(listTaskWorktreeDirs(cwd));
+  }
+
+  listLeftoverWorktrees(cwd: string, name?: string): Promise<LeftoverFolder[]> {
+    return listLeftoverWorktrees(cwd, name);
+  }
+
+  removeLeftoverWorktree(cwd: string, name: string, force: boolean): Promise<LeftoverRemoveResult> {
+    return removeLeftoverWorktree(cwd, name, { force });
   }
 
   async stashSeed(id: string, seed: string): Promise<void> {
@@ -1447,6 +1460,17 @@ export class RemoteBackend implements SessionBackend {
 
   listTaskWorktreeDirs(cwd: string): Promise<string[]> {
     return this.client.sessions.taskWorktreeDirs(cwd);
+  }
+
+  listLeftoverWorktrees(cwd: string, name?: string): Promise<LeftoverFolder[]> {
+    return this.client.git.leftoverWorktrees(cwd, name);
+  }
+
+  removeLeftoverWorktree(cwd: string, name: string, force: boolean): Promise<LeftoverRemoveResult> {
+    return this.changedWorktrees(
+      "worktree remove",
+      this.client.git.removeLeftoverWorktree(cwd, name, force),
+    );
   }
 
   stashSeed(id: string, seed: string): Promise<void> {

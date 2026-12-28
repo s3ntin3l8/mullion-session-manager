@@ -70,6 +70,8 @@ export type SessionsRouteApp = Awaited<ReturnType<typeof buildApp>>;
 // needs a real signature, not an arbitrary string.
 export const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
 
+const STUB_FAILURE = { ok: false, reason: "not-a-repo", error: "stub" } as const;
+
 /**
  * `resolveBackend` returns the WHOLE SessionBackend interface, so a fake
  * remote backend has to satisfy all of it — a fake missing members would
@@ -107,6 +109,8 @@ export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionB
     syncWorktree: vi.fn().mockResolvedValue(false),
     resumeTaskWorktree: vi.fn().mockResolvedValue(null),
     listTaskWorktreeDirs: vi.fn().mockResolvedValue([]),
+    listLeftoverWorktrees: vi.fn().mockResolvedValue([]),
+    removeLeftoverWorktree: vi.fn().mockResolvedValue({ removed: true }),
     stashSeed: vi.fn().mockResolvedValue(undefined),
     resolvePendingPromote: vi.fn().mockResolvedValue(false),
     removeWorktreeIfClean: vi.fn().mockResolvedValue({ removed: false, reason: "not-a-repo" }),
@@ -119,17 +123,9 @@ export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionB
     pullBranch: vi.fn().mockResolvedValue({ ok: false, reason: "not-a-repo" }),
     removeListedWorktree: vi.fn().mockResolvedValue({ removed: false, reason: "not-listed" }),
     pruneWorktreeMetadata: vi.fn().mockResolvedValue({ pruned: false }),
-    exportWorktreeState: vi.fn().mockResolvedValue({
-      ok: false,
-      reason: "not-a-repo",
-      error: "stub",
-    }),
+    exportWorktreeState: vi.fn().mockResolvedValue(STUB_FAILURE),
     listWorktrees: vi.fn().mockResolvedValue(null),
-    importWorktreeState: vi.fn().mockResolvedValue({
-      ok: false,
-      reason: "not-a-repo",
-      error: "stub",
-    }),
+    importWorktreeState: vi.fn().mockResolvedValue(STUB_FAILURE),
     readTaskReviewFindings: vi.fn().mockResolvedValue(null),
     deleteTaskReviewFindings: vi.fn().mockResolvedValue(undefined),
     resolveSessionsDir: vi.fn().mockResolvedValue("/remote/sessions"),

@@ -1,3 +1,4 @@
+import type { LeftoverFolder, LeftoverRemoveResult } from "../shared/leftover-worktrees.js";
 import type { ReattachResult } from "./git-reattach-task-branch.js";
 import type {
   TaskWorktreeRepair,
@@ -270,6 +271,13 @@ function jsonPost(body: unknown): RequestInit {
   };
 }
 
+/** #4682 — a `git status` per worktree, in turn. */
+const GIT_LEFTOVER_LIST_REQUEST_TIMEOUT_MS = 120_000;
+/** #4682 — the status, a walk of the tree for another volume (slow with a
+ * node_modules on a loaded Windows host), then the removal. */
+const GIT_LEFTOVER_REMOVE_REQUEST_TIMEOUT_MS =
+  GIT_STATUS_TIMEOUT_MS + 180_000 + WORKTREE_REMOVE_WORST_CASE_MS + 30_000;
+
 export function createGitClient({ request, hostId, requestTransport }: GitClientDeps) {
   const q = (cwd: string) => `?cwd=${encodeURIComponent(cwd)}`;
 
@@ -427,6 +435,29 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
         "/internal/git-worktree/remove",
         jsonPost({ worktreePath, parentCwd }),
         GIT_WORKTREE_REMOVE_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** #4682 — an older agent 404s (throws). */
+    async leftoverWorktrees(cwd: string, name?: string): Promise<LeftoverFolder[]> {
+      const only = name === undefined ? "" : `&name=${encodeURIComponent(name)}`;
+      const result = await request<{ folders: LeftoverFolder[] }>(
+        `/internal/git-worktree/leftovers${q(cwd)}${only}`,
+        undefined,
+        GIT_LEFTOVER_LIST_REQUEST_TIMEOUT_MS,
+      );
+      return result.folders;
+    },
+
+    removeLeftoverWorktree(
+      cwd: string,
+      name: string,
+      force: boolean,
+    ): Promise<LeftoverRemoveResult> {
+      return request(
+        "/internal/git-worktree/leftovers/remove",
+        jsonPost({ cwd, name, force }),
+        GIT_LEFTOVER_REMOVE_REQUEST_TIMEOUT_MS,
       );
     },
 

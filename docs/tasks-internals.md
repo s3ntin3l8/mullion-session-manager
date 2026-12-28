@@ -1302,7 +1302,8 @@ reviewing` transition itself — `task-reconciler.ts`'s
   ended (a next prompt never goes to them); if one cannot be, nothing is
   renamed. A folder with files is renamed to `broken-<timestamp>-<name>` beside
   it, never deleted (the name is outside the `mullion-task-` prefix the orphan
-  sweeps remove; delete it by hand once nothing in it is wanted). Its `.git` file becomes `.git.broken`, so git there cannot act on the new worktree's registration. The branch is
+  sweeps remove; once nothing in it is wanted, force-remove it under Settings →
+  Storage → Leftover worktree folders, see [`disk-cleanup.md`](disk-cleanup.md)). Its `.git` file becomes `.git.broken`, so git there cannot act on the new worktree's registration. The branch is
   then checked out again with `resumeTaskWorktree`, keeping unpushed commits.
   If that fails, no agent starts and no round is spent. The reason names the
   folder and git's own error: Send back, review spawn and auto-return hold the

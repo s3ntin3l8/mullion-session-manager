@@ -435,6 +435,9 @@ function removeLocalLog(app: FastifyInstance, logKey: string): void {
   }
 }
 
+/** Checkouts whose setup recipe a dock start is waiting for. */
+export const dockCheckoutsInSetup = new Set<string>();
+
 /**
  * createSessionRecord's step: for a `kind: "dock"` launch, `prepareDockCheckout`
  * in the directory the session will run in; any other launch passes through.
@@ -459,11 +462,13 @@ export async function prepareDockLaunch(
   // never wait.
   const devServer = params.dockControlId !== undefined || params.previewPort !== undefined;
   if (params.kind !== "dock" || !devServer) return { ok: true, hint: null, waited: false };
+  // #4682 — no row names a fresh worktree until the recipe is done.
+  dockCheckoutsInSetup.add(target.cwd);
   const outcome = await prepareDockCheckout(app, project, {
     ...target,
     dockControlId: params.dockControlId ?? null,
     branch: params.worktree?.branch ?? null,
-  });
+  }).finally(() => dockCheckoutsInSetup.delete(target.cwd));
   return outcome.ok ? { ...outcome, waited: true } : outcome;
 }
 

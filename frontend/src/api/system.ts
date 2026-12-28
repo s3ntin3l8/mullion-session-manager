@@ -28,6 +28,10 @@ import type {
   CleanupStatus,
 } from "./types.js";
 import type { Launcher } from "../../../src/shared/types.js";
+import type {
+  LeftoverCheckout,
+  LeftoverRemoveResponse,
+} from "../../../src/shared/leftover-worktrees.js";
 import type { AndroidImagesStatus } from "./storage-types.js";
 
 export function normalizeAgentId(id: string): string {
@@ -123,6 +127,15 @@ export const systemApi = {
     request<Measured<WorktreeArtifactStatus>>(
       `/api/storage/worktree-artifacts${refresh ? "?refresh=1" : ""}`,
     ),
+
+  getLeftoverWorktrees: () =>
+    request<{ checkouts: LeftoverCheckout[] }>("/api/storage/leftover-worktrees"),
+
+  removeLeftoverWorktree: (projectId: number, hostId: string, name: string, force: boolean) =>
+    request<LeftoverRemoveResponse>("/api/storage/leftover-worktrees/remove", {
+      method: "POST",
+      body: JSON.stringify({ projectId, hostId, name, force }),
+    }),
 
   removeOrphanWorktree: (projectId: number, path: string) =>
     request<OrphanRemovalStatus>("/api/storage/worktrees/remove-orphan", {

@@ -60,17 +60,17 @@ describe("check-checkout-removal guard", () => {
     expect(found).toEqual([expect.objectContaining({ line: 3 })]);
   });
 
-  it("pins the agent endpoints at exactly six uses: a seventh is found, and so is a deleted one", () => {
+  it("pins the agent endpoints at exactly seven uses: an eighth is found, and so is a deleted one", () => {
     const route = (n: number) =>
       "async function registerWorktreeRoutes() {\n" +
       Array.from({ length: n }, () => "  await removeWorktree(p);").join("\n") +
       "\n}\n";
-    expect(scanForBypass("src/routes/internal-worktrees.ts", route(6))).toEqual([]);
-    expect(scanForBypass("src/routes/internal-worktrees.ts", route(7))).toHaveLength(1);
-    // Five: an endpoint was removed, the entry is stale and would leave headroom.
-    const stale = scanForBypass("src/routes/internal-worktrees.ts", route(5));
+    expect(scanForBypass("src/routes/internal-worktrees.ts", route(7))).toEqual([]);
+    expect(scanForBypass("src/routes/internal-worktrees.ts", route(8))).toHaveLength(1);
+    // Six: an endpoint was removed, the entry is stale and would leave headroom.
+    const stale = scanForBypass("src/routes/internal-worktrees.ts", route(6));
     expect(stale).toEqual([expect.objectContaining({ line: 1 })]);
-    expect(stale[0].text).toContain("now holds 5 uses");
+    expect(stale[0].text).toContain("now holds 6 uses");
   });
 
   it("finds a branch preview's stale-worktree clear outside its sanctioned scopes (#3428)", () => {

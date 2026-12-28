@@ -618,6 +618,34 @@ whether some remote branch happens to contain its tip.
 
 During orphan removal a temporary `.mullion-orphan-*` directory can appear as untracked in the project. If restoration fails it remains there with the recovery files; check the recovery notice before moving them.
 
+## Leftover worktree folders, on any host
+
+Some folders in a project's `.mullion-worktrees/` are never removed by
+themselves: a finished task's dirty worktree, a `broken-<timestamp>-<name>`
+folder a task worktree repair set aside, and a folder without a `.git` entry
+that a cut-off removal or `git worktree add` left. **Settings → Storage →
+Leftover worktree folders** (below "Kept session worktrees") lists them by host,
+for every path a project has (its own host and `hostCwds`), agent hosts
+included. A host that does not answer or is too old says so. Sizes are not
+measured.
+
+A folder something still owns is left out, and the removal asks again directly
+before it deletes: a task that needs its worktree (the task worktree sweep's
+check), a session worktree not yet reclaimed, a live dock or project setup
+preview, an open session
+handoff, or a session in it that is not confirmed ended. If that cannot be told,
+the folder counts as owned.
+
+**Remove** deletes a clean worktree or a folder without `.git`. A dirty or
+conflicted worktree, one whose detached HEAD no ref contains, a `broken-*`
+folder and an unreadable one are refused until **Force remove**. The branch is always kept. The host removes only a direct child
+of that project's `.mullion-worktrees/`, never follows symlinks or junctions, and
+refuses, also with force, a folder that holds another volume (a directory on a
+different device, or on Linux and macOS a mount point) or cannot be checked for
+one. It also refuses when `.mullion-worktrees` is itself a link. A folder still in use answers
+"try again later". Nothing here is removed automatically
+(`services/leftover-worktrees.ts`, `services/leftover-worktree-inventory.ts`).
+
 ## Per-session files under the sessions directory
 
 `<id>.tmp/`, `<id>.opencode-config/`, `<id>.mullion-bundle/`, `<id>.hooks.json`, `<id>.mcp.json` and the

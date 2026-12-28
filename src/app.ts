@@ -47,6 +47,7 @@ import { rootRoute } from "./routes/root.js";
 import { healthRoute } from "./routes/health.js";
 import { authRoute } from "./routes/auth.js";
 import { systemResourcesRoute } from "./routes/system-resources.js";
+import { leftoverWorktreesRoute } from "./routes/leftover-worktrees.js";
 import { terminalRoute } from "./routes/terminal.js";
 import { browserRoute } from "./routes/browser.js";
 import { deviceRoute } from "./routes/device.js";
@@ -671,6 +672,7 @@ export async function buildApp() {
   await app.register(serverInfoRoute);
   await app.register(terminalPaletteRoute);
   await app.register(systemResourcesRoute);
+  await app.register(leftoverWorktreesRoute);
   await app.register(githubRequestStatsRoute);
   await app.register(updatesRoute);
   await app.register(settingsRoute);

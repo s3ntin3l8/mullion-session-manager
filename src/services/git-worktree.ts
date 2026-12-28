@@ -694,7 +694,12 @@ export function withPathLock<T>(worktreePath: string, fn: () => Promise<T>): Pro
  * A removal that git did not finish (it failed or timed out) is finished by
  * `removeLeftoverFolder`, only inside `.mullion-worktrees/` (#4643).
  */
-export async function removeWorktree(worktreePath: string, parentCwd?: string): Promise<boolean> {
+export async function removeWorktree(
+  worktreePath: string,
+  parentCwd?: string,
+  /** Told why the leftover folder could not be deleted. */
+  onLeftoverError?: (err: unknown) => void,
+): Promise<boolean> {
   removingPaths.add(worktreePath);
   try {
     return await withPathLock(worktreePath, async () => {
@@ -709,7 +714,7 @@ export async function removeWorktree(worktreePath: string, parentCwd?: string): 
       );
       if (
         removeResult.code !== 0 &&
-        !(await removeLeftoverFolder(gitDir, worktreePath, removeResult.stderr))
+        !(await removeLeftoverFolder(gitDir, worktreePath, removeResult.stderr, onLeftoverError))
       ) {
         return false;
       }
@@ -1793,6 +1798,11 @@ let syncTimer: ReturnType<typeof setInterval> | null = null;
 
 export function trackPreviewWorktree(sessionId: number, info: PreviewWorktreeInfo): void {
   previewWorktrees.set(sessionId, info);
+}
+
+/** The folders of the tracked dock previews. */
+export function listPreviewWorktreePaths(): string[] {
+  return [...previewWorktrees.values()].map((info) => info.worktreePath);
 }
 
 export function getPreviewWorktree(sessionId: number): PreviewWorktreeInfo | undefined {

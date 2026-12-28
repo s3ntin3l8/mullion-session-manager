@@ -22,6 +22,7 @@ import { useCleanupJob } from "../useCleanupJob.js";
 import { useOrphanRemoval } from "../useOrphanRemoval.js";
 import { summarizeCleanup } from "../cleanupSummary.js";
 import { KeptSessionWorktrees } from "./KeptSessionWorktrees.js";
+import { LeftoverWorktrees } from "./LeftoverWorktrees.js";
 import { WorktreeArtifacts } from "./WorktreeArtifacts.js";
 import { AndroidImagesOptIn } from "./AndroidImagesOptIn.js";
 import { SpaceReport } from "./SpaceReport.js";
@@ -988,6 +989,7 @@ export function StorageSection() {
       )}
 
       <KeptSessionWorktrees />
+      <LeftoverWorktrees />
 
       <Eyebrow
         title="Where the space is"

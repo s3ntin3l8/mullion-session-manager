@@ -71,6 +71,8 @@ import {
   cancelGenerateJob,
   sweepExpiredGenerateJobs,
   deleteGenerateJobByPreviewId,
+  holdSetupWorktree,
+  releaseSetupWorktree,
   type GenerateJob,
   type GenerateJobOutcome,
   type RunningGenerateJobPhase,
@@ -599,11 +601,13 @@ const keptBranches = new Map<string, string>();
 // would happen" artifact for one interactive UI session, not durable state
 // (same posture as hooks.ts's pending-gate map or pty-manager's stashSeed:
 // ephemeral server-side state a restart is fine to drop). Evicted lazily on
-// access rather than a timer, since nothing else ever needs to enumerate
-// live previews.
+// access rather than a timer. The leftover worktree list asks which worktrees
+// they use through holdSetupWorktree (scaffold-generate-jobs.ts).
 const previews = new Map<string, PreviewRecord>();
 
 function deletePreview(previewId: string): void {
+  const record = previews.get(previewId);
+  if (record) releaseSetupWorktree(record.worktreePath);
   previews.delete(previewId);
   deleteGenerateJobByPreviewId(previewId);
 }
@@ -763,6 +767,8 @@ async function ensureSetupWorktree(
     };
   }
   const { path: worktreePath, branch } = worktreeResult;
+  // Held for the longer lifetime: a generation may run before there is a record.
+  holdSetupWorktree(worktreePath, true);
   return {
     ok: true,
     worktree: { path: worktreePath, branch, keptBranch: keptBranches.get(keptKey) },
@@ -865,6 +871,7 @@ async function finishPreview(
   for (const [id, record] of previews) {
     if (record.projectId === projectId && record.slug === options.slug) deletePreview(id);
   }
+  holdSetupWorktree(worktree.path, options.generated !== undefined);
   previews.set(previewId, {
     projectId,
     worktreePath: worktree.path,
