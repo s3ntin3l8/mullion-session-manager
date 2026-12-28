@@ -33,8 +33,7 @@ function publishNewFile(tmp: string, target: string): void {
 
 /**
  * Atomically replaces `filePath`'s content (replace-file.ts) without following
- * a symlink (ELOOP reaches the caller; with `null`, a dangling one reports
- * FileChangedError instead). `expectedMtimeMs` is what the caller
+ * a symlink (ELOOP reaches the caller). `expectedMtimeMs` is what the caller
  * loaded: a number for that version of the file, `null` for "no file then",
  * `undefined` for no check. `verify` throws to abort before publishing.
  */
