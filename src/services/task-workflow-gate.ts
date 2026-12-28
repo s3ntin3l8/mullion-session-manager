@@ -16,9 +16,10 @@
 // of workflow changes is `unverified` and waits, rather than reading as clear.
 import type { FastifyInstance } from "fastify";
 import { eq, isNotNull, and } from "drizzle-orm";
-import { projects, tasks } from "../db/schema.js";
+import { projects, taskParts, tasks } from "../db/schema.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
+import { CHILD_BRANCH_PREFIX } from "./session-lifecycle-types.js";
 import {
   getDiffStats,
   getDefaultBaseRef,
@@ -303,6 +304,17 @@ export async function evaluateWorkflowGate(
     // one the operator approved; anything unverifiable stays held.
     if (await approvalStillCovers(app, task.worktreePath, hostId, approved, sha)) {
       return { kind: "approved", sha };
+    }
+  }
+  // #4826 — a feature branch is also covered by the approval of one of its
+  // parts, when its change is identical; it is then the task's own approval.
+  if (sha !== "" && task.featureMode && !task.branchName?.startsWith(CHILD_BRANCH_PREFIX)) {
+    const parts = app.db.select().from(taskParts).where(eq(taskParts.taskId, task.id)).all();
+    for (const { workflowApprovedSha: seen } of parts) {
+      if (seen && (await approvalStillCovers(app, task.worktreePath, hostId, seen, sha))) {
+        taskHoldStore(app, task).approve(sha);
+        return { kind: "approved", sha };
+      }
     }
   }
   return { kind: "held", change: { sha, files } };

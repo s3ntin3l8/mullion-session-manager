@@ -195,7 +195,7 @@ export async function hasBusyChildren(
         dbStatus: row.status,
         info: defaultDeriveStatusInfo(info ?? null),
       });
-      if (isChildWorking(info, status, Date.now())) return true;
+      if (isChildWorking(info, status, Date.now(), { waitForJobs: true })) return true;
     }
   }
   return false;

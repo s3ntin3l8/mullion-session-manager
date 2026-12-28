@@ -26,7 +26,7 @@ vi.mock("../../src/services/git-diff.js", async (importOriginal) => {
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks } = await import("../../src/db/schema.js");
+const { taskParts, tasks } = await import("../../src/db/schema.js");
 const {
   parseWorkflowChange,
   evaluateWorkflowGate,
@@ -237,6 +237,38 @@ describe("task-workflow-gate", () => {
         kind: "held",
         change: { sha: head },
       });
+    });
+
+    it("takes a part's approval for the feature branch only when the change is identical", async () => {
+      const file = ".github/workflows/ci.yml";
+      const part = commitFile(file, "name: ci\n");
+      git(worktree, ["checkout", "-q", "-b", "other", "main"]);
+      const second = commitFile(".github/workflows/lint.yml", "name: lint\n");
+      git(worktree, ["checkout", "-q", "mullion/task-1-gate"]);
+      const { id } = insertTask();
+      app.db.update(tasks).set({ featureMode: true }).where(eq(tasks.id, id)).run();
+      for (const [key, sha] of [
+        ["a", part],
+        ["b", second],
+      ] as const) {
+        app.db
+          .insert(taskParts)
+          .values({ taskId: id, key, title: key, workflowApprovedSha: sha })
+          .run();
+      }
+      const merged = commitFile("src/more.ts", "more\n");
+      expect(await evaluateWorkflowGate(app, reload(id), "local")).toEqual({
+        kind: "approved",
+        sha: merged,
+      });
+      expect(reload(id).workflowApprovedSha).toBe(merged);
+
+      // Both parts' changes together were never shown to anyone.
+      git(worktree, ["merge", "-q", "--no-ff", "--no-verify", "-m", "both", "other"]);
+      expect((await evaluateWorkflowGate(app, reload(id), "local")).kind).toBe("held");
+      git(worktree, ["reset", "-q", "--hard", merged]);
+      commitFile(file, "name: ci2\n");
+      expect((await evaluateWorkflowGate(app, reload(id), "local")).kind).toBe("held");
     });
 
     /** Commits `rel` on `main` and moves origin/main there, back on the task branch after. */

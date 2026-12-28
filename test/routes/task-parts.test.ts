@@ -82,7 +82,7 @@ const { execFileSync } = await import("node:child_process");
 const { gitEnv } = await import("../../src/services/git-env.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { sessions, taskParts, tasks } = await import("../../src/db/schema.js");
+const { sessionMessages, sessions, taskParts, tasks } = await import("../../src/db/schema.js");
 const { resolveFeatureChild, notePartPrMerged, processTaskParts } =
   await import("../../src/services/task-part-push.js");
 const { restartParts } = await import("../../src/services/task-parts.js");
@@ -315,6 +315,17 @@ describe("parts of a feature build (#4621)", () => {
     git(clone, "branch", "-D", "-f", child.branch);
   });
 
+  /** What Mullion queued for the orchestrator. */
+  const told = () =>
+    app.db
+      .select()
+      .from(sessionMessages)
+      .where(eq(sessionMessages.targetSessionId, orchestrator))
+      .all()
+      .map((m) => m.text);
+  const approve = (sha: string) =>
+    api("POST", `/api/tasks/${taskId}/approve-workflow-change`, { sha });
+
   it("holds a workflow change until the operator approves, then pushes it", async () => {
     await plan("ci");
     const child = await spawnPart("ci");
@@ -326,14 +337,43 @@ describe("parts of a feature build (#4621)", () => {
     expect(JSON.parse(shown)).toEqual({ sha, files: [".github/workflows/ci.yml"] });
     const diff = await api("GET", `/api/tasks/${taskId}/workflow-diff?sha=${sha}`);
     expect(diff.json().patch).toContain("on: push");
-    const approved = await api("POST", `/api/tasks/${taskId}/approve-workflow-change`, { sha });
-    expect(approved.statusCode).toBe(200);
+    expect((await approve(sha)).statusCode).toBe(200);
     expect(app.db.select().from(taskParts).get()).toMatchObject({
       workflowApprovedSha: sha,
       workflowChange: null,
     });
-    await vi.waitFor(() => expect(prs).toHaveLength(1), 10_000);
+    await vi.waitFor(() => expect(told()).toHaveLength(1), 10_000);
+    expect(told()[0]).toContain('part "ci" was approved and pushed (pull request #1)');
     expect(onOrigin(child.branch)).toBe(sha);
+
+    // Merged into the feature branch, the identical change needs no second approval.
+    git(worktree, "merge", "--no-ff", "--no-verify", "-m", "merge ci", child.branch);
+    expect((await op(orchestrator, "tasks.push")).ok).toBe(true);
+    expect(onOrigin(FEATURE)).toBe(git(worktree, "rev-parse", "HEAD"));
+    const task = app.db.select().from(tasks).where(eq(tasks.id, taskId)).get();
+    expect(task).toMatchObject({ workflowApprovedSha: onOrigin(FEATURE), workflowChange: null });
+
+    // Another line is held, and its approval asks the orchestrator to push again.
+    const own = commit(worktree, ".github/workflows/ci.yml", "on: pull_request\n");
+    expect((await op(orchestrator, "tasks.push")).ok).toBe(false);
+    expect((await approve(own)).statusCode).toBe(200);
+    expect(told()).toHaveLength(2);
+    const again = expect.stringContaining(
+      `feature branch "${FEATURE}" was approved. Push it again`,
+    );
+    expect(told()).toContainEqual(again);
+  });
+
+  it("tells the orchestrator when the push after an approval fails", async () => {
+    await plan("lint");
+    const child = await spawnPart("lint");
+    const sha = commit(child.cwd, ".github/workflows/lint.yml", "on: push\n");
+    await op(child.id, "tasks.part_push", { title: "ci: lint" });
+    gh.loseAnswer = true;
+    expect((await approve(sha)).statusCode).toBe(200);
+    await vi.waitFor(() => expect(told()).toHaveLength(1), 10_000);
+    expect(told()[0]).toContain('approved, but the push failed: "socket hang up"');
+    gh.loseAnswer = false;
   });
 
   it("refuses a child while the feature branch cannot be pushed", async () => {

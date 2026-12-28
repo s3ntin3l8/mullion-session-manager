@@ -74,8 +74,8 @@ export interface SlotLaunch extends Pick<
   requiredAgent?: string;
 }
 
-/** How long the message may wait for a busy orchestrator. */
-const OFFER_MESSAGE_TTL_MS = 2 * 60 * 60_000;
+/** How long a message may wait for a busy orchestrator. */
+const ORCHESTRATOR_MESSAGE_TTL_MS = 2 * 60 * 60_000;
 
 /** Remembers that the part waits, and what its child needs. */
 export function recordSlotWait(app: FastifyInstance, partId: number, launch: SlotLaunch): void {
@@ -120,6 +120,18 @@ const offerQueues = new WeakMap<FastifyInstance["pty"], () => OfferQueue>();
 /** The plugin layer gives the queue an orchestrator is told through. */
 export function registerSlotOfferQueue(app: FastifyInstance, queue: () => OfferQueue): void {
   offerQueues.set(app.pty, queue);
+}
+
+/** Queues Mullion's own message for an orchestrator. False when it could not. */
+export function tellOrchestrator(app: FastifyInstance, sessionId: number, text: string): boolean {
+  const queued = offerQueues.get(app.pty)?.().enqueue({
+    source: "system",
+    fromSessionId: null,
+    targetSessionId: sessionId,
+    text,
+    ttlMs: ORCHESTRATOR_MESSAGE_TTL_MS,
+  });
+  return Boolean(queued);
 }
 
 /** The host a child of this part could start on now, or null. */
@@ -209,16 +221,7 @@ function offerSlotsToWaitingParts(app: FastifyInstance): void {
     if (task.featureStopAt !== null || task.featureLimitUntil !== null) continue;
     const hostId = findFreeHost(app, task, project, part);
     if (hostId === null) continue;
-    const queued = offerQueues
-      .get(app.pty)?.()
-      .enqueue({
-        source: "system",
-        fromSessionId: null,
-        targetSessionId: task.sessionId,
-        text: offerMessage(part.key),
-        ttlMs: OFFER_MESSAGE_TTL_MS,
-      });
-    if (!queued) continue;
+    if (!tellOrchestrator(app, task.sessionId, offerMessage(part.key))) continue;
     write({ slotOfferedAt: new Date(), slotOfferedHostId: hostId });
     offered.add(task.id);
   }
