@@ -65,9 +65,10 @@ How this repo applies the conventions above — facts and commands, not rules.
   Aim for no net growth of production lines (tests don't count here; the file
   size limit above does count them). Tests are not free either: a new test
   replaces the older tests it overlaps, in the same change, instead of sitting
-  beside them. A fix that needs more than about 30 net lines, or a new column,
-  counter, hold or file, says why in the pull request (a Task Master worker: on
-  a `Decision:` line).
+  beside them (nothing checks this per change; the test-volume guard under
+  "Core invariants" is the backstop). A fix that needs more than about 30 net
+  lines, or a new column, counter, hold or file, says why in the pull request
+  (a Task Master worker: on a `Decision:` line).
 - **Worktrees:** `make wt name=<slug>` creates `.wt/<slug>` off the latest
   `origin/main`, copies in what the main checkout's `.worktreeinclude` lists
   (the gitignored `.env` the dev server needs to boot), and runs `npm ci` in
