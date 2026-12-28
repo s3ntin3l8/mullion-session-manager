@@ -621,31 +621,25 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     // session's folder (see claude-trust.ts) when the caller asked to skip
     // permissions, the same gate agy's and codex's trust writes use. It
     // goes FIRST and is fully synchronous: this runs as a microtask right
-    // after the spawn, so nothing may be awaited before it. Each step is
-    // logged per-step and the first error rethrown, as agy's managedInstall
-    // does, so a failed trust write never skips the bundle removal.
+    // after the spawn, so nothing may be awaited before it. A failed trust
+    // write fails open (the dialog appears): one log line with the reason, and
+    // the bundle removal still runs.
     managedInstall:
       ctx.injectMullionBundle && !(ctx.skipPermissions && ctx.cwd)
         ? undefined
         : async () => {
-            let firstError: unknown;
             if (ctx.skipPermissions && ctx.cwd) {
+              const failed = (reason: string) =>
+                console.error(`[claude-code] folder trust not recorded for ${ctx.cwd}: ${reason}`);
               try {
-                mergeClaudeTrustedPath(ctx.cwd);
+                if (mergeClaudeTrustedPath(ctx.cwd) === "locked") {
+                  failed("Claude's config file is locked by another process");
+                }
               } catch (err) {
-                console.error('[claude-code] managedInstall step "trustWorkspace" failed:', err);
-                firstError ??= err;
+                failed(err instanceof Error ? err.message : String(err));
               }
             }
-            if (!ctx.injectMullionBundle) {
-              try {
-                await removeBundleContentForCli("claude-code");
-              } catch (err) {
-                console.error('[claude-code] managedInstall step "removeBundle" failed:', err);
-                firstError ??= err;
-              }
-            }
-            if (firstError !== undefined) throw firstError;
+            if (!ctx.injectMullionBundle) await removeBundleContentForCli("claude-code");
           },
   };
 }

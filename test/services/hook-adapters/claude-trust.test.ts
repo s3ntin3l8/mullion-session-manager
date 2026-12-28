@@ -13,15 +13,25 @@ import {
   writeFileSync,
   chmodSync,
   readdirSync,
+  fsyncSync,
+  renameSync,
 } from "node:fs";
+import type * as NodeFs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gitEnv } from "../../../src/services/git-env.js";
 import {
   claudeTrustKey,
+  claudeTrustKeys,
   mergeClaudeTrustedPath,
   resolveClaudeGlobalConfigPath,
 } from "../../../src/services/hook-adapters/claude-trust.js";
+
+// A passthrough, so a test can watch the publish and fail a rename the way Windows does.
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFs>();
+  return { ...actual, fsyncSync: vi.fn(actual.fsyncSync), renameSync: vi.fn(actual.renameSync) };
+});
 
 // Real fs and real git in a temp dir — the behaviour under test is the file
 // protocol (parse, lock, atomic rename) and git's worktree→checkout
@@ -87,12 +97,18 @@ describe("mergeClaudeTrustedPath", () => {
     expect(written.projects[worktree]).toBeUndefined();
   });
 
-  it("keeps the config's mode and leaves no lock or temp file behind", () => {
+  it("flushes before publishing, keeps the mode and leaves no lock or temp file", () => {
     writeConfig({ projects: {} });
     chmodSync(configPath, 0o600);
 
+    vi.mocked(fsyncSync).mockClear();
+    vi.mocked(renameSync).mockClear();
     mergeClaudeTrustedPath(worktree, configPath);
 
+    // An unflushed temp file can be published empty by a crash.
+    expect(vi.mocked(fsyncSync).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(renameSync).mock.invocationCallOrder[0]!,
+    );
     expect(statSync(configPath).mode & 0o777).toBe(0o600);
     expect(readdirSync(tmp).filter((f) => f.includes(".lock") || f.includes(".tmp-"))).toEqual([]);
   });
@@ -224,6 +240,35 @@ describe("mergeClaudeTrustedPath", () => {
     expect(readProjects()).toEqual({});
   });
 
+  it.each([
+    ["EPERM", 2, 3],
+    ["EBUSY", 2, 3],
+    ["EACCES", 2, 3],
+    ["EPERM", Infinity, 5],
+    ["ENOSPC", Infinity, 1],
+  ])("a rename failing with %s %s times is tried %s times", (code, failures, tries) => {
+    writeConfig({ projects: {} });
+    const before = readFileSync(configPath, "utf8");
+    const real = vi.mocked(renameSync).getMockImplementation()!;
+    let calls = 0;
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      if (++calls <= failures) throw Object.assign(new Error(code), { code });
+      real(from, to);
+    });
+    try {
+      if (failures === Infinity) {
+        expect(() => mergeClaudeTrustedPath(worktree, configPath)).toThrow(code);
+        expect(readFileSync(configPath, "utf8")).toBe(before);
+      } else {
+        expect(mergeClaudeTrustedPath(worktree, configPath)).toBe("written");
+      }
+    } finally {
+      vi.mocked(renameSync).mockImplementation(real);
+    }
+    expect(calls).toBe(tries);
+    expect(readdirSync(tmp).filter((f) => f.includes(".lock") || f.includes(".tmp-"))).toEqual([]);
+  });
+
   it("replaces a non-object entry for the checkout rather than spreading it", () => {
     writeConfig({ projects: { [checkout]: "oops" } });
     mergeClaudeTrustedPath(worktree, configPath);
@@ -240,8 +285,18 @@ describe("claudeTrustKey", () => {
     ["linux", "a decomposed name", `/u/x/${nfd}`, `/u/x/${nfd}`],
     ["linux", "a POSIX path", "/srv/My Repo\\a", "/srv/My Repo\\a"],
     ["win32", "separators", "C:\\a\\b", "C:\\a\\b", "C:/a/b"],
+    ["win32", "a decomposed name", `C:\\${nfd}`, `C:\\${nfd}`, `C:/${nfd}`],
   ])("%s: %s", (platform, _label, given, onDisk, key = onDisk) => {
     expect(claudeTrustKey(given, platform, () => onDisk)).toBe(key);
+  });
+
+  it.each<[NodeJS.Platform, string, string[]]>([
+    ["win32", "C:\\a\\Mixed", ["C:/a/Mixed", "c:/a/Mixed"]],
+    ["win32", "c:\\a\\mixed", ["C:/a/mixed", "c:/a/mixed"]],
+    ["win32", "\\\\srv\\share\\a", ["//srv/share/a"]],
+    ["linux", "/c:/a", ["/c:/a"]],
+  ])("%s: the keys written for %s", (platform, dir, keys) => {
+    expect(claudeTrustKeys(dir, platform, (p) => p)).toEqual(keys);
   });
 
   it("falls back to the resolved path when realpath fails", () => {
@@ -251,15 +306,19 @@ describe("claudeTrustKey", () => {
     expect(claudeTrustKey("/gone/./dir", "linux", fail)).toBe(path.resolve("/gone/dir"));
   });
 
-  // Only a case-insensitive volume can reach a directory by the wrong casing.
+  // macOS only (on Windows Claude keeps the casing given: claude-trust-windows.test.ts),
+  // and only a case-insensitive volume can reach a directory by the wrong casing.
   const caseInsensitive = existsSync(os.tmpdir().toUpperCase());
-  it.skipIf(!caseInsensitive)("writes the on-disk casing for a wrongly-cased cwd", () => {
-    writeConfig({ projects: {} });
+  it.skipIf(process.platform !== "darwin" || !caseInsensitive)(
+    "writes the on-disk casing for a wrongly-cased cwd",
+    () => {
+      writeConfig({ projects: {} });
 
-    mergeClaudeTrustedPath(path.join(tmp, "CHECKOUT"), configPath);
+      mergeClaudeTrustedPath(path.join(tmp, "CHECKOUT"), configPath);
 
-    expect(Object.keys(readProjects())).toEqual([checkout]);
-  });
+      expect(Object.keys(readProjects())).toEqual([checkout]);
+    },
+  );
 });
 
 describe("resolveClaudeGlobalConfigPath", () => {

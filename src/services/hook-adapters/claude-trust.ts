@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process";
 import {
+  closeSync,
+  fsyncSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -37,6 +40,9 @@ import { GIT_NO_AUTO_GC, gitEnv } from "../git-env.js";
 // atomic rename, cooperates with them.
 
 const LOCK_STALE_MS = 10_000;
+// Pauses between rename attempts, 150 ms in all: the write is synchronous and
+// on the server's main thread.
+const RENAME_RETRY_MS = [10, 20, 40, 80];
 
 // The shape Claude gives a project entry it creates itself. It reads an
 // existing entry as-is rather than merging defaults, so a new one carries all
@@ -87,6 +93,12 @@ export function resolveClaudeGlobalConfigPath(): string {
 // observed with Claude Code 2.1.355 in a repo with a decomposed (NFD) name:
 // it wrote the NFD key, an NFD entry suppressed the dialog and an NFC one did
 // not. So do not compose there.
+//
+// Windows, observed with Claude Code 2.1.358: the key is the directory as the
+// session was started (casing as given, not the on-disk one; no Unicode
+// normalisation), with `/` separators. Claude records it under both `C:` and
+// `c:` (see claudeTrustKeys) and, outside a worktree, an entry in the other
+// drive-letter case leaves the dialog up.
 function normalizeKey(p: string, platform: NodeJS.Platform): string {
   if (platform === "darwin") return p.normalize("NFC");
   return platform === "win32" ? p.replaceAll("\\", "/") : p;
@@ -107,6 +119,19 @@ function realOrResolved(p: string, realpath: (p: string) => string = realpathSyn
   } catch {
     return path.resolve(p);
   }
+}
+
+/** Every `projects` key to write for the directory `p`: on Windows both cases
+ * of the drive letter, as Claude does, so it does not matter which one the
+ * session is started with. */
+export function claudeTrustKeys(
+  p: string,
+  platform: NodeJS.Platform = process.platform,
+  realpath?: (p: string) => string,
+): string[] {
+  const key = claudeTrustKey(p, platform, realpath);
+  if (platform !== "win32" || !/^[a-z]:/i.test(key)) return [key];
+  return [key[0]!.toUpperCase() + key.slice(1), key[0]!.toLowerCase() + key.slice(1)];
 }
 
 /** The directory Claude keys trust by for `cwd`: its git repo's main
@@ -209,15 +234,32 @@ function takeLock(lockPath: string): boolean {
   return false;
 }
 
+/** renameSync, retried briefly: Windows refuses to replace a file that anyone
+ * has open (another Claude, a virus scanner). Never falls back to rewriting the
+ * file in place, which could leave the user's login state partial. */
+function renameWithRetry(from: string, to: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      const delay = RENAME_RETRY_MS[attempt];
+      if (delay === undefined || !["EPERM", "EBUSY", "EACCES"].includes(code ?? "")) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+    }
+  }
+}
+
 /**
  * Marks the Claude Code project that owns `rawCwd` as trusted, so an
  * unattended session there does not stop at the folder-trust dialog.
  *
- * Fully SYNCHRONOUS on purpose, and no retry: `managedInstall` runs as a
- * microtask right after the spawn (see applyHookAdapters), so only a write
- * that finishes before the first `await` beats the child's own startup read
- * of this file — the same race codex.ts documents. A lock held by a live
- * process means "give up" ("locked"): the dialog appears, as it did before.
+ * Fully SYNCHRONOUS on purpose: `managedInstall` runs as a microtask right
+ * after the spawn (see applyHookAdapters), so only a write that finishes
+ * before the first `await` beats the child's own startup read of this file —
+ * the same race codex.ts documents. A lock held by a live process is not
+ * retried ("locked"): the dialog appears, as it did before.
  *
  * A missing config file is a no-op (Claude has never run on this host; its
  * onboarding comes first anyway). An unparseable or wrong-shaped one throws
@@ -229,14 +271,25 @@ export function mergeClaudeTrustedPath(
 ): ClaudeTrustResult {
   const cwd = realOrResolved(rawCwd);
   const checkout = gitCheckoutRoot(cwd);
-  const key = claudeTrustKey(checkout ?? cwd);
+  const keys = claudeTrustKeys(checkout ?? cwd);
+  // Windows: in a worktree reached by a spelling that is not the on-disk one,
+  // Claude keys the worktree itself rather than its checkout, so write both.
+  if (
+    process.platform === "win32" &&
+    checkout !== null &&
+    realOrResolved(cwd, realpathSync.native).slice(1) !== cwd.slice(1)
+  ) {
+    keys.push(...claudeTrustKeys(cwd));
+  }
   // In a repo only the checkout's own entry counts; outside one, any trusted
   // ancestor does (what Claude's own check does).
   const ancestors = checkout === null;
+  const allTrusted = (config: ClaudeGlobalConfig) =>
+    keys.every((key) => isTrusted(config, key, ancestors));
 
   const first = readConfig(configPath);
   if (first === null) return "no-config";
-  if (isTrusted(first, key, ancestors)) return "already-trusted";
+  if (allTrusted(first)) return "already-trusted";
 
   // Write through a symlinked config rather than replacing the link.
   const realConfig = realOrResolved(configPath);
@@ -246,30 +299,33 @@ export function mergeClaudeTrustedPath(
     // Re-read under the lock: a live Claude may have written since.
     const config = readConfig(configPath);
     if (config === null) return "no-config";
-    if (isTrusted(config, key, ancestors)) return "already-trusted";
-    const projects = config.projects ?? {};
-    const existing = projects[key];
-    const merged: ClaudeGlobalConfig = {
-      ...config,
-      projects: {
-        ...projects,
-        [key]: {
-          ...defaultProjectEntry(),
-          ...(typeof existing === "object" && existing !== null && !Array.isArray(existing)
-            ? existing
-            : {}),
-          hasTrustDialogAccepted: true,
-        },
-      },
-    };
-    // Atomic on POSIX. On Windows a rename over a file a live Claude has open
-    // can fail (EPERM/EBUSY) instead of replacing it; that throws below, the
-    // temp file is removed, and the dialog appears as before.
+    if (allTrusted(config)) return "already-trusted";
+    const projects = { ...config.projects };
+    for (const key of keys) {
+      const existing = projects[key];
+      projects[key] = {
+        ...defaultProjectEntry(),
+        ...(typeof existing === "object" && existing !== null && !Array.isArray(existing)
+          ? existing
+          : {}),
+        hasTrustDialogAccepted: true,
+      };
+    }
+    const merged: ClaudeGlobalConfig = { ...config, projects };
+    // An atomic replace: a failure throws, the temp file is removed, the
+    // config is untouched and the dialog appears. The temp file is flushed
+    // first, or a crash could publish it empty.
     const mode = statSync(realConfig).mode & 0o777;
     const tmp = `${realConfig}.tmp-${process.pid}`;
     try {
-      writeFileSync(tmp, `${JSON.stringify(merged, null, 2)}\n`, { mode });
-      renameSync(tmp, realConfig);
+      const fd = openSync(tmp, "w", mode);
+      try {
+        writeFileSync(fd, `${JSON.stringify(merged, null, 2)}\n`);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameWithRetry(tmp, realConfig);
     } catch (err) {
       try {
         unlinkSync(tmp);
