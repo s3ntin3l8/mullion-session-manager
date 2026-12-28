@@ -62,7 +62,10 @@ export async function taskMergeRoute(app: FastifyInstance) {
       const updated = updateTask(app, taskId, {
         mergeRequestedAt: new Date(),
         ...mergeHuman.clearedFor(existing.needsHumanReason),
-        ...(overrideHeadSha ? { mergeOverrideHeadSha: overrideHeadSha } : {}),
+        // "Merge anyway" answers the hold, waiting or not.
+        ...(overrideHeadSha
+          ? { mergeError: null, mergeWaiting: false, mergeOverrideHeadSha: overrideHeadSha }
+          : {}),
       });
       resetMergeBackoff(taskId);
       return updated;

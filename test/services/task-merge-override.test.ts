@@ -248,22 +248,22 @@ describe("Merge anyway", () => {
 
   it("the route binds the override to the PR head GitHub reports at click time", async () => {
     const app = await buildApp();
-    const id = await createHeldTask(app);
+    const id = await createHeldTask(app, { mergeWaiting: true });
 
-    const res = await postMerge(app, id, true);
+    await postMerge(app, id, true);
 
-    expect(res.statusCode).toBe(200);
-    expect(getTask(app, id).mergeOverrideHeadSha).toBe(HEAD);
+    expect(getTask(app, id)).toMatchObject({
+      mergeOverrideHeadSha: HEAD,
+      mergeError: null,
+      mergeWaiting: false,
+    });
     await app.close();
   });
 
   it("a plain Merge now never sets the override, and replaces one that was armed", async () => {
     const app = await buildApp();
-    const id = await createHeldTask(app);
     const plain = await createHeldTask(app, { mergeOverrideHeadSha: HEAD });
 
-    expect((await postMerge(app, id)).statusCode).toBe(200);
-    expect(getTask(app, id).mergeOverrideHeadSha).toBeNull();
     // A human merge request re-decides: an override armed earlier does not survive it.
     expect((await postMerge(app, plain)).statusCode).toBe(200);
     expect(getTask(app, plain).mergeOverrideHeadSha).toBeNull();

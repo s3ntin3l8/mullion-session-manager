@@ -119,18 +119,14 @@ export const CLEARED_MERGE_ERROR = {
 };
 
 /** Like CLEARED_MERGE_ERROR, for a human merge request: that also acts on a
- * `review-post-failed` hold (holdsForReviewPost), so it is released too. */
+ * `review-post-failed` hold (holdsForReviewPost), so it is released too. A hold
+ * that only waits has not failed, so its reason stays (#4823). */
 export function clearedFor(reason: string | null | undefined) {
   return {
-    ...(reason === "review-post-failed"
-      ? {
-          mergeError: null,
-          mergeWaiting: false,
-          mergeBlockedThreads: null,
-          mergeOverrideHeadSha: null,
-          ...CLEARED_NEEDS_HUMAN,
-        }
-      : CLEARED_MERGE_ERROR),
+    ...CLEARED_MERGE_ERROR,
+    ...(reason === "review-post-failed" ? CLEARED_NEEDS_HUMAN : {}),
+    mergeError: sql<string | null>`CASE WHEN merge_waiting THEN merge_error END`,
+    mergeWaiting: sql<boolean>`merge_waiting`,
     reviewPostPending: clearReviewPostFailedMarker,
   };
 }
