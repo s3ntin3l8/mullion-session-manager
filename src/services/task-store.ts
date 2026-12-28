@@ -337,24 +337,31 @@ const TASK_ROW_COLUMNS = {
   // Every column the shared task type names must be selected here.
 } satisfies Record<keyof (TaskWorkerSlot & TaskWorkerRound), unknown> & Record<string, unknown>;
 
-const taskRowQuery = (app: FastifyInstance) =>
-  app.db.select(TASK_ROW_COLUMNS).from(tasks).innerJoin(projects, eq(tasks.projectId, projects.id));
+const taskRowQuery = <T extends object>(app: FastifyInstance, overrides: T) =>
+  app.db
+    .select({ ...TASK_ROW_COLUMNS, ...overrides })
+    .from(tasks)
+    .innerJoin(projects, eq(tasks.projectId, projects.id));
 
-/** GET /api/tasks rows: board order within each status, optionally filtered. */
+/** GET /api/tasks rows: board order within each status, optionally filtered. An
+ * archived task's review text is left out; GET /api/tasks/:id has it. */
 export function listTaskRows(
   app: FastifyInstance,
-  filter: { status?: string; projectId?: number; archived?: boolean },
+  { status, projectId, archived }: { status?: string; projectId?: number; archived?: boolean },
 ) {
-  const filters: SQL[] = [];
-  if (filter.archived !== undefined)
-    filters.push(filter.archived ? isNotNull(tasks.archivedAt) : isNull(tasks.archivedAt));
-  if (filter.status !== undefined)
-    filters.push(eq(tasks.status, filter.status as TaskRow["status"]));
-  if (filter.projectId !== undefined) filters.push(eq(tasks.projectId, filter.projectId));
   return (
-    taskRowQuery(app)
-      // `.where(undefined)` omits the clause entirely: no filters means every task.
-      .where(filters.length > 0 ? and(...filters) : undefined)
+    taskRowQuery(app, {
+      reviewFindings: sql<
+        string | null
+      >`case when ${tasks.archivedAt} is null then ${tasks.reviewFindings} end`,
+    })
+      .where(
+        and(
+          archived !== undefined ? (archived ? isNotNull : isNull)(tasks.archivedAt) : undefined,
+          status !== undefined ? eq(tasks.status, status as TaskRow["status"]) : undefined,
+          projectId !== undefined ? eq(tasks.projectId, projectId) : undefined,
+        ),
+      )
       // boardOrder is the render/ordering tier: a deterministic order within each status.
       .orderBy(tasks.status, tasks.boardOrder, tasks.createdAt)
       .all()
@@ -363,8 +370,7 @@ export function listTaskRows(
 
 /** One task in the GET /api/tasks/:id row shape (joined with its project's name). */
 export function getTaskRowById(app: FastifyInstance, taskId: number) {
-  const [row] = taskRowQuery(app).where(eq(tasks.id, taskId)).all();
-  return row;
+  return taskRowQuery(app, {}).where(eq(tasks.id, taskId)).get();
 }
 
 export function getTaskById(app: FastifyInstance, taskId: number): TaskRow | undefined {

@@ -96,7 +96,7 @@ export const createEventsSlice: StateCreator<DashboardState, [], [], EventsSlice
       return;
     }
     // refreshSessions() gained in-flight coalescing (issue #1008,
-    // sessions.ts's refreshSessionsActiveRun/refreshSessionsQueuedRun) —
+    // sessions.ts's createRefreshQueue) —
     // but deliberately NOT the bare "share the in-flight promise" shape
     // PR #477 warned against for a function five mutations
     // (createSession/renameSession/deleteSession/promoteSession/

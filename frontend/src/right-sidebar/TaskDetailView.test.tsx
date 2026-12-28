@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { api } from "../api/index.js";
 import type { Session, Task } from "../api/types.js";
 import { useDashboardStore } from "../store/index.js";
 import { SidebarDetailSlotContext } from "../ui/sidebar/detailSlot.js";
@@ -105,6 +106,17 @@ describe("TaskDetailView layout", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Waiting for the review to start")).toBeNull();
   });
+  it("loads an archived task's review text, which the list leaves out", async () => {
+    const t = task({ status: "done", archivedAt: "2026-01-01T00:00:00.000Z" });
+    const getTask = vi
+      .spyOn(api, "getTask")
+      .mockResolvedValue({ ...t, reviewFindings: "The old findings" });
+    setTasks([t]);
+    render(<TaskDetailView taskId={t.id} onBack={vi.fn()} />);
+    expect(await screen.findByText("The old findings")).toBeTruthy();
+    expect(getTask).toHaveBeenCalledWith(t.id);
+  });
+
   it("shares the detail inset and boxes the state sections as cards", () => {
     const t = task({ status: "reviewing" });
     setTasks([t]);

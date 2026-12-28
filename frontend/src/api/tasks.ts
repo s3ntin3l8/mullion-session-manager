@@ -15,7 +15,6 @@ import type {
   DismissBlockingAlertResponse,
 } from "./blocking-alerts-types.js";
 import type { TaskStats, TaskUndoResult, TaskUsage } from "../../../src/shared/types.js";
-import type { TaskStatus } from "../../../src/shared/constants.js";
 
 /** #4490 — names the action a request is part of, so it can be undone. */
 const undoQuery = (undo?: string) => (undo ? `?undo=${undo}` : "");
@@ -60,13 +59,10 @@ export const tasksApi = {
   // accepts. Always 200s with [] when the feature is disabled or nothing's
   // been ingested yet (see ServerInfo's taskMasterEnabled) — the local board
   // itself works regardless (see the roadmap's Flag semantics decision).
-  listTasks: (params?: { status?: TaskStatus; projectId?: number }) => {
-    const q = new URLSearchParams();
-    if (params?.status !== undefined) q.set("status", params.status);
-    if (params?.projectId !== undefined) q.set("projectId", String(params.projectId));
-    const qs = q.toString();
-    return request<Task[]>(`/api/tasks${qs ? `?${qs}` : ""}`);
-  },
+  // Archived tasks come without their review text; `getTask` has it.
+  listTasks: (opts?: { archived?: boolean }) =>
+    request<Task[]>(`/api/tasks${opts?.archived === false ? "?archived=false" : ""}`),
+  getTask: (id: number) => request<Task>(`/api/tasks/${id}`),
 
   // Phase 6 (6.9/#233) — local-board creation, works with
   // MULLION_TASK_MASTER_ENABLED off. A task created here has no GitHub

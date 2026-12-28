@@ -72,6 +72,21 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
     expect(res.json()).toMatchObject({ title: "single" });
   });
 
+  it("lists an archived task without its review text, which GET /api/tasks/:id has", async () => {
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/slim-list", "slim-list-p");
+    const values = { projectId, title: "a", reviewFindings: "text" };
+    const open = insertTask(app, values);
+    const archived = insertTask(app, { ...values, archivedAt: new Date() });
+
+    const rows = (await GET(app, `/api/tasks?projectId=${projectId}`)).json();
+    const listed = Object.fromEntries(
+      rows.map((t: { id: number; reviewFindings: string | null }) => [t.id, t.reviewFindings]),
+    );
+    expect(listed).toEqual({ [open.id]: "text", [archived.id]: null });
+    expect((await getTask(app, archived.id)).json().reviewFindings).toBe("text");
+  });
+
   it("GET /api/tasks/:id 404s for an unknown id", async () => {
     const app = await buildTestApp();
     const res = await GET(app, "/api/tasks/999999");

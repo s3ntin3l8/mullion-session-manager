@@ -467,9 +467,7 @@ export interface TasksSlice {
   // what actually happened.
   tasksError: string | null;
   // Phase 6 Task Master (6.5/#218) — refreshes the task list (always) and,
-  // once per page load, taskMasterEnv (see slices/tasks.ts's own
-  // tasksRefreshInFlight doc comment for why that isn't re-fetched every
-  // call).
+  // once per page load, taskMasterEnv (slices/tasks.ts says why only once).
   refreshTasks: () => Promise<void>;
   // Local-board CRUD (6.9/#233) — works regardless of taskMasterEnabled.
   createTask: (

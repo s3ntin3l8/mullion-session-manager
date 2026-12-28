@@ -16,6 +16,7 @@ import { epicProjectId, isPlainClick } from "../lib/sidebarLinks.js";
 import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import { FeatureParts, FeatureStopReply } from "./FeatureBuildSections.js";
 import { heldText, isFeatureHeld } from "../featureBuild.js";
+import { api } from "../api/index.js";
 import type { Session, Task, TaskBlocker } from "../api/types.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
 import { prStatuses, prTriadItems, type PrStatusInput } from "../github/prPhase.js";
@@ -191,7 +192,17 @@ export function TaskDetailView({
   /** Pop-out panel (#3011). Back and delete close that panel; there is no second pop-out. */
   docked?: boolean;
 }) {
-  const task = useDashboardStore((s) => s.tasks.find((t) => t.id === taskId));
+  const listed = useDashboardStore((s) => s.tasks.find((t) => t.id === taskId));
+  // The list leaves out an archived task's review text.
+  const archived = listed !== undefined && listed.archivedAt !== null;
+  const [loaded, setLoaded] = useState<Task | null>(null);
+  useEffect(() => {
+    if (archived) void api.getTask(taskId).then(setLoaded, () => {});
+  }, [taskId, archived]);
+  const task =
+    listed && archived && loaded?.id === taskId
+      ? { ...listed, reviewFindings: loaded.reviewFindings }
+      : listed;
   const allTasks = useDashboardStore((s) => s.tasks);
   const sessions = useDashboardStore((s) => s.sessions);
   const projects = useDashboardStore((s) => s.projects);

@@ -301,6 +301,7 @@ export async function sessionsRoute(app: FastifyInstance) {
       projectId?: number;
       kind?: "terminal" | "dock";
       status?: "active" | "killed" | "exited";
+      killed?: boolean;
       parentSessionId?: number;
     };
   }>(
@@ -313,26 +314,15 @@ export async function sessionsRoute(app: FastifyInstance) {
             projectId: { type: "integer" },
             kind: { type: "string", enum: ["terminal", "dock"] },
             status: { type: "string", enum: ["active", "killed", "exited"] },
+            killed: { type: "boolean" },
             parentSessionId: { type: "integer" },
           },
         },
       },
     },
     async (request) => {
-      const { kind, status, parentSessionId } = request.query;
-      // Perf audit finding A6 — prod's own /api/sessions payload was 293
-      // rows, 284 of them `killed` tombstones the frontend already filters
-      // back out client-side (Sidebar.tsx). Nothing ever purges killed
-      // rows, so an unfiltered list grows without bound; this lets a caller
-      // (store.ts's poll loop) ask for only the rows it actually renders.
-
-      const rows = listSessionRows(app.db, {
-        projectId: request.query.projectId,
-        kind,
-        status,
-        // The parent→child listing (control socket's sessions.children).
-        parentSessionId,
-      });
+      const { parentSessionId } = request.query;
+      const rows = listSessionRows(app.db, request.query);
       // Settings -> Notifications & status' "Idle threshold" (default 30s) —
       // read once per request, not per row.
       const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
