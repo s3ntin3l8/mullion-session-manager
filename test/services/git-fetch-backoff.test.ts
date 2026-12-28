@@ -9,7 +9,7 @@ import {
 describe("git-fetch-backoff", () => {
   beforeEach(clearFetchBackoff);
 
-  it("doubles the delay per consecutive timeout up to a cap", () => {
+  it("doubles the delay per consecutive failure up to a cap", () => {
     const delays = Array.from({ length: 10 }, () => recordFetchFailure("h", "/a", 0));
     expect(delays[1]).toBe(delays[0] * 2);
     expect(delays[9]).toBe(4 * 60 * 60_000);

@@ -340,9 +340,9 @@ minutes. A fetch that times out or fails leaves git's partial
 that appeared during its own fetch, after the fetch's git processes (including
 `index-pack`) have exited, and only if no process still has them open and they
 stopped changing. Files that were there before, or that another git is writing,
-are left alone. A clone whose background fetch times out is logged at `warn` and
-retried with a doubling delay (5 minutes up to 4 hours, in memory, reset by a
-success); the **Fetch** button ignores the delay.
+are left alone. A clone whose background fetch times out or fails is logged at
+`warn` and retried with a doubling delay (5 minutes up to 4 hours, in memory,
+reset by a success); the **Fetch** button ignores the delay.
 
 The same override rides in the environment of an agent session, so an agent's
 own `git commit` does not trigger the tidy-up either. That one is scoped to

@@ -20,7 +20,7 @@ vi.mock("../../src/services/remote-host-client.js", async (importOriginal) => {
       git: {
         fetch: async (cwd: string, token?: string) => {
           fetched.push({ hostId, cwd, token });
-          return { success: true };
+          throw new Error("fetch blew up");
         },
       },
     }),
@@ -81,11 +81,12 @@ describe("gitFetcherPlugin: managed checkouts on other hosts", () => {
     return app;
   }
 
-  it("fetches only managed, online hosts, with the read token", async () => {
+  it("fetches only managed, online hosts, with the read token, and backs off a throw", async () => {
     const app = await setup(true);
     app.reconfigureGitFetcher(1);
     await waitUntil(() => fetched.length > 0);
-    await new Promise((r) => setTimeout(r, 300));
+    // Long enough for another sweep, which must skip the failed clone.
+    await new Promise((r) => setTimeout(r, 1500));
     // hostB is user-mapped, hostD auto-detected, hostC managed but offline.
     expect(fetched.map((f) => f.hostId)).toEqual(["hostA"]);
     expect(fetched[0]).toEqual({ hostId: "hostA", cwd: "/r/a", token: "ghs_secret" });
