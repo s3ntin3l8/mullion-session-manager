@@ -60,9 +60,8 @@ export interface RepairPoints {
 
 export type RepairPromptOptions = WorkerPreambleOptions & {
   points: RepairPoints;
-  /** Set when the task's approval is carried through this round (no
-   * re-review): where the worker writes a line to ask for one anyway. */
-  rereviewRequestPath?: string;
+  /** The task's approval is carried through this round (no re-review). */
+  approvalCarried?: boolean;
 };
 
 type Options = RepairPromptOptions;
@@ -188,14 +187,12 @@ function closingPart(opts: Options): string {
     (conflict ? "" : `${fetchBranchHint(opts.branchName)}.\n\n`) +
     "Once every point above is dealt with, run the repo's own verification gate once, after " +
     `all of them, then commit and ${finish}. Mullion pushes the branch itself` +
-    (conflict && !opts.rereviewRequestPath ? " and the review runs on the result" : "") +
+    (conflict && !opts.approvalCarried ? " and the review runs on the result" : "") +
     "; do not `git push`." +
-    (opts.rereviewRequestPath
+    (opts.approvalCarried
       ? "\n\nThis work was already reviewed and approved, and this round is not reviewed again — " +
         "it goes straight to CI and the approve gates — so make each change something you are " +
-        "confident in. If a change grew past a small one and genuinely needs a second pair of " +
-        `eyes, write a line saying why to ${opts.rereviewRequestPath} (outside the worktree, so ` +
-        "it does not dirty it) and it will be reviewed. Do not do that for ordinary fixes."
+        "confident in."
       : "")
   );
 }

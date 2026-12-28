@@ -547,7 +547,6 @@ export function inertBackendMembers() {
     deleteTaskReviewFindings: vi.fn().mockResolvedValue(undefined),
     resolveSessionsDir: vi.fn().mockResolvedValue("/remote/sessions-dir"),
     readTaskCommitTitle: vi.fn().mockResolvedValue(null),
-    readTaskRereviewRequest: vi.fn().mockResolvedValue(null),
     readTaskCiUnfixable: vi.fn().mockResolvedValue(null),
   };
 }

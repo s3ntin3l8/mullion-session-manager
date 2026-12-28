@@ -529,28 +529,11 @@ export function taskReviewFindingsPath(sessionsDir: string, taskId: number, roun
 }
 
 /**
- * Where a worker whose round carries an approval says "this grew past a small
- * fix, review it" — a `sessionsDir`-relative path for the same reason
- * `taskReviewFindingsPath` and `taskCommitTitlePath` are (a file inside the
- * worktree would dirty it). The file's existence, with any content, is the
- * request; its content is the worker's reason.
- *
- * Keyed by `key` (the ingested verdict's timestamp in epoch seconds) rather
- * than round-suffixed or deleted after reading: each ingested approval gets
- * its own path, so an old request can never be mistaken for a new one, and
- * there is no DELETE counterpart to carry across hosts. The reconciler and
- * the
- * return prompt's callers both derive the path from the same key.
- */
-export function taskRereviewRequestPath(sessionsDir: string, taskId: number, key: number): string {
-  return path.join(sessionsDir, `task-${taskId}.rereview.${key}`);
-}
-
-/**
  * Where a worker returned for a red CI check writes "this cannot be fixed from
- * this PR" — a `sessionsDir`-relative path outside the worktree, the same
- * convention `taskRereviewRequestPath` documents. The file's existence is the
- * declaration; its content is the worker's reason (the check, and why).
+ * this PR" — a `sessionsDir`-relative path for the same reason
+ * `taskReviewFindingsPath` is (a file inside the worktree would dirty it). The
+ * file's existence is the declaration; its content is the worker's reason (the
+ * check, and why).
  *
  * Keyed by the head the worker was returned for (`ciReturnHeadSha`, which is
  * also the CI point's `ci.headSha` in `buildRepairPrompt`): a declaration about one head

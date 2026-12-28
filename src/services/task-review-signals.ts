@@ -24,11 +24,3 @@ export function openRefsOfRenderedRound(block: string | undefined): Set<string> 
 export function hasCurrentApproval(task: typeof tasks.$inferSelect): boolean {
   return isApprovingVerdict(task.lastReviewVerdict) && hasIngestedCurrentReview(task);
 }
-
-/** Epoch seconds of an ingested verdict — the key `taskRereviewRequestPath`
- * hangs a carried-approval worker's "review this" request on. Seconds, not
- * ms, because `lastReviewVerdictAt` round-trips through a `timestamp` column
- * that stores whole seconds; the writer and the reader must agree. */
-export function rereviewRequestKey(verdictAt: Date): number {
-  return Math.floor(verdictAt.getTime() / 1000);
-}

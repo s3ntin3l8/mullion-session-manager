@@ -27,6 +27,5 @@ export const READ_ONLY = [
   "readTaskReviewFindings",
   "resolveSessionsDir",
   "readTaskCommitTitle",
-  "readTaskRereviewRequest",
   "readTaskCiUnfixable",
 ];

@@ -22,9 +22,7 @@ import {
   hasIngestedCurrentReview,
   hasReviewHandle,
 } from "./task-review-handle.js";
-import { rereviewRequestKey } from "./task-review-signals.js";
 import { reattachBeforeRound } from "./task-off-branch.js";
-import { isHostTransientError } from "./remote-host-errors.js";
 import { recordTaskTransition } from "./task-state.js";
 import { decideUnchangedRound, workerLastMessage } from "./task-unchanged-round.js";
 
@@ -132,12 +130,8 @@ export async function handoffInProgressWorker(args: {
   }
   // A round that carries its approval (a CI fix) comes back here with it: the
   // review keeps its session pointer, so nothing respawns, and the
-  // auto-approve gate sees the same ingested verdict it already trusted. The
-  // worker can ask for a real review instead by writing the re-review request
-  // file; an unreadable one is read as "no request". An escape-hatch re-review
-  // spends a round like any other review fix-up.
-  let rereviewRequested = false;
-  let carryApproval =
+  // auto-approve gate sees the same ingested verdict it already trusted.
+  const carryApproval =
     offBranch === null &&
     task.approvalCarriedAt !== null &&
     // A round started before the suggestions round was removed: its approval
@@ -146,38 +140,6 @@ export async function handoffInProgressWorker(args: {
     hasReviewHandle(task) &&
     task.lastReviewVerdictAt !== null &&
     isApprovingVerdict(task.lastReviewVerdict);
-  if (carryApproval) {
-    try {
-      const request = await backend.readTaskRereviewRequest(
-        task.id,
-        rereviewRequestKey(task.lastReviewVerdictAt!),
-      );
-      if (request !== null) {
-        carryApproval = false;
-        rereviewRequested = true;
-        app.log.info(
-          { taskId: task.id, reason: request },
-          "task reconcile: the worker asked for a re-review — not carrying the approval",
-        );
-      }
-    } catch (err) {
-      // A host that is merely unreachable or busy right now may well hold a
-      // request the worker wrote: wait a tick rather than skip a review it
-      // asked for. Anything else (a peer build with no such route, a 5xx)
-      // will not heal by waiting, so carry.
-      if (isHostTransientError(err)) {
-        app.log.warn(
-          { err, taskId: task.id },
-          "task reconcile: host unreachable or busy reading the worker's re-review request — retrying next tick",
-        );
-        return;
-      }
-      app.log.warn(
-        { err, taskId: task.id },
-        "task reconcile: failed to read the worker's re-review request — carrying the approval",
-      );
-    }
-  }
   // A verdict or "Send back" round that added no commit waits for a person.
   const unchanged = offBranch === null ? await decideUnchangedRound(app, task, hostId) : null;
   // Its last verdict stays. A review still in flight is superseded as usual.
@@ -187,7 +149,6 @@ export async function handoffInProgressWorker(args: {
     .set({
       status: "reviewing",
       reviewingAt: now,
-      ...(rereviewRequested ? { autoReturnRounds: task.autoReturnRounds + 1 } : {}),
       ...(keepReview
         ? {}
         : {

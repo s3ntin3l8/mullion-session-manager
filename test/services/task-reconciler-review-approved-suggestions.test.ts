@@ -11,7 +11,6 @@ import {
   restorePassThroughMocks,
   fakeInfo,
   getTask,
-  createSessionAndTaskWithReviewAgent,
   mockFinishedSessionIds,
   claimIntoReviewing,
   writeFindings,
@@ -24,8 +23,7 @@ const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
 const { tasks, sessions, collectedNits, settings } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { SETTINGS_ROW_ID } = await import("../../src/services/settings.js");
-const { taskReviewFindingsPath, taskRereviewRequestPath } =
-  await import("../../src/services/task-prompt.js");
+const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
 const { setRepoPRsStatus, invalidatePRsCache } = await import("../../src/services/github.js");
 
 const {
@@ -292,94 +290,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       expect(row.lastReviewVerdict).toBe("approved-with-suggestions");
       expect(row.approvalCarriedAt).not.toBeNull();
       expect(row.autoReturnRounds).toBe(0);
-    });
-
-    it("re-reviews when the worker asks for it by writing the re-review request file", async () => {
-      const { app, taskId, reviewSessionId } = await inReview();
-      const returned = await carryApproval(app, taskId);
-      fs.writeFileSync(
-        taskRereviewRequestPath(
-          path.dirname(app.pty.hookSocketPath),
-          taskId,
-          Math.floor(returned.lastReviewVerdictAt!.getTime() / 1000),
-        ),
-        "the fix grew into a refactor",
-      );
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("reviewing");
-      expect(row.approvalCarriedAt).toBeNull();
-      // Asking for a review spends a round, so the hatch can't loop forever.
-      expect(row.autoReturnRounds).toBe(1);
-      // A genuinely new review: the old pointer was dropped and a fresh
-      // review session spawned in its place.
-      expect(row.reviewSessionId).not.toBe(reviewSessionId);
-      expect(row.reviewFindingsIngestedSessionId).not.toBe(row.reviewSessionId);
-    });
-
-    // The read goes through the backend, which for a remote host can fail.
-    // A host that is only unreachable may hold a request the worker wrote,
-    // so wait; any other failure (an old peer, a 5xx) can't heal, so carry.
-    async function returnedWithFinishedWorker(
-      app: TestApp,
-      readRequest: (taskId: number, key: number) => Promise<string | null>,
-    ) {
-      const { taskId, reviewSessionId } = await claimIntoReviewing(app, "codex");
-      await carryApproval(app, taskId);
-      await stubBackend({ readTaskRereviewRequest: readRequest });
-      return { taskId, reviewSessionId };
-    }
-
-    it("waits a tick, without leaving in_progress, when the host is unreachable for the re-review request", async () => {
-      const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
-      const app = await openApp();
-      const { taskId } = await returnedWithFinishedWorker(app, () =>
-        Promise.reject(new HostUnreachableError("h", "down")),
-      );
-
-      await reconcileTasks(app);
-
-      expect((await getTask(app, taskId)).status).toBe("in_progress");
-    });
-
-    it("one task's unreachable host does not stall the other tasks on that host", async () => {
-      const { HostUnreachableError } = await import("../../src/services/remote-host-client.js");
-      const app = await openApp();
-      const first = await returnedWithFinishedWorker(app, (taskId) =>
-        taskId === first.taskId
-          ? Promise.reject(new HostUnreachableError("h", "down"))
-          : Promise.resolve(null),
-      );
-      // A second task whose worker has just finished, on the same host.
-      const { taskId: otherId, sessionId: otherWorker } = await createSessionAndTaskWithReviewAgent(
-        app,
-        "in_progress",
-        "codex",
-      );
-      await setTask(app, otherId, { agentCommand: "codex" });
-      const firstRow = await getTask(app, first.taskId);
-      mockFinishedSessionIds(app, firstRow.sessionId as number, otherWorker);
-
-      await reconcileTasks(app);
-
-      expect((await getTask(app, first.taskId)).status).toBe("in_progress");
-      expect((await getTask(app, otherId)).status).toBe("reviewing");
-    });
-
-    it("carries the approval when the re-review request can't be read for any other reason", async () => {
-      const app = await openApp();
-      const { taskId, reviewSessionId } = await returnedWithFinishedWorker(app, () =>
-        Promise.reject(new Error("HTTP 404 from an old peer")),
-      );
-
-      await reconcileTasks(app);
-
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("reviewing");
-      expect(row.reviewSessionId).toBe(reviewSessionId);
-      expect(row.approvalCarriedAt).not.toBeNull();
     });
 
     it("a re-review after an approval ignores dispositions for the earlier optional suggestions", async () => {

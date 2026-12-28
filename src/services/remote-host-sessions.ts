@@ -747,20 +747,9 @@ export function createSessionsClient({ request }: SessionsClientDeps) {
     },
 
     /**
-     * Reads a carried-approval worker's re-review request file off this
-     * agent's own filesystem (`taskRereviewRequestPath`). Same shape and
-     * version-skew posture as `readTaskCommitTitle`: a 404 from a peer
-     * build without the route throws HostRequestError, never collapses into
-     * `null`.
-     */
-    async readTaskRereviewRequest(taskId: number, key: number): Promise<string | null> {
-      return readTaskFile(`/internal/task-rereview-request?taskId=${taskId}&key=${key}`);
-    },
-
-    /**
      * Reads a worker's "this red CI check cannot be fixed from this PR" file off
      * this agent's own filesystem (`taskCiUnfixablePath`). Same shape and
-     * version-skew posture as `readTaskRereviewRequest`: a 404 from a peer
+     * version-skew posture as `readTaskCommitTitle`: a 404 from a peer
      * build without the route throws HostRequestError, never collapses into `null`.
      * `headSha` is a validated full lowercase hex SHA (`assertFullSha`), so it needs
      * no encoding.

@@ -1747,18 +1747,8 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   transition: it stays in `in_progress` (parked until a known reset, otherwise
   until grace elapses and the gate fails it with the rate-limit reason). A
   fresh review's ingest, a human Reject, and Retry all clear the marker; a
-  rate-limit park's resume keeps it (`#3809`, below). **Escape hatch:** the
-  prompt names a file (`taskRereviewRequestPath`, keyed by the ingested
-  verdict's timestamp, outside the worktree) the worker writes a reason to when
-  its fix outgrew a small change; the transition reads it through the same
-  backend → `/internal/task-rereview-request` path as the PR-title file, and its
-  presence makes the return a normal review **and spends a round**, so a worker
-  that asks every time still ends at the cap. (A sibling channel,
-  `taskCiUnfixablePath`, carries a worker's "this red CI check cannot be fixed
-  from this PR" declaration; see "A red check on a head the worker was already
-  returned for" below.) An unreadable request (an older peer build, a 5xx) is
-  read as "no request" and the approval is carried; a host that is merely
-  unreachable is retried next tick, without holding up the host's other tasks.
+  rate-limit park's resume keeps it (`#3809`, below). A worker cannot ask for a
+  review of a carried round: CI and the approve gates judge it.
   A task whose last return is the retired `suggestions` reason (a round that
   was running when it was removed) carries nothing and is reviewed again.
 - **Auto-return and Reject rounds keep their seeds for a park resume** (`#3809`, `#3841`).
@@ -4123,8 +4113,7 @@ review session), the red-CI return passes `carryApproval`, so the worker's
 return sets `approvalCarriedAt` and skips the re-review — as when a human fixes
 CI by hand on the PR, a head that moves for a CI fix does not re-open an
 approval. The round is still spent (the cap bounds a CI loop), and the CI prompt
-names the re-review request file described above, for a fix
-that grew into a real change. Auto-rebase is unchanged on purpose: it only
+says the round is not reviewed again. Auto-rebase is unchanged on purpose: it only
 ever runs for a genuine merge conflict, which rewrites code the reviewer saw,
 so it re-reviews; a clean "update branch" merge does not touch the review
 fields at all.
@@ -4186,7 +4175,7 @@ runner flake (empty output, a lost runner, console errors, in code the diff does
 not touch) is not unfixable: the worker finishes without a change, and the rerun
 arm below re-runs the jobs. On the next sweep
 `holdRedCiWithoutProgress` reads it (`SessionBackend.readTaskCiUnfixable`, the
-same backend → `/internal/task-ci-unfixable` path as the re-review request; the
+backend → `/internal/task-ci-unfixable` path; the
 route validates `headSha` as a 40-char lowercase hex SHA) BEFORE any rerun and
 parks at once with `needsHumanReason: "ci-unfixable"`. The worker's text is
 flattened to one line, run through `redactSecrets`, and capped at 500 characters
