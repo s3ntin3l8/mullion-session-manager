@@ -32,6 +32,11 @@ vi.mock("../../src/services/cgroup-inventory.js", () => cgroupInventoryMock());
 
 const { PtyManager, Session } = await import("../../src/services/pty-manager.js");
 
+/** Writes `state`, exactly as given, to the state file at `file`. */
+function writeStateFile(file: string, state: Record<string, unknown>, launchedAtVersion = "0.0.0") {
+  fs.writeFileSync(file, JSON.stringify({ v: 1, launchedAtVersion, state }));
+}
+
 describe("Session state file persistence (issue #323)", () => {
   let sessionsDir: string;
 
@@ -69,7 +74,11 @@ describe("Session state file persistence (issue #323)", () => {
     return path.join(sessionsDir, `${id}.sock`);
   }
 
-  /** Every key a current writer saves, each at its idle value. */
+  /**
+   * The keys these tests' state files start from, each at its idle value. A
+   * partial fixture, not the schema: collectState() (pty-manager-session.ts)
+   * saves many more.
+   */
   const DEFAULT_STATE = {
     permissionState: "idle",
     planState: "idle",
@@ -102,7 +111,7 @@ describe("Session state file persistence (issue #323)", () => {
 
   /** Writes `state`, exactly as given, as session `id`'s state file. */
   function writeState(state: Record<string, unknown>, id = "1", launchedAtVersion = "0.0.0") {
-    fs.writeFileSync(stateFilePath(id), JSON.stringify({ v: 1, launchedAtVersion, state }));
+    writeStateFile(stateFilePath(id), state, launchedAtVersion);
   }
 
   it("reports stateRestored=true for a fresh session with no state file on disk (nothing lost)", () => {
@@ -252,6 +261,7 @@ describe("Session state file persistence (issue #323)", () => {
         ],
       },
       "2",
+      "0.0.0-test",
     );
     const session = makeSession("2");
     const info = session.toInfo();
@@ -652,10 +662,7 @@ describe("terminal title across a restart (issue #4331)", () => {
   });
 
   it("loads a state file written without a title", async () => {
-    fs.writeFileSync(
-      statePath(),
-      JSON.stringify({ v: 1, launchedAtVersion: "0.0.0", state: { permissionState: "pending" } }),
-    );
+    writeStateFile(statePath(), { permissionState: "pending" });
 
     const session = await spawnSession(fixture.manager, { command: "claude" });
 

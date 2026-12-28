@@ -44,16 +44,30 @@ describe("PtyManager", () => {
     await destroyPtyManagerFixture({ sessionsDir, manager });
   });
 
+  /** Sessions "1" and "2", both asked for before either spawn settles. */
+  async function spawnTwoSessions() {
+    const first = manager.getOrCreate(sessionOpts());
+    const second = manager.getOrCreate(sessionOpts({ id: "2" }));
+    await waitForSpawn(first);
+    await waitForSpawn(second);
+    return [first, second] as const;
+  }
+
+  /** A claude session with the Explore subagent "sub-1" already started. */
+  async function spawnWithExploreSubagent() {
+    const session = await spawnSession(manager, { command: "claude" });
+    session.emitHookEvent({
+      kind: "subagent",
+      state: "started",
+      agentType: "Explore",
+      agentId: "sub-1",
+    });
+    return session;
+  }
+
   describe("emitHookEvent (issue #176)", () => {
     it("PtyManager.sweepStaleErrors: only local sessions past the TTL, returns cleared ids", async () => {
-      const stale = manager.getOrCreate(sessionOpts());
-      const fresh = manager.getOrCreate(
-        sessionOpts({
-          id: "2",
-        }),
-      );
-      await waitForSpawn(stale);
-      await waitForSpawn(fresh);
+      const [stale, fresh] = await spawnTwoSessions();
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -75,14 +89,7 @@ describe("PtyManager", () => {
     });
 
     it("PtyManager.sweepStaleStates: calls clearStaleBlockedIfOlderThan on each session, returns ids of stale sessions", async () => {
-      const stale = manager.getOrCreate(sessionOpts());
-      const fresh = manager.getOrCreate(
-        sessionOpts({
-          id: "2",
-        }),
-      );
-      await waitForSpawn(stale);
-      await waitForSpawn(fresh);
+      const [stale, fresh] = await spawnTwoSessions();
 
       vi.useFakeTimers({ toFake: ["Date"] });
       try {
@@ -162,16 +169,7 @@ describe("PtyManager", () => {
 
     describe("subagent registry (Phase 5, Track A)", () => {
       it("with an agentId: creates, then closes, a named entry additive to subagentCount", async () => {
-        const session = await spawnSession(manager, {
-          command: "claude",
-        });
-
-        session.emitHookEvent({
-          kind: "subagent",
-          state: "started",
-          agentType: "Explore",
-          agentId: "sub-1",
-        });
+        const session = await spawnWithExploreSubagent();
         expect(session.toInfo().subagentCount).toBe(1);
         expect(session.toInfo().subagents).toEqual([
           expect.objectContaining({
@@ -216,16 +214,7 @@ describe("PtyManager", () => {
       });
 
       it("file_change/tool_failure with a matching agentId attribute to that subagent's counters", async () => {
-        const session = await spawnSession(manager, {
-          command: "claude",
-        });
-
-        session.emitHookEvent({
-          kind: "subagent",
-          state: "started",
-          agentType: "Explore",
-          agentId: "sub-1",
-        });
+        const session = await spawnWithExploreSubagent();
         session.emitHookEvent({
           kind: "file_change",
           path: "src/a.ts",
@@ -275,17 +264,8 @@ describe("PtyManager", () => {
       it("stale-clearing subagentCount also marks any still-open registry entries finished, with no summary", async () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         try {
-          const session = await spawnSession(manager, {
-            command: "claude",
-          });
-
+          const session = await spawnWithExploreSubagent();
           const now = Date.now();
-          session.emitHookEvent({
-            kind: "subagent",
-            state: "started",
-            agentType: "Explore",
-            agentId: "sub-1",
-          });
 
           expect(session.clearStaleBlockedIfOlderThan(1000, 1000, now + 5000)).toBe(true);
           const [entry] = session.toInfo().subagents;
@@ -334,16 +314,7 @@ describe("PtyManager", () => {
       });
 
       it("a duplicate/retried start for an already-tracked agentId is a no-op (doesn't reset counters or startedAt)", async () => {
-        const session = await spawnSession(manager, {
-          command: "claude",
-        });
-
-        session.emitHookEvent({
-          kind: "subagent",
-          state: "started",
-          agentType: "Explore",
-          agentId: "sub-1",
-        });
+        const session = await spawnWithExploreSubagent();
         session.emitHookEvent({
           kind: "file_change",
           path: "src/a.ts",

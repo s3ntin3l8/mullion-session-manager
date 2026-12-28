@@ -51,6 +51,20 @@ function listUnitsSpawnCount(): number {
     .mock.calls.filter((call) => call[0] === "systemctl" && call[1][1] === "list-units").length;
 }
 
+/** The next spawn must be `systemd-run`, and its child emits `event`. */
+function failNextSystemdRunWith(event: "error" | "exit", value: unknown) {
+  vi.mocked(spawnChildProcess).mockImplementationOnce((file: string) => {
+    const ee = new EventEmitter();
+    expect(file).toBe("systemd-run");
+    setImmediate(() => ee.emit(event, value));
+    return ee as unknown as ReturnType<typeof spawnChildProcess>;
+  });
+}
+
+/** The next `systemd-run` spawn errors with `code`. */
+const failNextSystemdRun = (code: string) =>
+  failNextSystemdRunWith("error", Object.assign(new Error(`spawn systemd-run ${code}`), { code }));
+
 describe("getSkipPermissionFlag", () => {
   it("returns the flag for a bare binary name", () => {
     expect(getSkipPermissionFlag("claude")).toBe("--dangerously-skip-permissions");
@@ -264,18 +278,6 @@ describe("PtyManager", () => {
   });
 
   describe("bootstrapMaster ENOENT classification (issue #988)", () => {
-    /** The next spawn, which must be `systemd-run`, errors with `code`. */
-    function failNextSystemdRun(code: string) {
-      vi.mocked(spawnChildProcess).mockImplementationOnce((file: string) => {
-        const ee = new EventEmitter();
-        expect(file).toBe("systemd-run");
-        setImmediate(() =>
-          ee.emit("error", Object.assign(new Error(`spawn systemd-run ${code}`), { code })),
-        );
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
-    }
-
     it("reclassifies a systemd-run ENOENT as a vanished cwd when the cwd doesn't exist", async () => {
       const missingCwd = path.join(sessionsDir, "does-not-exist");
       failNextSystemdRun("ENOENT");
@@ -349,12 +351,7 @@ describe("PtyManager", () => {
           "/usr/bin/dtach -n /tmp/pty-manager-filechange-test-abc123/1.sock /bin/zsh -lc bash",
         activeState: "active",
       };
-      vi.mocked(spawnChildProcess).mockImplementationOnce((file: string) => {
-        const ee = new EventEmitter();
-        expect(file).toBe("systemd-run");
-        setImmediate(() => ee.emit("exit", 1));
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
+      failNextSystemdRunWith("exit", 1);
 
       const session = manager.getOrCreate(sessionOpts());
 
@@ -373,12 +370,7 @@ describe("PtyManager", () => {
       // that never existed: ActiveState "inactive") — so describeScope()
       // resolves null and the non-zero exit must be some other,
       // non-collision cause.
-      vi.mocked(spawnChildProcess).mockImplementationOnce((file: string) => {
-        const ee = new EventEmitter();
-        expect(file).toBe("systemd-run");
-        setImmediate(() => ee.emit("exit", 1));
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
+      failNextSystemdRunWith("exit", 1);
 
       const session = manager.getOrCreate(sessionOpts());
 
