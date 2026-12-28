@@ -3,9 +3,9 @@ import { buildTestApp } from "../helpers/app.js";
 import { projects } from "../../src/db/schema.js";
 import { clearFetchBackoff } from "../../src/services/git-fetch-backoff.js";
 
-// Issue #4061: a background fetch that times out is logged, retried with a growing
+// Issue #4061: a background fetch that fails is logged, retried with a growing
 // delay, and one slow clone does not hold up the others.
-type R = { success: boolean; error?: string; timedOut?: true };
+type R = { success: boolean; error?: string };
 const calls: string[] = [];
 let behave: (cwd: string) => Promise<R>;
 
@@ -45,31 +45,47 @@ async function setup(cwds: string[]) {
   return { app, ids };
 }
 
-describe("gitFetcherPlugin: timeouts", () => {
+describe("gitFetcherPlugin: failures", () => {
   beforeEach(() => {
     calls.length = 0;
     clearFetchBackoff();
   });
 
-  it("warns, then backs off a clone whose fetch timed out; the manual route ignores it", async () => {
-    behave = async () => ({ success: false, error: "git fetch timed out", timedOut: true });
+  it.each([
+    ["returns a failure", async () => ({ success: false, error: "exited with code 128" })],
+    ["throws", () => Promise.reject(new Error("exited with code 128"))],
+  ])("warns and backs off a clone whose fetch %s, until a success", async (_name, fail) => {
+    behave = fail;
     const { app, ids } = await setup(["/tmp"]);
     const warn = vi.spyOn(app.log, "warn");
-    app.reconfigureGitFetcher(1);
-    await waitUntil(() => calls.length === 1);
-    // Several more ticks pass; the clone is backed off, so nothing re-fetches it.
-    await new Promise((r) => setTimeout(r, 2500));
-    expect(calls).toHaveLength(1);
-    const logged = warn.mock.calls.find(([, msg]) => /timed out/.test(String(msg)));
-    expect(logged?.[0]).toMatchObject({ projectId: ids[0], hostId: "local" });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      app.reconfigureGitFetcher(1);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(calls).toHaveLength(1);
+      const logged = warn.mock.calls.filter(([, msg]) => msg === "git fetch failed");
+      expect(logged).toHaveLength(1);
+      expect(logged[0][0]).toMatchObject({
+        projectId: ids[0],
+        hostId: "local",
+        retryInMs: 5 * 60_000,
+      });
 
-    // The manual Fetch button is not delayed, and its success ends the backoff.
-    behave = async () => ({ success: true });
-    const manual = await app.inject({ method: "POST", url: `/api/projects/${ids[0]}/git-fetch` });
-    expect(manual.statusCode).toBe(200);
-    expect(calls).toHaveLength(2);
-    await waitUntil(() => calls.length >= 3);
-    app.reconfigureGitFetcher(0);
+      // Tried again once the delay has passed, and then backed off for longer.
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(calls).toHaveLength(2);
+
+      // The manual Fetch button is not delayed, and its success ends the backoff.
+      behave = async () => ({ success: true });
+      const manual = await app.inject({ method: "POST", url: `/api/projects/${ids[0]}/git-fetch` });
+      expect(manual.statusCode).toBe(200);
+      expect(calls).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(calls).toHaveLength(5);
+      app.reconfigureGitFetcher(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not stall other projects behind a slow one, nor start a second fetch on it", async () => {
