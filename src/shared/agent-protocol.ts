@@ -55,6 +55,9 @@ export const AGENT_OPERATIONS = [
   "agent-detect",
   "setup",
   "scaffold",
+  // Issue #4422: `POST /internal/git-setup-worktree/retire`, the check made
+  // before a setup scratch worktree is written over or removed.
+  "setup-retire",
   "bundle-sync",
   "terminal-palette",
   // Issue #4205: `PUT /internal/background-pool`.
@@ -165,6 +168,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "background-pool",
   "session-usage",
   "file-mtime-check",
+  "setup-retire",
 ]);
 
 /**

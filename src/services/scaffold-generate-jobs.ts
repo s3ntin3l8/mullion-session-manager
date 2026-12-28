@@ -59,6 +59,8 @@ export interface ScaffoldGenerateResponse {
   possiblyLossy?: boolean;
   /** `restructure` only. */
   agentsMdSize?: AgentsMdSize;
+  /** The unpushed setup branch this preview renamed out of the way (#4422). */
+  keptBranch?: string;
 }
 
 export interface GenerateJobError {

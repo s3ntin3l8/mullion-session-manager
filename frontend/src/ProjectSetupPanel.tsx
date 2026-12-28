@@ -789,6 +789,12 @@ export function ProjectSetupPanel({ params }: { params: ProjectSetupPanelParams 
           configured) — nothing is written until you click Apply.
         </div>
         {error && <div className="agent-rules-panel-notice error">{error}</div>}
+        {preview.keptBranch && (
+          <div className="agent-rules-panel-notice warning" data-testid="kept-branch-notice">
+            An earlier setup branch had commits that were not pushed. It was kept as{" "}
+            <code>{preview.keptBranch}</code>.
+          </div>
+        )}
         {preview.generated && preview.sandboxed === false && (
           <div className="agent-rules-panel-notice warning">
             The agent turn ran <strong>without a sandbox</strong> on this host (bwrap unavailable or

@@ -24,6 +24,24 @@ describe("git.worktreeTipState", () => {
     );
   });
 
+  it("posts the setup worktree check to the agent (#4422)", async () => {
+    const request = vi.fn().mockResolvedValue({ outcome: "replaceable" });
+    const git = createGitClient({ request: request as unknown as GitRequest });
+    await git.retireSetupWorktree("/repo", "/wt", "mullion/setup-x", true);
+    expect(request).toHaveBeenCalledWith(
+      "/internal/git-setup-worktree/retire",
+      expect.objectContaining({
+        body: JSON.stringify({
+          cwd: "/repo",
+          worktreePath: "/wt",
+          branch: "mullion/setup-x",
+          keep: true,
+        }),
+      }),
+      expect.any(Number),
+    );
+  });
+
   it("passes a dedicated timeout budget to inspectHeadDivergence", async () => {
     const request = vi.fn().mockResolvedValue({ canAdopt: false, unknown: false });
     const git = createGitClient({ request: request as unknown as GitRequest });

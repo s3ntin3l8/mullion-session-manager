@@ -31,6 +31,7 @@ import type { BranchChanges, BranchChangesQuery } from "./git-branch-changes.js"
 import type { AdoptRemoteHeadResult, HeadDivergenceInfo } from "./git-adopt-remote.js";
 import type { WorktreeTipState } from "./worktree-tip-state.js";
 import type { CommitContainment } from "./git-containment.js";
+import type { RetireSetupWorktreeResult } from "./git-setup-worktree.js";
 import type { CommitDetail, CommitLogEntry } from "./git-log.js";
 import type { CloneHealth, RepairOutcome, RepairPlan } from "./git-doctor.js";
 import type { GitDiffStats } from "./git-diff.js";
@@ -1013,6 +1014,21 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
       return request(
         "/internal/git-resync-stale",
         jsonPost({ cwd, branch }),
+        GIT_RESYNC_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Mirrors /internal/git-setup-worktree/retire. See
+     * git-setup-worktree.ts's retireSetupWorktree. */
+    retireSetupWorktree(
+      cwd: string,
+      worktreePath: string,
+      branch: string,
+      keep: boolean,
+    ): Promise<RetireSetupWorktreeResult> {
+      return request(
+        "/internal/git-setup-worktree/retire",
+        jsonPost({ cwd, worktreePath, branch, keep }),
         GIT_RESYNC_REQUEST_TIMEOUT_MS,
       );
     },
