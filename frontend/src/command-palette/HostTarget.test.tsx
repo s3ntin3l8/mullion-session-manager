@@ -7,7 +7,7 @@ import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SessionLauncherHost } from "../launchers/SessionLauncher.js";
 import { useDashboardStore } from "../store/index.js";
-import type { Launcher } from "../api/index.js";
+import type { Host, Launcher, PlacementConstraints } from "../api/index.js";
 import { jsonResponse } from "../test/jsonResponse.js";
 import { makeHost, makeProject } from "../test/fixtures.js";
 import { STORAGE_KEYS } from "../lib/persistedState.js";
@@ -258,125 +258,35 @@ describe("hostTarget helpers", () => {
 });
 
 describe("project placement flags in the host chip (#2241)", () => {
-  const LINUX = makeHost({ id: "lin", name: "Linux box", health: "online", platform: "linux" });
-  const DARWIN = makeHost({ id: "mac", name: "Mac mini", health: "online", platform: "darwin" });
-  const NOT_REPORTED = makeHost({ id: "new", name: "New box", health: "online", platform: null });
-  const flagged = {
-    hostId: "local",
-    hostCwds: { lin: "/a", mac: "/b", new: "/c" },
-    placementConstraints: {
-      platform: ["darwin" as const],
-      allowBurst: false,
-      capabilities: [],
-      hosts: [],
-    },
-  };
+  const box = (id: string, over: Partial<Host> = {}) =>
+    makeHost({ id, name: id, health: "online", ...over });
+  const LINUX = box("lin", { name: "Linux box", platform: "linux", capabilities: [] });
+  const HOSTS = [
+    box("local", { isLocal: true, platform: "linux", capabilities: [] }),
+    LINUX,
+    box("mac", { platform: "darwin", capabilities: ["xcode"] }),
+    box("new", { platform: null, capabilities: null }),
+  ];
+  const NONE = { platform: [], allowBurst: false, capabilities: [], hosts: [] };
 
-  it("disables a host the platform flag forbids, with the reason, and keeps the others", () => {
-    const opts = buildHostTargetOptions(flagged, [LINUX, DARWIN, NOT_REPORTED]);
-    expect(opts.find((o) => o.value === "lin")).toMatchObject({
-      label: "Linux box (project allows only darwin hosts)",
-      disabled: true,
-    });
-    expect(opts.find((o) => o.value === "mac")?.disabled).toBe(false);
-    // Not reported yet: the server decides.
-    expect(opts.find((o) => o.value === "new")?.disabled).toBe(false);
-    expect(opts.find((o) => o.value === "auto")?.disabled).toBe(false);
-  });
-
-  it("disables the own host only where choosing it sends an explicit target (an auto project)", () => {
-    const local = makeHost({ id: "local", name: "local", isLocal: true, platform: "linux" });
-    const pinned = buildHostTargetOptions(flagged, [local, DARWIN]);
-    expect(pinned[0]).toMatchObject({ label: "this server", disabled: false });
-    const auto = buildHostTargetOptions({ ...flagged, placement: "auto" }, [local, DARWIN]);
-    expect(auto[0]).toMatchObject({
-      label: "this server (project allows only darwin hosts)",
-      disabled: true,
-    });
-  });
-
-  it("falls back when a remembered host is ruled out by a newly-set flag", () => {
-    const project = {
-      ...flagged,
-      placement: "auto",
-      placementConstraints: flagged.placementConstraints,
-    };
-    expect(resolveHostChoice("lin", project, [LINUX, DARWIN])).toBe("auto");
-    expect(resolveHostChoice("mac", project, [LINUX, DARWIN])).toBe("mac");
-  });
-
-  it("disables a host outside the project's allowed hosts, and forgets it (#4209)", () => {
-    const local = makeHost({ id: "local", name: "local", isLocal: true });
+  // A host that has not reported its platform or capabilities is not marked.
+  it.each<[string, Partial<PlacementConstraints>, string[]]>([
+    ["platform", { platform: ["darwin"] }, ["__own__", "lin"]],
+    ["capability (#2306)", { capabilities: ["xcode"] }, ["__own__", "lin"]],
+    ["allowed-hosts (#4209)", { hosts: ["mac"] }, ["__own__", "lin", "new"]],
+    ["no", {}, []],
+  ])("marks what the %s flag keeps Auto off, and keeps it selectable", (_, flags, marked) => {
     const project = {
       hostId: "local",
       placement: "auto",
-      hostCwds: { lin: "/a", mac: "/b" },
-      placementConstraints: { platform: [], allowBurst: false, capabilities: [], hosts: ["mac"] },
+      hostCwds: { lin: "/a", mac: "/b", new: "/c" },
+      placementConstraints: { ...NONE, ...flags },
     };
-    const opts = buildHostTargetOptions(project, [local, LINUX, DARWIN]);
-    expect(opts.find((o) => o.value === "lin")).toMatchObject({
-      label: "Linux box (project does not allow this host)",
-      disabled: true,
-    });
-    expect(opts[0].disabled).toBe(true);
-    expect(opts.find((o) => o.value === "mac")?.disabled).toBe(false);
-    expect(resolveHostChoice("lin", project, [local, LINUX, DARWIN])).toBe("auto");
-    expect(resolveHostChoice("local", project, [local, LINUX, DARWIN])).toBe("auto");
-    expect(resolveHostChoice("mac", project, [local, LINUX, DARWIN])).toBe("mac");
-  });
-
-  it("changes nothing without flags, or with an empty platform list", () => {
-    const base = { hostId: "local", hostCwds: { lin: "/a" } };
-    expect(buildHostTargetOptions(base, [LINUX])[1].disabled).toBe(false);
-    expect(
-      buildHostTargetOptions(
-        {
-          ...base,
-          placementConstraints: { platform: [], allowBurst: false, capabilities: [], hosts: [] },
-        },
-        [LINUX],
-      )[1].disabled,
-    ).toBe(false);
-  });
-
-  it("disables a host KNOWN to lack a required capability, with the reason (#2306)", () => {
-    const HAS = makeHost({
-      id: "has",
-      name: "Has Xcode",
-      health: "online",
-      capabilities: ["xcode"],
-    });
-    const LACKS = makeHost({ id: "lacks", name: "No Xcode", health: "online", capabilities: [] });
-    const UNKNOWN = makeHost({ id: "unk", name: "Unknown", health: "online", capabilities: null });
-    const project = {
-      hostId: "local",
-      placement: "pinned",
-      hostCwds: { has: "/a", lacks: "/b", unk: "/c" },
-      placementConstraints: {
-        platform: [],
-        allowBurst: false,
-        capabilities: ["xcode" as const],
-        hosts: [],
-      },
-    };
-    const opts = buildHostTargetOptions(project, [HAS, LACKS, UNKNOWN]);
-    expect(opts.find((o) => o.value === "has")?.disabled).toBe(false);
-    expect(opts.find((o) => o.value === "unk")?.disabled).toBe(false);
-    expect(opts.find((o) => o.value === "lacks")).toMatchObject({
-      disabled: true,
-      label: "No Xcode (host lacks capability: xcode)",
-    });
-    // A remembered choice that now lacks the capability falls back.
-    expect(resolveHostChoice("lacks", project, [HAS, LACKS, UNKNOWN])).toBeNull();
-    expect(resolveHostChoice("has", project, [HAS, LACKS, UNKNOWN])).toBe("has");
-
-    // The project's own host is disabled only where choosing it is an explicit target.
-    const own = makeHost({ id: "local", name: "local", isLocal: true, capabilities: [] });
-    expect(buildHostTargetOptions(project, [own])[0].disabled).toBe(false);
-    expect(buildHostTargetOptions({ ...project, placement: "auto" }, [own])[0]).toMatchObject({
-      disabled: true,
-      label: "this server (host lacks capability: xcode)",
-    });
+    const opts = buildHostTargetOptions(project, HOSTS);
+    const noted = opts.filter((o) => o.label.endsWith(" (not used by Auto)"));
+    expect(noted.map((o) => o.value)).toEqual(marked);
+    expect(opts.some((o) => o.disabled)).toBe(false);
+    expect(resolveHostChoice("lin", project, HOSTS)).toBe("lin");
   });
 
   it("words a refused Auto preview without naming a host as the choice", () => {

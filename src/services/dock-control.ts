@@ -26,7 +26,7 @@ import type { DockControl } from "../shared/types.js";
 import { parseHostCwds } from "./host-cwds.js";
 import { isHostRejection, resolveHostDockControls } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
-import { projectCwdOnHost } from "./placement.js";
+import { projectCwdOnHost, resolveTargetHost } from "./placement.js";
 import { getProjectRow } from "./session-host.js";
 import { killSession } from "./session-lifecycle.js";
 import { withLiveStatus } from "./session-live-info.js";
@@ -360,19 +360,26 @@ async function validateTarget(
   if (target.branch !== undefined && target.worktreePath !== undefined) {
     return { ok: false, error: fail(400, "pass either branch or worktreePath, not both") };
   }
-  if (target.worktreePath === undefined) {
-    // No path to check, but a named host still has to hold the checkout.
-    const project = getProjectRow(app, projectId)!;
-    const base = resolveLaunchBase(project, target.hostId);
-    return base.ok ? { ok: true, cwd: undefined } : { ok: false, error: base };
+  const project = getProjectRow(app, projectId)!;
+  const base = resolveLaunchBase(project, target.hostId);
+  if (!base.ok) return { ok: false, error: base };
+  // The launch carries no parent session, so it reads as a person's and skips
+  // the project's placement flags: an agent's host is held to them here.
+  if (target.hostId !== undefined && project.placementConstraints !== null) {
+    const allowed = resolveTargetHost(app, {
+      project,
+      target: { hostId: target.hostId },
+      unattended: false,
+      checkProjectFlags: true,
+      announce: false,
+    });
+    if (!allowed.ok) return { ok: false, error: fail(409, allowed.detail) };
   }
+  if (target.worktreePath === undefined) return { ok: true, cwd: undefined };
   // The dock session's cwd must be the project checkout, a directory inside it
   // (a monorepo package), or one of its git worktrees; nothing else (a session
   // has no parent here, so createSessionRecord's child-cwd containment does
   // not apply). On the local host symlinks are resolved first.
-  const project = getProjectRow(app, projectId)!;
-  const base = resolveLaunchBase(project, target.hostId);
-  if (!base.ok) return { ok: false, error: base };
   const { hostId, cwd: baseCwd } = base.value;
   const local = hostId === LOCAL_HOST_ID;
   const fix = (p: string) => (local ? realpathLoose(p) : p);

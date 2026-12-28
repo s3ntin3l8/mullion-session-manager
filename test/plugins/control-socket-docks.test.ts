@@ -607,15 +607,20 @@ describe("docks.* ops (#2494)", () => {
       });
     });
 
-    it("switch carries the host too, and stops nothing when the host is refused", async () => {
-      const { app, agentSession } = await setupMac();
+    it.each([
+      ["has no checkout", "elsewhere", null],
+      ["is one the project's flags exclude", "mac", JSON.stringify({ hosts: ["local"] })],
+    ])("switch stops nothing when the host %s", async (_, hostId, placementConstraints) => {
+      const { app, agentSession, projectA } = await setupMac();
+      app.db.update(projects).set({ placementConstraints }).where(eq(projects.id, projectA)).run();
       const { conn, frames } = makeConnectionState("session", agentSession);
-      await dispatch(app, conn, { id: 1, op: "docks.start", body: { dockControlId: "logs" } });
+      const dockControlId = "dev-server";
+      await dispatch(app, conn, { id: 1, op: "docks.start", body: { dockControlId } });
       const running = (frames[0].result as { sessionId: number }).sessionId;
       await dispatch(app, conn, {
         id: 2,
         op: "docks.switch",
-        body: { dockControlId: "logs", branch: "b", hostId: "elsewhere" },
+        body: { dockControlId, branch: "b", hostId },
       });
       expect(frames[1]).toMatchObject({ ok: false, status: 409 });
       expect(app.db.select().from(sessions).where(eq(sessions.id, running)).get()?.status).toBe(

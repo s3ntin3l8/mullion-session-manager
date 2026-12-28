@@ -226,14 +226,16 @@ export function resolveSessionPlacement(
         placement: project.placement,
         cwd: project.cwd,
         hostCwds: project.hostCwds,
-        placementConstraints: project.placementConstraints,
+        // The flags bound what Mullion and its agents decide: a child session
+        // is held to them, a host a person names is not.
+        placementConstraints:
+          params.parentSessionId === undefined ? null : project.placementConstraints,
       },
       target: params.target,
       unattended: params.unattended === true,
       requiredAgent: commandAgentBin(params.command) ?? undefined,
       ...needs,
-      // Issue #2241 — an explicit launcher/caller target must satisfy the
-      // project's platform flag (a Task Master directive does not come here).
+      // Issue #2241 — a Task Master directive, which overrides them, does not come here.
       checkProjectFlags: true,
       requireCheckout: params.worktreeHandoff !== undefined,
     });
@@ -292,8 +294,10 @@ export function resolveSessionPlacement(
   const decision = resolvePlacement(app, {
     project: {
       hostId: project.hostId,
-      // Issue #2237 — a per-launch Auto; the stored mode is left alone.
-      placement: params.placement ?? project.placement,
+      // Issue #2237 — a per-launch Auto; the stored mode is left alone. A dock
+      // launch that names no host is for the checkout and containers on the
+      // project's own host, which Auto must not move it off.
+      placement: params.placement ?? (params.kind === "dock" ? "pinned" : project.placement),
       cwd: project.cwd,
       hostCwds: project.hostCwds,
       placementConstraints: project.placementConstraints,

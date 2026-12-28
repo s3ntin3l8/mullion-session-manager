@@ -29,45 +29,23 @@ function unavailableState(host: Host | undefined): string | null {
 }
 
 /**
- * Issue #2241 — why the project's platform flag rules a host out, or null. A
- * host that has not reported a platform is left selectable: the server decides.
+ * Issues #2241/#2306/#4209 — " (not used by Auto)" for a host the project's
+ * placement flags keep Auto off. A note, never a block: the flags bound what
+ * Mullion decides, not a host the user names. A platform or capability the host
+ * has not reported is not held against it.
  */
-export function platformFlagViolation(
-  host: Host | undefined,
-  constraints: PlacementConstraints | undefined,
-): string | null {
-  const allowed = constraints?.platform ?? [];
-  const reported = host?.platform?.toLowerCase();
-  if (allowed.length === 0 || !reported) return null;
-  return allowed.some((p) => p === reported)
-    ? null
-    : `project allows only ${allowed.join(" or ")} hosts`;
-}
-
-/** Issue #4209 — why the project's host list rules a host out, or null. */
-export function hostFlagViolation(
+export function autoSkipNote(
   hostId: string,
-  constraints: PlacementConstraints | undefined,
-): string | null {
-  const allowed = constraints?.hosts ?? [];
-  return allowed.length === 0 || allowed.includes(hostId)
-    ? null
-    : "project does not allow this host";
-}
-
-/**
- * Issue #2306 — why a required capability rules a host out, or null. Only a
- * host KNOWN to lack one counts: a host that has not reported its capabilities
- * (null/absent) is left selectable, the server decides. Unlike the platform
- * flag, this applies to a pinned project's explicit target too.
- */
-export function capabilityFlagViolation(
   host: Host | undefined,
   constraints: PlacementConstraints | undefined,
-): string | null {
-  const lacking = (constraints?.capabilities ?? []).find((c) => !host?.capabilities?.includes(c));
-  if (!host?.capabilities || lacking === undefined) return null;
-  return `host lacks capability: ${lacking}`;
+): string {
+  const { hosts = [], platform = [], capabilities = [] } = constraints ?? {};
+  const reported = host?.platform?.toLowerCase();
+  const skipped =
+    (hosts.length > 0 && !hosts.includes(hostId)) ||
+    (platform.length > 0 && !!reported && !platform.some((p) => p === reported)) ||
+    (!!host?.capabilities && capabilities.some((c) => !host.capabilities?.includes(c)));
+  return skipped ? " (not used by Auto)" : "";
 }
 
 /**
@@ -87,22 +65,10 @@ export function buildHostTargetOptions(
   const byId = new Map(hosts.map((h) => [h.id, h]));
   const nameOf = (id: string) => byId.get(id)?.name ?? id;
   const own = project.hostId;
-  // The own host is what the launcher does anyway on a pinned project (no
-  // target is sent, so the flags do not apply); on an auto project choosing it
-  // is an explicit target, which the server checks against the flags.
-  const ownViolation =
-    project.placement === "auto"
-      ? (hostFlagViolation(own, project.placementConstraints) ??
-        platformFlagViolation(byId.get(own), project.placementConstraints) ??
-        capabilityFlagViolation(byId.get(own), project.placementConstraints))
-      : null;
+  const noteOf = (id: string) => autoSkipNote(id, byId.get(id), project.placementConstraints);
   const ownLabel = own === LOCAL_HOST_ID ? "this server" : nameOf(own);
   const options: HostTargetOption[] = [
-    {
-      value: OWN_HOST_VALUE,
-      label: ownViolation ? `${ownLabel} (${ownViolation})` : ownLabel,
-      disabled: ownViolation !== null,
-    },
+    { value: OWN_HOST_VALUE, label: `${ownLabel}${noteOf(own)}`, disabled: false },
   ];
   for (const id of Object.keys(project.hostCwds ?? {})) {
     if (id === own) continue;
@@ -112,14 +78,10 @@ export function buildHostTargetOptions(
     // undeletable `local` host row is always in it (drizzle/0008). If that ever
     // changes, replace this length check with an explicit loaded flag.
     if (hosts.length > 0 && !byId.has(id)) continue;
-    const state =
-      unavailableState(byId.get(id)) ??
-      hostFlagViolation(id, project.placementConstraints) ??
-      platformFlagViolation(byId.get(id), project.placementConstraints) ??
-      capabilityFlagViolation(byId.get(id), project.placementConstraints);
+    const state = unavailableState(byId.get(id));
     options.push({
       value: id,
-      label: state ? `${nameOf(id)} (${state})` : nameOf(id),
+      label: `${nameOf(id)}${state ? ` (${state})` : noteOf(id)}`,
       disabled: state !== null,
     });
   }
@@ -146,7 +108,6 @@ export function resolveHostChoice(
     hostId: string;
     placement?: string;
     hostCwds?: Record<string, string> | null;
-    placementConstraints?: PlacementConstraints;
   },
   hosts: readonly Host[] = [],
   inSession = false,
@@ -158,23 +119,14 @@ export function resolveHostChoice(
   // launcher's memory for this open session, so it is passed as `inSession`.
   if (remembered === AUTO_VALUE)
     return project.placement === "auto" || inSession ? AUTO_VALUE : fallback;
-  if (remembered === project.hostId) {
-    if (project.placement !== "auto") return null;
-    return hostFlagViolation(remembered, project.placementConstraints) ? fallback : remembered;
-  }
+  if (remembered === project.hostId) return project.placement === "auto" ? remembered : null;
   if (!Object.hasOwn(project.hostCwds ?? {}, remembered)) return fallback;
   const host = hosts.find((h) => h.id === remembered);
   // A removed host is as gone as an offline one. Empty `hosts` = not loaded yet
   // (a loaded list always holds the undeletable `local` host); same proxy as
   // `buildHostTargetOptions`.
   if (hosts.length > 0 && !host) return fallback;
-  // Issue #2241 / #4209 — a host the project's flags now forbid is as gone as an offline one.
-  const usable =
-    unavailableState(host) === null &&
-    hostFlagViolation(remembered, project.placementConstraints) === null &&
-    platformFlagViolation(host, project.placementConstraints) === null &&
-    capabilityFlagViolation(host, project.placementConstraints) === null;
-  return usable ? remembered : fallback;
+  return unavailableState(host) === null ? remembered : fallback;
 }
 
 /** The remembered map after picking `value` for `project`: the pinned project's own host is the default, so it is forgotten. */

@@ -542,10 +542,18 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
       expect(update.json()).not.toHaveProperty("ok");
     });
 
-    it("the created session is named docker-stack:<composeProject> and name-locked", async () => {
+    it("the created session is named, name-locked and on the project's own host, whatever its flags", async () => {
       discoveredServices = [fixtureService()];
       const app = await buildTestApp();
       const projectId = await createProject(app);
+      const other = process.platform === "darwin" ? "linux" : "darwin";
+      const flags = { platform: [other], allowBurst: false };
+      const patched = await app.inject({
+        method: "PATCH",
+        url: `/api/projects/${projectId}`,
+        payload: { placement: "auto", placementConstraints: flags },
+      });
+      expect(patched.statusCode).toBe(200);
 
       const res = await app.inject({
         method: "POST",
@@ -562,6 +570,7 @@ describe("projects route — Docker Compose service discovery (issue #73)", () =
           id: res.json().sessionId,
           name: "docker-stack:sanctuary",
           nameLocked: true,
+          resolvedHostId: "local",
         }),
       ]);
     });
