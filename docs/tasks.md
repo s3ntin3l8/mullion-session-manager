@@ -727,6 +727,17 @@ a person, so an ended turn alone does not finish the task. Its time limit is
 is not counted). Details:
 [`tasks-internals.md`](tasks-internals.md#task-hierarchy-sub-issues-701).
 
+So that a build does not stop for a person without need:
+
+- After a person approves a workflow change, the orchestrator gets a message:
+  a part is pushed for its child (or the message says why that failed), and for
+  the feature branch it is asked to push again.
+- A part's approval also covers the feature branch while its workflow change is
+  identical. A change that differs in any line, or combines two parts, is held.
+- A child that is quiet behind its own background job counts as working for up
+  to 45 minutes after its turn ended. It holds a worker slot no longer than
+  before.
+
 ### Merge
 
 A person approves the pull request: auto-approve never does, also in a project

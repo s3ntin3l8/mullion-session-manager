@@ -213,6 +213,13 @@ describe("reconcileTasks — feature builds (#4620)", () => {
 
   it("nudges an undeclared turn end twice, then stops for a person", async () => {
     const { app, taskId } = await setup();
+    // A child quiet behind a background job holds this off, up to its limit.
+    const job = { attention: true, attentionKind: "silence" };
+    await addChild(app, { ...finished(), ...job, outstandingBackgroundTasks: [{ type: "shell" }] });
+    worker = finished();
+    expect((await settle(app, taskId)).featureStopAt).toBeNull();
+    expect(mockPrompt).not.toHaveBeenCalled();
+    advance(45 * MINUTE);
     worker = finished();
     for (const sent of [1, 2]) {
       const row = await settle(app, taskId);
@@ -295,9 +302,13 @@ describe("reconcileTasks — feature builds (#4620)", () => {
     expect((await tick(app, taskId)).budgetUsedMs).toBe(before);
   });
 
-  it("has its own budget, and is not failed for it while waiting", async () => {
+  it("has its own budget, and is not failed for it or as stalled while waiting", async () => {
     const { app, taskId } = await setup();
     await addChild(app, working);
+    worker = { lastTurnEndedAt: null, workFinishedAt: null, lastActivityAt: Date.now() };
+    advance(90 * MINUTE);
+    expect((await tick(app, taskId)).status).toBe("in_progress");
+    expect(mockPrompt).not.toHaveBeenCalled();
     worker = finished();
     await h.setTask(app, taskId, { budgetUsedMs: 23 * 60 * MINUTE });
     expect((await tick(app, taskId)).status).toBe("in_progress");
@@ -307,15 +318,6 @@ describe("reconcileTasks — feature builds (#4620)", () => {
     const row = await tick(app, taskId);
     expect(row.status).toBe("failed");
     expect(row.failureReason).toContain("budget exceeded after 1440 minutes");
-  });
-
-  it("is not failed as stalled while it waits", async () => {
-    const { app, taskId } = await setup();
-    await addChild(app, working);
-    worker = { lastTurnEndedAt: null, workFinishedAt: null, lastActivityAt: Date.now() };
-    advance(90 * MINUTE);
-    expect((await tick(app, taskId)).status).toBe("in_progress");
-    expect(mockPrompt).not.toHaveBeenCalled();
   });
 
   it.each(["stop", "children", "limit"])("continues a wait on %s after a restart", async (kind) => {

@@ -65,6 +65,24 @@ describe("isChildWorking", () => {
     expect(isChildWorking(quiet, "idle", now)).toBe(false);
   });
 
+  it.each([
+    ["needs_input", "silence", 10, true],
+    ["needs_input", "titleIdle", 10, true],
+    ["needs_input", "notification", 10, false],
+    ["needs_input", "silence", 46, false],
+    ["background", null, 46, false],
+  ] as const)("with a background job: %s (%s) after %i min", (status, kind, min, busy) => {
+    const waiting = info({
+      attentionKind: kind,
+      lastTurnEndedAt: now - min * 60_000,
+      workFinishedAt: now - min * 60_000,
+      outstandingBackgroundTasks: [{ type: "shell" }] as never,
+    });
+    expect(isChildWorking(waiting, status, now, { waitForJobs: true })).toBe(busy);
+    // The slot count does not wait for it.
+    expect(isChildWorking(waiting, status, now)).toBe(false);
+  });
+
   it("does not wait for a shell job left running after the turn", () => {
     const tail = info({
       lastTurnEndedAt: now - 10 * 60_000,

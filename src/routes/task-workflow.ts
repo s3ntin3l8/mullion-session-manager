@@ -10,6 +10,8 @@ import { getProjectById, getTaskById } from "../services/task-store.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { resetAutoApproveBackoff, resetDraftPrRetryBackoff } from "../services/task-reconciler.js";
 import { pushPart, resolveWorkflowHold } from "../services/task-part-push.js";
+import { tellOrchestrator } from "../services/task-child-slots.js";
+import { answerFeatureStop } from "../services/task-feature-worker.js";
 
 export async function taskWorkflowRoute(app: FastifyInstance) {
   // The patch behind a held workflow change, so the operator can read what they
@@ -90,15 +92,33 @@ export async function taskWorkflowRoute(app: FastifyInstance) {
       // backoff — the operator is watching for this to go through.
       resetAutoApproveBackoff(taskId);
       resetDraftPrRetryBackoff(taskId);
+      // #4826 — an orchestrator waiting on this approval hears of it.
+      const tell = (text: string) => {
+        // Re-read: a stop may have been recorded while the part was pushed.
+        const now = getTaskById(app, taskId);
+        if (now?.featureMode && now.status === "in_progress" && now.sessionId !== null) {
+          // A queued message is no submitted input, so the sweep would keep the stop.
+          if (tellOrchestrator(app, now.sessionId, text)) answerFeatureStop(app, now, new Date());
+        }
+      };
       // #4621 — a part has no reconciler retry: push it for its child now. Not
-      // awaited, and a failure is found by the child's own next push.
+      // awaited: the orchestrator is told how it went.
       if (part?.prTitle) {
+        const approved = `The workflow change of part ${JSON.stringify(part.key)} was approved`;
         void pushPart(app, part.id, part.prTitle)
-          .catch((err: unknown) => ({ ok: false, detail: String(err) }))
+          .catch((err: unknown) => ({ ok: false as const, reason: String(err), detail: undefined }))
           .then((pushed) => {
-            if (!pushed.ok)
-              app.log.warn({ taskId, pushed }, "task parts: push after approval failed");
+            if (pushed.ok)
+              return tell(`${approved} and pushed (pull request #${pushed.prNumber}).`);
+            app.log.warn({ taskId, pushed }, "task parts: push after approval failed");
+            const why = JSON.stringify((pushed.detail ?? pushed.reason).slice(0, 500));
+            tell(`${approved}, but the push failed: ${why}`);
           });
+      } else if (!part) {
+        tell(
+          `The workflow change on the feature branch ${JSON.stringify(existing.branchName)} ` +
+            "was approved. Push it again with `mullion task push`.",
+        );
       }
       return { ok: true, sha: result.sha };
     },

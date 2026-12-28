@@ -5,7 +5,7 @@
 
 import type { SessionStatus } from "../shared/types.js";
 import type { SessionInfo } from "./pty-manager.js";
-import { isShellTailHandoff } from "./task-turn-signals.js";
+import { isShellTailHandoff, SHELL_TAIL_BUSY_MAX_MS } from "./task-turn-signals.js";
 
 export type FeatureTurnDecision =
   "handoff" | "wait-person" | "wait-children" | "nudge" | "stop-for-person";
@@ -47,15 +47,31 @@ const CHILD_SILENT_MS = 10 * 60_000;
  * wake its parent. A child that ended its turn (or hit an API error: the parent
  * is told and prompts it) is not, even though its session stays open. Not
  * knowing (`undefined`/`null`: its host said nothing) reads as working.
+ * `waitForJobs` (#4826) also counts one that waits for its own background job.
  */
 export function isChildWorking(
   info: SessionInfo | null | undefined,
   derivedStatus: SessionStatus,
   now: number,
+  { waitForJobs = false } = {},
 ): boolean {
   // A dead process whose row is still active: the exit has not been settled,
   // so the parent has not been told yet.
   if (info === null || info === undefined || info.alive === false) return true;
+  // Quiet behind a background job is waiting for it, not asking anyone.
+  const quiet =
+    derivedStatus === "background" ||
+    (derivedStatus === "needs_input" &&
+      (info.attentionKind === "silence" || info.attentionKind === "titleIdle"));
+  if (
+    waitForJobs &&
+    quiet &&
+    info.outstandingBackgroundTasks.length > 0 &&
+    info.lastTurnEndedAt !== null &&
+    now - info.lastTurnEndedAt < SHELL_TAIL_BUSY_MAX_MS
+  ) {
+    return true;
+  }
   // A shell job left running (a dev server) does not keep a finished child busy.
   if (isShellTailHandoff(derivedStatus, info, { claimedAt: new Date(0) }, now)) return false;
   if (derivedStatus === "api_error" || derivedStatus === "rate_limited") return false;

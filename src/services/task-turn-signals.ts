@@ -65,7 +65,7 @@ export function turnFinishedSinceClaim(
 // unlimited) is its backstop.
 const SHELL_TAIL_GRACE_MS = 5 * 60_000;
 // A job that is using the processor (a long test run) is waited for up to here.
-const SHELL_TAIL_BUSY_MAX_MS = 45 * 60_000;
+export const SHELL_TAIL_BUSY_MAX_MS = 45 * 60_000;
 /** How long a no-commit worker may sit behind a shell tail before getting a nudge. */
 export const SHELL_TAIL_NUDGE_MS = 20 * 60_000;
 const SHELL_TAIL_STATUSES: ReadonlySet<SessionStatus> = new Set([
