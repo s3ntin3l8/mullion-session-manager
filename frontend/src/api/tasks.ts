@@ -61,7 +61,9 @@ export const tasksApi = {
   // itself works regardless (see the roadmap's Flag semantics decision).
   // Archived tasks come without their review text; `getTask` has it.
   listTasks: (opts?: { archived?: boolean }) =>
-    request<Task[]>(`/api/tasks${opts?.archived === false ? "?archived=false" : ""}`),
+    request<Task[]>(
+      `/api/tasks${opts?.archived === undefined ? "" : `?archived=${opts.archived}`}`,
+    ),
   getTask: (id: number) => request<Task>(`/api/tasks/${id}`),
 
   // Phase 6 (6.9/#233) — local-board creation, works with

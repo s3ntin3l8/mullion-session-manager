@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../../api/index.js";
+import { endedRowsChanged } from "../../store/helpers.js";
 import type { Session, WorktreeKeptReason } from "../../api/index.js";
 import { useDashboardStore } from "../../store/index.js";
 import { formatRelativeAge } from "../../relativeTime.js";
@@ -95,6 +96,7 @@ function KeptRow({
       const result = await api.removeProjectGitWorktree(session.projectId, path, force, session.id);
       if (result.removed) {
         setError(null);
+        endedRowsChanged();
         await refreshSessions();
         return;
       }

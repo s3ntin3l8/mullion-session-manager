@@ -78,7 +78,9 @@ export const sessionsApi = {
 
   /** `killed: false` leaves killed sessions out: nothing purges them, so they are most of the list. */
   listSessions: (opts?: { killed?: boolean }) =>
-    request<Session[]>(`/api/sessions${opts?.killed === false ? "?killed=false" : ""}`),
+    request<Session[]>(
+      `/api/sessions${opts?.killed === undefined ? "" : `?killed=${opts.killed}`}`,
+    ),
 
   // Issue #2245 — the tail of the session's setup-recipe log (404 when none).
   getSessionSetupLog: (id: number) =>

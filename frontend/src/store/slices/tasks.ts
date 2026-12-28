@@ -6,7 +6,7 @@ import { watchSettings } from "../settingsSync.js";
 import { resolveTaskMaster } from "../../taskConfig.js";
 import { describeError } from "../../lib/describeError.js";
 import { askAboutPrerequisites, askPrompt } from "../../claimPrerequisites.js";
-import { createRefreshQueue, refreshList } from "../helpers.js";
+import { createRefreshQueue, endedRowsChanged, refreshList } from "../helpers.js";
 import type { DashboardState, TasksSlice } from "../types.js";
 
 // taskMasterEnv (the six
@@ -121,6 +121,7 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
 
     deleteTask: async (id, opts) => {
       const result = await api.deleteTask(id, opts);
+      endedRowsChanged();
       void get().refreshTasks();
       // The task is gone, but part of an Abandon's cleanup may or may not have
       // run: say so where it will be seen after the panel closes.
@@ -143,6 +144,7 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
 
     clearDoneTasks: async (opts) => {
       const result = await api.clearDoneTasks(opts);
+      endedRowsChanged();
       void get().refreshTasks();
       return result;
     },

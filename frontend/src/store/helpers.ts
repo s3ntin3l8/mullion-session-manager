@@ -46,13 +46,21 @@ export function createRefreshQueue() {
 const FULL_LIST_MAX_AGE_MS = 10 * 60_000;
 /** When a list `refreshList` returned was last loaded in full. */
 const fullLoadedAt = new WeakMap<object, number>();
+let endedRowsChangedAt = 0;
+
+/** Call after deleting or changing rows that may have ended: the next refresh
+ * of either list loads everything, also when a refresh is running now. */
+export function endedRowsChanged(): void {
+  endedRowsChangedAt = Date.now();
+}
 
 /**
  * Refresh a list whose ended rows (killed sessions, archived tasks) pile up
  * and rarely change: load the open rows and keep the ended ones of `known`.
  * Loads everything when an open row is gone (it ended, or was deleted), when
- * `known` did not come from here (first load, a local edit), and every ten
- * minutes, which picks up a change to a row that had already ended.
+ * `known` did not come from here (first load, a local edit), after
+ * `endedRowsChanged`, and every ten minutes, which picks up another client's
+ * change to a row that had already ended.
  */
 export async function refreshList<T extends { id: number }>(
   known: T[],
@@ -61,7 +69,7 @@ export async function refreshList<T extends { id: number }>(
   loadAll: () => Promise<T[]>,
 ): Promise<T[]> {
   const fullAt = fullLoadedAt.get(known) ?? 0;
-  if (Date.now() - fullAt < FULL_LIST_MAX_AGE_MS) {
+  if (fullAt > endedRowsChangedAt && Date.now() - fullAt < FULL_LIST_MAX_AGE_MS) {
     const open = await loadOpen();
     const openIds = new Set(open.map((row) => row.id));
     const others = known.filter((row) => !openIds.has(row.id));
@@ -71,8 +79,9 @@ export async function refreshList<T extends { id: number }>(
       return rows;
     }
   }
+  const startedAt = Date.now();
   const rows = await loadAll();
-  fullLoadedAt.set(rows, Date.now());
+  fullLoadedAt.set(rows, startedAt);
   return rows;
 }
 

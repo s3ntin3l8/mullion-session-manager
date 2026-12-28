@@ -172,6 +172,12 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
     expect(await refresh()).toEqual(["/api/tasks?archived=false", "/api/tasks"]);
     expect(useDashboardStore.getState().tasks).toEqual(all);
 
+    // Deleting the archived task must not leave it in the list.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    all = [];
+    await useDashboardStore.getState().deleteTask(1);
+    await vi.waitFor(() => expect(useDashboardStore.getState().tasks).toEqual([]));
+
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
     expect(await refresh()).toEqual(["/api/tasks"]);
     vi.restoreAllMocks();
