@@ -186,7 +186,8 @@ describe("merge sweep: the base changed the PR's files after its checks ran", ()
     reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
       { name: "lint", conclusion: null },
     ]);
-    await app.inject({ method: "POST", url: `/api/tasks/${taskId}/merge` });
+    const res = await app.inject({ method: "POST", url: `/api/tasks/${taskId}/merge` });
+    expect(res.statusCode).toBe(200);
     const held = await tick(app, taskId);
     expect(held.mergeError).toBe(row.mergeError);
     expect(held.mergeWaiting).toBe(true);
