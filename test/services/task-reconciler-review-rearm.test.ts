@@ -1,20 +1,9 @@
+import "../helpers/task-reconciler-mocks.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { PR_REVIEW_DEFAULTS } from "../helpers/pr-review-defaults.js";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   restorePassThroughMocks,
   getTask,
@@ -24,18 +13,6 @@ import {
   setTask,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 // Pass through unless a test pins the worktree tip (#3639).
 const gitRefsMocks = vi.hoisted(() => ({
   resolveCommitSha: vi.fn(),
@@ -251,6 +228,8 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.status).toBe("reviewing");
         expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
         expect(row.needsHumanReason).toBe("cap");
+        expect(row.sessionId).toBe(task.sessionId);
+        expect(row.reviewFindings).toContain("fix this");
       });
     });
 
