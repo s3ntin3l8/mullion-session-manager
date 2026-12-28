@@ -1,14 +1,13 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
 import {
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
-  waitForReply,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   sessionScopeSocket,
+  useControlSocketApp,
+  ask,
 } from "../helpers/control-socket.js";
 import { hosts, sessions } from "../../src/db/schema.js";
 import * as sessionBackend from "../../src/services/session-backend.js";
@@ -35,30 +34,21 @@ async function callOp(
   body?: Record<string, unknown>,
 ) {
   const socket = await sessionScopeSocket(app, hookToken);
-  socket.write(`${JSON.stringify({ id: 1, op, body })}\n`);
-  const reply = await waitForReply(socket);
+
+  const reply = await ask(socket, op, body);
   socket.destroy();
   return reply;
 }
 
 describe("sessions.transcript handoff read-only grant (issue #3990)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
+  const { start } = useControlSocketApp(buildApp, ptyMock);
 
   afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
     vi.restoreAllMocks();
-    cleanupControlSocketEnv();
   });
 
   it("allows reading the source transcript, denies unrelated sessions and all other ops", async () => {
-    app = await buildApp();
-    await app.ready();
+    const app = await start();
     const source = await createRealSession(app, ptyMock);
     const handoff = await createRealSession(app, ptyMock);
     const unrelated = await createRealSession(app, ptyMock);
@@ -111,8 +101,7 @@ describe("sessions.transcript handoff read-only grant (issue #3990)", () => {
   });
 
   it("is not inherited by children or by a later handoff", async () => {
-    app = await buildApp();
-    await app.ready();
+    const app = await start();
     const a = await createRealSession(app, ptyMock);
     const b = await createRealSession(app, ptyMock);
     const childOfB = await createRealSession(app, ptyMock);
@@ -162,8 +151,7 @@ describe("sessions.transcript handoff read-only grant (issue #3990)", () => {
   });
 
   it("works when the source is on another host and stops once the caller exits", async () => {
-    app = await buildApp();
-    await app.ready();
+    const app = await start();
     app.db
       .insert(hosts)
       .values({ id: "remote-1", name: "remote-1", role: "worker", approvedAt: new Date() })

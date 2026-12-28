@@ -1,18 +1,17 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
   TEST_TOKEN,
   injectedOptions,
-  waitForReply,
   waitUntil,
   collectFrames,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
+  useControlSocketApp,
+  ask,
 } from "../helpers/control-socket.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -34,42 +33,22 @@ const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 describe("session lifecycle ops: sessions.spawn_child", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
-  });
+  const { start, caller, pair } = useControlSocketApp(buildApp, ptyMock);
 
   // Phase 5 (Track B, issue #193 5.3b) — the narrow, session-scope-reachable
   // path to a real child session, unlike sessions.create above.
   describe("sessions.spawn_child", () => {
     it("session scope: forwards only the allowlisted fields (#1518)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
+      const { app, socket } = await caller();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: {
-            command: "bash",
-            name: "kid",
-            nameLocked: true,
-            futureField: "x",
-            skipPermissions: true,
-          },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        name: "kid",
+        nameLocked: true,
+        futureField: "x",
+        skipPermissions: true,
+      });
       expect(reply.ok).toBe(true);
       const post = injectedOptions(injectSpy).find(
         (o) => o.method === "POST" && o.url === "/api/sessions",
@@ -87,19 +66,14 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     });
 
     it("pins a supplied name (nameLocked) so the agent's auto-title can't replace it (#2112)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
+      const { app, socket } = await caller();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", name: "1854 mac probe", nameLocked: false },
-        })}\n`,
-      );
-      await waitForReply(socket);
+
+      await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        name: "1854 mac probe",
+        nameLocked: false,
+      });
       const post = injectedOptions(injectSpy).find(
         (o) => o.method === "POST" && o.url === "/api/sessions",
       )!;
@@ -108,14 +82,10 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     });
 
     it("leaves nameLocked unset when no name (or a blank one) is supplied (#2112)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
+      const { app, socket } = await caller();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
       for (const body of [{ command: "bash" }, { command: "bash", name: "   " }]) {
-        socket.write(`${JSON.stringify({ id: 1, op: "sessions.spawn_child", body })}\n`);
-        await waitForReply(socket);
+        await ask(socket, "sessions.spawn_child", body);
       }
       const posts = injectedOptions(injectSpy).filter(
         (o) => o.method === "POST" && o.url === "/api/sessions",
@@ -131,24 +101,15 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     // own server-chosen worktree. Those three keys are forwarded; the raw
     // `worktree` object stays stripped.
     it("session scope: forwards targetHostId/targetPlatform/isolate but still strips worktree (#1951)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
+      const { app, socket } = await caller();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: {
-            command: "bash",
-            targetPlatform: "darwin",
-            isolate: true,
-            worktree: { baseRef: "main" },
-          },
-        })}\n`,
-      );
-      await waitForReply(socket);
+
+      await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        targetPlatform: "darwin",
+        isolate: true,
+        worktree: { baseRef: "main" },
+      });
       const post = injectedOptions(injectSpy).find(
         (o) => o.method === "POST" && o.url === "/api/sessions",
       )!;
@@ -160,46 +121,32 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     });
 
     it("session scope: forwards the advisory `open` hint and stores it on the child (#1624)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", open: "below" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash", open: "below" });
       expect(reply.ok).toBe(true);
       expect((reply.result as { openHint: unknown }).openHint).toBe("below");
       socket.destroy();
     });
 
     it("session scope: a parent whose row is no longer active cannot spawn children (#1518)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const { app, sessionId, socket } = await caller();
+
       app.db.update(sessions).set({ status: "killed" }).where(eq(sessions.id, sessionId)).run();
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash" });
       expect(reply).toMatchObject({ ok: false, status: 403 });
       socket.destroy();
     });
 
     it("every full-scope-only op is rejected at session scope, both by dispatch and by its own handler (#1518)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
       const fullOnly = Object.entries(OPS).filter(
         ([, spec]) => spec.scopes.length === 1 && spec.scopes[0] === "full",
       );
       expect(fullOnly.length).toBeGreaterThan(10);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const frames = collectFrames(socket);
       fullOnly.forEach(([op], i) => {
         socket.write(`${JSON.stringify({ id: i + 1, op, body: {} })}\n`);
@@ -220,7 +167,7 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
       ]) {
         const replies: unknown[] = [];
         await OPS[op].handler({
-          app: app!,
+          app: app,
           conn: sessionConn as never,
           id: 1,
           body: { deviceId: 1, projectId: 1, briefing: "x" },
@@ -237,14 +184,11 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     });
 
     it("session scope: spawns a child of its own session with no parentSessionId given", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash" });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(201);
       expect((reply.result as { parentSessionId: number }).parentSessionId).toBe(parentId);
@@ -252,44 +196,33 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     });
 
     it("session scope: derives projectId from the parent, ignoring any projectId the caller's own body supplies", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const parentRow = (
-        await app!.inject({
+        await app.inject({
           method: "GET",
           url: `/api/sessions/${parentId}`,
           headers: { authorization: `Bearer ${TEST_TOKEN}` },
         })
       ).json() as { projectId: number };
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", projectId: 999_999 },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        projectId: 999_999,
+      });
       expect(reply.ok).toBe(true);
       expect((reply.result as { projectId: number }).projectId).toBe(parentRow.projectId);
       socket.destroy();
     });
 
     it("session scope: rejects naming a DIFFERENT session as the parent", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", parentSessionId: otherSessionId },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        parentSessionId: otherSessionId,
+      });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -300,13 +233,10 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     });
 
     it("full scope: requires an explicit parentSessionId — no pinned session to default to", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash" });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -317,18 +247,14 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     });
 
     it("full scope: spawns a child of an explicitly named parentSessionId", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", parentSessionId: parentId },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        parentSessionId: parentId,
+      });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(201);
       expect((reply.result as { parentSessionId: number }).parentSessionId).toBe(parentId);
@@ -336,17 +262,13 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     });
 
     it("404s an unknown parentSessionId — this op resolves the parent's own project via a real GET first", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", parentSessionId: 999_999 },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        parentSessionId: 999_999,
+      });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(404);
       socket.destroy();
@@ -360,18 +282,9 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
       // change rather than a permission one, and #426 called it out
       // explicitly. `skipPermissions` is the one field that moved (see the
       // inheritance tests below) — it is capped by the parent's own value.
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", kind: "dock" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash", kind: "dock" });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ kind: "terminal" });
       socket.destroy();
@@ -385,18 +298,11 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     // prompt nobody was watching. Agent-to-agent delegation was strictly
     // LESS autonomous than the queue path it was supposed to complement.
     it("session scope: a child INHERITS the parent's skipPermissions", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock, { skipPermissions: true });
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { hookToken } = await createRealSession(app, ptyMock, { skipPermissions: true });
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash" });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ skipPermissions: true });
       socket.destroy();
@@ -406,18 +312,14 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
       // The parent's posture is the CEILING. A session-scoped caller that
       // asks for a MORE permissive child must not get one — that is the
       // #426 invariant, and it is what makes forwarding the field safe.
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock, { skipPermissions: false });
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", skipPermissions: true },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { hookToken } = await createRealSession(app, ptyMock, { skipPermissions: false });
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        skipPermissions: true,
+      });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ skipPermissions: false });
       socket.destroy();
@@ -428,18 +330,14 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
       // POST /api/sessions would 400 it), so this is the only place a
       // nonsense value can be caught — and it must fail CLOSED: a
       // non-boolean is neither "unset" nor "true", so it narrows.
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock, { skipPermissions: true });
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", skipPermissions: "true" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { hookToken } = await createRealSession(app, ptyMock, { skipPermissions: true });
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        skipPermissions: "true",
+      });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ skipPermissions: false });
       socket.destroy();
@@ -453,14 +351,9 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
       [{ promptsOn: true }, false],
       [{ skipPermissions: false, promptsOn: false }, true],
     ])("session scope: %j stores promptsOn %s (#2211)", async (extra, expected) => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash", ...extra } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash", ...extra });
       expect(reply.result).toMatchObject({ promptsOn: expected });
       socket.destroy();
     });
@@ -468,18 +361,14 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     it("session scope: a child may NARROW its parent's skipPermissions", async () => {
       // The other direction is always allowed: a child can be less
       // permissive than its parent.
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock, { skipPermissions: true });
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", skipPermissions: false },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { hookToken } = await createRealSession(app, ptyMock, { skipPermissions: true });
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        skipPermissions: false,
+      });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ skipPermissions: false });
       socket.destroy();
@@ -491,18 +380,12 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     // arbitrary extra env, a capability session scope never intended to
     // grant.
     it("session scope: silently strips env — a child never gets extra env from a session-scoped spawn", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", env: { CUSTOM_VAR: "attacker-value" } },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        env: { CUSTOM_VAR: "attacker-value" },
+      });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ env: null });
       socket.destroy();
@@ -515,82 +398,59 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     // fully controls via `command` itself), so it's deliberately NOT in
     // the session-scope strip list.
     it("session scope: does NOT strip seedPrompt — a session-scoped caller can still set a child's first turn", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "opencode", seedPrompt: "do the thing" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "opencode",
+        seedPrompt: "do the thing",
+      });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ initialPromptApplied: true });
       socket.destroy();
     });
 
     it("full scope: honors an explicit env", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", parentSessionId: parentId, env: { CUSTOM_VAR: "hello" } },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        parentSessionId: parentId,
+        env: { CUSTOM_VAR: "hello" },
+      });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ env: { CUSTOM_VAR: "hello" } });
       socket.destroy();
     });
 
     it("full scope: honors an explicit skipPermissions and kind", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: {
-            command: "bash",
-            parentSessionId: parentId,
-            skipPermissions: true,
-            kind: "dock",
-          },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        parentSessionId: parentId,
+        skipPermissions: true,
+        kind: "dock",
+      });
       expect(reply.ok).toBe(true);
       expect(reply.result).toMatchObject({ kind: "dock", skipPermissions: true });
       socket.destroy();
     });
 
     it("strips a caller-supplied worktree/worktreeRefresh, even at full scope", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: {
-            command: "bash",
-            parentSessionId: parentId,
-            worktree: { baseRef: "main" },
-            worktreeRefresh: true,
-          },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        parentSessionId: parentId,
+        worktree: { baseRef: "main" },
+        worktreeRefresh: true,
+      });
       // A forwarded `worktree` would have gone through actual git-worktree
       // creation (this test's fake child_process mock only special-cases
       // `git`, see this file's own header) — succeeding at all (with a
@@ -604,27 +464,23 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     // Hermes review, PR #426 — the live-child cap must hold even when
     // requests race each other, not just when checked sequentially.
     it("enforces the live-child cap exactly under concurrent spawn attempts from separate connections", async () => {
-      app = await buildApp();
-      await app.ready();
+      const app = await start();
       const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
-      await app!.inject({
+      await app.inject({
         method: "PATCH",
         url: "/api/settings",
         headers: authHeaders,
         payload: { sessions: { maxChildSessionsPerParent: 2 } },
       });
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
 
       const spawnOne = async () => {
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({
-            id: 1,
-            op: "sessions.spawn_child",
-            body: { command: "bash", parentSessionId: parentId },
-          })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "sessions.spawn_child", {
+          command: "bash",
+          parentSessionId: parentId,
+        });
         socket.destroy();
         return reply;
       };
@@ -644,15 +500,12 @@ describe("session lifecycle ops: sessions.spawn_child", () => {
     // `reply.ok` assertion still exercises the success path, the title
     // just doesn't overclaim what the log line itself guarantees.
     it("logs the spawn attempt via app.log.info, with the parent, project, and connection scope", async () => {
-      app = await buildApp();
-      await app.ready();
+      const app = await start();
       const logInfoSpy = vi.spyOn(app.log, "info");
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash" });
       expect(reply.ok).toBe(true);
       const projectId = (reply.result as { projectId: number }).projectId;
       expect(logInfoSpy).toHaveBeenCalledWith(

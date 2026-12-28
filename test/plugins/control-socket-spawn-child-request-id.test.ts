@@ -1,16 +1,13 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
   injectedOptions,
-  waitForReply,
   waitUntil,
   collectFrames,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
-  createRealSession,
-  sessionScopeSocket,
+  useControlSocketApp,
+  ask,
 } from "../helpers/control-socket.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -29,24 +26,11 @@ vi.mock("node:child_process", async (importOriginal) =>
 const { buildApp } = await import("../../src/app.js");
 
 describe("sessions.spawn_child requestId (#3976)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
-  });
+  const { caller } = useControlSocketApp(buildApp, ptyMock);
 
   async function setup() {
-    app = await buildApp();
-    await app.ready();
-    const { hookToken } = await createRealSession(app!, ptyMock);
-    const socket = await sessionScopeSocket(app!, hookToken);
+    const { app, socket } = await caller();
+
     const realInject = app.inject.bind(app) as (...a: unknown[]) => unknown;
     const injectSpy = vi.spyOn(app, "inject");
     const spawnPosts = () =>
@@ -54,8 +38,7 @@ describe("sessions.spawn_child requestId (#3976)", () => {
         .length;
     let nextId = 1;
     const call = async (body: Record<string, unknown>) => {
-      socket.write(`${JSON.stringify({ id: nextId++, op: "sessions.spawn_child", body })}\n`);
-      return waitForReply(socket);
+      return ask(socket, "sessions.spawn_child", body, nextId++);
     };
     return { socket, injectSpy, realInject, spawnPosts, call };
   }

@@ -1,11 +1,9 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   type FakePty,
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   sessionScopeSocket,
   fullScopeSocket,
   spawnChildOf,
@@ -13,6 +11,7 @@ import {
   waitUntil,
   DEBOUNCED_WAIT_MS,
   TEST_TOKEN,
+  useControlSocketApp,
 } from "../helpers/control-socket.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -50,35 +49,30 @@ const writes = (pty: FakePty) => pty.writeSpy.mock.calls.map(([d]) => d as strin
 const wakeWrites = (pty: FakePty) => writes(pty).filter((w) => w.includes("Child session"));
 
 describe("notifying the parent when a child finishes or exits (#3971)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  const { start } = useControlSocketApp(buildApp, ptyMock, (ready) => {
+    app = ready as typeof app;
   });
+
   afterEach(async () => {
     // Every test's app shares the file's one database, so a settings PATCH (the
     // child cap, notifyParentOnChildFinish) would otherwise reach the next test.
     app?.db.delete(settings).run();
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
   });
 
   /** What the session reconciler does once a child's scope is found dead. */
   const reconcileAsExited = (id: number) =>
-    app!.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, id)).run();
+    app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, id)).run();
 
   /** One queue pass: a wake that could have been delivered by now has been. */
   const settle = async () => {
     await new Promise((r) => setTimeout(r, 50));
-    await messageState(app!).queue.tick();
+    await messageState(app).queue.tick();
   };
 
   /** A top-level `claude` session (the parent) and helpers to spawn children of it. */
   async function family(parentCommand = "claude") {
-    app = await buildApp();
-    await app.ready();
+    await start();
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -96,13 +90,13 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     await waitUntil(() => ptyMock.spawnedPtys.length > 0);
     const parentPty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1]!;
     const spawnChild = async () => {
-      const { childId } = await spawnChildOf(app!, parent.hookToken, "claude");
+      const { childId } = await spawnChildOf(app, parent.hookToken, "claude");
       const pty = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1]!;
-      return { childId, pty, session: app!.pty.get(String(childId))! };
+      return { childId, pty, session: app.pty.get(String(childId))! };
     };
     const idle = () => parent.emitHookEvent({ kind: "progress", phase: "done" });
     const busy = () => parent.beginAgentTurn();
-    const queued = () => messageState(app!).queue.queuedFor(parentId);
+    const queued = () => messageState(app).queue.queuedFor(parentId);
     return { parentId, parent, parentPty, spawnChild, idle, busy, queued };
   }
 
@@ -247,8 +241,8 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       expect(typed).not.toContain("finished its turn");
 
       // Both routes report the same status for the child.
-      const one = await app!.inject({ url: `/api/sessions/${child.childId}`, headers: auth });
-      const list = await app!.inject({
+      const one = await app.inject({ url: `/api/sessions/${child.childId}`, headers: auth });
+      const list = await app.inject({
         url: `/api/sessions?parentSessionId=${f.parentId}`,
         headers: auth,
       });
@@ -284,7 +278,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       f.busy();
       const child = await f.spawnChild();
       failTurn(child);
-      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const socket = await sessionScopeSocket(app, f.parent.hookToken);
       await ask(socket, "sessions.wait", { sessionId: child.childId, timeoutMs: 5000 });
       failTurn(child);
       await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
@@ -297,7 +291,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       const child = await f.spawnChild();
       failTurn(child);
       await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
-      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const socket = await sessionScopeSocket(app, f.parent.hookToken);
       const reply = await ask(socket, "sessions.wait", {
         sessionId: child.childId,
         timeoutMs: 5000,
@@ -316,13 +310,13 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
   it("the notifier reads a remote child's status fresh", async () => {
     const f = await family();
     const child = await f.spawnChild();
-    const host = await seedHostResponse(app!, {
+    const host = await seedHostResponse(app, {
       name: "mac",
       baseUrl: "http://127.0.0.1:1",
       token: "t",
     });
     const hostId = host.json().id;
-    app!.db.update(sessions).set({ hostId }).where(eq(sessions.id, child.childId)).run();
+    app.db.update(sessions).set({ hostId }).where(eq(sessions.id, child.childId)).run();
     const liveStatus = vi.fn().mockResolvedValue({});
     const real = sessionBackend.resolveBackend;
     const spy = vi
@@ -344,7 +338,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       const f = await family();
       f.busy();
       const child = await f.spawnChild();
-      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const socket = await sessionScopeSocket(app, f.parent.hookToken);
       // The turn end latches `finished` at once; the `agentIdle` event follows after the
       // settle window, so the wait returns FIRST.
       child.session.emitHookEvent({ kind: "progress", phase: "done", lastAssistantMessage: "x" });
@@ -368,7 +362,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       const child = await f.spawnChild();
       endTurn(child.session, "x");
       await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
-      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const socket = await sessionScopeSocket(app, f.parent.hookToken);
       const reply = await ask(socket, "sessions.wait", {
         sessionId: child.childId,
         timeoutMs: 5000,
@@ -394,7 +388,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
         () => f.queued()[0]?.text.includes(`Child session ${b.childId}`) === true,
         8_000,
       );
-      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const socket = await sessionScopeSocket(app, f.parent.hookToken);
       await ask(socket, "sessions.wait", { sessionId: a.childId, timeoutMs: 5000 });
       expect(f.queued()).toHaveLength(1);
       expect(f.queued()[0]!.text).not.toContain(`Child session ${a.childId}`);
@@ -405,7 +399,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     it("a wait on a child in the first of two messages (more than 8 children) removes it", async () => {
       const f = await family();
       f.busy();
-      await app!.inject({
+      await app.inject({
         method: "PATCH",
         url: "/api/settings",
         headers: auth,
@@ -419,7 +413,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
         8_000,
       );
       expect(f.queued()).toHaveLength(2);
-      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const socket = await sessionScopeSocket(app, f.parent.hookToken);
       const reply = await ask(socket, "sessions.wait", {
         sessionId: kids[0]!.childId,
         timeoutMs: 5000,
@@ -444,19 +438,19 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
       const wakeId = f.queued()[0]!.id;
       const setStatus = (status: "queued" | "delivering") =>
-        app!.db.update(sessionMessages).set({ status }).where(eq(sessionMessages.id, wakeId)).run();
+        app.db.update(sessionMessages).set({ status }).where(eq(sessionMessages.id, wakeId)).run();
       // The queue claimed the wake and its delivery is in flight (it will retry) ...
       setStatus("delivering");
       endTurn(b.session, "from B");
       await waitUntil(() => f.queued().length === 1 && f.queued()[0]!.id !== wakeId, 8_000);
-      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const socket = await sessionScopeSocket(app, f.parent.hookToken);
       await ask(socket, "sessions.wait", { sessionId: a.childId, timeoutMs: 5000 });
       // ... then the retry puts it back in line; the queue tells the notifier before any
       // later tick can claim it, so the text is already rewritten.
       setStatus("queued");
       // Through the queue's own `onRetry` dependency (the one control-socket-support wires),
       // so deleting that wiring fails this test.
-      const queue = messageState(app!).queue as unknown as {
+      const queue = messageState(app).queue as unknown as {
         deps: { onRetry: (m: { id: string }) => void };
       };
       queue.deps.onRetry({ id: wakeId });
@@ -475,7 +469,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       const child = await f.spawnChild();
       endTurn(child.session, "x");
       await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
-      const socket = await sessionScopeSocket(app!, f.parent.hookToken);
+      const socket = await sessionScopeSocket(app, f.parent.hookToken);
       const reply = await ask(socket, "sessions.kill", { sessionId: child.childId });
       expect(reply.ok).toBe(true);
       expect(f.queued()).toEqual([]);
@@ -492,7 +486,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       const child = await f.spawnChild();
       endTurn(child.session, "x");
       await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
-      const socket = await fullScopeSocket(app!);
+      const socket = await fullScopeSocket(app);
       const reply = await ask(socket, "sessions.wait", {
         sessionId: child.childId,
         timeoutMs: 5000,
@@ -506,7 +500,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       const f = await family();
       f.idle();
       const child = await f.spawnChild();
-      const res = await app!.inject({
+      const res = await app.inject({
         method: "DELETE",
         url: `/api/sessions/${f.parentId}?cascade=kill`,
         headers: auth,
@@ -538,7 +532,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
     // The kill flips the row to "killed" and then the process exits; the exit event is
     // what the notifier acts on, once the row confirms it.
     for (const cb of child.pty.exitListeners) cb({ exitCode: 0 });
-    const res = await app!.inject({
+    const res = await app.inject({
       method: "DELETE",
       url: `/api/sessions/${child.childId}`,
       headers: auth,
@@ -566,20 +560,20 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
   it("listens to remote hosts only while a live remote child exists", async () => {
     const f = await family();
     const child = await f.spawnChild();
-    expect(app!.remoteEventBus!.size).toBe(0);
-    const host = await seedHostResponse(app!, {
+    expect(app.remoteEventBus!.size).toBe(0);
+    const host = await seedHostResponse(app, {
       name: "mac",
       baseUrl: "http://127.0.0.1:1",
       token: "t",
     });
-    app!.db
+    app.db
       .update(sessions)
       .set({ hostId: host.json().id as string })
       .where(eq(sessions.id, child.childId))
       .run();
-    await waitUntil(() => app!.remoteEventBus!.size === 1, DEBOUNCED_WAIT_MS);
-    app!.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, child.childId)).run();
-    await waitUntil(() => app!.remoteEventBus!.size === 0, DEBOUNCED_WAIT_MS);
+    await waitUntil(() => app.remoteEventBus!.size === 1, DEBOUNCED_WAIT_MS);
+    app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, child.childId)).run();
+    await waitUntil(() => app.remoteEventBus!.size === 0, DEBOUNCED_WAIT_MS);
   });
 
   it("does not wake a parent whose agent has no prompt framing", async () => {
@@ -593,7 +587,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
   it("does not wake a parent that is gone", async () => {
     const f = await family();
     const child = await f.spawnChild();
-    await app!.inject({ method: "DELETE", url: `/api/sessions/${f.parentId}`, headers: auth });
+    await app.inject({ method: "DELETE", url: `/api/sessions/${f.parentId}`, headers: auth });
     endTurn(child.session, "x");
     await settle();
     expect(f.queued()).toEqual([]);
@@ -602,7 +596,7 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
   it("sends nothing when sessions.notifyParentOnChildFinish is off", async () => {
     const f = await family();
     f.idle();
-    const off = await app!.inject({
+    const off = await app.inject({
       method: "PATCH",
       url: "/api/settings",
       headers: auth,

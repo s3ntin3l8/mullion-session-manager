@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,12 +8,11 @@ import {
   mockControlSocketChildProcess,
   TEST_TOKEN,
   injectedOptions,
-  waitForReply,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
+  useControlSocketApp,
+  ask,
 } from "../helpers/control-socket.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -34,17 +33,9 @@ const { sessions, sessionMessages } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 describe("session lifecycle ops: cross-project spawn (#2110)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  const { start } = useControlSocketApp(buildApp, ptyMock, (ready) => {
+    app = ready as typeof app;
   });
 
   // Issue #2110 — a coordinator project's sessions may spawn children in
@@ -54,7 +45,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
 
     async function parentProjectId(parentId: number): Promise<number> {
-      const res = await app!.inject({
+      const res = await app.inject({
         method: "GET",
         url: `/api/sessions/${parentId}`,
         headers: authHeaders,
@@ -64,7 +55,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
 
     async function makeProject(name: string): Promise<number> {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xproj-"));
-      const res = await app!.inject({
+      const res = await app.inject({
         method: "POST",
         url: "/api/projects",
         headers: authHeaders,
@@ -75,7 +66,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     }
 
     async function setCoordinator(projectId: number, on: boolean): Promise<void> {
-      const res = await app!.inject({
+      const res = await app.inject({
         method: "PATCH",
         url: `/api/projects/${projectId}`,
         headers: authHeaders,
@@ -85,19 +76,16 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     }
 
     async function spawn(hookToken: string, body: Record<string, unknown>) {
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.spawn_child", body: { command: "bash", ...body } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.spawn_child", { command: "bash", ...body });
       socket.destroy();
       return reply;
     }
 
     it("refuses naming another project while the parent's project is not a coordinator", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
       const other = await makeProject("other");
       const injectSpy = vi.spyOn(app, "inject");
 
@@ -113,10 +101,9 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("spawns in the named project (by id) once the parent's project is a coordinator", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const logInfoSpy = vi.spyOn(app.log, "info");
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const other = await makeProject("other");
       await setCoordinator(await parentProjectId(parentId), true);
 
@@ -132,9 +119,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("accepts an id spelled as a string, and an exact project name", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const other = await makeProject("runway-byname");
       await setCoordinator(await parentProjectId(parentId), true);
 
@@ -146,9 +132,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("refuses an unknown id or name with the same 403 as a refused one, and 409s a name shared by several projects", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const first = await makeProject("twin");
       const second = await makeProject("twin");
       await setCoordinator(await parentProjectId(parentId), true);
@@ -167,7 +152,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     async function patchProject(projectId: number, payload: Record<string, unknown>) {
-      return app!.inject({
+      return app.inject({
         method: "PATCH",
         url: `/api/projects/${projectId}`,
         headers: authHeaders,
@@ -176,9 +161,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     }
 
     it("a coordinator's target list limits where it can spawn, with the uniform 403 for the rest (#2123)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const listed = await makeProject("listed-target");
       const unlisted = await makeProject("unlisted-target");
       const coordinator = await parentProjectId(parentId);
@@ -197,18 +181,17 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("projects.spawn_targets lists only the projects the coordinator may reach (#2123, #2124)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const open = await makeProject("open-target");
       const closed = await makeProject("closed-target");
       const coordinator = await parentProjectId(parentId);
       await setCoordinator(coordinator, true);
       await patchProject(closed, { acceptsChildrenFrom: "none" });
 
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "projects.spawn_targets" })}\n`);
-      const reply = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "projects.spawn_targets");
       socket.destroy();
       const ids = (reply.result as Array<{ id: number }>).map((p) => p.id);
       expect(ids).toContain(open);
@@ -217,9 +200,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("a target that accepts no children is refused like a project that does not exist (#2124)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const target = await makeProject("shut-target");
       await setCoordinator(await parentProjectId(parentId), true);
       await patchProject(target, { acceptsChildrenFrom: "none" });
@@ -235,8 +217,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("persists a queued message in session_messages, readable through message_status (#3969)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { sender, target, targetProject } = await messagePair();
       await patchProject(targetProject, { acceptsMessagesFrom: "any" });
       const accepted = await message(sender.hookToken, {
@@ -246,7 +227,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
       expect(accepted.status).toBe(202);
       const { messageId } = accepted.result as { messageId: string };
       // The message is a row, so a new queue on the same database (a restart) sees it.
-      const rows = app!.db
+      const rows = app.db
         .select()
         .from(sessionMessages)
         .where(eq(sessionMessages.id, messageId))
@@ -258,20 +239,17 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
         targetSessionId: target.sessionId,
         text: "durable note",
       });
-      const socket = await sessionScopeSocket(app!, sender.hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.message_status", body: { messageId } })}\n`,
-      );
-      const status = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, sender.hookToken);
+
+      const status = await ask(socket, "sessions.message_status", { messageId });
       socket.destroy();
       expect(status.ok).toBe(true);
       expect(status.result).toMatchObject({ messageId, targetSessionId: target.sessionId });
     });
 
     it("a 'listed' target accepts only the projects on its list (#2124)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const target = await makeProject("picky-target");
       const coordinator = await parentProjectId(parentId);
       await setCoordinator(coordinator, true);
@@ -287,9 +265,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("a same-named project that refuses the coordinator is not leaked by the name lookup (#2124)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const open = await makeProject("twin-name");
       const closed = await makeProject("twin-name");
       await setCoordinator(await parentProjectId(parentId), true);
@@ -309,32 +286,26 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("full scope keeps the precise 404 for an unknown project but 403s a refused one", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
       const closed = await makeProject("full-scope-closed");
       await setCoordinator(await parentProjectId(parentId), true);
       await patchProject(closed, { acceptsChildrenFrom: "none" });
 
-      const socket = await fullScopeSocket(app!);
-      const call = async (project: unknown) => {
-        socket.write(
-          `${JSON.stringify({
-            id: 1,
-            op: "sessions.spawn_child",
-            body: { parentSessionId: parentId, command: "bash", project },
-          })}\n`,
-        );
-        return waitForReply(socket);
-      };
+      const socket = await fullScopeSocket(app);
+      const call = (project: unknown) =>
+        ask(socket, "sessions.spawn_child", {
+          parentSessionId: parentId,
+          command: "bash",
+          project,
+        });
       expect((await call(999_999)).status).toBe(404);
       expect((await call(closed)).status).toBe(403);
       socket.destroy();
     });
 
     it("rejects a project listing itself and reads the lists back as arrays (#2123, #2124)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const project = await makeProject("self-list");
       const other = await makeProject("self-list-other");
       expect((await patchProject(project, { crossProjectTargets: [project] })).statusCode).toBe(
@@ -366,8 +337,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     // tests (test/services/session-message-queue.test.ts). What these pin is who may
     // send, and the uniform 403 for everyone else.
     async function messagePair(opts: { accepts?: "any" | "listed" | "none" | null } = {}) {
-      const sender = await createRealSession(app!, ptyMock);
-      const target = await createRealSession(app!, ptyMock);
+      const sender = await createRealSession(app, ptyMock);
+      const target = await createRealSession(app, ptyMock);
       const senderProject = await parentProjectId(sender.sessionId);
       const targetProject = await parentProjectId(target.sessionId);
       await setCoordinator(senderProject, true);
@@ -381,16 +352,15 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     }
 
     async function message(hookToken: string, body: Record<string, unknown>) {
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.message", body })}\n`);
-      const reply = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "sessions.message", body);
       socket.destroy();
       return reply;
     }
 
     it("queues a message to a consenting project's session, and refuses everyone else with one 403 (#2270)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { sender, target, targetProject } = await messagePair();
       const body = { sessionId: target.sessionId, text: "heads up" };
 
@@ -412,8 +382,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("a 'listed' target accepts only the projects on its list; none refuses all (#2270)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const listed = await messagePair({ accepts: "listed" });
       expect(
         (
@@ -424,7 +393,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
         ).status,
       ).toBe(202);
       // A second coordinator that is not on the list.
-      const stranger = await createRealSession(app!, ptyMock);
+      const stranger = await createRealSession(app, ptyMock);
       await setCoordinator(await parentProjectId(stranger.sessionId), true);
       expect(
         (await message(stranger.hookToken, { sessionId: listed.target.sessionId, text: "hi" }))
@@ -443,8 +412,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("needs a coordinator sender, a top-level target in another project, and not itself (#2270)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { sender, target, senderProject } = await messagePair({
         accepts: "any",
       });
@@ -457,7 +425,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
       await setCoordinator(senderProject, true);
 
       // The target is a child, not a top-level session.
-      const child = await createRealSession(app!, ptyMock);
+      const child = await createRealSession(app, ptyMock);
       app.db
         .update(sessions)
         .set({ parentSessionId: target.sessionId })
@@ -490,21 +458,20 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("full scope has no sessions.message (it uses sessions.prompt)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { target } = await messagePair({ accepts: "any" });
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.message", body: { sessionId: target.sessionId, text: "x" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.message", {
+        sessionId: target.sessionId,
+        text: "x",
+      });
       socket.destroy();
       expect(reply.status).toBe(403);
     });
 
     it("validates the body, and rate-limits a sender (#2270)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { sender, target } = await messagePair({ accepts: "any" });
       const id = target.sessionId;
       expect((await message(sender.hookToken, { text: "x" })).status).toBe(400);
@@ -530,8 +497,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("reports a message's status to its sender only, and wait:true holds for the outcome (#2270)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const { sender, target } = await messagePair({ accepts: "any" });
       const waited = await message(sender.hookToken, {
         sessionId: target.sessionId,
@@ -545,11 +511,9 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
       const { messageId } = waited.result as { messageId: string };
 
       const status = async (token: string, id: string) => {
-        const socket = await sessionScopeSocket(app!, token);
-        socket.write(
-          `${JSON.stringify({ id: 2, op: "sessions.message_status", body: { messageId: id } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await sessionScopeSocket(app, token);
+
+        const reply = await ask(socket, "sessions.message_status", { messageId: id }, 2);
         socket.destroy();
         return reply;
       };
@@ -562,9 +526,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("a direct POST /api/sessions with a cross-project parent is bound by the same rule", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
       const target = await makeProject("direct-target");
       await setCoordinator(await parentProjectId(parentId), true);
       await patchProject(target, { acceptsChildrenFrom: "none" });
@@ -591,8 +554,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("validates and normalises the project lists on PATCH (#2123, #2124)", async () => {
-      app = await buildApp();
-      await app.ready();
+      await start();
       const project = await makeProject("lists");
       const other = await makeProject("lists-other");
 
@@ -622,9 +584,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("a non-coordinator gets the SAME 403 whether or not the named project exists (no probing)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
       const existing = await makeProject("exists");
       await makeProject("twin-a");
       await makeProject("twin-a");
@@ -644,9 +605,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("cwd containment follows the TARGET project, not the coordinator's", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const other = await makeProject("cwd-target");
       await setCoordinator(await parentProjectId(parentId), true);
       const targetDir = (
@@ -663,20 +623,17 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("the coordinator still lists, and can kill, its cross-project child", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const other = await makeProject("kid-project");
       await setCoordinator(await parentProjectId(parentId), true);
       const child = (await spawn(hookToken, { project: other })).result as { id: number };
 
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.children", body: {} })}\n`);
-      const listed = await waitForReply(socket);
-      socket.write(
-        `${JSON.stringify({ id: 2, op: "sessions.kill", body: { sessionId: String(child.id) } })}\n`,
-      );
-      const killed = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const listed = await ask(socket, "sessions.children", {});
+
+      const killed = await ask(socket, "sessions.kill", { sessionId: String(child.id) }, 2);
       socket.destroy();
 
       expect(listed.ok).toBe(true);
@@ -687,9 +644,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("naming the parent's OWN project needs no permission", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const own = await parentProjectId(parentId);
 
       const reply = await spawn(hookToken, { project: own });
@@ -701,9 +657,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("still ignores a raw projectId, even for a coordinator", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock);
       const other = await makeProject("other");
       const own = await parentProjectId(parentId);
       await setCoordinator(own, true);
@@ -714,9 +669,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("keeps the skipPermissions cap: a prompting coordinator cannot produce an unattended child", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId, hookToken } = await createRealSession(app!, ptyMock, {
+      await start();
+      const { sessionId: parentId, hookToken } = await createRealSession(app, ptyMock, {
         skipPermissions: false,
       });
       const other = await makeProject("other");
@@ -729,20 +683,16 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("full scope: `project` is resolved the same way, and the lifecycle rule still applies", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
       const other = await makeProject("other");
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", parentSessionId: String(parentId), project: other },
-        })}\n`,
-      );
+      const socket = await fullScopeSocket(app);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "sessions.spawn_child", {
+        command: "bash",
+        parentSessionId: String(parentId),
+        project: other,
+      });
       socket.destroy();
 
       // Full scope has no special pass: the parent's project must coordinate.
@@ -754,7 +704,7 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
 
     async function ownProject(sessionId: number): Promise<number> {
-      const res = await app!.inject({
+      const res = await app.inject({
         method: "GET",
         url: `/api/sessions/${sessionId}`,
         headers: authHeaders,
@@ -763,17 +713,16 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     }
 
     async function targets(hookToken: string) {
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "projects.spawn_targets" })}\n`);
-      const reply = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "projects.spawn_targets");
       socket.destroy();
       return reply;
     }
 
     it("refuses a session whose project is not a coordinator", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
 
       const reply = await targets(hookToken);
 
@@ -782,9 +731,8 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("lists the OTHER projects for a coordinator's session, never its own", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
+      await start();
+      const { sessionId, hookToken } = await createRealSession(app, ptyMock);
       const own = await ownProject(sessionId);
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "xproj-"));
       const created = await app.inject({
@@ -812,12 +760,10 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
     });
 
     it("full scope must name the session (no implicit self)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "projects.spawn_targets" })}\n`);
+      await start();
+      const socket = await fullScopeSocket(app);
 
-      const reply = await waitForReply(socket);
+      const reply = await ask(socket, "projects.spawn_targets");
       socket.destroy();
 
       expect(reply.status).toBe(400);

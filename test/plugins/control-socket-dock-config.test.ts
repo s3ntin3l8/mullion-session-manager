@@ -3,9 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildTestApp } from "../helpers/app.js";
-import { makeConnectionState } from "../helpers/control-socket.js";
+import { makeConnectionState, seedAgentProjects } from "../helpers/control-socket.js";
 import { dispatch } from "../../src/plugins/control-socket.js";
-import { projects, sessions } from "../../src/db/schema.js";
+import { sessions } from "../../src/db/schema.js";
 
 // #3050 — a session reads/edits its OWN project's .crs/dock.json through
 // projects.get_dock_config / projects.set_dock_config.
@@ -33,18 +33,7 @@ describe("projects.get_dock_config / set_dock_config (#3050)", () => {
   });
 
   async function setup() {
-    const app = await buildTestApp();
-    await app.ready();
-    const mk = (name: string, cwd: string) =>
-      Number(app.db.insert(projects).values({ name, cwd }).run().lastInsertRowid);
-    const projectA = mk("a", cwdA);
-    const projectB = mk("b", cwdB);
-    const agent = String(
-      Number(
-        app.db.insert(sessions).values({ projectId: projectA, command: "claude", cwd: cwdA }).run()
-          .lastInsertRowid,
-      ),
-    );
+    const { app, projectA, projectB, agent } = await seedAgentProjects(buildTestApp, cwdA, cwdB);
     return { app, projectA, projectB, ...makeConnectionState("session", agent) };
   }
 

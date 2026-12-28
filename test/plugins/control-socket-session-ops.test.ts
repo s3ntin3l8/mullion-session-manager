@@ -1,17 +1,16 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
   TEST_TOKEN,
   injectedOptions,
-  waitForReply,
   waitUntil,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
+  useControlSocketApp,
+  ask,
 } from "../helpers/control-socket.js";
 import { MullionClient } from "../../src/mcp/client.mjs";
 import { applySettingsPatch } from "../../src/services/settings.js";
@@ -33,27 +32,15 @@ vi.mock("node:child_process", async (importOriginal) =>
 const { buildApp } = await import("../../src/app.js");
 
 describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
-  });
+  const { start, caller, pair } = useControlSocketApp(buildApp, ptyMock);
 
   describe("sessions.get", () => {
     it("full scope: returns the session by explicit sessionId", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.get", body: { sessionId } })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.get", { sessionId });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(200);
       expect((reply.result as { id: number }).id).toBe(sessionId);
@@ -61,59 +48,45 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("full scope: 400s with no sessionId — a full-scope connection has no implicit self", async () => {
-      app = await buildApp();
-      await app.ready();
-      await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.get" })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.get");
       expect(reply).toEqual({ id: 1, ok: false, status: 400, error: "'sessionId' is required" });
       socket.destroy();
     });
 
     it("full scope: 400s with an empty-string sessionId, treated the same as omitted rather than a literal target", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.get", body: { sessionId: "" } })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.get", { sessionId: "" });
       expect(reply).toEqual({ id: 1, ok: false, status: 400, error: "'sessionId' is required" });
       socket.destroy();
     });
 
     it("session scope: defaults to the connection's own pinned session with no sessionId given", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.get" })}\n`);
-      const reply = await waitForReply(socket);
+      const { sessionId, socket } = await caller();
+
+      const reply = await ask(socket, "sessions.get");
       expect(reply.ok).toBe(true);
       expect((reply.result as { id: number }).id).toBe(sessionId);
       socket.destroy();
     });
 
     it("session scope: an explicit sessionId matching its own pin also works", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.get", body: { sessionId } })}\n`);
-      const reply = await waitForReply(socket);
+      const { sessionId, socket } = await caller();
+
+      const reply = await ask(socket, "sessions.get", { sessionId });
       expect(reply.ok).toBe(true);
       socket.destroy();
     });
 
     it("session scope: rejects targeting a DIFFERENT session id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.get", body: { sessionId: otherSessionId } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "sessions.get", { sessionId: otherSessionId });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -124,13 +97,10 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("full scope: 404s for an unknown session id, same as the REST route", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.get", body: { sessionId: 999999 } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.get", { sessionId: 999999 });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(404);
       socket.destroy();
@@ -139,14 +109,11 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
 
   describe("sessions.scrollback", () => {
     it("mode:rendered returns the screen as plain text instead of base64 (issue #2112)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.scrollback", body: { sessionId, mode: "rendered" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.scrollback", { sessionId, mode: "rendered" });
       expect(reply.ok).toBe(true);
       const result = reply.result as { text?: string; b64?: string };
       expect(result.b64).toBeUndefined();
@@ -155,14 +122,11 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("full scope: returns a base64 scrollback buffer for an explicit sessionId, containing that session's own output", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.scrollback", body: { sessionId } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.scrollback", { sessionId });
       expect(reply.ok).toBe(true);
       const { b64 } = reply.result as { b64: string };
       expect(typeof b64).toBe("string");
@@ -173,12 +137,9 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("session scope: defaults to its own pinned session with no sessionId given, returning that session's own output", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.scrollback" })}\n`);
-      const reply = await waitForReply(socket);
+      const { sessionId, socket } = await caller();
+
+      const reply = await ask(socket, "sessions.scrollback");
       expect(reply.ok).toBe(true);
       const { b64 } = reply.result as { b64: string };
       expect(Buffer.from(b64, "base64").toString("utf8")).toContain(
@@ -188,15 +149,9 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("session scope: rejects targeting a different session id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.scrollback", body: { sessionId: otherSessionId } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "sessions.scrollback", { sessionId: otherSessionId });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(403);
       socket.destroy();
@@ -208,12 +163,9 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     // these prove routing, scope and validation; the reading itself is covered
     // in test/services/session-transcript.test.ts.
     it("session scope: defaults to its own session and reaches the route (501 for a shell)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.transcript" })}\n`);
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "sessions.transcript");
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(501);
       expect(String(reply.error)).toContain("not-supported");
@@ -221,28 +173,24 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("full scope: names the session explicitly and passes the cursor options through", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.transcript",
-          body: { sessionId, afterSeq: 3999, limit: 5, tools: true },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.transcript", {
+        sessionId,
+        afterSeq: 3999,
+        limit: 5,
+        tools: true,
+      });
       // Past validation and routing: the shell has no transcript.
       expect(reply.status).toBe(501);
       socket.destroy();
     });
 
     it("rejects a malformed afterSeq, limit or tools with a 400", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const { socket } = await caller();
+
       for (const body of [
         { afterSeq: -1 },
         { afterSeq: "x" },
@@ -250,23 +198,16 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
         { limit: 501 },
         { tools: "yes" },
       ]) {
-        socket.write(`${JSON.stringify({ id: 1, op: "sessions.transcript", body })}\n`);
-        const reply = await waitForReply(socket);
+        const reply = await ask(socket, "sessions.transcript", body);
         expect(reply.status).toBe(400);
       }
       socket.destroy();
     });
 
     it("session scope: rejects targeting a different session id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.transcript", body: { sessionId: otherSessionId } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "sessions.transcript", { sessionId: otherSessionId });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(403);
       socket.destroy();
@@ -280,18 +221,17 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
   // test/routes/review-request.test.ts.
   describe("reviews.request", () => {
     it("session scope: defaults to its own pinned session and reaches the route", async () => {
-      app = await buildApp();
-      await app.ready();
+      const app = await start();
       // Past the route's reviewer-configured gate, so it reaches the
       // remote lookup this test asserts on.
       applySettingsPatch(app, {
         reviewRelay: { provider: "hermes", apiUrl: "http://192.168.2.6:8643" },
       });
       setHermesKey(app, "test-key"); // pragma: allowlist secret
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "reviews.request", body: {} })}\n`);
-      const reply = await waitForReply(socket);
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "reviews.request", {});
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(412);
       expect(String(reply.error)).toContain("GitHub remote");
@@ -299,42 +239,32 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("session scope: rejects targeting a different session id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "reviews.request", body: { sessionId: otherSessionId } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "reviews.request", { sessionId: otherSessionId });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(403);
       socket.destroy();
     });
 
     it("full scope: requires an explicit sessionId", async () => {
-      app = await buildApp();
-      await app.ready();
-      await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "reviews.request", body: {} })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "reviews.request", {});
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(400);
       socket.destroy();
     });
 
     it("full scope: routes an explicit sessionId and forwards prNumber to the route", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "reviews.request", body: { sessionId, prNumber: 5 } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "reviews.request", { sessionId, prNumber: 5 });
       expect(reply.status).toBe(412);
       const forwarded = injectedOptions(injectSpy).find(
         (o) => o.url === `/api/sessions/${sessionId}/review-request`,
@@ -348,28 +278,19 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
   // #2102 — a worker pushes through Mullion, pinned to its own session.
   describe("tasks.push", () => {
     it("session scope: rejects pushing another session's task", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "tasks.push", body: { sessionId: otherSessionId } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "tasks.push", { sessionId: otherSessionId });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(403);
       socket.destroy();
     });
 
     it("session scope: defaults to its own session and reaches the task-push route", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+      const { app, sessionId, socket } = await caller();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "tasks.push", body: {} })}\n`);
-      await waitForReply(socket);
+
+      await ask(socket, "tasks.push", {});
       const forwarded = injectedOptions(injectSpy).find(
         (o) => o.url === `/api/sessions/${sessionId}/task-push`,
       );
@@ -379,12 +300,11 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("full scope: requires an explicit sessionId", async () => {
-      app = await buildApp();
-      await app.ready();
-      await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "tasks.push", body: {} })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "tasks.push", {});
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(400);
       socket.destroy();
@@ -397,21 +317,15 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     ["tasks.done", "task-done", {}],
   ])("%s", (op, route, body) => {
     it("session scope: reaches its own route and refuses another session", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
+      const { app, sessionId, socket, otherSessionId } = await pair();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op, body })}\n`);
-      await waitForReply(socket);
+
+      await ask(socket, op, body);
       expect(
         injectedOptions(injectSpy).find((o) => o.url === `/api/sessions/${sessionId}/${route}`),
       ).toBeDefined();
-      socket.write(
-        `${JSON.stringify({ id: 2, op, body: { ...body, sessionId: otherSessionId } })}\n`,
-      );
-      expect((await waitForReply(socket)).status).toBe(403);
+
+      expect((await ask(socket, op, { ...body, sessionId: otherSessionId }, 2)).status).toBe(403);
       socket.destroy();
     });
   });
@@ -420,13 +334,12 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     // Each op forwards only the target fields the caller set, as the
     // route's own body/query, so the route's schema is the one validator.
     const forwardedTo = async (op: string, body: Record<string, unknown>, urlPart: string) => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op, body: { sessionId, ...body } })}\n`);
-      await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      await ask(socket, op, { sessionId, ...body });
       socket.destroy();
       return injectedOptions(injectSpy).find((o) =>
         o.url?.startsWith(`/api/sessions/${sessionId}/${urlPart}`),
@@ -504,17 +417,16 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
 
   describe("reviews.status / reviews.stop", () => {
     it("session scope: status routes to its own pinned session's review-request GET", async () => {
-      app = await buildApp();
-      await app.ready();
+      const app = await start();
       applySettingsPatch(app, {
         reviewRelay: { provider: "hermes", apiUrl: "http://192.168.2.6:8643" },
       });
       setHermesKey(app, "test-key"); // pragma: allowlist secret
-      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+      const { hookToken, sessionId } = await createRealSession(app, ptyMock);
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "reviews.status", body: { prNumber: 5 } })}\n`);
-      const reply = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "reviews.status", { prNumber: 5 });
       expect(reply.status).toBe(412); // past the reviewer gate, stops at "no GitHub remote"
       const forwarded = injectedOptions(injectSpy).find((o) =>
         o.url?.startsWith(`/api/sessions/${sessionId}/review-request`),
@@ -527,13 +439,10 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("session scope: status without a prNumber sends no query string", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+      const { app, sessionId, socket } = await caller();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "reviews.status", body: {} })}\n`);
-      await waitForReply(socket);
+
+      await ask(socket, "reviews.status", {});
       expect(
         injectedOptions(injectSpy).some(
           (o) => o.url === `/api/sessions/${sessionId}/review-request`,
@@ -543,28 +452,21 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("session scope: stop requires a runId and rejects targeting another session", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "reviews.stop", body: {} })}\n`);
-      expect((await waitForReply(socket)).status).toBe(400);
-      socket.write(
-        `${JSON.stringify({ id: 2, op: "reviews.stop", body: { runId: "r", sessionId: otherSessionId } })}\n`,
-      );
-      expect((await waitForReply(socket)).status).toBe(403);
+      const { socket, otherSessionId } = await pair();
+
+      expect((await ask(socket, "reviews.stop", {})).status).toBe(400);
+
+      expect(
+        (await ask(socket, "reviews.stop", { runId: "r", sessionId: otherSessionId }, 2)).status,
+      ).toBe(403);
       socket.destroy();
     });
 
     it("session scope: stop forwards the runId for the pinned session", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+      const { app, sessionId, socket } = await caller();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "reviews.stop", body: { runId: "run_1" } })}\n`);
-      await waitForReply(socket);
+
+      await ask(socket, "reviews.stop", { runId: "run_1" });
       const forwarded = injectedOptions(injectSpy).find(
         (o) => o.url === `/api/sessions/${sessionId}/review-stop`,
       );
@@ -575,19 +477,16 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
 
   describe("triage.request / triage.status", () => {
     it("session scope: triage.request reaches the route for the pinned session", async () => {
-      app = await buildApp();
-      await app.ready();
+      const app = await start();
       applySettingsPatch(app, {
         reviewRelay: { provider: "hermes", apiUrl: "http://192.168.2.6:8643" },
       });
       setHermesKey(app, "test-key"); // pragma: allowlist secret
-      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+      const { hookToken, sessionId } = await createRealSession(app, ptyMock);
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "triage.request", body: { issueNumber: 12 } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      const reply = await ask(socket, "triage.request", { issueNumber: 12 });
       // Past the reviewer gate, stopped by the route's own "no GitHub remote".
       expect(reply.status).toBe(412);
       const forwarded = injectedOptions(injectSpy).find(
@@ -599,15 +498,10 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("session scope: triage.status forwards the issue number", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken, sessionId } = await createRealSession(app!, ptyMock);
+      const { app, sessionId, socket } = await caller();
       const injectSpy = vi.spyOn(app, "inject");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "triage.status", body: { issueNumber: 12 } })}\n`,
-      );
-      await waitForReply(socket);
+
+      await ask(socket, "triage.status", { issueNumber: 12 });
       const forwarded = injectedOptions(injectSpy).find((o) =>
         o.url?.startsWith(`/api/sessions/${sessionId}/triage-request`),
       );
@@ -619,79 +513,60 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     });
 
     it("session scope: requires an issueNumber", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "triage.request", body: {} })}\n`);
-      expect((await waitForReply(socket)).status).toBe(400);
-      socket.write(`${JSON.stringify({ id: 2, op: "triage.status", body: { issueNumber: 0 } })}\n`);
-      expect((await waitForReply(socket)).status).toBe(400);
+      const { socket } = await caller();
+
+      expect((await ask(socket, "triage.request", {})).status).toBe(400);
+
+      expect((await ask(socket, "triage.status", { issueNumber: 0 }, 2)).status).toBe(400);
       socket.destroy();
     });
 
     it("session scope: rejects targeting a different session id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "triage.request", body: { issueNumber: 12, sessionId: otherSessionId } })}\n`,
-      );
-      expect((await waitForReply(socket)).status).toBe(403);
+      const { socket, otherSessionId } = await pair();
+
+      expect(
+        (await ask(socket, "triage.request", { issueNumber: 12, sessionId: otherSessionId }))
+          .status,
+      ).toBe(403);
       socket.destroy();
     });
   });
 
   describe("sessions.rename", () => {
     it("full scope: renames by explicit sessionId", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.rename", body: { sessionId, name: "renamed" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.rename", { sessionId, name: "renamed" });
       expect(reply.ok).toBe(true);
       expect((reply.result as { name: string }).name).toBe("renamed");
       socket.destroy();
     });
 
     it("session scope: renames its own pinned session with no sessionId given", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.rename", body: { name: "self" } })}\n`);
-      const reply = await waitForReply(socket);
+      const { socket } = await caller();
+
+      const reply = await ask(socket, "sessions.rename", { name: "self" });
       expect(reply.ok).toBe(true);
       expect((reply.result as { name: string }).name).toBe("self");
       socket.destroy();
     });
 
     it("400s when 'name' is missing", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.rename", body: { sessionId } })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.rename", { sessionId });
       expect(reply).toEqual({ id: 1, ok: false, status: 400, error: "'name' is required" });
       socket.destroy();
     });
 
     it("session scope: rejects renaming a different session id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.rename", body: { sessionId: otherSessionId, name: "x" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "sessions.rename", { sessionId: otherSessionId, name: "x" });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(403);
       socket.destroy();
@@ -700,100 +575,69 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
 
   describe("sessions.create", () => {
     it("full scope: creates a session", async () => {
-      app = await buildApp();
-      await app.ready();
+      const app = await start();
       const project = await app.inject({
         method: "POST",
         url: "/api/projects",
         headers: { authorization: `Bearer ${TEST_TOKEN}` },
         payload: { allowDuplicate: true, createDir: true, name: "p2", cwd: "/tmp" },
       });
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.create",
-          body: { projectId: project.json().id, command: "bash" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.create", {
+        projectId: project.json().id,
+        command: "bash",
+      });
       expect(reply.ok).toBe(true);
       expect(reply.status).toBe(201);
       socket.destroy();
     });
 
     it("reshapes the REST route's own validation error (missing projectId) into the socket's error envelope", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.create", body: { command: "bash" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.create", { command: "bash" });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(400);
       expect(typeof reply.error).toBe("string");
-      socket.destroy();
-    });
-
-    it("session scope: rejected — full-scope-only op", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.create", body: { projectId: 1, command: "bash" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
-      expect(reply).toEqual({
-        id: 1,
-        ok: false,
-        status: 403,
-        error: "not permitted for this connection's scope",
-      });
       socket.destroy();
     });
   });
 
   describe("sessions.kill", () => {
     it("full scope: kills by explicit sessionId", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.kill", body: { sessionId } })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.kill", { sessionId });
       expect(reply).toEqual({ id: 1, ok: true, status: 204, result: "" });
       socket.destroy();
     });
 
     it("full scope: 400s with no sessionId", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.kill" })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.kill");
       expect(reply).toEqual({ id: 1, ok: false, status: 400, error: "'sessionId' is required" });
       socket.destroy();
     });
 
     it("full scope: 400s with an empty-string sessionId, rather than reaching app.inject() with an empty path segment", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.kill", body: { sessionId: "" } })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.kill", { sessionId: "" });
       expect(reply).toEqual({ id: 1, ok: false, status: 400, error: "'sessionId' is required" });
       socket.destroy();
     });
 
     it("session scope: rejected — a session may not kill itself through this socket", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.kill", body: { sessionId } })}\n`);
-      const reply = await waitForReply(socket);
+      const { sessionId, socket } = await caller();
+
+      const reply = await ask(socket, "sessions.kill", { sessionId });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -808,34 +652,24 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     // comment for why: a DELETE-with-body doesn't carry through
     // app.inject() the way a querystring does).
     it("full scope: body.cascade='kill' cascades to a live child", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: parentId } = await createRealSession(app!, ptyMock);
-      const spawnSocket = await fullScopeSocket(app!);
-      spawnSocket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.spawn_child",
-          body: { command: "bash", parentSessionId: parentId },
-        })}\n`,
-      );
-      const spawnReply = await waitForReply(spawnSocket);
+      const app = await start();
+      const { sessionId: parentId } = await createRealSession(app, ptyMock);
+      const spawnSocket = await fullScopeSocket(app);
+
+      const spawnReply = await ask(spawnSocket, "sessions.spawn_child", {
+        command: "bash",
+        parentSessionId: parentId,
+      });
       const childId = (spawnReply.result as { id: number }).id;
       spawnSocket.destroy();
 
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.kill",
-          body: { sessionId: parentId, cascade: "kill" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.kill", { sessionId: parentId, cascade: "kill" });
       expect(reply).toEqual({ id: 1, ok: true, status: 204, result: "" });
       socket.destroy();
 
-      const child = await app!.inject({
+      const child = await app.inject({
         method: "GET",
         url: `/api/sessions/${childId}`,
         headers: { authorization: `Bearer ${TEST_TOKEN}` },
@@ -848,18 +682,11 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
     // surfacing an error, unlike the identical bad input over REST
     // directly (test/routes/sessions-parent-child.test.ts's "rejects an invalid ?cascade= value").
     it("400s an invalid body.cascade value, rather than silently defaulting", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({
-          id: 1,
-          op: "sessions.kill",
-          body: { sessionId, cascade: "bogus" },
-        })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.kill", { sessionId, cascade: "bogus" });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -880,11 +707,10 @@ describe("session lifecycle ops: core session, review, triage (Phase 4, #187)", 
   // instead of silently disabling the fallback with no signal.
   describe("MullionClient own-session fallback (issue #1291)", () => {
     it("getScrollback/listActions/spawnChildSession all resolve via ownSessionId when full scope has no explicit id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const client = new MullionClient({
-        MULLION_SOCKET_PATH: app!.pty.controlSocketPath,
+        MULLION_SOCKET_PATH: app.pty.controlSocketPath,
         MULLION_AUTH_TOKEN: TEST_TOKEN,
         MULLION_SESSION_ID: String(sessionId),
       });

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   createControlSocketPtyMock,
@@ -9,11 +9,11 @@ import {
   waitForReply,
   waitUntil,
   collectFrames,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   fullScopeSocket,
   sessionScopeSocket,
+  useControlSocketApp,
+  ask,
 } from "../helpers/control-socket.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -33,25 +33,13 @@ const { buildApp } = await import("../../src/app.js");
 const { insertSessionEvents } = await import("../../src/services/event-history.js");
 
 describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
-  });
+  const { start, caller, pair } = useControlSocketApp(buildApp, ptyMock);
 
   describe("PTY I/O ops (Phase 4, #186)", () => {
     it("full scope: a successful attach has no separate ack — its own scrollback-replay data frame IS the success signal", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
 
       // createRealSession already pushed a marker through this session's
       // FakePty (see its own doc comment) BEFORE this attach — the
@@ -80,10 +68,8 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("session scope: attaches to its own pinned session with no sessionId given", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const { sessionId, socket } = await caller();
+
       const framePromise = waitForReply(socket);
       socket.write(`${JSON.stringify({ id: 1, op: "sessions.attach" })}\n`);
       const frame = await framePromise;
@@ -95,15 +81,9 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("session scope: rejects attaching to a different session id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId: otherSessionId } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const { socket, otherSessionId } = await pair();
+
+      const reply = await ask(socket, "sessions.attach", { sessionId: otherSessionId });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -114,26 +94,20 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("400s attaching to an unknown session id, reusing resolveAndAttach's own error", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId: 999999 } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.attach", { sessionId: 999999 });
       expect(reply.ok).toBe(false);
       expect(reply.status).toBe(404);
       socket.destroy();
     });
 
     it("400s attaching with a non-numeric session id instead of a confusing 404", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId: "not-a-number" } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.attach", { sessionId: "not-a-number" });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -144,12 +118,11 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("400s re-attaching the same stream id without detaching first", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 5, op: "sessions.attach", body: { sessionId } })}\n`);
-      await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      await ask(socket, "sessions.attach", { sessionId }, 5);
 
       const secondReply = new Promise<Record<string, unknown>>((resolve) => {
         let buffer = "";
@@ -173,13 +146,12 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("sessions.input writes decoded bytes to the session's PTY, silently (no reply) on success", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const child = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId } })}\n`);
-      await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      await ask(socket, "sessions.attach", { sessionId });
 
       socket.write(
         `${JSON.stringify({ id: 1, op: "sessions.input", body: { b64: Buffer.from("ls\n").toString("base64") } })}\n`,
@@ -190,11 +162,10 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("sessions.input 400s with no open stream for the given id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.input", body: { b64: "aGk=" } })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.input", { b64: "aGk=" });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -205,13 +176,12 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("sessions.resize calls the session's own resize, silently (no reply) on success", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const child = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId } })}\n`);
-      await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      await ask(socket, "sessions.attach", { sessionId });
 
       socket.write(
         `${JSON.stringify({ id: 1, op: "sessions.resize", body: { cols: 120, rows: 45 } })}\n`,
@@ -222,15 +192,13 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("sessions.resize 400s when cols/rows are missing", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId } })}\n`);
-      await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
 
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.resize" })}\n`);
-      const reply = await waitForReply(socket);
+      await ask(socket, "sessions.attach", { sessionId });
+
+      const reply = await ask(socket, "sessions.resize");
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -248,13 +216,12 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       // client side before ever hitting the wire, which is why this test
       // builds the wire line by hand instead of stringifying a JS object
       // containing a literal Infinity.)
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const child = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId } })}\n`);
-      await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      await ask(socket, "sessions.attach", { sessionId });
 
       socket.write('{"id":1,"op":"sessions.resize","body":{"cols":1e400,"rows":10}}\n');
       const reply = await waitForReply(socket);
@@ -269,21 +236,16 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("sessions.detach ends the stream and a follow-up input/resize on the same id 400s", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId } })}\n`);
-      await waitForReply(socket);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
 
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.detach" })}\n`);
-      const detachReply = await waitForReply(socket);
+      await ask(socket, "sessions.attach", { sessionId });
+
+      const detachReply = await ask(socket, "sessions.detach");
       expect(detachReply).toEqual({ id: 1, ok: true, status: 200 });
 
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "sessions.resize", body: { cols: 10, rows: 10 } })}\n`,
-      );
-      const afterDetach = await waitForReply(socket);
+      const afterDetach = await ask(socket, "sessions.resize", { cols: 10, rows: 10 });
       expect(afterDetach).toEqual({
         id: 1,
         ok: false,
@@ -294,11 +256,10 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("sessions.detach 400s with no open stream for the given id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.detach" })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "sessions.detach");
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -309,13 +270,12 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("closing the whole connection detaches every still-open stream (attachSocketToSession's own close cleanup runs)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const child = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId } })}\n`);
-      await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      await ask(socket, "sessions.attach", { sessionId });
 
       socket.destroy();
       await waitForClose(socket);
@@ -329,28 +289,23 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("openChannels is scoped per-connection, not global — two connections reusing the same stream id never cross-talk", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: sessionA } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId: sessionA } = await createRealSession(app, ptyMock);
       const childA = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
-      const { sessionId: sessionB } = await createRealSession(app!, ptyMock);
+      const { sessionId: sessionB } = await createRealSession(app, ptyMock);
       const childB = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
 
       // Both connections deliberately reuse the same request/stream id (1)
       // — if openChannels were ever hoisted to a connection-independent
       // registry, the second attach would collide with (or overwrite) the
       // first instead of opening its own independent stream.
-      const socketA = await fullScopeSocket(app!);
-      socketA.write(
-        `${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId: sessionA } })}\n`,
-      );
-      await waitForReply(socketA);
+      const socketA = await fullScopeSocket(app);
 
-      const socketB = await fullScopeSocket(app!);
-      socketB.write(
-        `${JSON.stringify({ id: 1, op: "sessions.attach", body: { sessionId: sessionB } })}\n`,
-      );
-      await waitForReply(socketB);
+      await ask(socketA, "sessions.attach", { sessionId: sessionA });
+
+      const socketB = await fullScopeSocket(app);
+
+      await ask(socketB, "sessions.attach", { sessionId: sessionB });
 
       socketA.write(
         `${JSON.stringify({ id: 1, op: "sessions.input", body: { b64: Buffer.from("from-a\n").toString("base64") } })}\n`,
@@ -361,8 +316,8 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
 
       // Detaching connection A's stream 1 must not touch connection B's
       // own, independently-tracked stream 1.
-      socketA.write(`${JSON.stringify({ id: 1, op: "sessions.detach" })}\n`);
-      expect(await waitForReply(socketA)).toEqual({ id: 1, ok: true, status: 200 });
+
+      expect(await ask(socketA, "sessions.detach")).toEqual({ id: 1, ok: true, status: 200 });
 
       socketB.write(
         `${JSON.stringify({ id: 1, op: "sessions.resize", body: { cols: 90, rows: 30 } })}\n`,
@@ -377,9 +332,8 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
 
   describe("notification events ops (Phase 4, #188)", () => {
     it("events.subscribe (full scope): replays already-buffered events, then acks, then streams live ones", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const child = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
       // Buffered BEFORE the subscribe — must still show up in the replay
       // batch, same "reconstructs what happened while unwatched"
@@ -392,7 +346,7 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       child.emitData("\x1b]2;working\x07");
       await new Promise((resolve) => setTimeout(resolve, 3_200));
 
-      const socket = await fullScopeSocket(app!);
+      const socket = await fullScopeSocket(app);
       const frames = collectFrames(socket);
       socket.write(`${JSON.stringify({ id: 11, op: "events.subscribe" })}\n`);
 
@@ -421,14 +375,13 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     }, 30_000);
 
     it("events.subscribe (session scope): filtered to only the connection's own pinned session", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId: sessionA, hookToken } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId: sessionA, hookToken } = await createRealSession(app, ptyMock);
       const childA = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
-      const { sessionId: sessionB } = await createRealSession(app!, ptyMock);
+      const { sessionId: sessionB } = await createRealSession(app, ptyMock);
       const childB = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
 
-      const socket = await sessionScopeSocket(app!, hookToken);
+      const socket = await sessionScopeSocket(app, hookToken);
       const frames = collectFrames(socket);
       socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);
       await waitUntil(() => frames.some((f) => f.ok === true));
@@ -453,14 +406,12 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     }, 30_000);
 
     it("400s re-subscribing on the same id without unsubscribing first", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);
-      await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
 
-      socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);
-      const reply = await waitForReply(socket);
+      await ask(socket, "events.subscribe");
+
+      const reply = await ask(socket, "events.subscribe");
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -471,13 +422,12 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("events.seen forwards to app.pty.markEventsSeen, silently on success (no reply)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const markEventsSeenSpy = vi.spyOn(app.pty, "markEventsSeen");
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);
-      await waitForReply(socket);
+      const socket = await fullScopeSocket(app);
+
+      await ask(socket, "events.subscribe");
 
       socket.write(
         `${JSON.stringify({ id: 1, op: "events.seen", body: { sessionId, seq: 3 } })}\n`,
@@ -488,13 +438,12 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("events.seen (session scope): naming the connection's own pinned sessionId reaches markEventsSeen (Hermes review, PR #400)", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId, hookToken } = await createRealSession(app, ptyMock);
       const markEventsSeenSpy = vi.spyOn(app.pty, "markEventsSeen");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);
-      await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      await ask(socket, "events.subscribe");
 
       socket.write(
         `${JSON.stringify({ id: 1, op: "events.seen", body: { sessionId, seq: 2 } })}\n`,
@@ -505,14 +454,13 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("events.seen (session scope): naming a DIFFERENT session's id is silently ignored by attachLocalEventsSocket's own filter", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { hookToken } = await createRealSession(app!, ptyMock);
-      const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { hookToken } = await createRealSession(app, ptyMock);
+      const { sessionId: otherSessionId } = await createRealSession(app, ptyMock);
       const markEventsSeenSpy = vi.spyOn(app.pty, "markEventsSeen");
-      const socket = await sessionScopeSocket(app!, hookToken);
-      socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);
-      await waitForReply(socket);
+      const socket = await sessionScopeSocket(app, hookToken);
+
+      await ask(socket, "events.subscribe");
 
       socket.write(
         `${JSON.stringify({ id: 1, op: "events.seen", body: { sessionId: otherSessionId, seq: 1 } })}\n`,
@@ -526,13 +474,10 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("events.seen 400s with no open stream for the given id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "events.seen", body: { sessionId: 1, seq: 1 } })}\n`,
-      );
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "events.seen", { sessionId: 1, seq: 1 });
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -543,14 +488,12 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("events.seen 400s on missing or non-finite sessionId/seq", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);
-      await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
 
-      socket.write(`${JSON.stringify({ id: 1, op: "events.seen" })}\n`);
-      const reply = await waitForReply(socket);
+      await ask(socket, "events.subscribe");
+
+      const reply = await ask(socket, "events.seen");
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -573,19 +516,14 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("events.unsubscribe ends the stream and a follow-up events.seen on the same id 400s", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);
-      await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
 
-      socket.write(`${JSON.stringify({ id: 1, op: "events.unsubscribe" })}\n`);
-      expect(await waitForReply(socket)).toEqual({ id: 1, ok: true, status: 200 });
+      await ask(socket, "events.subscribe");
 
-      socket.write(
-        `${JSON.stringify({ id: 1, op: "events.seen", body: { sessionId: 1, seq: 1 } })}\n`,
-      );
-      const afterUnsubscribe = await waitForReply(socket);
+      expect(await ask(socket, "events.unsubscribe")).toEqual({ id: 1, ok: true, status: 200 });
+
+      const afterUnsubscribe = await ask(socket, "events.seen", { sessionId: 1, seq: 1 });
       expect(afterUnsubscribe).toEqual({
         id: 1,
         ok: false,
@@ -596,11 +534,10 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("events.unsubscribe 400s with no open stream for the given id", async () => {
-      app = await buildApp();
-      await app.ready();
-      const socket = await fullScopeSocket(app!);
-      socket.write(`${JSON.stringify({ id: 1, op: "events.unsubscribe" })}\n`);
-      const reply = await waitForReply(socket);
+      const app = await start();
+      const socket = await fullScopeSocket(app);
+
+      const reply = await ask(socket, "events.unsubscribe");
       expect(reply).toEqual({
         id: 1,
         ok: false,
@@ -612,11 +549,10 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
 
     describe("events.query (issue #213, roadmap 4.7)", () => {
       it("full scope: persistenceEnabled:false with an empty result while the setting is off (default)", async () => {
-        app = await buildApp();
-        await app.ready();
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "events.query" })}\n`);
-        const reply = await waitForReply(socket);
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "events.query");
         expect(reply).toEqual({
           id: 1,
           ok: true,
@@ -627,8 +563,7 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       });
 
       it("full scope: queries every session when sessionId is omitted, once persistence is enabled", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
         await app.inject({
           method: "PATCH",
@@ -636,14 +571,14 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
           headers: authHeaders,
           payload: { sessions: { eventPersistence: true } },
         });
-        const { sessionId } = await createRealSession(app!, ptyMock);
+        const { sessionId } = await createRealSession(app, ptyMock);
         insertSessionEvents(app.db, [
           { seq: 1, sessionId, kind: "title_change", ts: Date.now(), payload: { x: 1 } },
         ]);
 
-        const socket = await fullScopeSocket(app!);
-        socket.write(`${JSON.stringify({ id: 1, op: "events.query" })}\n`);
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "events.query");
         expect(reply.ok).toBe(true);
         const result = reply.result as { persistenceEnabled: boolean; events: unknown[] };
         expect(result.persistenceEnabled).toBe(true);
@@ -654,8 +589,7 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       });
 
       it("full scope: an explicit sessionId scopes the query to just that session", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
         await app.inject({
           method: "PATCH",
@@ -663,18 +597,16 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
           headers: authHeaders,
           payload: { sessions: { eventPersistence: true } },
         });
-        const { sessionId: sessionA } = await createRealSession(app!, ptyMock);
-        const { sessionId: sessionB } = await createRealSession(app!, ptyMock);
+        const { sessionId: sessionA } = await createRealSession(app, ptyMock);
+        const { sessionId: sessionB } = await createRealSession(app, ptyMock);
         insertSessionEvents(app.db, [
           { seq: 1, sessionId: sessionA, kind: "todo", ts: Date.now(), payload: {} },
           { seq: 1, sessionId: sessionB, kind: "todo", ts: Date.now(), payload: {} },
         ]);
 
-        const socket = await fullScopeSocket(app!);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "events.query", body: { sessionId: sessionA } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const socket = await fullScopeSocket(app);
+
+        const reply = await ask(socket, "events.query", { sessionId: sessionA });
         const result = reply.result as { events: Array<{ sessionId: number }> };
         expect(result.events).toHaveLength(1);
         expect(result.events[0].sessionId).toBe(sessionA);
@@ -682,8 +614,7 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       });
 
       it("session scope: omitting sessionId defaults to the connection's own pinned session", async () => {
-        app = await buildApp();
-        await app.ready();
+        const app = await start();
         const authHeaders = { authorization: `Bearer ${TEST_TOKEN}` };
         await app.inject({
           method: "PATCH",
@@ -691,16 +622,16 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
           headers: authHeaders,
           payload: { sessions: { eventPersistence: true } },
         });
-        const { sessionId, hookToken } = await createRealSession(app!, ptyMock);
-        const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
+        const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+        const { sessionId: otherSessionId } = await createRealSession(app, ptyMock);
         insertSessionEvents(app.db, [
           { seq: 1, sessionId, kind: "todo", ts: Date.now(), payload: {} },
           { seq: 1, sessionId: otherSessionId, kind: "todo", ts: Date.now(), payload: {} },
         ]);
 
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(`${JSON.stringify({ id: 1, op: "events.query" })}\n`);
-        const reply = await waitForReply(socket);
+        const socket = await sessionScopeSocket(app, hookToken);
+
+        const reply = await ask(socket, "events.query");
         const result = reply.result as { events: Array<{ sessionId: number }> };
         expect(result.events).toHaveLength(1);
         expect(result.events[0].sessionId).toBe(sessionId);
@@ -708,16 +639,9 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       });
 
       it("session scope: naming a DIFFERENT session's id is rejected with 403, isolation matching events.subscribe", async () => {
-        app = await buildApp();
-        await app.ready();
-        const { hookToken } = await createRealSession(app!, ptyMock);
-        const { sessionId: otherSessionId } = await createRealSession(app!, ptyMock);
+        const { socket, otherSessionId } = await pair();
 
-        const socket = await sessionScopeSocket(app!, hookToken);
-        socket.write(
-          `${JSON.stringify({ id: 1, op: "events.query", body: { sessionId: otherSessionId } })}\n`,
-        );
-        const reply = await waitForReply(socket);
+        const reply = await ask(socket, "events.query", { sessionId: otherSessionId });
         expect(reply).toEqual({
           id: 1,
           ok: false,
@@ -729,11 +653,10 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
     });
 
     it("an events.subscribe stream and a sessions.attach stream can be open concurrently on distinct ids without cross-talk", async () => {
-      app = await buildApp();
-      await app.ready();
-      const { sessionId } = await createRealSession(app!, ptyMock);
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
       const child = ptyMock.spawnedPtys[ptyMock.spawnedPtys.length - 1];
-      const socket = await fullScopeSocket(app!);
+      const socket = await fullScopeSocket(app);
       const frames = collectFrames(socket);
 
       socket.write(`${JSON.stringify({ id: 1, op: "events.subscribe" })}\n`);

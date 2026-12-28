@@ -1,14 +1,13 @@
-import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import {
   createControlSocketPtyMock,
   mockControlSocketChildProcess,
-  cleanupControlSocketEnv,
-  enableControlSocketAuthEnv,
   createRealSession,
   sessionScopeSocket,
   spawnChildOf,
   ask,
+  useControlSocketApp,
 } from "../helpers/control-socket.js";
 
 const ptyMock = createControlSocketPtyMock();
@@ -29,21 +28,10 @@ const { truncateFinalMessage, WAIT_FINAL_MESSAGE_MAX_BYTES } =
   await import("../../src/services/wait-final-message.js");
 
 describe("sessions.wait: the child's final message (#3970)", () => {
-  let app: Awaited<ReturnType<typeof buildApp>> | null = null;
-
-  beforeEach(() => {
-    enableControlSocketAuthEnv();
-  });
-  afterEach(async () => {
-    if (app) await app.close();
-    app = null;
-    ptyMock.spawnedPtys.length = 0;
-    cleanupControlSocketEnv();
-  });
+  const { start } = useControlSocketApp(buildApp, ptyMock);
 
   async function agentChild() {
-    app = await buildApp();
-    await app.ready();
+    const app = await start();
     const parent = await createRealSession(app, ptyMock);
     const { childId } = await spawnChildOf(app, parent.hookToken, "claude");
     const socket = await sessionScopeSocket(app, parent.hookToken);
