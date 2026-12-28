@@ -588,7 +588,7 @@ export interface SessionBackend {
   // (unlike review findings) — see `taskCommitTitlePath`'s own doc comment
   // — so there is no matching delete method; the file is meant to persist.
   readTaskCommitTitle(taskId: number): Promise<string | null>;
-  // A suggestions-round worker's "review this" request
+  // A carried-approval worker's "review this" request
   // (`taskRereviewRequestPath`, task-prompt.ts): `null` ONLY for a genuinely
   // absent file, throws for everything else (host unreachable, a peer 5xx,
   // version skew — a peer build with no route included), same contract as

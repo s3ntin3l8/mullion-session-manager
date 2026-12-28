@@ -1,8 +1,8 @@
 // Whose PR review comments may reach a Task Master worker (task-trust.ts).
 // The task-trust unit cases live in task-trust.test.ts; these pin what the
 // reconciler does with the answer.
-import { describe, it, expect, vi } from "vitest";
-import * as h from "../helpers/task-reconciler-harness.js";
+import "../helpers/task-reconciler-mocks.js";
+import { describe, it, expect } from "vitest";
 import {
   reconcilerMocks as m,
   setupReconcilerTestLifecycle,
@@ -13,19 +13,6 @@ import {
   mockPr,
   ciRun,
 } from "../helpers/task-reconciler-harness.js";
-
-vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => h.mockNodePtyFactory());
-vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 setupReconcilerTestLifecycle("task-reconciler-pr-comment-trust");
@@ -147,8 +134,7 @@ describe("PR review comment trust", () => {
       comment(maintainer, TRUSTED_TEXT, "APPROVED"),
       comment(outsider, UNTRUSTED_TEXT, "COMMENTED", "2026-08-21T10:00:00Z"),
     ]);
-    // Every trusted comment is an approval, so this stays a suggestions round.
-    expect(row.lastAutoReturnReason).toBe("suggestions");
+    expect(row.lastAutoReturnReason).toBe("pr-comment");
     expect(prompt).toContain(TRUSTED_TEXT);
     expect(prompt).not.toContain(UNTRUSTED_TEXT);
     expect(row.lastPrReviewCommentAt?.toISOString()).toBe("2026-08-20T10:00:00.000Z");

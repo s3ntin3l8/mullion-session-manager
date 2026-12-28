@@ -10,7 +10,6 @@ import {
 
 const REASON_LABELS: Record<RoundModelReason, string> = {
   feature: "Feature build",
-  suggestions: "Suggestions round",
   ci: "CI fix round",
   conflict: "Merge conflict round",
   rebase: "Rebase round",

@@ -574,7 +574,7 @@ describe("resolveWorkerSpawnModels round models (#4165)", () => {
       opencode: { implementerModel: "a/default", reviewerModel: null, defaultSmallModel: null },
       taskMaster: {
         roundModels: {
-          suggestions: { claude: "sonnet", opencode: "a/round" },
+          conflict: { claude: "sonnet", opencode: "a/round" },
           ci: { claude: "$(bad)", opencode: "no-slash" },
         },
       },
@@ -588,8 +588,8 @@ describe("resolveWorkerSpawnModels round models (#4165)", () => {
   ) => resolveWorkerSpawnModels(mockApp(), command, { ...NO_OVERRIDES, ...task }, reason).model;
 
   it("uses the round's model for that agent, above the install default", () => {
-    expect(model("claude", "suggestions")).toBe("sonnet");
-    expect(model("opencode", "suggestions")).toBe("a/round");
+    expect(model("claude", "conflict")).toBe("sonnet");
+    expect(model("opencode", "conflict")).toBe("a/round");
   });
 
   it("keeps the default for a claim, a review round and an unconfigured reason", () => {
@@ -599,9 +599,9 @@ describe("resolveWorkerSpawnModels round models (#4165)", () => {
   });
 
   it("lets the task's override and the issue's Model: line win", () => {
-    expect(model("claude", "suggestions", { modelOverride: "haiku" })).toBe("haiku");
-    expect(model("claude", "suggestions", { body: "Model: fable" })).toBe("fable");
-    expect(model("opencode", "suggestions", { body: "Model: a/issue" })).toBe("a/issue");
+    expect(model("claude", "conflict", { modelOverride: "haiku" })).toBe("haiku");
+    expect(model("claude", "conflict", { body: "Model: fable" })).toBe("fable");
+    expect(model("opencode", "conflict", { body: "Model: a/issue" })).toBe("a/issue");
   });
 
   it("falls through a malformed entry to the default", () => {
@@ -613,8 +613,8 @@ describe("resolveWorkerSpawnModels round models (#4165)", () => {
     mockGetStoredSettings().taskMaster.roundModels.feature = { claude: "fable" };
     const feature = { featureMode: true } as { body?: string };
     expect(model("claude", undefined, feature)).toBe("fable");
-    expect(model("claude", "suggestions", feature)).toBe("fable");
-    expect(model("claude", "suggestions")).toBe("sonnet");
-    expect(model("opencode", "suggestions", feature)).toBe("a/round");
+    expect(model("claude", "conflict", feature)).toBe("fable");
+    expect(model("claude", "conflict")).toBe("sonnet");
+    expect(model("opencode", "conflict", feature)).toBe("a/round");
   });
 });

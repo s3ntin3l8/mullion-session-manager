@@ -132,8 +132,6 @@ function periodStats(
   const byRound = new Map<string, Group>();
   const byAgent = new Map<string, Group>();
   let noFixRound = 0;
-  let recorded = 0;
-  let suggested = 0;
 
   for (const task of tasks) {
     perDay.set(task.day, perDay.get(task.day)! + 1);
@@ -155,10 +153,6 @@ function periodStats(
     if (reviewing !== undefined && reviewing <= merged) reviewToMerge.push(merged - reviewing);
 
     const usages = sessions.flatMap((s) => (s.usage ? [s.usage] : []));
-    if (usages.length > 0) {
-      recorded += 1;
-      if (usages.some((u) => u.roundReason === "suggestions")) suggested += 1;
-    }
     // One unknown session makes the task's total unknown: a partial sum would
     // count that session as zero.
     if (usages.length === 0 || usages.length < sessions.length || usages.some((u) => !u.read)) {
@@ -189,7 +183,6 @@ function periodStats(
     working: spread(working),
     reviewToMerge: spread(reviewToMerge),
     noFixRound: share(noFixRound, tasks.length),
-    suggestionsRound: share(suggested, recorded),
     tokens: {
       count: taskTokens.length,
       medianNewInput: median(taskTokens.map((t) => t.newInput)),

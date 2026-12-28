@@ -778,7 +778,7 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   turn ended in a rate limit, not a stamp left by an earlier round — the
   gate compares the worktree HEAD with that commit instead of `baseSha`.
   A re-seeded round (`lastAutoReturnReason` of `review`, `ci`,
-  `suggestions`, `pr-comment` or `conflict`) uses `roundStartHeadSha`,
+  `pr-comment` or `conflict`) uses `roundStartHeadSha`,
   the head the spell was seeded against. `autoReturnTask` freezes it
   when it seeds; Reject and a human Retry freeze it too, to the worktree
   head. Reject falls back to `lastReviewedHeadSha` when that cannot be
@@ -800,8 +800,8 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   empty round look ahead. A first attempt with no recorded head uses
   `baseSha`. A previous round's commit is not progress, so a round that
   added nothing fails with the rate-limit reason once grace has elapsed
-  rather than advancing — including a suggestions round, which must not
-  complete on the approval it carried. The comparison reads the
+  rather than advancing — including a round that carries its approval,
+  which must not complete on it. The comparison reads the
   worktree, never the pull request head, so a human push that only
   moved the PR is not the worker's. An unreadable worktree still fails
   open. A re-seeded round with no recorded `roundStartHeadSha` is not
@@ -1045,7 +1045,7 @@ reviewing`. There is no marker to write, tool to call, or endpoint to hit.
   delegation guidance at all), and (3) that model is cheaper than the one the
   worker actually runs (`getAdapterDelegationHint` in
   `hook-adapters/index.ts`; a plain shell gets nothing). Claim, retry, and follow-up
-  prompts (reject, red CI, review feedback, suggestions, rebase, PR comments)
+  prompts (reject, red CI, review feedback, rebase, PR comments)
   all resolve and carry the same delegation context, so a worker re-seeded
   into a fresh agent session receives the guidance too. The clause names the
   configured model, tells the worker a subagent adds its own cost so only
@@ -1540,7 +1540,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `task-quiet-verdict.ts`) ago. The last output time is only compared with
   itself, so a remote host's clock does not matter, and what was seen is kept in
   memory, so a backend restart starts the wait again. Such a verdict counts as a
-  finished review (auto-return, suggestions round, auto-approve), and one warning
+  finished review (auto-return, auto-approve), and one warning
   with the task, session, host and agent is logged so the broken hooks can be
   found. A freeform or half-written file still needs `finished` or an exit. Since
   no finished turn then proves the file is this reviewer's own, a review is not
@@ -1700,16 +1700,14 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `needsHumanReason: "review-return-failed"`. The count is the task's, not one
   reason's.
   Who makes the next attempt depends on the trigger:
-  - A return from a review's ingest (`review`, and the ingest's `suggestions`)
-    is edge-triggered, so `processPendingReviewReturns` (`task-review-return.ts`,
+  - A return from a review's ingest (`review`) is edge-triggered, so `processPendingReviewReturns` (`task-review-return.ts`,
     each reconciler tick) calls `autoReturnTask` again with the stored prompt. A
-    later failure of another trigger keeps that prompt. The auto-approve sweep
-    does not approve while such suggestions wait. These records are dropped when
+    later failure of another trigger keeps that prompt. These records are dropped when
     the review they name is no longer the current ingested one (Re-review, a
     newly armed review), and the retry's forward write also requires that review,
-    so a newer one armed mid-attempt wins. At the round cap a `review` retry
-    parks the task as `cap` instead.
-  - `ci`, `pr-comment` and a PR's approval comments stay true on a later tick, so
+    so a newer one armed mid-attempt wins. At the round cap the retry parks the
+    task as `cap` instead.
+  - `ci` and `pr-comment` stay true on a later tick, so
     the auto-approve sweep makes the attempt and builds a fresh prompt (new
     comments included). The pass only clears the sweep's backoff when an attempt
     falls due.
@@ -1733,55 +1731,45 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `review`.
 
 - **An approval's suggestions are collected, not applied** (tasks.md,
-  "Collected nits"): an `approved-with-suggestions` review starts no round. The
-  one return left with `reason: "suggestions"` is an approving GitHub review
-  with a comment that carries no suggestion tag. It uses `autoReturnTask` and
-  `buildRepairPrompt`'s suggestions point: the worker is told
-  the work was approved, to apply what it agrees with, skip (and explain) the
-  rest, and that nobody reviews the result. This round **spends no budget**
-  (`autoReturnRounds` is not incremented, and it's allowed on a task that
-  has used every round it had) and is the only auto-return that sets
-  `tasks.approvalCarriedAt`. When the worker finishes, the
-  `in_progress → reviewing` transition (`task-reconciler.ts`) sees that marker
-  and an approving `lastReviewVerdict` and **keeps the review pointers instead
-  of nulling them**: no review agent is respawned, and
-  `reviewFindingsIngestedSessionId` still equals `reviewSessionId`, which is
-  exactly what the auto-approve gate reads — so the task proceeds to the CI /
-  auto-approve gates on the carried verdict. A suggestions round whose turn
-  ended in a rate limit (`#3807`) and whose worktree head did not move past
-  `roundStartHeadSha` (the head the spell was seeded against — auto-return, Reject or Retry — not
-  `lastReviewedHeadSha`) does not take that transition: it stays in `in_progress`
-  (parked until a known reset, otherwise until grace elapses and the gate
-  fails it with the rate-limit reason). The
-  signal is the rate limit, not elapsed time — the 60 s rapid-exit guard does
-  not cover a quota-limited CLI that takes longer to wind down. A round that
-  committed, or that finished without a rate limit (the worker agreed with
-  nothing), still completes on the carried verdict. A fresh review's ingest, a human
-  Reject, and Retry all clear the marker; a rate-limit park's resume keeps it (`#3809`, below). **Escape hatch:** the suggestions
-  prompt names a file (`taskRereviewRequestPath`, keyed by the ingested verdict's
-  timestamp, outside the worktree) the worker writes a reason to when its fix
-  outgrew a small suggestion; the transition reads it through the same
+  "Collected nits"): an `approved-with-suggestions` review starts no round. An
+  approving GitHub review with a comment that carries no suggestion tag is an
+  ordinary `pr-comment` return.
+- **A CI return carries the approval.** It sets `tasks.approvalCarriedAt`, and
+  when the worker finishes, the `in_progress → reviewing` transition
+  (`task-in-progress-handoff.ts`) sees that marker and an approving
+  `lastReviewVerdict` and **keeps the review pointers instead of nulling them**:
+  no review agent is respawned, and `reviewFindingsIngestedSessionId` still
+  equals `reviewSessionId`, which is exactly what the auto-approve gate reads —
+  so the task proceeds to the CI / auto-approve gates on the carried verdict. A
+  round whose turn ended in a rate limit (`#3807`) and whose worktree head did
+  not move past `roundStartHeadSha` (the head the spell was seeded against —
+  auto-return, Reject or Retry — not `lastReviewedHeadSha`) does not take that
+  transition: it stays in `in_progress` (parked until a known reset, otherwise
+  until grace elapses and the gate fails it with the rate-limit reason). A
+  fresh review's ingest, a human Reject, and Retry all clear the marker; a
+  rate-limit park's resume keeps it (`#3809`, below). **Escape hatch:** the
+  prompt names a file (`taskRereviewRequestPath`, keyed by the ingested
+  verdict's timestamp, outside the worktree) the worker writes a reason to when
+  its fix outgrew a small change; the transition reads it through the same
   backend → `/internal/task-rereview-request` path as the PR-title file, and its
-  presence makes the return a normal review **and spends a round**, so a
-  worker that asks every time still ends at the cap. (A sibling channel,
+  presence makes the return a normal review **and spends a round**, so a worker
+  that asks every time still ends at the cap. (A sibling channel,
   `taskCiUnfixablePath`, carries a worker's "this red CI check cannot be fixed
   from this PR" declaration; see "A red check on a head the worker was already
-  returned for" below.) An unreadable request
-  (an older peer build, a 5xx) is read as "no request" and the approval is
-  carried; a host that is merely unreachable is retried next tick, without
-  holding up the host's other tasks.
+  returned for" below.) An unreadable request (an older peer build, a 5xx) is
+  read as "no request" and the approval is carried; a host that is merely
+  unreachable is retried next tick, without holding up the host's other tasks.
+  A task whose last return is the retired `suggestions` reason (a round that
+  was running when it was removed) carries nothing and is reviewed again.
 - **Auto-return and Reject rounds keep their seeds for a park resume** (`#3809`, `#3841`).
   `autoReturnTask` writes the round's prompt to `resumeSeedPrompt` for every
-  reason, not only suggestions (whose rapid-exit re-seed still reads
-  `suggestionsSeedPrompt`; the two columns are separate so that path is
-  unchanged), and its failed-re-seed rollback restores the previous value.
+  reason, and its failed-re-seed rollback restores the previous value.
   Reject replaces any previous seed with the full prompt for a fresh worker.
   The column is the one marker of "a round is running" that a rate-limit
   park and the next claim leave alone: `claimTask`'s reservation of a kept
   branch clears `failureReason` and `rateLimitUntil`, so by dispatch those
   can no longer tell a park resume from a failed-task Retry. It is cleared
-  when the round ends (`handoffInProgressWorker`, the suggestions-budget
-  hand-off), if Reject fails to re-seed, and by `enqueueRetry`, "Start fresh",
+  when the round ends (`handoffInProgressWorker`), if Reject fails to re-seed, and by `enqueueRetry`, "Start fresh",
   and a claim that cuts a fresh branch. The seed survives the resume, so a
   round parked twice resumes twice. See
   [Rate-limit grace](#rate-limit-grace) for the consumer.
@@ -1807,8 +1795,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   distinguishable from a task that was never going to auto-return in the
   first place — and stays in `reviewing` for a human either way. Only a
   `changes-requested` review (and the CI / PR-comment triggers) spends a
-  round; the `suggestions` return above never does, and neither does the
-  `conflict` return (see review dispatch gating, #3339).
+  round; the `conflict` return never does (see review dispatch gating, #3339).
 - **A loop that stops converging asks a human.** When a `changes-requested`
   review would otherwise send the task back again, `detectReviewStall`
   (`task-review-stall.ts`) checks two signals, and either one parks the task
@@ -1843,8 +1830,8 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `tasks.workerLastMessage` (2,000 characters), shown only in Mullion, and
   cleared when the next round starts. **Re-review**, **Send back** or a human
   push ends the hold. A worktree or start commit that cannot be read, and a
-  round that ended in a rate limit, are handled as before. A suggestions round
-  keeps its carried approval, and CI and rebase rounds keep their own handling.
+  round that ended in a rate limit, are handled as before. CI and rebase rounds
+  keep their own handling.
 - **A review that stays inconclusive asks a human.** `reannounceInconclusiveReviewsAfterGrace`
   re-arms an inconclusive review once (`MAX_AUTOMATIC_INCONCLUSIVE_REARMS`).
   When the re-arm count has reached that bound and the latest round (a session
@@ -1967,7 +1954,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   a fresh auto-rebase.
 
 - **Round headings.** Each stored round is `## Round N`, with a parenthetical
-  of notes (`retry N`, `re-review after suggestions`, `late verdict — …`) from
+  of notes (`retry N`, `late verdict — …`) from
   `reviewRoundLabel` (`task-round-label.ts`). A human re-review of a concluded
   round spends no round, so when the stored findings already hold that heading
   it gets a `re-review N` note (N from 2) to keep headings unique (#2776).
@@ -2076,7 +2063,7 @@ has no fresh id per round the way a session does. Two reconcile passes drive it:
   inconclusive after three consecutive polls; a run still going 60 minutes
   after dispatch is stopped and recorded inconclusive. The outcome finishes
   through the same `ingestReviewOutcome` a session review ends in (round
-  comment, posted PR review, auto-return, suggestions round, auto-approve).
+  comment, posted PR review, auto-return, auto-approve).
 - **A provider rate limit is an outage, not a review** (#4096). A run that ends
   `failed` with no parseable findings and whose own `error` (never the reply —
   a review of a rate-limit fix quotes the words) carries an explicit marker
@@ -2735,8 +2722,7 @@ and are not checked.
 **An approval of an older head.** When a session review approves (either
 approving verdict) and the recorded commit differs from the PR head, the ingest
 write also clears the review handle, so a fresh review of the new head starts
-and auto-approve never acts on this verdict. No round is spent and no
-suggestions round is sent. The head is read live for this (`livePrHead`): the
+and auto-approve never acts on this verdict. No round is spent. The head is read live for this (`livePrHead`): the
 poller's cache can lag the push. On an auto-approve project, while the live head
 or the worktree comparison is unknown (no token or repository, a failed read, an
 unreachable host), that task's verdict is left unrecorded with a warning and
@@ -3423,8 +3409,8 @@ the task's branch to fix the conflict instead of just backing off:
 - **A rebase waits for other work in the worktree.** `attemptAutoRebase` does
   not spawn while another worker round could push into the same worktree: the
   task is neither `reviewing` nor `done` (a worker round is in flight), a
-  suggestions round is running (`approvalCarriedAt` set on a `reviewing` task
-  and its worker's `workFinishedAt` still null), or a review post is pending
+  carried-approval worker is still running (`approvalCarriedAt` set on a
+  `reviewing` task and its worker's `workFinishedAt` still null), or a review post is pending
   (`tasks.reviewPostPending`, which may still change the verdict). It returns
   before anything is terminated or counted, records the reason in
   `tasks.mergeError`, and tries again on a later tick. The wait is bounded by
@@ -3432,10 +3418,10 @@ the task's branch to fix the conflict instead of just backing off:
   tick, so a restart only restarts the clock): after that the rebase proceeds
   and logs a `warn` naming the task and the blocker. Proceeding first
   terminates the still-live worker round's session (killing an in-flight
-  suggestions or review-fix turn) and only then recreates the worktree; if the
+  review or CI fix turn) and only then recreates the worktree; if the
   terminate fails nothing is touched and the failure is recorded in
   `tasks.mergeError`. An unreadable worker
-  status fails open. "A suggestions round is in flight" means the worker's
+  status fails open. "A worker round is still running" means the worker's
   `workFinishedAt` is null, so a round that finished through the `api_error`
   admission (which sets `errorAt` but never `workFinishedAt`) is held too, up
   to the same `REBASE_HOLD_MAX_MS`; it is bounded, not released early. It does not wait for CI: a conflicting PR runs none.
@@ -3473,15 +3459,9 @@ the task's branch to fix the conflict instead of just backing off:
   terminate a session and stop a run. The third aborted attempt
   (`MAX_RAPID_REBASE_ABORTS`) is not refunded and sets **no** backoff: the task
   needs a human and the normal give-up applies, so holding a reviewer for a
-  retry that will not come would only delay it. The same check protects a suggestions round (an
-  approved review's nits): a worker that ends that fast with the head
-  unchanged does not complete the round. It is re-seeded once after the same
-  backoff with the stored prompt (`suggestionsSeedPrompt`); a second rapid
-  exit lets the task return to `reviewing` with the approval still carried and
-  `needsHumanReason: "no-progress"` set. The backoff stamp is shared by both
-  consumers, so it is cleared when a suggestions round is seeded and on every
-  `in_progress` → `reviewing` write, and cannot delay a later rebase. Each
-  rapid exit logs one `warn` with the task id, session id, agent and elapsed
+  retry that will not come would only delay it. The
+  backoff stamp is cleared on every `in_progress` → `reviewing` write, so it
+  cannot delay a later rebase. Each rapid exit logs one `warn` with the task id, session id, agent and elapsed
   seconds.
 - **A rebase worker its provider rate-limited is not an attempt either.** It is
   held until the quota's reset, like the worker stage's park (#2940).
@@ -3816,11 +3796,10 @@ once **all** of the following hold:
 2. The task's current review round has actually been ingested
    (`reviewFindingsIngestedSessionId === reviewSessionId` — the _latest_
    round's verdict, not a stale one from an earlier round).
-   A suggestions round that carried its approval (see above) keeps both
-   pointers, so it passes this gate on the verdict it already earned —
-   unless the suggestions turn ended in a rate limit without moving the
-   worktree head (`#3807`), in which case it never returns to `reviewing`
-   and this gate does not run on an unapplied approval.
+   A round that carried its approval (see above) keeps both pointers, so it
+   passes this gate on the verdict it already earned — unless its turn ended
+   in a rate limit without moving the worktree head (`#3807`), in which case it never returns to `reviewing`
+   and this gate does not run on it.
 3. That round's verdict (`tasks.lastReviewVerdict`, written alongside
    ingestion by `processReviewingTasks`) is approving (`isApprovingVerdict`),
    **and its review has landed on GitHub** (`tasks.reviewPostPending` is
@@ -4144,7 +4123,7 @@ review session), the red-CI return passes `carryApproval`, so the worker's
 return sets `approvalCarriedAt` and skips the re-review — as when a human fixes
 CI by hand on the PR, a head that moves for a CI fix does not re-open an
 approval. The round is still spent (the cap bounds a CI loop), and the CI prompt
-names the same re-review request file a suggestions round offers, for a fix
+names the re-review request file described above, for a fix
 that grew into a real change. Auto-rebase is unchanged on purpose: it only
 ever runs for a genuine merge conflict, which rewrites code the reviewer saw,
 so it re-reviews; a clean "update branch" merge does not touch the review
@@ -4279,24 +4258,14 @@ token, a human login for a PAT fallback) — read from the same GraphQL
 response rather than hardcoded, so this can't feed on its own output
 regardless of which auth mode is configured.
 
-**Comments inside an approving review are suggestions, not a request for
-changes.** A comment's `pullRequestReview.state` is the state of the review it
-was posted as part of. When _every_ new comment in a round belongs to an
-`APPROVED` review **and the task's own verdict is currently approving**
-(`hasCurrentApproval`), the round is a suggestions round instead of a
-`pr-comment` one: `reason: "suggestions"` with `buildRepairPrompt`'s suggestions point
-(comments rendered as the suggestions), no round spent, allowed on a task at
-its cap, and the approval carried (see
-[Review agent mechanics](#review-agent-mechanics)) so the worker's return does
-not trigger a re-review. A return that ended in a rate limit without moving
-the worktree head does not complete that carry (`#3807`); it is held, and
-parked when a reset is known, on the rate-limit signal rather than the 60 s
-rapid-exit guard. When every one of those comments opens with a `docs`/`nit` tag,
+**Comments inside an approving review.** A comment's `pullRequestReview.state`
+is the state of the review it was posted as part of. When _every_ new comment
+belongs to an `APPROVED` review, the task's own verdict is currently approving
+(`hasCurrentApproval`) and each one opens with a `docs`/`nit`/`suggestion` tag,
 no round starts and they are collected instead (tasks.md, "Collected nits").
-Requiring Task Master's own approval keeps an external
-`APPROVED` review from resuming a changes-requested task past its cap. A reply
-under such a review is its own `COMMENTED` review, so it — and any batch that
-mixes the two — takes the ordinary `pr-comment` path below.
+Anything else, a reply under such a review included (it is its own `COMMENTED`
+review), takes the ordinary `pr-comment` path below: it spends a round and
+carries no approval.
 
 Shares `tasks.autoReturnRounds`/`maxAutoReturnRounds` with every other
 auto-return trigger (`reason: "pr-comment"`). Once the cap is spent, one PR
@@ -4313,7 +4282,7 @@ one `step` (`wait`, `repair`, `review`, `merge`, `human`) and one `reason`.
 logged next to it.
 
 Open points: a conflict, failed CI, a `changes-requested` review and unanswered PR
-comments are blocking; a `suggestion` is not. The first matching rule wins:
+comments are all blocking. The first matching rule wins:
 
 | Rule | When                                                                | Step     | Reason                   |
 | ---- | ------------------------------------------------------------------- | -------- | ------------------------ |
@@ -4327,9 +4296,8 @@ comments are blocking; a `suggestion` is not. The first matching rule wins:
 | 4b   | no review of this head                                              | `review` | `needs-review`           |
 | 4b   | review running                                                      | `wait`   | `review-running`         |
 | 4c   | CI pending or unknown                                               | `wait`   | `ci-pending`             |
-| 4d   | a suggestion is open                                                | `repair` | `suggestions`            |
-| 4e   | the PR comments could not all be read                               | `wait`   | `pr-comments-unknown`    |
-| 4f   | otherwise                                                           | `merge`  | `ready`                  |
+| 4d   | the PR comments could not all be read                               | `wait`   | `pr-comments-unknown`    |
+| 4e   | otherwise                                                           | `merge`  | `ready`                  |
 
 Pending in 3d is a running review, and, unless the PR conflicts, also CI (a check
 or an Actions run without a conclusion) or unknown mergeability. GitHub starts no
@@ -4344,11 +4312,7 @@ one review-threads call):
   Actions runs are answered and finished, so while one is running only a failed
   workflow run is seen.
 - **PR comments** come from `readNewPrComments` (`task-pr-comments.ts`), shared
-  with the PR-comment return. A batch entirely inside an approving review is a
-  `suggestion`, unless it would be collected as nits.
-- **Review suggestions** are open while `tasks.open_review_points` is set: written
-  with the verdict (not for collected nits), cleared when a `review` or
-  `suggestions` round starts. The column is stripped from responses.
+  with the PR-comment return. A batch that is collected as nits counts as none.
 - **Holds.** `SELF_CLEARING_HOLDS` (`task-next-step-facts.ts`) lists the
   `needsHumanReason` values the flow lifts or re-checks itself; only the others
   are a `human` step. A CI park still counts while the head it was set on is not
@@ -4508,7 +4472,7 @@ skipped even then. When the park interrupted an
 auto-return round, the row still holds that round's `resumeSeedPrompt` (see
 [Review agent mechanics](#review-agent-mechanics)), and the dispatch spawns
 with it instead of the retry prompt and keeps `approvalCarriedAt`, so a
-suggestions round resumes with its carried approval (`#3809`, task 1833007).
+carried-approval round resumes with it (`#3809`, task 1833007).
 The Reject route stores the fresh-worker prompt in the same column as it
 returns the task to `in_progress`. A park can replay the human's feedback,
 the task spec, and the worker preamble after `failureReason` is cleared

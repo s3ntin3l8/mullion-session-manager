@@ -551,25 +551,13 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
         thread(false, "reviewer[bot]", "Consider renaming x.", "2026-08-20T10:00:00Z", "APPROVED");
       const approved = { lastReviewVerdict: "approved" };
 
-      it("applies them as a suggestions round: no round spent, the approval carried", async () => {
+      it("sends an untagged one back as a pr-comment round: one round spent, no approval carried", async () => {
         const row = await afterThreads(approved, approvedThread());
 
         expect(row.status).toBe("in_progress");
-        expect(row.autoReturnRounds).toBe(0);
-        expect(row.lastAutoReturnReason).toBe("suggestions");
-        expect(row.approvalCarriedAt).not.toBeNull();
+        expectPrCommentRound(row);
+        expect(row.approvalCarriedAt).toBeNull();
         expect(row.lastPrReviewCommentAt?.toISOString()).toBe("2026-08-20T10:00:00.000Z");
-      });
-
-      it("still applies them on a task that has used every round it had", async () => {
-        const row = await afterThreads(
-          { ...approved, autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS },
-          approvedThread(),
-        );
-
-        expect(row.status).toBe("in_progress");
-        expect(row.autoReturnRounds).toBe(DEFAULT_MAX_AUTO_RETURN_ROUNDS);
-        expect(mockCreatePullRequestReview).not.toHaveBeenCalled();
       });
 
       it("is an ordinary round when Task Master's own verdict is not an approval — an external APPROVED review can't resume a changes-requested task past its cap", async () => {
@@ -585,26 +573,6 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
         expect(row.autoReturnRounds).toBe(DEFAULT_MAX_AUTO_RETURN_ROUNDS);
         expect(row.approvalCarriedAt).toBeNull();
         expect(row.needsHumanReason).toBe("cap");
-      });
-
-      it("treats a batch that also holds an ordinary comment as a normal round", async () => {
-        const row = await afterThreads(
-          approved,
-          approvedThread(),
-          thread(false, "octocat", "Please fix this.", "2026-08-20T10:05:00Z"),
-        );
-
-        expectPrCommentRound(row);
-        expect(row.approvalCarriedAt).toBeNull();
-      });
-
-      it("treats a reply under an approval (its own COMMENTED review) as a normal round", async () => {
-        const row = await afterThreads(
-          approved,
-          thread(false, "octocat", "I disagree.", "2026-08-20T10:00:00Z", "COMMENTED"),
-        );
-
-        expectPrCommentRound(row);
       });
     });
 

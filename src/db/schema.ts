@@ -1345,14 +1345,13 @@ export const tasks = sqliteTable(
     lastAutoReturnReason: text("last_auto_return_reason", {
       enum: ["review", "ci", "pr-comment", "suggestions", "conflict"],
     }),
-    // Set when a "suggestions" round (an APPROVED review that left only
-    // suggestions) returns to `reviewing`: the approving verdict still holds
-    // for the head the worker just pushed, so NO review agent is spawned and
-    // the task goes straight to the CI / auto-approve gates. Cleared at
-    // every site that clears the review fields for a genuine re-review
-    // (the `in_progress -> reviewing` transition when a review is wanted,
-    // processReviewingTasks' ingest). Null means the verdict, if any, was
-    // earned by a review of the current head.
+    // Set when a round that carries its approval (a CI fix) returns to
+    // `reviewing`: the approving verdict still holds, so NO review agent is
+    // spawned and the task goes straight to the CI / auto-approve gates.
+    // Cleared at every site that clears the review fields for a genuine
+    // re-review (the `in_progress -> reviewing` transition when a review is
+    // wanted, processReviewingTasks' ingest). Null means the verdict, if any,
+    // was earned by a review of the current head.
     approvalCarriedAt: integer("approval_carried_at", { mode: "timestamp" }),
     // The reviewSessionId whose findings have already been read and acted
     // on (comment posted, review_findings appended, auto-return decided) —
@@ -1904,15 +1903,8 @@ export const tasks = sqliteTable(
     // task-claim-retry.ts), cleared by their final write and `release()`, and
     // read by task-stranded-dispatch.ts after a server stop in between.
     dispatchReservation: text("dispatch_reservation", { enum: ["claim", "retry"] }),
-    // Suggestions-round workers that ended within RAPID_EXIT_MS with the PR
-    // head unchanged.
-    suggestionsRapidExits: integer("suggestions_rapid_exits").notNull().default(0),
-    // Not before this moment is a rapid-exit worker (rebase or suggestions)
-    // spawned or re-seeded again.
+    // Not before this moment is a rapid-exit rebase worker spawned again.
     rapidExitRetryAfter: integer("rapid_exit_retry_after", { mode: "timestamp" }),
-    // The seed prompt of the running suggestions round, kept so a rapid exit
-    // can be re-seeded with the same text after the backoff.
-    suggestionsSeedPrompt: text("suggestions_seed_prompt"),
     // #3809 / #3841 — the prompt of the running auto-return or Reject round:
     // a rate-limit park's resume reads it to replay the interrupted round.
     // Set by `autoReturnTask` (restored on its failed-re-seed rollback) and
@@ -1922,8 +1914,7 @@ export const tasks = sqliteTable(
     // `claimTask`'s reservation of a kept branch (which clears
     // `failureReason`/`rateLimitUntil`, the only other park signs), nor by
     // the resume itself — a resumed round can be parked again. Cleared when
-    // the round ends (`handoffInProgressWorker`, the suggestions-budget
-    // hand-off), if Reject fails to re-seed, and by a failed-task Retry
+    // the round ends (`handoffInProgressWorker`), if Reject fails to re-seed, and by a failed-task Retry
     // (`enqueueRetry`), "Start fresh" and a fresh claim (no kept branch).
     // Null on rows from before the column.
     resumeSeedPrompt: text("resume_seed_prompt"),
@@ -2087,8 +2078,8 @@ export const tasks = sqliteTable(
     // park and the beyond-cap give-up) and shown on the card, and by
     // holdRateLimitedRebase (task-auto-rebase.ts), where its presence is what words
     // an auto-rebase hold as a rate limit. Cleared on (re)claim, on an auto-rebase
-    // spawn, and wherever `rapidExitRetryAfter` is cleared (a suggestions round
-    // seeded, an in_progress -> reviewing write).
+    // spawn, and wherever `rapidExitRetryAfter` is cleared (an in_progress -> reviewing
+    // write).
     rateLimitMessage: text("rate_limit_message"),
     // #667 — dependency-aware auto-claim. Snapshot of GitHub's
     // `issue_dependencies_summary.total_blocked_by`, written on every

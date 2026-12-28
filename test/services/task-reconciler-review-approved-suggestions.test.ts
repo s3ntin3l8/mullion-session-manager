@@ -1,3 +1,4 @@
+import "../helpers/task-reconciler-mocks.js";
 import { describe, it, expect, vi } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
@@ -6,18 +7,6 @@ import { seedHostResponse } from "../helpers/hosts.js";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   restorePassThroughMocks,
   fakeInfo,
@@ -30,23 +19,9 @@ import {
   setTask,
 } from "../helpers/task-reconciler-harness.js";
 
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
-
 const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, sessions, projects, collectedNits, settings } =
-  await import("../../src/db/schema.js");
+const { tasks, sessions, collectedNits, settings } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { SETTINGS_ROW_ID } = await import("../../src/services/settings.js");
 const { taskReviewFindingsPath, taskRereviewRequestPath } =
@@ -287,6 +262,19 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       return returned;
     }
 
+    it("reviews again a task that was in a suggestions round when the round was removed", async () => {
+      const { app, taskId, reviewSessionId } = await inReview();
+      await carryApproval(app, taskId);
+      await setTask(app, taskId, { lastAutoReturnReason: "suggestions" });
+
+      await reconcileTasks(app);
+
+      const row = await getTask(app, taskId);
+      expect(row.status).toBe("reviewing");
+      expect(row.approvalCarriedAt).toBeNull();
+      expect(row.reviewSessionId).not.toBe(reviewSessionId);
+    });
+
     it("skips the re-review when the worker returns: same review session, approval kept", async () => {
       const { app, taskId, reviewSessionId } = await inReview();
       await carryApproval(app, taskId);
@@ -496,51 +484,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(afterSecond.status).toBe(afterFirst.status);
   });
 
-  // #756 — the round cap is no longer hardcoded to 1; the DEFAULT cap
-  // (`DEFAULT_MAX_AUTO_RETURN_ROUNDS`, currently 2) is what this task has
-  // already spent, not a literal "1". A separate test below (using a
-  // project-level override) proves the cap is genuinely configurable, not
-  // just a renamed constant.
-  it("does not auto-return once the round cap is reached — findings are still captured", async () => {
-    const app = await openApp();
-    const { task, workerSessionId } = await reviewedTask(app, "p-bounded", {
-      title: "already at the round cap",
-      autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-    });
-    writeFindings(
-      app,
-      task.id,
-      DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-      "A third-round finding, arriving after the cap.",
-    );
-
-    await reconcileTasks(app);
-
-    const row = await getTask(app, task.id);
-    expect(row.status).toBe("reviewing");
-    expect(row.autoReturnRounds).toBe(DEFAULT_MAX_AUTO_RETURN_ROUNDS);
-    expect(row.reviewFindings).toContain("arriving after the cap");
-    expect(row.sessionId).toBe(workerSessionId);
-    // Issue #1038 — the ground-truth "the machine actually stopped"
-    // signal, set in the same durable write as the findings above.
-    expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-  });
-
-  // Issue #1038 — the mirror image of the test above: a round that is
-  // NOT at the cap must never set the announcement, or the board would
-  // claim "needs a human" on a task that's still genuinely mid-cycle.
-  it("does not set the cap-announced marker on a round below the cap", async () => {
-    const { app, taskId } = await inReview();
-    writeFindings(app, taskId, 0, "Fix the null check on line 42.");
-
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.autoReturnRounds).toBe(1);
-    expect(row.autoReturnCapAnnouncedAt).toBeNull();
-  });
-
   // Issue #1039 — the ingest write also records the PR head SHA a
   // round's findings are actually about, read from the existing
   // github-pr-poller.ts cache. This is reannounceCappedTasksAfterHumanPush's
@@ -739,45 +682,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.reviewFindings).toContain("cmd/branchdam/main.go:42");
   });
 
-  // #756's whole point: a project with the default cap gets a SECOND
-  // automatic round, where the pre-#756 behavior would have stalled in
-  // "reviewing" after the first.
-  it("auto-returns for a second round under the default cap", async () => {
-    const app = await openApp();
-    const { task } = await reviewedTask(app, "p-second-round", {
-      title: "spending its second round",
-      autoReturnRounds: 1,
-    });
-    writeFindings(app, task.id, 1, "A second finding, still under the cap.");
-
-    await reconcileTasks(app);
-
-    const row = await getTask(app, task.id);
-    expect(row.status).toBe("in_progress");
-    expect(row.autoReturnRounds).toBe(2);
-    expect(row.lastAutoReturnReason).toBe("review");
-    expect(row.reviewFindings).toContain("still under the cap");
-  });
-
-  // A per-project override must actually be read, not just the default —
-  // a cap of 1 makes THIS task's first round the last one it's allowed.
-  it("honors a per-project maxAutoReturnRounds override lower than the default", async () => {
-    const app = await openApp();
-    const { task, projectId } = await reviewedTask(app, "p-low-cap", {
-      title: "capped at one round by project override",
-      autoReturnRounds: 1,
-    });
-    app.db.update(projects).set({ maxAutoReturnRounds: 1 }).where(eq(projects.id, projectId)).run();
-    writeFindings(app, task.id, 1, "Blocked by this project's own lower cap.");
-
-    await reconcileTasks(app);
-
-    const row = await getTask(app, task.id);
-    expect(row.status).toBe("reviewing");
-    expect(row.autoReturnRounds).toBe(1);
-    expect(row.reviewFindings).toContain("Blocked by this project's own lower cap");
-  });
-
   it("does not auto-return while Task Master is disabled, even with non-empty findings", async () => {
     const app = await openApp();
     try {
@@ -802,19 +706,6 @@ describe("reconcileTasks — approved-with-suggestions", () => {
         payload: { taskMaster: { enabled: "inherit" } },
       });
     }
-  });
-
-  it("runs even on a tick with zero claimed/in_progress tasks", async () => {
-    const { app, taskId } = await inReview();
-    writeFindings(app, taskId, 0, "Should still be picked up.");
-    // No other claimed/in_progress task exists at this point — the
-    // claimed/in_progress loop's own `rows.length === 0` early return
-    // must not skip this task's processing.
-
-    await reconcileTasks(app);
-
-    const row = await getTask(app, taskId);
-    expect(row.reviewFindings).toContain("Should still be picked up");
   });
 
   it("removes the round's findings file from disk once its content is durably ingested", async () => {

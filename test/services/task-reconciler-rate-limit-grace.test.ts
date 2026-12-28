@@ -1,19 +1,8 @@
+import "../helpers/task-reconciler-mocks.js";
 import { describe, it, expect, vi } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
-  mockPushDeliveryFactory,
-  mockHermesIntegrationFactory,
-  mockHermesTaskReviewFactory,
-  mockNodePtyFactory,
-  mockChildProcessFactory,
-  mockTaskPromoteFactory,
-  mockTaskReseedFactory,
-  mockHostGitFactory,
-  mockGitWorktreeFactory,
-  mockGithubIntegrationFactory,
-  mockGithubWriteFactory,
-  mockGithubFactory,
   setupReconcilerTestLifecycle,
   fakeInfo,
   getTask,
@@ -27,19 +16,6 @@ import {
   mockPr,
   ciRun,
 } from "../helpers/task-reconciler-harness.js";
-
-vi.mock("../../src/services/push-delivery.js", (io) => mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => mockNodePtyFactory());
-vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { sessionEvents, sessions } = await import("../../src/db/schema.js");

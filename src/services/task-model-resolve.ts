@@ -9,7 +9,8 @@ import {
   validateOpenCodeModel,
 } from "./hook-adapters/shared.js";
 import { stripFencedCode } from "./issue-body-directives.js";
-import type { RoundModelReason } from "../shared/round-models.js";
+import type { RoundModels } from "../shared/round-models.js";
+import type { UsageRoundReason } from "../shared/api-types/tasks.js";
 
 export type OpenCodeModelRole = "implementer" | "reviewer";
 
@@ -325,7 +326,7 @@ export function explicitModelError(
  * or "rebase" for the auto-rebase worker. Absent for a claim, a human Retry
  * or a Reject.
  */
-export type WorkerRoundReason = Exclude<RoundModelReason, "feature"> | "review";
+export type WorkerRoundReason = Exclude<UsageRoundReason, "claim" | "retry">;
 
 /** The configured `taskMaster.roundModels` entry for this round and command.
  * For a feature build's orchestrator the `feature` entry wins over the round's
@@ -343,7 +344,8 @@ export function resolveRoundModel(
   const feature = featureMode ? roundModels.feature?.[agent] : undefined;
   if (feature) return feature;
   if (!reason || reason === "review") return null;
-  return roundModels[reason]?.[agent] ?? null;
+  // A reason an old row still carries has no entry here.
+  return roundModels[reason as keyof RoundModels]?.[agent] ?? null;
 }
 
 /**

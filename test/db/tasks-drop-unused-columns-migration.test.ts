@@ -31,14 +31,15 @@ describe("tasks unused column drop (#4690)", () => {
     for (const p of paths.splice(0)) fs.rmSync(p, { recursive: true, force: true });
   });
 
-  it("keeps the task, its session and its parts", () => {
+  /** A migrations folder that stops just before the one matching `statement`. */
+  function folderBefore(statement: RegExp): string {
     const journal = JSON.parse(
       fs.readFileSync(path.join(FOLDER, "meta", "_journal.json"), "utf8"),
     ) as Journal;
     const target = journal.entries.find((e) =>
       DROPS_ASSIGNEE.test(fs.readFileSync(path.join(FOLDER, `${e.tag}.sql`), "utf8")),
     );
-    expect(target, "no migration drops tasks.assignee").toBeDefined();
+    expect(target, `no migration matches ${statement}`).toBeDefined();
 
     // A migrations folder that stops just before it.
     const before = fs.mkdtempSync(path.join(os.tmpdir(), "mig-before-"));
@@ -52,6 +53,11 @@ describe("tasks unused column drop (#4690)", () => {
       path.join(before, "meta", "_journal.json"),
       JSON.stringify({ ...journal, entries: earlier }),
     );
+    return before;
+  }
+
+  it("keeps the task, its session and its parts", () => {
+    const before = folderBefore(DROPS_ASSIGNEE);
 
     const sqlite = new Database(":memory:");
     try {
@@ -91,6 +97,43 @@ describe("tasks unused column drop (#4690)", () => {
       ]);
       expect(sqlite.prepare("SELECT task_id, title FROM task_parts").all()).toEqual([
         { task_id: 7, title: "part" },
+      ]);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("clears the old review of a task back from a suggestions round, and no other", () => {
+    const before = folderBefore(/DROP COLUMN `suggestions_seed_prompt`/);
+    const sqlite = new Database(":memory:");
+    try {
+      const db = drizzle(sqlite);
+      migrate(db, { migrationsFolder: before });
+      sqlite
+        .prepare("INSERT INTO projects (id, name, cwd, created_at) VALUES (1, 'p', '/srv/p', 0)")
+        .run();
+      const insert = sqlite.prepare(
+        `INSERT INTO tasks (id, project_id, title, status, created_at, updated_at,
+           last_auto_return_reason, approval_carried_at, review_run_id, review_run_ingested_id)
+         VALUES (?, 1, 't', 'reviewing', 0, 0, ?, ?, 'run', 'run')`,
+      );
+      insert.run(1, "suggestions", 5);
+      insert.run(2, "ci", 5);
+      // Already reviewed again after its suggestions round: nothing is carried.
+      insert.run(3, "suggestions", null);
+
+      migrate(db, { migrationsFolder: FOLDER });
+
+      expect(
+        sqlite
+          .prepare(
+            "SELECT id, review_run_id AS run, approval_carried_at AS carried FROM tasks ORDER BY id",
+          )
+          .all(),
+      ).toEqual([
+        { id: 1, run: null, carried: null },
+        { id: 2, run: "run", carried: 5 },
+        { id: 3, run: "run", carried: null },
       ]);
     } finally {
       sqlite.close();

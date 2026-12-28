@@ -4,7 +4,7 @@
 import { customType } from "drizzle-orm/sqlite-core";
 
 /** Why a task is sent back to its worker. */
-export type AutoReturnReason = "review" | "ci" | "pr-comment" | "suggestions" | "conflict";
+export type AutoReturnReason = "review" | "ci" | "pr-comment" | "conflict";
 
 export interface PendingReviewReturnData {
   /** The trigger of the kept return; absent on rows that predate #4488: "review". */

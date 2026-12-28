@@ -59,7 +59,7 @@ function isSeededRound(task: { lastAutoReturnReason: string | null }): boolean {
  * empty, and a human-push head written into that column would make an
  * empty round look ahead. Comparing a seeded round to `baseSha` treats
  * the previous round's commit as progress, which is what let a
- * rate-limited suggestions round complete on the approval it carried. A
+ * rate-limited seeded round complete on the approval it carried. A
  * seeded round with no recorded head returns null: guessing `baseSha`
  * would be that bug, and the caller fails open instead. A first attempt
  * with no recorded head compares to `baseSha`.
@@ -209,7 +209,7 @@ export async function decideInProgressRateLimit(args: {
   // a rate limit this round are the ones that need the durable signal.
   // Progress is commits since the round started, not since the original
   // base: a previous round's commit must not read as this round's work,
-  // including a suggestions round seeded from the approved head.
+  // including a round seeded from the approved head.
   const inGrace = isTaskInRateLimitGrace(task, graceMinutes);
   if (thisRound || inGrace) {
     const commits = await resolveSinceRoundStart(app, task, hostId);

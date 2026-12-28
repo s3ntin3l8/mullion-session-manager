@@ -137,14 +137,14 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
     const { app } = await setup("opencode", { xai: "opencode/xai" });
     try {
       applySettingsPatch(app, {
-        taskMaster: { roundModels: { suggestions: { opencode: "xai/grok" } } },
+        taskMaster: { roundModels: { ci: { opencode: "xai/grok" } } },
       });
       applyRunwaySnapshot(app, snapshot([{ providerId: "xai", pctUsed: 100 }]));
       const task = {
         modelOverride: null,
         body: null,
         resumeSeedPrompt: "ROUND",
-        resumeRoundReason: "suggestions" as const,
+        resumeRoundReason: "ci" as const,
       };
       // An unconfigured claim model is checked against every mapped provider,
       // so pin it to an unexhausted one.

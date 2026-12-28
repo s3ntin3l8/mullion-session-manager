@@ -898,7 +898,7 @@ export interface AppSettings {
     reviewProviderAutoRetry: boolean;
     // Install-wide cap on the automatic fix-up rounds a task may spend
     // (a changes-requested review, a red CI check, an unresolved PR
-    // review comment — an approved review's suggestions round spends none).
+    // review comment).
     // 0 = unlimited. A project's own `maxAutoReturnRounds` overrides it; an
     // unset project inherits this. Plain number, no "inherit" sentinel and no
     // env counterpart, for the same reason as reviewCiWaitMinutes above.

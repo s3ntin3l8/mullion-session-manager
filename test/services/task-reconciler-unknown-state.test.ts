@@ -29,6 +29,7 @@ import {
   createDoneTaskWithPendingMerge,
   createSessionAndTaskWithBase,
   getTask,
+  setTask,
   gitStatus as harnessGitStatus,
   mockChildProcessFactory,
   mockNodePtyFactory,
@@ -187,7 +188,11 @@ describe("#2416 — the states that used to be swallowed", () => {
     const shellTask = { id: "b1", type: "shell", status: "running", description: "wait" };
     const MIN = 60_000;
 
-    async function overBudget(info: Record<string, unknown>, taskMaster = "true") {
+    async function overBudget(
+      info: Record<string, unknown>,
+      taskMaster = "true",
+      row: Parameters<typeof setTask>[2] = {},
+    ) {
       vi.stubEnv("MULLION_TASK_BUDGET_MINUTES", "60");
       vi.stubEnv("MULLION_TASK_MASTER_ENABLED", taskMaster);
       const app = await openApp();
@@ -196,6 +201,7 @@ describe("#2416 — the states that used to be swallowed", () => {
         "in_progress",
         new Date(Date.now() - 120 * MIN),
       );
+      if (Object.keys(row).length > 0) await setTask(app, taskId, row);
       vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
       mockSessionInfo(app, () => info);
       mockResolveHostGitStatus.mockResolvedValue(gitStatus(BASE_SHA));
@@ -220,6 +226,16 @@ describe("#2416 — the states that used to be swallowed", () => {
       );
       expect(row.status).toBe("failed");
       expect(row.failureReason).toContain("no commits and was waiting on a background shell job");
+    });
+
+    it("fails a round of the retired suggestions kind like any other", async () => {
+      const row = await overBudget({ lastTurnEndedAt: Date.now() }, "true", {
+        lastAutoReturnReason: "suggestions",
+        lastReviewVerdict: "approved-with-suggestions",
+        approvalCarriedAt: new Date(),
+      });
+      expect(row.status).toBe("failed");
+      expect(row.failureReason).toBe("budget exceeded after 60 minutes");
     });
 
     it("keeps the plain reason when there is no shell tail", async () => {

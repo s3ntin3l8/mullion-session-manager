@@ -90,8 +90,7 @@ export function isReturnCurrent(
   if (task.status !== "reviewing" || task.mergedAt || task.archivedAt) return false;
   if (record.replay === false) return true;
   return (
-    task.lastReviewVerdict ===
-      (record.reason === "suggestions" ? "approved-with-suggestions" : "changes-requested") &&
+    task.lastReviewVerdict === "changes-requested" &&
     hasIngestedCurrentReview(task) &&
     isSameReview(record, task)
   );

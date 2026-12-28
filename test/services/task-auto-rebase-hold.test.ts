@@ -134,8 +134,8 @@ describe("auto-rebase hold-back", () => {
     return { pastHoldLimit: () => now.mockReturnValue(t0 + REBASE_HOLD_MAX_MS + 1000) };
   }
 
-  it("(a) holds while a suggestions worker is still working, counting no attempt", async () => {
-    const { app, task, project } = await setup("hold-suggestions", {
+  it("(a) holds while a carried-approval worker is still working, counting no attempt", async () => {
+    const { app, task, project } = await setup("hold-carried", {
       status: "reviewing",
       approvalCarriedAt: new Date(),
     });
@@ -144,10 +144,10 @@ describe("auto-rebase hold-back", () => {
     await attemptAutoRebase(app, task, project, "main");
     expect(create).not.toHaveBeenCalled();
     expect(getTask(app, task.id).rebaseAttempts).toBe(0);
-    expect(getTask(app, task.id).mergeError).toContain("suggestions round is in flight");
+    expect(getTask(app, task.id).mergeError).toContain("a worker round is still running");
   });
 
-  it("(a) holds a suggestions round that ended on an api_error (null workFinishedAt) until the hold limit", async () => {
+  it("(a) holds a carried-approval round that ended on an api_error (null workFinishedAt) until the hold limit", async () => {
     // The round was admitted as finished through the api_error branch, which
     // stamps errorAt but never workFinishedAt, so the in-flight test
     // (`workFinishedAt === null`) keeps holding: bounded only by
@@ -171,7 +171,7 @@ describe("auto-rebase hold-back", () => {
     await attemptAutoRebase(app, task, project, "main");
     expect(create).not.toHaveBeenCalled();
     expect(getTask(app, task.id).rebaseAttempts).toBe(0);
-    expect(getTask(app, task.id).mergeError).toContain("suggestions round is in flight");
+    expect(getTask(app, task.id).mergeError).toContain("a worker round is still running");
     pastHoldLimit();
     await attemptAutoRebase(app, getTask(app, task.id), project, "main");
     expect(create).toHaveBeenCalledTimes(1);

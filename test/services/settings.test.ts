@@ -1023,14 +1023,16 @@ describe("taskMaster.roundModels (#4165)", () => {
     const loaded = mergeSettings({
       taskMaster: {
         roundModels: {
-          suggestions: { claude: " sonnet ", codex: "", other: "x" },
+          conflict: { claude: " sonnet ", codex: "", other: "x" },
+          // A kind of round that no longer exists is dropped without an error.
+          suggestions: { claude: "opus" },
           review: { claude: "opus" },
           ci: { claude: 5 },
           rebase: "nope",
         },
       },
     });
-    expect(loaded.taskMaster.roundModels).toEqual({ suggestions: { claude: "sonnet" } });
+    expect(loaded.taskMaster.roundModels).toEqual({ conflict: { claude: "sonnet" } });
     expect(loaded.taskMaster.defaultAgent).toBe("claude");
   });
 });

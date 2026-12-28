@@ -1,10 +1,9 @@
 // "This worker's agent died at once": a Task Master worker session that ended
 // within RAPID_EXIT_MS of being spawned without moving the PR head. An agent
 // CLI that exits in seconds (agy on an exhausted quota, #1363) is recorded as
-// a normal completion, so the auto-rebase and suggestions-round paths would
-// spend an attempt / complete a round on work that never started. This module
-// is the one predicate both consumers share; what each does with the answer
-// stays with the consumer.
+// a normal completion, so the auto-rebase would spend an attempt on work
+// that never started. This module is that predicate; what to do with the answer
+// stays with the caller.
 import type { FastifyInstance } from "fastify";
 import type { projects, tasks } from "../db/schema.js";
 import { resolveRepoRef } from "./host-git.js";
@@ -39,8 +38,6 @@ export const REBASE_ATTEMPT_STALE_MS = 30 * 60_000;
 
 /** Rebase attempts that may be refunded as rapid exits before the normal give-up applies. */
 export const MAX_RAPID_REBASE_ABORTS = 3;
-/** Rapid exits a suggestions round tolerates: one re-seed, then a human. */
-export const MAX_RAPID_SUGGESTION_EXITS = 2;
 /** Rebase attempts that may be refunded because main outran a clean rebase, per task. */
 export const MAX_REBASE_OUTRUNS = 5;
 
@@ -115,8 +112,7 @@ export async function readPrHeadAndMergeability(
  * When the worker's session ended, for the rapid-exit judgement:
  * `workFinishedAt` when a turn-end hook stamped it, else the nearest signal a
  * session that died without one still carries — its last turn end, or the
- * time of the API error it died on (the `api_error` admission in the
- * suggestions branch; a stop_failure sets no turn end). Null when none exists.
+ * time of the API error it died on (a stop_failure sets no turn end). Null when none exists.
  */
 export function sessionEndedAt(info: {
   workFinishedAt: number | null;

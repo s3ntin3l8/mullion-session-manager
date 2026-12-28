@@ -51,8 +51,6 @@ export interface TaskStatsPeriod {
   reviewToMerge: TaskStatsSpread;
   /** Merged with no automatic fix round, over every merged task. */
   noFixRound: TaskStatsShare;
-  /** Had a suggestions round, over tasks with a usage record. */
-  suggestionsRound: TaskStatsShare;
   /** Per merged task, over tasks whose every session's usage was read. */
   tokens: {
     count: number;

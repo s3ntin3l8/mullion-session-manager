@@ -360,7 +360,7 @@ describe("a worker that exits within seconds", () => {
       });
       const endedAt = task.rebaseStartedAt!.getTime() + 3_000;
       // The api_error death: workFinishedAt stays null, so a session left in
-      // the map reads as a suggestions round still in flight.
+      // the map reads as a worker round still in flight.
       vi.spyOn(worker, "toInfo").mockReturnValue(
         fakeInfo({ errorState: "api_error", errorDetail: "overloaded", errorAt: endedAt }) as never,
       );
@@ -384,7 +384,7 @@ describe("a worker that exits within seconds", () => {
       // The sweep's judgement of the rapid-exit worker.
       const settle = () => settleRapidRebaseExit(app, getTask(app, task.id), project);
       const retry = () => attemptAutoRebase(app, getTask(app, task.id), project, "main");
-      // Just past the backoff, far inside the 30 min suggestions-round hold.
+      // Just past the backoff, far inside the 30 min worker-round hold.
       const pastBackoff = () => {
         const respawned = addSession(app, task.projectId);
         spawnsAs(create, respawned.id);
@@ -408,7 +408,7 @@ describe("a worker that exits within seconds", () => {
       expect(create).toHaveBeenCalledTimes(1);
       expect(row.sessionId).toBe(respawned.id);
       expect(row.rebaseAttempts).toBe(1);
-      expect(row.mergeError ?? "").not.toContain("suggestions round is in flight");
+      expect(row.mergeError ?? "").not.toContain("a worker round is still running");
     }
 
     it("retries at the backoff when the terminate throws", async () => {

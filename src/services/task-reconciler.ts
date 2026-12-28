@@ -14,7 +14,6 @@ import { sweepTaskSessions } from "./task-orphan-sessions.js";
 import { repairExited, resolveTaskWorkerHost } from "./session-live-info.js";
 import { retryUnpushedExistingPrs } from "./task-unpushed-pr.js";
 import { countBudgetTime, isBudgetSpent } from "./task-budget.js";
-import { returnSuggestionsRoundOnBudget } from "./task-suggestions-budget.js";
 import { decideDirtyWorktree } from "./task-dirty-worktree.js";
 import { TASK_WORKER_STATUSES } from "./session-adopt.js";
 import { healUntrackedTaskSession } from "./session-adopt-remote.js";
@@ -460,22 +459,6 @@ async function processWorkerTasks(app: FastifyInstance): Promise<void> {
                 !isFeaturePaused(task) &&
                 !isTaskInRateLimitGrace(task, resolvedTaskMaster.rateLimitGraceMinutes)
               ) {
-                // #3552 — a suggestions round already has an approved head.
-                // Falling back to it must happen before the failure write, and
-                // only that path continues: anything else still fails below.
-                if (
-                  await returnSuggestionsRoundOnBudget(app, {
-                    task,
-                    session,
-                    project,
-                    hostId,
-                    backend,
-                    now,
-                    budgetMinutes,
-                  })
-                ) {
-                  return;
-                }
                 await failActiveTaskWithDiagnostics(app, {
                   task,
                   session,

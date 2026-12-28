@@ -460,7 +460,7 @@ export function registerWorktreeRoutes(app: FastifyInstance): void {
   );
 
   // The agent-side counterpart of SessionBackend's readTaskRereviewRequest —
-  // a remote-hosted suggestions-round worker's "review this" request. Same
+  // a remote-hosted carried-approval worker's "review this" request. Same
   // identifier-only shape as `/internal/task-commit-title` above; `key` is
   // the integer the path helper keys on, so there is nothing path-like for a
   // traversal attempt to reach.

@@ -229,11 +229,6 @@ export function TaskStatsSections({ stats }: { stats: TaskStats }) {
             value={current.noFixRound}
             help="No round spent on review findings, CI, PR comments or a requested re-review."
           />
-          <Share
-            label="Had a suggestions round"
-            value={current.suggestionsRound}
-            help="Counted over tasks with recorded usage."
-          />
         </dl>
       </section>
 

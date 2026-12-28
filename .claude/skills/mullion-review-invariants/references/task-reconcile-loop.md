@@ -24,8 +24,8 @@ placement reason; a new early `return` before the spawn passes is a red flag.
 ## 2. Auto-return spends a bounded round and is rolled back on a failed re-seed
 
 **Invariant.** `autoReturnTask` moves `reviewing` to `in_progress` by CAS, bumps
-`autoReturnRounds` only for reasons that spend a round (`suggestions` does not:
-it sets `approvalCarriedAt` instead), then force re-seeds the worker. If the
+`autoReturnRounds` only for reasons that spend a round (`conflict` does not),
+then force re-seeds the worker. If the
 re-seed fails it rolls back status, rounds, the carry marker, the cap-announce
 markers and `claimedAt` (itself CAS'd). `autoReturnCapAnnouncedAt` and
 `needsHumanReason` are written in the same durable write as the verdict and
@@ -58,8 +58,7 @@ either level.
 
 **Invariant.** An `approved-with-suggestions` review returns nothing: its
 suggestions go to `collected_nits` (`collectableNits`, docs/tasks.md "Collected
-nits"). A return that does carry an approval (CI fix, PR comments, an approving
-GitHub review with an untagged comment) keeps the review handle through
+nits"). A return that does carry an approval (a CI fix) keeps the review handle through
 `in_progress` to `reviewing`, so the auto-approve gate reads the
 already-ingested verdict. `hasCurrentApproval` (an approving verdict AND ingested
 for the current review handle) gates any carry. A human reject clears
@@ -68,7 +67,7 @@ the escape hatch spends a round, which is its only bound. An approval is not
 head-bound by design: do not flag that as new.
 
 **Breaks.** Carrying an approval from a non-approving verdict merges unreviewed
-work; an unbounded suggestions loop; a carried approval surviving a rejection.
+work; a carried approval surviving a rejection.
 
 **Check.** For any new head-moving auto-return path (CI fix, PR-comment return)
 read how it sets `carryApproval`, whether it requires `hasCurrentApproval`, and

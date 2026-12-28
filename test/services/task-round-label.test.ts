@@ -9,12 +9,6 @@ describe("reviewRoundLabel", () => {
     expect(reviewRoundLabel({ ...base, autoReturnRounds: 2 })).toBe("## Round 3");
   });
 
-  it("keeps the suggestions suffix", () => {
-    expect(reviewRoundLabel({ ...base, lastAutoReturnReason: "suggestions" })).toBe(
-      "## Round 1 (re-review after suggestions)",
-    );
-  });
-
   it("numbers a re-armed round distinctly from the first attempt", () => {
     const first = reviewRoundLabel(base);
     const retry = reviewRoundLabel({ ...base, inconclusiveReviewRearmCount: 1 });
@@ -25,29 +19,16 @@ describe("reviewRoundLabel", () => {
     );
   });
 
-  it("joins both notes in a single parenthetical", () => {
-    expect(
-      reviewRoundLabel({
-        ...base,
-        lastAutoReturnReason: "suggestions",
-        inconclusiveReviewRearmCount: 1,
-      }),
-    ).toBe("## Round 1 (retry 2, re-review after suggestions)");
-  });
-
   it("notes a late verdict that supersedes the inconclusive ingest", () => {
     expect(reviewRoundLabel(base, true)).toBe(
       "## Round 1 (late verdict — supersedes the inconclusive ingest)",
     );
   });
 
-  it("lets a late verdict win over the suggestions note and stacks the retry note", () => {
-    expect(
-      reviewRoundLabel(
-        { ...base, lastAutoReturnReason: "suggestions", inconclusiveReviewRearmCount: 1 },
-        true,
-      ),
-    ).toBe("## Round 1 (retry 2, late verdict — supersedes the inconclusive ingest)");
+  it("stacks the late-verdict and retry notes in one parenthetical", () => {
+    expect(reviewRoundLabel({ ...base, inconclusiveReviewRearmCount: 1 }, true)).toBe(
+      "## Round 1 (retry 2, late verdict — supersedes the inconclusive ingest)",
+    );
   });
 
   it("numbers a heading that is already stored (human re-review)", () => {

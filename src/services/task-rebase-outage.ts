@@ -124,7 +124,7 @@ export async function giveBackInterruptedRebase(
     rebaseAbortedAttempts: aborted,
     rebaseAttempts: exhausted ? MAX_REBASE_ATTEMPTS : Math.max(0, task.rebaseAttempts - 1),
     // Already due, so it holds nothing back. It tells the rebase blocker that
-    // this worker's session is a rebase attempt, not a live suggestions round.
+    // this worker's session is a rebase attempt, not a live worker round.
     rapidExitRetryAfter: exhausted ? null : new Date(),
     rateLimitMessage: null,
   };

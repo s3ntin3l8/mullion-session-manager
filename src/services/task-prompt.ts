@@ -529,14 +529,14 @@ export function taskReviewFindingsPath(sessionsDir: string, taskId: number, roun
 }
 
 /**
- * Where a worker of a SUGGESTIONS round says "this grew past a small
- * suggestion, review it" — a `sessionsDir`-relative path for the same reason
+ * Where a worker whose round carries an approval says "this grew past a small
+ * fix, review it" — a `sessionsDir`-relative path for the same reason
  * `taskReviewFindingsPath` and `taskCommitTitlePath` are (a file inside the
  * worktree would dirty it). The file's existence, with any content, is the
  * request; its content is the worker's reason.
  *
  * Keyed by `key` (the ingested verdict's timestamp in epoch seconds) rather
- * than round-suffixed or deleted after reading: each suggestions round gets
+ * than round-suffixed or deleted after reading: each ingested approval gets
  * its own path, so an old request can never be mistaken for a new one, and
  * there is no DELETE counterpart to carry across hosts. The reconciler and
  * the

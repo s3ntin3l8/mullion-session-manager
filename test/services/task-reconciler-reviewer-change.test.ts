@@ -1,9 +1,9 @@
 // #4624 — the reviewer of a claimed task can be changed between reviews: the
 // next review uses it, and a change that lands while a review start is waiting
 // for CI does not start the old one.
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import "../helpers/task-reconciler-mocks.js";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
-import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
   setupReconcilerTestLifecycle,
@@ -11,19 +11,6 @@ import {
   getTask,
   openApp,
 } from "../helpers/task-reconciler-harness.js";
-
-vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
-vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
-vi.mock("../../src/services/hermes-task-review.js", (io) => h.mockHermesTaskReviewFactory(io));
-vi.mock("node-pty", () => h.mockNodePtyFactory());
-vi.mock("node:child_process", (io) => h.mockChildProcessFactory(io));
-vi.mock("../../src/services/task-promote.js", (io) => h.mockTaskPromoteFactory(io));
-vi.mock("../../src/services/task-reseed.js", (io) => h.mockTaskReseedFactory(io));
-vi.mock("../../src/services/host-git.js", (io) => h.mockHostGitFactory(io));
-vi.mock("../../src/services/git-worktree.js", (io) => h.mockGitWorktreeFactory(io));
-vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrationFactory(io));
-vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
-vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { tasks, projects, sessions } = await import("../../src/db/schema.js");

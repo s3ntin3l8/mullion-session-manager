@@ -182,13 +182,14 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     await waitForTaskRunning(app, id);
   }
 
-  it("a park during a suggestions round resumes with the suggestions text and keeps the approval", async () => {
-    const ctx = await setup("park-suggestions");
-    const seed = "SUGGESTIONS ROUND: apply the two nits";
+  it("a park during a carried-approval round resumes with that text and keeps the approval", async () => {
+    const ctx = await setup("park-carried");
+    const seed = "CI ROUND: apply the two nits";
     expect(
       (
         await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
-          reason: "suggestions",
+          reason: "ci",
+          carryApproval: true,
           seedPrompt: seed,
         })
       ).ok,
@@ -204,7 +205,6 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(row.approvalCarriedAt?.getTime()).toBe(carried!.getTime());
     // The round is still running: a second park would resume it again.
     expect(row.resumeSeedPrompt).toBe(seed);
-    expect(row.suggestionsSeedPrompt).toBe(seed);
   });
 
   // Issue #4016 — re-entering in_progress takes a host slot again, so the
@@ -267,11 +267,12 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
         url: "/api/settings",
         payload: { taskMaster: { roundModels } },
       });
-    await patch({ suggestions: { claude: "sonnet" } });
+    await patch({ ci: { claude: "sonnet" } });
     try {
       await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
-        reason: "suggestions",
-        seedPrompt: "SUGGESTIONS ROUND",
+        reason: "ci",
+        carryApproval: true,
+        seedPrompt: "CI ROUND",
       });
       await parkAndResume(ctx);
       expect(ctx.lastModel()).toBe("sonnet");
@@ -320,10 +321,11 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
   ])("a re-placed park resume $outcome", async ({ namesOldWorktree }) => {
     const ctx = await setup("park-replaced");
     const seed = namesOldWorktree
-      ? `SUGGESTIONS ROUND: work in ${ctx.load().worktreePath}`
-      : "SUGGESTIONS ROUND: apply the two nits";
+      ? `CI ROUND: work in ${ctx.load().worktreePath}`
+      : "CI ROUND: apply the two nits";
     await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
-      reason: "suggestions",
+      reason: "ci",
+      carryApproval: true,
       seedPrompt: seed,
     });
     expect(ctx.load().approvalCarriedAt).not.toBeNull();
@@ -357,9 +359,10 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
 
   it("a failed-task Retry gets the retry prompt, drops the marker and the carried approval", async () => {
     const ctx = await setup("retry-failed");
-    const seed = "SUGGESTIONS ROUND: stale";
+    const seed = "CI ROUND: stale";
     await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
-      reason: "suggestions",
+      reason: "ci",
+      carryApproval: true,
       seedPrompt: seed,
     });
     // Parked and resumed (the marker survives that claim), then the resumed
@@ -378,12 +381,12 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
         url: "/api/settings",
         payload: { taskMaster: { roundModels } },
       });
-    await patch({ suggestions: { claude: "sonnet" } });
+    await patch({ ci: { claude: "sonnet" } });
     cleanups.unshift(async () => void (await patch({})));
     expect((await enqueueRetry(ctx.app, ctx.id)).ok).toBe(true);
     expect(ctx.load().resumeSeedPrompt).toBeNull();
     // The reason outlives the seed, and must not pick a model on its own.
-    expect(ctx.load().resumeRoundReason).toBe("suggestions");
+    expect(ctx.load().resumeRoundReason).toBe("ci");
     if (ctx.load().status === "claimed") await dispatchQueuedRetry(ctx.app, ctx.id);
     await waitForTaskRunning(ctx.app, ctx.id);
 

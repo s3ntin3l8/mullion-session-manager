@@ -77,18 +77,6 @@ describe("nextStepFacts", () => {
     ["an unfinished review", { lastReviewUnfinished: true }, {}, { review: "running" }],
     ["an inconclusive review", { lastReviewVerdict: "inconclusive" }, {}, { review: "none" }],
     ["no review", { reviewSessionId: null }, {}, { review: "none" }],
-    [
-      "an open suggestion",
-      { lastReviewVerdict: "approved-with-suggestions", openReviewPoints: "- x" },
-      {},
-      { suggestionsOpen: true },
-    ],
-    [
-      "a taken-up suggestion",
-      { lastReviewVerdict: "approved-with-suggestions" },
-      {},
-      { suggestionsOpen: false },
-    ],
     ["a code-scanning check", {}, checks("failure", "github-advanced-security"), { ci: "unknown" }],
     ["unread checks", {}, { checkRuns: undefined }, { ci: "unknown" }],
   ])("reads %s", (_name, taskPatch, currentPatch, expected) => {

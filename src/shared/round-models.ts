@@ -6,17 +6,10 @@ import { isPlainObject } from "./is-plain-object.js";
 
 /** The rounds that can have their own model. A review-feedback round cannot.
  * `feature` is every round of a feature build's orchestrator. */
-export const ROUND_MODEL_REASONS = [
-  "feature",
-  "suggestions",
-  "ci",
-  "conflict",
-  "rebase",
-  "pr-comment",
-] as const;
+export const ROUND_MODEL_REASONS = ["feature", "ci", "conflict", "rebase", "pr-comment"] as const;
 export type RoundModelReason = (typeof ROUND_MODEL_REASONS)[number];
 
-/** `{ suggestions: { claude: "sonnet" } }` — agent names, not CLI ids. */
+/** `{ ci: { claude: "sonnet" } }` — agent names, not CLI ids. */
 export type RoundModels = Partial<Record<RoundModelReason, Record<string, string>>>;
 
 const AGENTS = ["claude", "codex", "opencode", "agy", "mcode"];

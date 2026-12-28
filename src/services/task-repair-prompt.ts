@@ -56,8 +56,6 @@ export interface RepairPoints {
     /** A listed comment's thread also holds comments that were left out. */
     withheld?: boolean;
   };
-  /** What an approving review left, already rendered as a list. */
-  suggestions?: { suggestions: string };
 }
 
 export type RepairPromptOptions = WorkerPreambleOptions & {
@@ -177,16 +175,6 @@ function prCommentsSection(point: NonNullable<RepairPoints["prComments"]>): stri
   );
 }
 
-function suggestionsSection(point: NonNullable<RepairPoints["suggestions"]>): string {
-  return (
-    "An automated review APPROVED your work. What it left are suggestions, not defects:\n\n" +
-    `${point.suggestions}\n\n` +
-    "Apply the ones you agree with. Skip any you judge wrong or out of scope, and\n" +
-    "say why in your final message. Keep each change small and do not widen the\n" +
-    "scope of this task."
-  );
-}
-
 /** What holds for the round as a whole, whichever points it carries. */
 function closingPart(opts: Options): string {
   const { conflict } = opts.points;
@@ -207,21 +195,19 @@ function closingPart(opts: Options): string {
         "it goes straight to CI and the approve gates — so make each change something you are " +
         "confident in. If a change grew past a small one and genuinely needs a second pair of " +
         `eyes, write a line saying why to ${opts.rereviewRequestPath} (outside the worktree, so ` +
-        "it does not dirty it) and it will be reviewed. Do not do that for ordinary fixes or " +
-        "suggestions."
+        "it does not dirty it) and it will be reviewed. Do not do that for ordinary fixes."
       : "")
   );
 }
 
 export function buildRepairPrompt(opts: RepairPromptOptions): string {
-  const { conflict, ci, review, prComments, suggestions } = opts.points;
+  const { conflict, ci, review, prComments } = opts.points;
   const sections = [
     conflict && `## Merge conflict\n\n${conflictSection(opts, conflict)}`,
     ci && `## Failing CI\n\n${ciSection(opts, ci)}`,
     review &&
       `## Review findings\n\nAn automated review of your work found the following:\n\n${review.findings}`,
     prComments && `## PR review comments\n\n${prCommentsSection(prComments)}`,
-    suggestions && `## Suggestions\n\n${suggestionsSection(suggestions)}`,
   ].filter((section): section is string => Boolean(section));
   const [verb, noun] = sections.length === 1 ? ["is", "point"] : ["are", "points"];
   let opening = `There ${verb} ${sections.length} open ${noun} on this task's pull request.`;

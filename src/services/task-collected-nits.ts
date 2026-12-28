@@ -1,4 +1,4 @@
-// An approval's suggestions start no suggestions round: each one is stored in `collected_nits` for a later sweep instead.
+// An approval's suggestions send nothing back to the worker: each one is stored in `collected_nits` for a later sweep instead.
 // See docs/tasks.md, "Collected nits".
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
