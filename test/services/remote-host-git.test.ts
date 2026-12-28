@@ -492,6 +492,26 @@ describe("RemoteHostClient", () => {
       }
     });
 
+    it("git.adoptRemoteHead POSTs to /internal/git-adopt-remote, and the checkTaskWorktree read keeps its 165 s limit", async () => {
+      const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+      fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(200, { ok: true })));
+      try {
+        await client().git.adoptRemoteHead("/x", "feature", "abc123");
+        expect(fetchMock).toHaveBeenLastCalledWith(
+          "http://example.invalid:1234/internal/git-adopt-remote",
+          expect.objectContaining({ method: "POST" }),
+        );
+        await client().git.checkTaskWorktree("/x/w");
+        expect(fetchMock).toHaveBeenLastCalledWith(
+          "http://example.invalid:1234/internal/git-task-worktree/check?worktreePath=%2Fx%2Fw",
+          expect.anything(),
+        );
+        expect(timeoutSpy).toHaveBeenLastCalledWith(165_000);
+      } finally {
+        timeoutSpy.mockRestore();
+      }
+    });
+
     it("resolveRunGenerationTurn posts the full {cwd, slug, baseRef, agentCommand, prompt, timeoutMs} body and returns the outcome-discriminated result verbatim", async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { outcome: "ok", stdout: "generated text" }));
 
