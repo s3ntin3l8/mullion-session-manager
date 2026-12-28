@@ -162,32 +162,36 @@ describe("TerminalPane input registry (mobile key bar, issue: mobile UI/UX overh
       if (handler(event) && event.ctrlKey) event.stopPropagation();
     });
     window.addEventListener("keydown", onWindowKey);
-    const press = (mod: "ctrlKey" | "metaKey") => {
-      onWindowKey.mockClear();
-      target.dispatchEvent(new KeyboardEvent("keydown", { key: "k", [mod]: true, bubbles: true }));
-      return onWindowKey.mock.calls.length;
-    };
-    const reserveCtrlK = (ctrlK: boolean) =>
-      act(() => {
-        useDashboardStore.setState((s) => ({
-          settings: {
-            ...s.settings,
-            terminal: { ...s.settings.terminal, keyCapture: { ctrlR: true, ctrlL: true, ctrlK } },
-          },
-        }));
-      });
+    try {
+      const press = (mod: "ctrlKey" | "metaKey") => {
+        onWindowKey.mockClear();
+        target.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "k", [mod]: true, bubbles: true }),
+        );
+        return onWindowKey.mock.calls.length;
+      };
+      const reserveCtrlK = (ctrlK: boolean) =>
+        act(() => {
+          useDashboardStore.setState((s) => ({
+            settings: {
+              ...s.settings,
+              terminal: { ...s.settings.terminal, keyCapture: { ctrlR: true, ctrlL: true, ctrlK } },
+            },
+          }));
+        });
 
-    // Both toggles happen on the same open terminal.
-    reserveCtrlK(false);
-    expect(press("ctrlKey")).toBe(1);
-    expect(press("metaKey")).toBe(1);
-    reserveCtrlK(true);
-    expect(press("ctrlKey")).toBe(0);
-    expect(press("metaKey")).toBe(1);
-    expect(term.input).not.toHaveBeenCalled();
-
-    window.removeEventListener("keydown", onWindowKey);
-    target.remove();
+      // Both toggles happen on the same open terminal.
+      reserveCtrlK(false);
+      expect(press("ctrlKey")).toBe(1);
+      expect(press("metaKey")).toBe(1);
+      reserveCtrlK(true);
+      expect(press("ctrlKey")).toBe(0);
+      expect(press("metaKey")).toBe(1);
+      expect(term.input).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onWindowKey);
+      target.remove();
+    }
   });
 
   // Independent code review, PR #616 — sendCtrlC has to replicate

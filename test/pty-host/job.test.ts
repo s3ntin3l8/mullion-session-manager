@@ -186,11 +186,11 @@ require("node:fs").writeFileSync(process.argv[1], pid);
 if (process.argv[2] === "stay") setTimeout(() => {}, 120000);
 `;
 
-/** The pids in the job of `endpoint`; none without such a job. */
+/** The pids in the job of `endpoint`, or why there are none to read. */
 const inPids = (endpoint: string) => {
   const job = openSessionJob(endpoint);
   try {
-    return job?.pids() ?? [];
+    return job ? (job.pids() ?? "unreadable") : "no job";
   } finally {
     job?.close();
   }
@@ -277,7 +277,7 @@ describe.runIf(onWindows)("a session's job object, with real processes", () => {
       const before = held.map((p) => `${p.pid} ${p.image} ${alive(p.pid) ? "alive" : "dead"}`);
       return (
         `orphan ${orphan}, master ${master}; in the job before the close: ${before.join(", ")}; ` +
-        `in it now: ${inPids(s.endpoint).join(", ") || "none read"}`
+        `in it now: ${JSON.stringify(inPids(s.endpoint))}`
       );
     };
     // Time for a kill-on-close job to have taken its processes down.

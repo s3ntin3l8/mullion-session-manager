@@ -205,7 +205,8 @@ describe("TerminalPane wrap-aware link provider", () => {
     const cut = [fakeRow("https://example.com/pull/"), fakeRow("711")];
     term.buffer.active.getLine.mockImplementation((y: number) => cut[y - 4]);
     provider.provideLinks(5, (result) => (links = result ?? []));
-    act(() => links[0]!.activate({} as MouseEvent, links[0]!.text));
+    const click = { clientX: 40, clientY: 20 } as MouseEvent;
+    act(() => links[0]!.activate(click, links[0]!.text));
     expect(screen.getByRole("menu")).toBeInTheDocument();
     expect(openSpy).not.toHaveBeenCalled();
 

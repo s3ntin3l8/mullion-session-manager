@@ -37,10 +37,10 @@ export const SEARCH_HIGHLIGHT_LIMIT = 1000;
 // Ctrl+K (kill-line) with that and the command palette — Settings ->
 // "Key-conflict handling" (settings.terminal.keyCapture) makes each of the
 // three independently toggleable. A key in this set goes to the terminal;
-// Ctrl+K outside it goes to the palette (see attachKeyConflictHandler). Browsers reserve some other combos
-// (Ctrl+W/T/N — close/open tab, new window) at a level JS categorically
-// cannot override; deliberately not attempted here since preventDefault()
-// on those is a silent no-op anyway.
+// Ctrl+K outside it goes to the palette (see attachKeyConflictHandler).
+// Browsers reserve some other combos (Ctrl+W/T/N — close/open tab, new window)
+// at a level JS categorically cannot override; deliberately not attempted here
+// since preventDefault() on those is a silent no-op anyway.
 export function reservedKeysFromSettings(
   keyCapture: AppSettings["terminal"]["keyCapture"],
 ): Set<string> {

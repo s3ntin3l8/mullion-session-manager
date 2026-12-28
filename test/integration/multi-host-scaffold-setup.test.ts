@@ -202,7 +202,7 @@ describe("multi-host scaffold setup (issue #895)", () => {
       .spyOn(remoteHostClientModule, "getRemoteHostClient")
       .mockImplementation((app, id) => {
         const client = realGetClient(app, id);
-        readFilesSpies.push(vi.spyOn(client.files, "readFiles"));
+        readFilesSpies.push(vi.spyOn(client.files, "readFilesWithRealPaths"));
         writeFilesSpies.push(vi.spyOn(client.files, "writeFiles"));
         fileDiffSpies.push(vi.spyOn(client.git, "fileDiff"));
         return client;

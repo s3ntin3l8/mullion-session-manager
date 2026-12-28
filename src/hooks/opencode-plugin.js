@@ -789,7 +789,7 @@ function mapToolExecuteAfter(event, fallbackCwd) {
 }
 
 // A copy of forwarder-core.mjs's limit: this file is installed on its own and
-// cannot import it. opencode-plugin.test.ts compares the two.
+// cannot import it. hooks-message-size.test.ts compares the two.
 // Agent-supplied text (a turn's final message, a plan, an error) has no size
 // limit of its own, and a line over the hook socket's limit is never delivered.
 // Limits are in bytes of the serialized string, since escaping and multi-byte

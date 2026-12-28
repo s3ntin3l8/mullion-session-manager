@@ -395,21 +395,23 @@ export async function readHostFiles(
   );
 }
 
-/** `realPathsLocally` on whichever host owns `cwd`. An older agent build
- * reports none, which leaves every path its own file. */
-export async function readHostRealPaths(
+/** `readHostFiles` plus `realPathsLocally` for the same paths, in one call to
+ * whichever host owns `cwd`. An older agent build reports no real paths, which
+ * leaves every path its own file. */
+export async function readHostFilesWithRealPaths(
   app: FastifyInstance,
   hostId: string,
   cwd: string,
   relPaths: string[],
-): Promise<HostGitResult<Record<string, string>>> {
+): Promise<HostGitResult<{ files: HostFileMap; realPaths: Record<string, string> }>> {
   if (hostId === LOCAL_HOST_ID) {
-    return { ok: true, value: realPathsLocally(cwd, relPaths) };
+    const files = readFilesLocally(cwd, relPaths);
+    return { ok: true, value: { files, realPaths: realPathsLocally(cwd, relPaths) } };
   }
   return viaRemote(
     app,
     hostId,
-    (client) => client.files.readRealPaths(cwd, relPaths),
+    (client) => client.files.readFilesWithRealPaths(cwd, relPaths),
     "project-files",
   );
 }

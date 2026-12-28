@@ -33,8 +33,7 @@ import {
   pushHostBranch,
 } from "../services/host-git.js";
 import {
-  readHostFiles,
-  readHostRealPaths,
+  readHostFilesWithRealPaths,
   writeHostFiles,
   type IgnoredPath,
 } from "../services/host-files.js";
@@ -272,9 +271,11 @@ function scaffoldableRelPaths(slug: string, options: ScaffoldOptions): string[] 
       ? [
           path.join(".claude", "skills", slug, "SKILL.md"),
           path.join(".claude", "agents", `${slug}-reviewer.md`),
-          options.symlinkAgentsSkills
-            ? path.join(".agents", "skills", slug)
-            : path.join(".agents", "skills", slug, "SKILL.md"),
+          // Symlink mode also reads the skill's directory: computeScaffold
+          // compares where it and the mirror really land.
+          ...(options.symlinkAgentsSkills
+            ? [path.join(".claude", "skills", slug), path.join(".agents", "skills", slug)]
+            : [path.join(".agents", "skills", slug, "SKILL.md")]),
           // Issue #943 — the codex reviewer mirror is ALWAYS a plain file, even
           // under symlinkAgentsSkills (unlike the skill mirror above): a symlink
           // needs a same-shape source to point at, and
@@ -317,13 +318,13 @@ function hostRefusalStatus(failure: { reason: string; status?: number }): 400 | 
 }
 
 /** Reads `relPaths`' current content off whichever host owns `cwd` —
- * `readHostFiles` (host-files.ts, issue #895) directly for both local AND
+ * `readHostFilesWithRealPaths` (host-files.ts, issue #895) for both local AND
  * remote-hosted projects now, replacing this route's own former
  * local-only `readFileSync` loop. `ok: false` here means the HOST itself
  * couldn't be read at all (unreachable, or an old agent build predating
  * #895's `/internal/read-files` route) — a real error the caller must
  * surface, distinct from any individual path being absent (which
- * `readHostFiles`'s own `HostFileMap` already represents as a missing key,
+ * that function's own `HostFileMap` already represents as a missing key,
  * per mullion-scaffold.ts's "missing key = doesn't exist yet" convention). */
 async function readScaffoldableFiles(
   app: FastifyInstance,
@@ -331,12 +332,12 @@ async function readScaffoldableFiles(
   cwd: string,
   relPaths: string[],
 ): Promise<
-  | { ok: true; files: Record<string, string | undefined> }
+  | { ok: true; files: Record<string, string | undefined>; realPaths: Record<string, string> }
   | { ok: false; status: 400 | 500; message: string }
 > {
   let result;
   try {
-    result = await readHostFiles(app, hostId, cwd, relPaths);
+    result = await readHostFilesWithRealPaths(app, hostId, cwd, relPaths);
   } catch (err) {
     // A link in the repository leads out of the worktree (issue #4420).
     if (err instanceof PathEscapeError) return { ok: false, status: 400, message: err.message };
@@ -352,7 +353,7 @@ async function readScaffoldableFiles(
           : `Could not read scaffold files from this host: ${result.detail}`,
     };
   }
-  return { ok: true, files: result.value };
+  return { ok: true, ...result.value };
 }
 
 /** Issue #1082(c) — the ONLY mechanism that makes a refresh actually
@@ -791,29 +792,13 @@ async function finishPreview(
   options: ScaffoldOptions,
   worktree: ReadyWorktree,
   existingFiles: Record<string, string | undefined>,
+  // The paths a committed link could join into one (mullion-scaffold.ts).
+  realPaths: Record<string, string>,
   rewroteInstructions = false,
 ): Promise<PreviewComputation> {
-  // The paths a committed link could join into one (mullion-scaffold.ts). A
-  // link out of the worktree was already refused by the read of existingFiles.
-  const realPaths = await readHostRealPaths(app, hostId, worktree.path, [
-    "AGENTS.md",
-    "CLAUDE.md",
-    ...(options.includeSkillAndReviewer !== false
-      ? [path.join(".claude", "skills", options.slug), path.join(".agents", "skills", options.slug)]
-      : []),
-  ]);
-  if (!realPaths.ok) {
-    return {
-      ok: false,
-      status: hostRefusalStatus(realPaths),
-      message: `Could not read scaffold files from this host: ${
-        realPaths.reason === "unsupported" ? "unsupported" : realPaths.detail
-      }`,
-    };
-  }
   let entries;
   try {
-    entries = computeScaffold(existingFiles, options, realPaths.value);
+    entries = computeScaffold(existingFiles, options, realPaths);
   } catch (err) {
     if (err instanceof InvalidScaffoldSlugError)
       return { ok: false, status: 400, message: err.message };
@@ -924,7 +909,8 @@ async function computeAndStorePreview(
   const relPaths = scaffoldableRelPaths(options.slug, options);
   const read = await readScaffoldableFiles(app, project.hostId, ensured.worktree.path, relPaths);
   if (!read.ok) return { ok: false, status: read.status, message: read.message };
-  return finishPreview(app, project.hostId, projectId, options, ensured.worktree, read.files);
+  const { files, realPaths } = read;
+  return finishPreview(app, project.hostId, projectId, options, ensured.worktree, files, realPaths);
 }
 
 type GenerateRequestBody = {
@@ -938,6 +924,7 @@ interface PreparedScaffoldGeneration {
   existingInstructions: ExistingInstructionsMode;
   worktree: ReadyWorktree;
   existingFiles: Record<string, string | undefined>;
+  realPaths: Record<string, string>;
   hasSkill: boolean;
   hasReviewer: boolean;
   hasScaffoldRegion: boolean;
@@ -1074,6 +1061,7 @@ async function prepareScaffoldGeneration(
       existingInstructions,
       worktree: ensured.worktree,
       existingFiles,
+      realPaths: read.realPaths,
       hasSkill,
       hasReviewer,
       hasScaffoldRegion,
@@ -1101,6 +1089,7 @@ async function executeScaffoldGeneration(
     existingInstructions,
     worktree,
     existingFiles,
+    realPaths,
     hasSkill,
     hasReviewer,
     hasScaffoldRegion,
@@ -1188,6 +1177,7 @@ async function executeScaffoldGeneration(
     { ...options, generated },
     worktree,
     writeExistingFiles,
+    realPaths,
     existingInstructions !== "keep",
   );
   if (!result.ok) {
