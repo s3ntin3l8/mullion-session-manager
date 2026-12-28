@@ -38,6 +38,7 @@ export function connectReconnectingSocket(
     ws = socket;
 
     socket.addEventListener("open", () => {
+      if (destroyed || socket !== ws) return;
       reconnectAttempt = 0;
       const reopened = dropped;
       dropped = false;
@@ -45,6 +46,7 @@ export function connectReconnectingSocket(
     });
 
     socket.addEventListener("message", (event) => {
+      if (destroyed || socket !== ws) return;
       if (typeof event.data === "string") handlers.onMessage(event.data);
     });
 

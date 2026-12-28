@@ -142,7 +142,9 @@ function stripGatewayCredentials(app: FastifyInstance, headers: Headers): void {
 
   const cookieHeader = headers.get("cookie");
   if (!cookieHeader) return;
-  const configured = app.config.PREVIEW_STRIP_COOKIES.split(",").map((entry) => entry.trim());
+  const configured = app.config.PREVIEW_STRIP_COOKIES.split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
   const patterns = [...ALWAYS_STRIPPED_COOKIES, ...configured];
   const kept = cookieHeader
     .split(";")

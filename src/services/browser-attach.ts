@@ -205,20 +205,19 @@ function settleWithin<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 // Descends from the main frame for as long as a child frame has the focus.
-// Siblings are probed in parallel, each with its own limit, so that one stuck
-// iframe (an ad, say) doesn't cost the read of the frame that does have it.
+// Siblings are probed in parallel, each with its own limit, and the first "yes"
+// wins, so a stuck iframe (an ad, say) costs nothing beside the focused one.
 async function findFocusedFrame(page: Page): Promise<Frame> {
   let frame = page.mainFrame();
   for (;;) {
     const children = frame.childFrames();
-    const focused = await Promise.all(
-      children.map((child) =>
-        settleWithin(child.evaluate("document.hasFocus()"), FOCUS_PROBE_TIMEOUT_MS).catch(
-          () => false, // detached, navigating or not answering
-        ),
-      ),
-    );
-    const next = children[focused.indexOf(true)];
+    const next = await Promise.any(
+      children.map(async (child) => {
+        const probe = child.evaluate("document.hasFocus()");
+        if ((await settleWithin(probe, FOCUS_PROBE_TIMEOUT_MS)) === true) return child;
+        throw new Error("not focused");
+      }),
+    ).catch(() => undefined); // none has it, or none answered
     if (!next) return frame;
     frame = next;
   }

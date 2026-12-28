@@ -154,9 +154,9 @@ export type SearchRoot = Page | Frame;
  * should error, not silently pick one. */
 export async function resolveSearchRoot(page: Page, frameSelector?: string): Promise<SearchRoot> {
   if (!frameSelector) return page;
-  const handle = await page.locator(frameSelector).elementHandle();
+  const handle = await page.locator(frameSelector).elementHandle().catch(explainPageCrash);
   if (!handle) throw new Error(`frame selector matched no element: ${frameSelector}`);
-  const frame = await handle.contentFrame();
+  const frame = await handle.contentFrame().catch(explainPageCrash);
   if (!frame) throw new Error(`element is not an iframe: ${frameSelector}`);
   return frame;
 }

@@ -390,8 +390,8 @@ function mergeAgyMcpConfig(
   };
 
   mkdirSync(path.dirname(mcpConfigPath), { recursive: true });
-  // forceMode: a pre-existing 0644 file would otherwise keep carrying the hook
-  // token (the mullion entry's env) and the resolved values of the extra servers.
+  // forceMode: a pre-existing 0644 file would otherwise keep exposing the
+  // resolved values of the extra servers (no hook token is written here).
   writeUserConfig(mcpConfigPath, `${JSON.stringify(merged, null, 2)}\n`, {
     mode: 0o600,
     forceMode: true,

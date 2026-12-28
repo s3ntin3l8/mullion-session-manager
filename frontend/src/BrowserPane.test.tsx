@@ -5,8 +5,8 @@ import { BrowserPane } from "./BrowserPane.js";
 import { browserApi } from "./api/browser.js";
 import { useVisualViewportInset } from "./hooks/useVisualViewportInset.js";
 import {
-  FakeVisualViewport,
   flushRaf,
+  installFakeVisualViewport,
   uninstallFakeVisualViewport,
 } from "./test/fakeVisualViewport.js";
 
@@ -936,8 +936,7 @@ describe("BrowserPane", () => {
           value: 800,
           configurable: true,
         });
-        const vv = new FakeVisualViewport(800, 0);
-        Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+        const vv = installFakeVisualViewport(800, 0);
         const view = render(<Harness />);
         openSocket();
         await act(flushRaf);
