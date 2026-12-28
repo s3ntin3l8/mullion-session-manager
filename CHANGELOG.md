@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.3.100](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.99...v0.3.100) (2026-12-28)
+
+
+### Features
+
+* **hooks:** resume a Codex session after a host reboot ([e9774a0](https://github.com/s3ntin3l8/mullion-session-manager/commit/e9774a044196bf6bf36294461e8ad3a3e650dd78))
+* **macos:** recognise a reboot on macOS so sessions can be restored ([44ec190](https://github.com/s3ntin3l8/mullion-session-manager/commit/44ec19063963780f3dacfb28e8e1a13bb78aca61))
+* **storage:** list and remove leftover worktree folders on agent hosts ([1d3fd10](https://github.com/s3ntin3l8/mullion-session-manager/commit/1d3fd10ded286f7341056d0e40d1f32b898cc408))
+
+
+### Bug Fixes
+
+* **devices:** the first use after a restart can stop an emulator adb does not list yet ([3b69ec5](https://github.com/s3ntin3l8/mullion-session-manager/commit/3b69ec57f24c60875e10e1c3c0d83ccbe058ac40))
+* **files:** flaky test, a binary reload is asserted before the response is handled ([33cd185](https://github.com/s3ntin3l8/mullion-session-manager/commit/33cd1853fe33c2cf7692fb00bdad12bfa7d75eb0))
+* **git:** a pull is refused because of an untracked file such as .DS_Store ([104779f](https://github.com/s3ntin3l8/mullion-session-manager/commit/104779f47b7aa49a97683e8d688ac4dd7af3b546))
+* **git:** back off a periodic fetch that fails for any reason, not only one that times out ([6bd50f5](https://github.com/s3ntin3l8/mullion-session-manager/commit/6bd50f544055f91bd1f45132d6b73d7178fd4991))
+* **github:** keep outbound HTTP/2 off with a lint check and document the Node bug ([024c165](https://github.com/s3ntin3l8/mullion-session-manager/commit/024c165cfacba5c2422452c31f8f68ac4079b252))
+* **hooks:** investigate the Claude trust key for a decomposed directory name on Linux ([ce49858](https://github.com/s3ntin3l8/mullion-session-manager/commit/ce49858708b9a25704a845b374f0cde21aa4d4fc))
+* **hooks:** make the Claude trust key match Claude's own casing on macOS ([b8325a6](https://github.com/s3ntin3l8/mullion-session-manager/commit/b8325a6912939e9e50391bd2367675f93a4e52f2))
+* **hooks:** make the Claude trust write work on a Windows agent host ([#4791](https://github.com/s3ntin3l8/mullion-session-manager/issues/4791)) ([ca8a3a8](https://github.com/s3ntin3l8/mullion-session-manager/commit/ca8a3a873b3443f178e96951935d6beec6523a68))
+* **hosts:** the opencode model check ignores providers from a project's own config ([0c0bea1](https://github.com/s3ntin3l8/mullion-session-manager/commit/0c0bea1d79c93a7898482252889943a1ff6400c2))
+* **opencode:** a turn end sent while Mullion restarts is lost ([5186e95](https://github.com/s3ntin3l8/mullion-session-manager/commit/5186e9545cbec9c191dffae65d921a099b1fc9b2))
+* **opencode:** skipPermissions: false does not narrow an opencode child's posture ([11d7fdb](https://github.com/s3ntin3l8/mullion-session-manager/commit/11d7fdb9555dbbebc46ec7c9e015d908e5d99c3f))
+* **previews:** do not let an open preview keep the server from shutting down ([#4777](https://github.com/s3ntin3l8/mullion-session-manager/issues/4777)) ([3c1c6c7](https://github.com/s3ntin3l8/mullion-session-manager/commit/3c1c6c7c71de1b37d31ab978998c3edb0c43ff34)), refs [#4417](https://github.com/s3ntin3l8/mullion-session-manager/issues/4417)
+* **previews:** forward the WebSocket subprotocol to the previewed dev server ([#4775](https://github.com/s3ntin3l8/mullion-session-manager/issues/4775)) ([67cb33d](https://github.com/s3ntin3l8/mullion-session-manager/commit/67cb33d7186fcb7b3967b94d4f6084f1d1eb9c5c)), refs [#4410](https://github.com/s3ntin3l8/mullion-session-manager/issues/4410)
+* **previews:** the gateway session cookie and identity headers are forwarded to previewed sites ([3cbf89a](https://github.com/s3ntin3l8/mullion-session-manager/commit/3cbf89af84df8d6b48d5fa8992ce816789fb56a8))
+* **scaffold:** keep an applied setup branch that was never pushed when setup is previewed again ([e12fd47](https://github.com/s3ntin3l8/mullion-session-manager/commit/e12fd472a707fab14e7209fb556453fd7aec8e2f))
+* **scaffold:** keep scaffold content when two target paths are linked to one file ([d3117a8](https://github.com/s3ntin3l8/mullion-session-manager/commit/d3117a8509391d96eeed7da257d25f9f65164f56))
+* **sessions:** promote on a Windows-hosted session resolves its paths with the primary's POSIX rules ([eae49ca](https://github.com/s3ntin3l8/mullion-session-manager/commit/eae49cac5478d05f030b61b9bb0a203cab5daea9))
+* **sessions:** remove dead session temp folders with read-only directories ([c284e20](https://github.com/s3ntin3l8/mullion-session-manager/commit/c284e20e7713cfd383679bb88a4b1d10f573b461)), refs [#4785](https://github.com/s3ntin3l8/mullion-session-manager/issues/4785)
+* **tasks:** auto-approve must not complete a task whose review a human re-requested meanwhile ([8f3871e](https://github.com/s3ntin3l8/mullion-session-manager/commit/8f3871ecd4b73526ab73305d648d458cfb5d3a5f))
+* **tasks:** the merge sweep must re-read a task before merging so a sent-back task is not merged ([933b6a8](https://github.com/s3ntin3l8/mullion-session-manager/commit/933b6a8c2b64d544bede68e11d27889bf9a992fe))
+* **terminal:** ask before opening a wrapped link that may be cut off ([24d8c75](https://github.com/s3ntin3l8/mullion-session-manager/commit/24d8c7506989ee37f56e36a34c6b906ea1e538c7))
+* **windows:** investigate the job-handle test finding the orphan process dead ([8e5f57a](https://github.com/s3ntin3l8/mullion-session-manager/commit/8e5f57ad8170f85accbe202ecbca4e33cbfe88f2))
+* **windows:** investigate the job-pool test failing when a second outer job misses the freed slot ([6269af5](https://github.com/s3ntin3l8/mullion-session-manager/commit/6269af52aefa6e11042522bb1ee0eb637b5f0b6c))
+
 ## [0.3.99](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.98...v0.3.99) (2026-12-27)
 
 
