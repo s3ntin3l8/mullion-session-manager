@@ -7,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { buildTestApp } from "../helpers/app.js";
 import { makeConnectionState, seedAgentProjects } from "../helpers/control-socket.js";
 import { dispatch } from "../../src/plugins/control-socket.js";
-import { projects, sessions } from "../../src/db/schema.js";
+import { hosts, projects, sessions } from "../../src/db/schema.js";
 
 // #2494 — a session may list/start/stop the dock controls of its OWN project
 // through `docks.*`, and nothing else about docks.
@@ -472,6 +472,21 @@ describe("docks.* ops (#2494)", () => {
         .set({ hostCwds: JSON.stringify({ mac: MAC_CWD }) })
         .where(eq(projects.id, base.projectA))
         .run();
+      const approvedAt = new Date();
+      const mac = { id: "mac", name: "Mac", approvedAt, drained: false };
+      base.app.db
+        .insert(hosts)
+        .values(mac)
+        .onConflictDoUpdate({ target: hosts.id, set: mac })
+        .run();
+      base.app.hostHeartbeatTracker?.recordSuccess("mac");
+      base.app.hostCapacityTracker?.record("mac", {
+        platform: "darwin",
+        logicalCores: 8,
+        loadAverage1m: 0.2,
+        memory: { totalBytes: 1000, freeBytes: 500 },
+        sessions: { tracked: 0, alive: 0 },
+      });
       remote.unreachable = false;
       remote.dock
         .mockReset()
@@ -601,20 +616,41 @@ describe("docks.* ops (#2494)", () => {
       });
     });
 
-    it("switch carries the host too, and stops nothing when the host is refused", async () => {
-      const { app, agentSession } = await setupMac();
-      const { conn, frames } = makeConnectionState("session", agentSession);
-      await dispatch(app, conn, { id: 1, op: "docks.start", body: { dockControlId: "logs" } });
-      const running = (frames[0].result as { sessionId: number }).sessionId;
-      await dispatch(app, conn, {
-        id: 2,
-        op: "docks.switch",
-        body: { dockControlId: "logs", branch: "b", hostId: "elsewhere" },
-      });
-      expect(frames[1]).toMatchObject({ ok: false, status: 409 });
-      expect(app.db.select().from(sessions).where(eq(sessions.id, running)).get()?.status).toBe(
-        "active",
-      );
-    });
+    it.each([
+      ["has no checkout", "elsewhere", false, null, "no checkout on host"],
+      ["is parked", "mac", true, null, "parked/drained"],
+      [
+        "is outside the flags",
+        "mac",
+        false,
+        JSON.stringify({ hosts: ["local"] }),
+        "project allows only chosen hosts",
+      ],
+    ])(
+      "switch stops nothing when the host %s",
+      async (_, hostId, drained, placementConstraints, why) => {
+        const { app, agentSession, projectA } = await setupMac();
+        app.db
+          .update(projects)
+          .set({ placementConstraints })
+          .where(eq(projects.id, projectA))
+          .run();
+        app.db.update(hosts).set({ drained }).where(eq(hosts.id, "mac")).run();
+        const { conn, frames } = makeConnectionState("session", agentSession);
+        const dockControlId = "dev-server";
+        await dispatch(app, conn, { id: 1, op: "docks.start", body: { dockControlId } });
+        const running = (frames[0].result as { sessionId: number }).sessionId;
+        await dispatch(app, conn, {
+          id: 2,
+          op: "docks.switch",
+          body: { dockControlId, branch: "b", hostId },
+        });
+        expect(frames[1]).toMatchObject({ ok: false, status: 409 });
+        expect(JSON.stringify(frames[1])).toContain(why);
+        expect(app.db.select().from(sessions).where(eq(sessions.id, running)).get()?.status).toBe(
+          "active",
+        );
+      },
+    );
   });
 });

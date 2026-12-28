@@ -181,7 +181,7 @@ describe("handoffHostOptions", () => {
     ["no capacity reported", { capacity: null }, {}],
     ["no checkout of this project", {}, { hostCwds: {} }],
     [
-      "project does not allow this host",
+      "outside placement flags",
       {},
       {
         placementConstraints: {
@@ -189,30 +189,6 @@ describe("handoffHostOptions", () => {
           allowBurst: false,
           capabilities: [],
           hosts: ["local"],
-        },
-      },
-    ],
-    [
-      "platform not reported",
-      { platform: null },
-      {
-        placementConstraints: {
-          platform: ["darwin"],
-          allowBurst: false,
-          capabilities: [],
-          hosts: [],
-        },
-      },
-    ],
-    [
-      "host lacks capability: xcode",
-      { capabilities: [] },
-      {
-        placementConstraints: {
-          platform: [],
-          allowBurst: false,
-          capabilities: ["xcode"],
-          hosts: [],
         },
       },
     ],
@@ -231,7 +207,7 @@ describe("handoffHostOptions", () => {
     ],
     ["agent CLIs not reported", { agents: null }, {}],
     ["no agent CLIs", { agents: [] }, {}],
-  ] as [string, Partial<Host>, Partial<Project>][])("blocks: %s", (reason, host, target) => {
+  ] as [string, Partial<Host>, Partial<Project>][])("labels: %s", (reason, host, target) => {
     expect(blocked(host, target)).toBe(`mac-mini (${reason})`);
   });
 

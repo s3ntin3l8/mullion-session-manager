@@ -142,28 +142,30 @@ describe("a project's placement steering flags (issue #2241)", () => {
     if (pinned.ok) expect(pinned.row.hostId).toBe("local");
   });
 
-  it("checks an explicit launcher target against the platform flag", async () => {
-    const host = await addHost(OTHER);
-    const project = addProject({ [host]: REMOTE_CWD }, { platform: [OTHER] });
+  it.each([
+    ["platform", { platform: [OTHER] }, `project allows only ${OTHER} hosts`],
+    ["host", { hosts: ["elsewhere"] }, "project allows only chosen hosts"],
+    ["capability", { capabilities: ["xcode"] }, "a matching host lacks xcode"],
+  ])(
+    "lets a person name a host the %s flag forbids, but not a child session",
+    async (_, f, why) => {
+      app.hostAgentTracker?.record("local", {
+        agents: null,
+        capabilities: [],
+        mullionVersion: null,
+      });
+      const project = addProject({}, f);
+      const launch = { projectId: project.id, command: "bash", target: { hostId: "local" } };
 
-    const ok = await createSessionRecord(app, {
-      projectId: project.id,
-      command: "bash",
-      target: { hostId: host },
-    });
-    expect(ok.ok).toBe(true);
+      const parent = await createSessionRecord(app, launch);
+      if (!parent.ok) return expect(parent).toMatchObject({ ok: true });
+      expect(parent.row.hostId).toBe("local");
 
-    // The primary reports another platform: the flag rules it out.
-    const refused = await createSessionRecord(app, {
-      projectId: project.id,
-      command: "bash",
-      target: { platform: process.platform },
-    });
-    expect(refused.ok).toBe(false);
-    if (refused.ok || refused.reason !== "no-target-host") return;
-    expect(refused.detail).toContain(`project allows only ${OTHER} hosts`);
-    expect(refused.detail).not.toContain(host);
-  });
+      const child = await createSessionRecord(app, { ...launch, parentSessionId: parent.row.id });
+      expect(child).toMatchObject({ ok: false, reason: "no-target-host" });
+      if (!child.ok && child.reason === "no-target-host") expect(child.detail).toContain(why);
+    },
+  );
 
   it("lets a task directive override the flag (no project-flag check)", async () => {
     const host = await addHost(OTHER);

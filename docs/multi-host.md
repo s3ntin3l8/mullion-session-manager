@@ -609,23 +609,29 @@ clears it; the object replaces the stored one, so send every field):
   the list and matches nothing, so the list never widens (the dialog shows it as
   "Removed host"). Pre-provisioning skips hosts outside the list too.
 
-The flags steer **automatic** placement: an Auto launch (including a per-launch
-Auto on a pinned project) and unattended Task Master. A `pinned` project still
-runs on its own host. Where they meet an explicit request:
+The flags steer what Mullion and its agents decide: an Auto launch (including a
+per-launch Auto on a pinned project), unattended Task Master and an agent's child
+sessions. A `pinned` project still runs on its own host. Where they meet an
+explicit request:
 
+- **A host a person names is not checked against the flags.** That is the
+  launcher's Host choice, a handoff to another host, the host picked in the Dock, and
+  `targetHostId` / `targetPlatform` on a session without a parent. The host must
+  still be online, not parked, have the project and have the agent CLI. The
+  launcher, the Dock and the handoff dialog mark a host that `platform`, `hosts` or
+  `capabilities` excludes with "(outside placement flags)".
+- **A dock launch that names no host stays on the project's own host**, on an
+  `auto` project too: its checkout and containers are there.
+- **An agent's target (a child session's, or `mullion dock start --host`) is
+  checked** against `platform`, `hosts` and
+  `capabilities`, on a pinned project too, so an agent cannot step around them
+  with `--host`. Naming a burst host stays the opt-in to burst hosts, so
+  `allowBurst` does not apply to an explicit target.
 - **A task's `Platform:` / `Host:` directive, or its Task Details host choice,
   overrides `platform`, `hosts` and `allowBurst`, but not `capabilities`.** (A
-  `Capability:` line alone names no host, so the `hosts` list still applies.) A capability is a requirement, applied
-  like the agent CLI a session needs: Auto, an explicit launcher/caller target
-  and a task directive all check it, so `Platform: darwin` on an `xcode` project
-  is refused on a Mac without Xcode. (A pinned project still checks nothing for
-  an untargeted launch.)
-- **An explicit launcher host or `targetHostId` / `targetPlatform` is checked
-  against `platform`, `hosts` and `capabilities`.** The launcher's host chip disables a
-  host a flag rules out and says why. Naming a burst host stays the opt-in to burst hosts, so
-  `allowBurst` does not apply to an explicit target.
-  This holds for a pinned project too: the flag is checked whenever a host is
-  named, but a launch that names nothing on a pinned project is not steered.
+  `Capability:` line alone names no host, so the `hosts` list still applies.) A
+  task runs unattended, so `Platform: darwin` on an `xcode` project is refused on
+  a Mac without Xcode.
 - **No host satisfies the flags.** An Auto launch is refused with `409` and the
   reason; it never falls back to the project's own host (which may not satisfy
   the flag). Task Master follows the same rule as for directives: it **holds**

@@ -158,9 +158,9 @@ function CreateProjectModalPlacementFields({
         )}
       </label>
 
-      {/* Issue #2241 — steering flags: where Auto may place this project's
-              work. Edit mode only. A task's Platform:/Host: line overrides
-              them, and they only bite on automatic placement. */}
+      {/* Issue #2241 — steering flags: where Auto and agents may place this
+              project's work. Edit mode only. A host a person picks is not
+              held to them. */}
       {isEdit && (
         <fieldset className="create-modal-field" aria-label="Placement flags">
           <span className="create-modal-field-label">Placement flags</span>
@@ -187,7 +187,7 @@ function CreateProjectModalPlacementFields({
               ? "Automatic placement may use a host of any platform."
               : placement === "auto"
                 ? `Automatic placement only uses ${flagPlatforms.join(" or ")} hosts. If none is online, a launch is refused and Task Master holds the task.`
-                : `Only ${flagPlatforms.join(" or ")} hosts can be chosen for a launch. This project is pinned to its own host, so the flag does not steer untargeted launches.`}
+                : `Agents can only pick ${flagPlatforms.join(" or ")} hosts. This project is pinned to its own host, and a host you pick yourself is always allowed.`}
           </span>
           <label className="create-modal-dir-confirm-checkbox">
             <input
@@ -219,10 +219,10 @@ function CreateProjectModalPlacementFields({
             </label>
           ))}
           <span className="create-modal-field-hint">
-            A host known to lack a needed capability is never used for a targeted launch or a task's
+            A host known to lack a needed capability is never used by an agent or a task's
             Platform:/Host: line
-            {placement === "auto" ? ", nor by automatic placement" : ""}. A host that has not
-            reported its capabilities is still tried.
+            {placement === "auto" ? ", nor by automatic placement" : ""}. You can still pick it
+            yourself. A host that has not reported its capabilities is still tried.
           </span>
           <AllowedHostsField hosts={hosts} selected={flagHosts} onChange={setFlagHosts} />
           <label className="create-modal-field-hint" htmlFor="pre-provision-mode">
