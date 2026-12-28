@@ -52,6 +52,9 @@ export const BACKPRESSURE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 export const RESYNC_DRAIN_BYTES = 256 * 1024;
 export const RESYNC_POLL_INTERVAL_MS = 100;
 
+// Every socket attached to a session, with its geometry sender.
+const viewers = new WeakMap<Session, Map<SocketLike, () => void>>();
+
 // Keyed by the PtyManager: each route plugin sees its own `app` instance.
 const launching = new WeakMap<FastifyInstance["pty"], Set<number>>();
 
@@ -174,9 +177,9 @@ function wireSocket(
   // consumer of this socket (the frontend's own WS message handler, and this
   // file's own test suite) assumes the very first frame is that backlog;
   // sending this first would silently break that invariant for a change this
-  // fix doesn't need to make. Sent once there, and again after every later
-  // resize() below.
-  const sendGeometry = () => {
+  // fix doesn't need to make. Sent once there, and to every attached socket
+  // after each later resize() below: the size is shared by all of them.
+  const sendGeometry = (others?: boolean) => {
     if (socket.readyState !== socket.OPEN) return;
     // minCols/minRows: the constant floor every session's geometry is
     // clamped to (see GeometryMessage's own doc comment for why the
@@ -187,6 +190,7 @@ function wireSocket(
       ...session.size,
       minCols: MIN_TERMINAL_COLS,
       minRows: MIN_TERMINAL_ROWS,
+      others,
     };
     socket.send(JSON.stringify(geometryMessage));
   };
@@ -196,7 +200,12 @@ function wireSocket(
   // reconstructs the screen correctly, with no dtach-level reattach
   // involved at all — see pty-manager.ts.
   if (backlog.length > 0) socket.send(backlog);
-  sendGeometry();
+  const peers = viewers.get(session) ?? new Map();
+  viewers.set(session, peers);
+  // A closing socket is no viewer: a remounted pane can attach before the
+  // server has seen its old connection end.
+  sendGeometry([...peers.keys()].some((peer) => peer.readyState === peer.OPEN));
+  peers.set(socket, sendGeometry);
 
   // A reattach just made already nudges via attachClient() (pty-manager.ts).
   // A reattach to an already-alive client — the common case for a plain
@@ -291,7 +300,7 @@ function wireSocket(
 
     if (isResizeMessage(parsed)) {
       session.resize(parsed.cols, parsed.rows);
-      sendGeometry();
+      for (const send of peers.values()) send();
       return;
     }
     // Sent by a primary proxying a remote-host attach (proxyToRemoteAttach).
@@ -307,6 +316,7 @@ function wireSocket(
 
   socket.on("close", () => {
     stopDrainWatch();
+    peers.delete(socket);
     unsubscribeData();
     unsubscribeExit();
     // Deliberately not killing the session — it keeps running on the

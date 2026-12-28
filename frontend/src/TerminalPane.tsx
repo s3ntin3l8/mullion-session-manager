@@ -33,7 +33,6 @@ import { attachTerminalTouchScroll } from "./lib/terminalTouchScroll.js";
 import { attachImeInput } from "./lib/imeInput.js";
 import type { KeyChord } from "./lib/keyChord.js";
 import { resolveVoiceChord } from "./lib/shortcutCatalog.js";
-import { computeFitFontSize } from "./lib/terminalFontFit.js";
 import { clampTerminalGridSize } from "./lib/terminalGridSize.js";
 import { useCoarsePointer } from "./lib/layoutTier.js";
 import { computeLinksForRow, type LinkBufferSource } from "./lib/terminalLinks.js";
@@ -51,6 +50,7 @@ import { droppedPathTarget, resolveDroppedPath } from "./terminal-pane/resolve-d
 import { attachMountClipboard } from "./terminal-pane/mountClipboard.js";
 import { themePushSequence, useThemeCatchUp } from "./terminal-pane/themePush.js";
 import { attachMountConnection } from "./terminal-pane/mountConnection.js";
+import { attachMountSizing } from "./terminal-pane/mountSizing.js";
 import { attachMountLinks } from "./terminal-pane/mountLinks.js";
 import { attachMountUploads } from "./terminal-pane/mountUploads.js";
 import { attachMountVoiceHotkey } from "./terminal-pane/mountVoiceHotkey.js";
@@ -61,7 +61,7 @@ import { useVoiceDictation } from "./voice/useVoiceDictation.js";
 // re-export) as two arms of TerminalWSMessage; the third arm, ExitedMessage,
 // isn't imported here since its single field is checked structurally below
 // rather than through the named type.
-import type { ResizeMessage, GeometryMessage } from "../../src/shared/ws-protocol.js";
+import type { GeometryMessage } from "../../src/shared/ws-protocol.js";
 
 // Independent code review, PR #708 — mirrors routes/terminal.ts's own
 // isResizeMessage() runtime guard for the opposite direction of the same
@@ -86,10 +86,7 @@ function isGeometryMessage(value: unknown): value is GeometryMessage {
 // Hermes review, PR #708 — FitAddon.proposeDimensions() returns undefined
 // for a near-collapsed or `display:none` container, or a NaN-carrying
 // object (its own `parseInt(getComputedStyle(...))` resolving `"auto"` to
-// NaN rather than throwing) for the same case. Shared by applyClampedFit
-// (mount effect) and applyFontFit (settings-sync effect below) — two
-// separate effect closures that can't share a local const, hence module
-// scope, same as isGeometryMessage above.
+// NaN rather than throwing) for the same case.
 function isUsableGridProposal(
   proposed: { cols: number; rows: number } | undefined,
 ): proposed is { cols: number; rows: number } {
@@ -303,43 +300,6 @@ export function TerminalPane(props: {
   // Set by a click on a link that may be cut off (TerminalLinkMenu.tsx).
   const [linkChoice, setLinkChoice] = useState<LinkChoice | null>(null);
   const closeLinkChoice = useCallback(() => setLinkChoice(null), []);
-  // Narrow-pane font auto-fit — the server's MIN_TERMINAL_COLS/ROWS floor
-  // (issue: prompt runs off the edge of a pane narrower than that floor),
-  // learned from the `minCols`/`minRows` carried on every GeometryMessage
-  // echo (see that type's own doc comment in ws-protocol.ts). Deliberately
-  // NOT hardcoded here so this stays correct if the backend's floor
-  // constants ever change. This is a genuine constant for the lifetime of a
-  // connection, unlike the PRE-FIX version of this ref, which held the
-  // echoed `geo.cols`/`geo.rows` themselves (this session's CURRENT applied
-  // geometry) — that version fed the fit's own output back into its next
-  // input: shrinking the font grows the grid xterm reports, which changes
-  // what the next echo carries, which re-arms the "target" to chase the
-  // fit's own prior result. Targeting the floor instead breaks that loop:
-  // the target no longer depends on anything this feature itself produces.
-  // A ref, not state: it's written by the mount effect's GeometryMessage
-  // handler and read by that same effect's `refit()` — both live inside a
-  // `[props.params.sessionId]` effect whose closures are fixed at mount, so
-  // a plain state read there would always see the value from the render
-  // that scheduled the effect, never a later update.
-  const fitFloorRef = useRef<{ cols: number; rows: number } | null>(null);
-  // Whether `applyFontFit` (settings-sync effect below) currently has the
-  // font shrunk below `terminalSettings.fontSize` to fit `fitFloorRef`. This
-  // — not "a floor is known" (fitFloorRef is now non-null for every pane
-  // from its very first geometry echo, floored or not) — is what `refit()`
-  // below gates its `fitRetryTick` bump on: a plain resize/layout event on a
-  // pane that was never shrunk has nothing for the font-fit check to undo,
-  // and re-running the full settings-sync effect (theme rebuild, key-
-  // conflict handler reattach, atlas key recompute) on every ordinary resize
-  // of every pane would be pure waste. Set by `applyFontFit` itself, not
-  // derived from `term.options.fontSize !== terminalSettings.fontSize`,
-  // since a real settings change makes that comparison true too.
-  const fontFitActiveRef = useRef(false);
-  // Bumped whenever there's a reason to re-run the settings-sync effect's
-  // font-fit check without any real settings/theme change — see
-  // fitFloorRef's/fontFitActiveRef's own comments. Value is never read, only
-  // its identity (React re-runs a dependent effect on any change to a
-  // primitive dep).
-  const [fitRetryTick, setFitRetryTick] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // What is dragged over the pane (desktop drop-to-attach): OS files to upload,
   // or a row from a file tree whose path gets typed in. null = nothing.
@@ -949,7 +909,10 @@ export function TerminalPane(props: {
       // and refit()).
       lastCols: term.cols,
       lastRows: term.rows,
-      cappedBelowFloor: false,
+      floor: null,
+      serverGrid: null,
+      owns: false,
+      sent: [],
       copyToastTimer: null,
       copyFailedToastTimer: null,
     };
@@ -1004,7 +967,9 @@ export function TerminalPane(props: {
     // If a future xterm made that async, the flag would already be reset by
     // the time onData ran and programmatic input would get Ctrl-translated.
     let suppressCtrl = false;
+    // Also takes the terminal's size: all programmatic input is a user action.
     const withoutCtrl = (send: () => void) => {
+      claim();
       suppressCtrl = true;
       try {
         send();
@@ -1108,86 +1073,24 @@ export function TerminalPane(props: {
       term.parser.registerDcsHandler({ intermediates: "$", final: "q" }, () => isReplaying()),
     );
 
-    // Hermes review, PR #708 — mirrors the `paneTooSmall` state's own
-    // condition (see the geometry handler below) without needing a React-
-    // state read inside this mount effect's closure. Set alongside
-    // setPaneTooSmall on every geometry echo, and re-evaluated (and kept in
-    // sync with setPaneTooSmall) inside refit() below too — see that
-    // function's own comment for why it can't just rely on the geometry
-    // handler alone.
-    const sendResizeIfOpen = () => {
-      if (bag.ws?.readyState === WebSocket.OPEN) {
-        const message: ResizeMessage = { type: "resize", cols: term.cols, rows: term.rows };
-        bag.ws.send(JSON.stringify(message));
-      }
-    };
-    const refit = () => {
-      // Hermes review, PR #708 — once the server has floored this pane's
-      // geometry (cappedBelowFloor), calling fitAddon.fit() unconditionally
-      // on every subsequent layout event (any ResizeObserver delivery, not
-      // just a real resize of THIS pane) drags xterm's own grid back down to
-      // whatever the still-too-small container can currently hold — undoing
-      // the sync from the geometry handler below and sending a resize the
-      // server will just floor right back, over and over. Skip fit()/resize
-      // entirely while capped, UNLESS the container has actually grown
-      // enough to hold the known floor — proposeDimensions() is read-only
-      // (unlike fit()), so checking it first doesn't itself perturb the
-      // terminal.
-      if (bag.cappedBelowFloor) {
-        const proposed = fitAddon.proposeDimensions();
-        const floorCols = fitFloorRef.current?.cols ?? bag.lastCols;
-        const floorRows = fitFloorRef.current?.rows ?? bag.lastRows;
-        const stillCapped =
-          proposed === undefined || proposed.cols < floorCols || proposed.rows < floorRows;
-        // Independent code review, PR #708 — re-evaluate (and clear) the
-        // "Pane too small" hint here too, not only in the geometry handler
-        // below. That handler only ever runs after a resize round trip, but
-        // this function's own no-op guard two lines down means a pane that
-        // grows to land EXACTLY on the previously-applied floor never sends
-        // a new resize at all (term.cols/rows already match lastCols/
-        // lastRows post-fit) — no round trip, no fresh geometry echo, and
-        // without this the hint would stay stuck up even though the pane
-        // is no longer actually too small.
-        if (stillCapped !== bag.cappedBelowFloor) {
-          bag.cappedBelowFloor = stillCapped;
-          setPaneTooSmall(stillCapped);
-        }
-        // Code review — `return`ing here means a pane simultaneously below
-        // the floor on ONE axis and (hypothetically, via some other bug)
-        // over applyClampedFit()'s ceiling on the OTHER never reaches that
-        // clamp for as long as this condition holds. Accepted: this branch
-        // never calls resize() at all, so the outcome is the pane staying
-        // frozen at its last-applied (already-safe) size, not growing — the
-        // backend's own mirrored ceiling (pty-manager.ts's
-        // clampTerminalSize(), via MAX_TERMINAL_COLS/ROWS in
-        // shared/constants.ts) still bounds whatever this client sends,
-        // regardless of what this branch does or doesn't do here.
-        if (stillCapped) return;
-      }
-      applyClampedFit();
-      if (term.cols === bag.lastCols && term.rows === bag.lastRows) return;
-      bag.lastCols = term.cols;
-      bag.lastRows = term.rows;
-      sendResizeIfOpen();
-      // Narrow-pane font auto-fit — a genuine grid-size change (this line is
-      // only reached once the two checks above have ruled out a no-op) is
-      // the one signal that can mean "the pane grew enough that the settings-
-      // sync effect's font-fit check should run again and possibly restore
-      // the configured font," not just "the server floored something new"
-      // (the geometry handler below covers that case directly). Without
-      // this, a pane that grows via a pure resize — no settings/theme change
-      // involved — would stay stuck at a previously-shrunk font forever,
-      // since nothing else re-triggers that effect. Gated on
-      // fontFitActiveRef, NOT fitFloorRef — fitFloorRef is set from every
-      // pane's very first geometry echo (it's just the constant server
-      // floor), so gating on it would make this fire on every resize of
-      // every pane, floored or not. fontFitActiveRef is only true while a
-      // shrink from a PRIOR run of applyFontFit is actually in effect, which
-      // keeps this a no-op for the (overwhelmingly common) pane that has
-      // never been shrunk.
-      if (fontFitActiveRef.current) setFitRetryTick((tick) => tick + 1);
-    };
+    // Who sets the terminal's size, and the font that shows it — body in
+    // mountSizing.ts. `claim` takes the size on a click or a key press.
+    const { refit, claim, onGeometry } = attachMountSizing(bag, {
+      term,
+      fitAddon,
+      applyClampedFit,
+      isUsableGridProposal,
+      prefsRef,
+      webglAddonRef,
+      setPaneTooSmall,
+    });
     refitRef.current = refit;
+    // Not "pointerdown": a touch scroll starts with one, and must not claim.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) claim();
+    };
+    container.addEventListener("click", claim, true);
+    container.addEventListener("keydown", onKeyDown, true);
 
     // Full every-row re-raster (issue #107) — unlike `refit`/`fit()`, this
     // isn't gated on a cols/rows delta, so it also heals a terminal whose grid
@@ -1512,16 +1415,12 @@ export function TerminalPane(props: {
     // bag.sessionExited; it does not register those OSC handlers.
     const { connect } = attachMountConnection(bag, {
       term,
-      fitAddon,
-      sendResizeIfOpen,
+      onGeometry,
       setStatus,
       setReconnectAttempt,
       setAttachIncompatible,
-      setPaneTooSmall,
-      setFitRetryTick,
       wsRef,
       pendingOscRef,
-      fitFloorRef,
       prefsRef,
       props,
       isGeometryMessage,
@@ -1614,6 +1513,8 @@ export function TerminalPane(props: {
       window.removeEventListener("resize", refit);
       detachTouchScroll();
       detachImeInput();
+      container.removeEventListener("click", claim, true);
+      container.removeEventListener("keydown", onKeyDown, true);
       container.removeEventListener("contextmenu", onContextMenu, true);
       container.removeEventListener("mousedown", onRightMouseDown, true);
       selectionSub.dispose();
@@ -1828,76 +1729,13 @@ export function TerminalPane(props: {
     // there's nothing for any terminal to repaint (this also means a
     // fresh mount, where there's no previous key to differ from, never
     // triggers a repaint storm here).
-    // Narrow-pane font auto-fit (issue: prompt clipped on a pane under the
-    // PTY's MIN_TERMINAL_COLS/ROWS floor) — fitFloorRef holds the server's
-    // constant floor (set by the mount effect's GeometryMessage handler; see
-    // that ref's own comment for why this must be the floor and not this
-    // session's own current geometry). `term.options.fontSize` was just
-    // reset to the user's configured size above, unconditionally, on every
-    // run of this effect — that reset is what makes computeFitFontSize's
-    // measurement a fixpoint rather than a ratchet: it always measures from
-    // that same stable baseline, so a pane that's grown back to a
-    // comfortable size restores to the configured font for free (this
-    // becomes a no-op below) with no separate "un-shrink" path needed.
-    // Deliberately called from inside the same font-load-deferred callback
-    // `refitRef.current()` already goes through below, not synchronously
-    // above — proposeDimensions() needs the real, loaded font's metrics for
-    // the ratio math to be accurate, not fallback ones.
-    const applyFontFit = () => {
-      const fitFloor = fitFloorRef.current;
-      if (!fitFloor) return;
-      const fitAddon = fitAddonRef.current;
-      if (!fitAddon) return;
-      const proposed = fitAddon.proposeDimensions();
-      // isUsableGridProposal false (near-collapsed pane, mid-drag
-      // zero-height layout, or a `display:none` container — see that
-      // function's own doc comment) — skip the shrink for this pass rather
-      // than falling through to the render floor — an 8px font because a
-      // ResizeObserver fired mid-drag would be a visible regression the
-      // pane's actual size never actually asked for; the next real
-      // resize/geometry event will retry.
-      if (!isUsableGridProposal(proposed)) return;
-      // Hermes + independent review — `achievable` (also returned here) is
-      // deliberately NOT consulted to skip this shrink: even when the floor
-      // can't be fully met, applying `fontSize` (clamped to
-      // MIN_RENDER_FONT_SIZE) still shows strictly more of the grid than
-      // staying at the configured size would, so it's never a futile
-      // change — only a partial one. The "Pane too small" toast for that
-      // partial case is owned entirely by refit()'s pre-existing
-      // cappedBelowFloor branch below (unmodified by this feature, see its
-      // own comment), which re-measures against the font size this line
-      // just applied — that's what decides whether the shrink was enough,
-      // not `achievable` here.
-      const { fontSize } = computeFitFontSize(
-        terminalSettings.fontSize,
-        proposed.cols,
-        proposed.rows,
-        fitFloor.cols,
-        fitFloor.rows,
-      );
-      // Reflects the state this call computes regardless of the no-op guard
-      // just below — `term.options.fontSize` was already reset to
-      // `terminalSettings.fontSize` earlier in this effect, so a no-op here
-      // (fontSize === term.options.fontSize) only ever means "not shrunk";
-      // see refit()'s own comment for why `fontFitActiveRef`, not
-      // `fitFloorRef`, is what gates re-running this check on plain resizes.
-      fontFitActiveRef.current = fontSize < terminalSettings.fontSize;
-      if (fontSize === term.options.fontSize) return;
-      term.options.fontSize = fontSize;
-      // Same atlas invalidation the block above performs for a settings-
-      // driven font change (issue #107) — this one is geometry-driven, so it
-      // needs its own trigger; `atlasKeyChanged` above never sees it, since
-      // its key is built from `terminalSettings.fontSize` (the user's
-      // configured value), not this shrink.
-      webglAddonRef.current?.clearTextureAtlas();
-      repaintAllTerminals();
-    };
-
+    // `refit` also fits the font to a grid this pane does not choose. It is
+    // deferred behind the font's own load so it measures the real metrics;
+    // `term.options.fontSize` was reset to the configured size above.
     if (typeof document !== "undefined" && document.fonts) {
       document.fonts
         .load(`${terminalSettings.fontSize}px "${terminalSettings.fontFamily}"`)
         .then(() => {
-          applyFontFit();
           refitRef.current();
           if (atlasKeyChanged) repaintAllTerminals();
         })
@@ -1910,7 +1748,6 @@ export function TerminalPane(props: {
           console.warn("[terminal] font load failed", err);
         });
     } else {
-      applyFontFit();
       refitRef.current();
       if (atlasKeyChanged) repaintAllTerminals();
     }
@@ -1919,12 +1756,8 @@ export function TerminalPane(props: {
     // setState identities — same as before PR 35's extraction, just now
     // opaque to the linter across the custom-hook boundary. See the
     // captureCtrlC-sync effect's own comment above for the full rationale.
-    // `fitRetryTick` (see its own comment) has no value this effect reads
-    // directly — it exists purely so a resize that grows/shrinks the pane
-    // without any terminalSettings/theme change still re-runs this effect's
-    // font-fit check above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [terminalSettings, theme, fitRetryTick]);
+  }, [terminalSettings, theme]);
 
   // Declared after the effect above, so a theme change in the same commit wins.
   useThemeCatchUp({
@@ -2079,7 +1912,7 @@ export function TerminalPane(props: {
           position: "absolute",
           inset: `${terminalSettings.padding}px`,
           // A pane below pty-manager.ts's MIN_TERMINAL_COLS/ROWS floor now
-          // gets resized up to the floor by the geometry-sync handler above
+          // gets resized up to the floor (mountSizing.ts)
           // (issue: small panes ignoring input) — xterm's canvas then renders
           // larger than this container. Without this, that overflow would
           // paint over whatever dockview panel sits next to it instead of

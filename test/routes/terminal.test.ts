@@ -365,6 +365,7 @@ describe("terminal route (/ws/terminal)", () => {
       rows: 24,
       minCols: 40,
       minRows: 4,
+      others: false,
     });
 
     pty.emitData("hello from pty");
@@ -501,6 +502,7 @@ describe("terminal route (/ws/terminal)", () => {
       rows: 24,
       minCols: 40,
       minRows: 4,
+      others: false,
     });
 
     ws.close();

@@ -94,8 +94,7 @@ describe("TerminalPane OSC push", () => {
       for (const handler of fakeSocket._openHandlers) handler();
     });
 
-    // The open handler also fires a resize send (component's own
-    // sendResizeIfOpen), so the OSC push isn't necessarily the first call —
+    // The component also sends resizes over this socket, so the OSC push isn't necessarily the first call —
     // scan every send for the one matching the OSC 10/11 format.
     await waitFor(() => {
       expect(decodedOscSends().length).toBeGreaterThan(0);
