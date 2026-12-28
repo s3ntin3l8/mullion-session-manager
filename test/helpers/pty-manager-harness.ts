@@ -32,6 +32,7 @@ import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import type { PtyManager } from "../../src/services/pty-manager.js";
+import type { HookMessage } from "../../src/services/hook-protocol.js";
 import type { CreateSessionOptions } from "../../src/services/session-types.js";
 
 // PtyManager spawns real OS processes (systemd-run, dtach) — see
@@ -297,6 +298,29 @@ export async function spawnSession<S extends { isAlive: boolean }>(
   await waitForSpawn(session);
   return session;
 }
+
+/** The background subagent the turn-end suites report on. */
+export const exploreTask = (status = "running") => ({
+  id: "t1",
+  type: "subagent",
+  status,
+  description: "Explore agent",
+});
+
+/** A turn end that reports exploreTask() as its background work. */
+export const progressDone = (status?: string): HookMessage => ({
+  kind: "progress",
+  phase: "done",
+  backgroundTasks: [exploreTask(status)],
+});
+
+/** The SubagentStop that reports exploreTask() as no longer running. */
+export const exploreFinished = (): HookMessage => ({
+  kind: "subagent",
+  state: "finished",
+  agentType: "Explore",
+  backgroundTasks: [exploreTask("completed")],
+});
 
 /**
  * Settle the async work a test left PENDING, so it cannot land in the next

@@ -264,19 +264,21 @@ describe("PtyManager", () => {
   });
 
   describe("bootstrapMaster ENOENT classification (issue #988)", () => {
-    it("reclassifies a systemd-run ENOENT as a vanished cwd when the cwd doesn't exist", async () => {
-      const missingCwd = path.join(sessionsDir, "does-not-exist");
+    /** The next spawn, which must be `systemd-run`, errors with `code`. */
+    function failNextSystemdRun(code: string) {
       vi.mocked(spawnChildProcess).mockImplementationOnce((file: string) => {
         const ee = new EventEmitter();
         expect(file).toBe("systemd-run");
         setImmediate(() =>
-          ee.emit(
-            "error",
-            Object.assign(new Error("spawn systemd-run ENOENT"), { code: "ENOENT" }),
-          ),
+          ee.emit("error", Object.assign(new Error(`spawn systemd-run ${code}`), { code })),
         );
         return ee as unknown as ReturnType<typeof spawnChildProcess>;
       });
+    }
+
+    it("reclassifies a systemd-run ENOENT as a vanished cwd when the cwd doesn't exist", async () => {
+      const missingCwd = path.join(sessionsDir, "does-not-exist");
+      failNextSystemdRun("ENOENT");
 
       const session = manager.getOrCreate(
         sessionOpts({
@@ -288,17 +290,7 @@ describe("PtyManager", () => {
     });
 
     it("leaves a systemd-run ENOENT unclassified when the cwd genuinely exists", async () => {
-      vi.mocked(spawnChildProcess).mockImplementationOnce((file: string) => {
-        const ee = new EventEmitter();
-        expect(file).toBe("systemd-run");
-        setImmediate(() =>
-          ee.emit(
-            "error",
-            Object.assign(new Error("spawn systemd-run ENOENT"), { code: "ENOENT" }),
-          ),
-        );
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
+      failNextSystemdRun("ENOENT");
 
       const session = manager.getOrCreate(sessionOpts());
 
@@ -307,17 +299,7 @@ describe("PtyManager", () => {
 
     it("leaves a non-ENOENT systemd-run spawn error unclassified even when the cwd is missing", async () => {
       const missingCwd = path.join(sessionsDir, "still-does-not-exist");
-      vi.mocked(spawnChildProcess).mockImplementationOnce((file: string) => {
-        const ee = new EventEmitter();
-        expect(file).toBe("systemd-run");
-        setImmediate(() =>
-          ee.emit(
-            "error",
-            Object.assign(new Error("spawn systemd-run EACCES"), { code: "EACCES" }),
-          ),
-        );
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
+      failNextSystemdRun("EACCES");
 
       const session = manager.getOrCreate(
         sessionOpts({
@@ -335,17 +317,7 @@ describe("PtyManager", () => {
     it("reclassifies a systemd-run ENOENT as unusable when the cwd exists but isn't a directory", async () => {
       const fileCwd = path.join(sessionsDir, "a-plain-file");
       fs.writeFileSync(fileCwd, "");
-      vi.mocked(spawnChildProcess).mockImplementationOnce((file: string) => {
-        const ee = new EventEmitter();
-        expect(file).toBe("systemd-run");
-        setImmediate(() =>
-          ee.emit(
-            "error",
-            Object.assign(new Error("spawn systemd-run ENOENT"), { code: "ENOENT" }),
-          ),
-        );
-        return ee as unknown as ReturnType<typeof spawnChildProcess>;
-      });
+      failNextSystemdRun("ENOENT");
 
       const session = manager.getOrCreate(
         sessionOpts({

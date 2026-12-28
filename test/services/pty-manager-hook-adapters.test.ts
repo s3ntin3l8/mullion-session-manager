@@ -39,6 +39,17 @@ pinLinuxPlatform();
 const { PtyManager, Session } = await import("../../src/services/pty-manager.js");
 const { getAdapterEmits } = await import("../../src/services/hook-adapters/index.js");
 
+/** The command line and env of the latest `systemd-run` bootstrap. */
+function lastLaunch() {
+  const call = vi.mocked(spawnChildProcess).mock.calls.findLast(([file]) => file === "systemd-run");
+  expect(call).toBeDefined();
+  const [, args, options] = call!;
+  return {
+    command: (args as string[]).at(-1)!,
+    env: (options as { env?: Record<string, string> }).env,
+  };
+}
+
 describe("Session.hookEmits (issue #351)", () => {
   let sessionsDir: string;
 
@@ -142,12 +153,8 @@ describe("PtyManager", () => {
       // across every test in this file, so earlier tests' own "systemd-run"
       // calls are still in its history — only the MOST RECENT one is this
       // test's own spawn.
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      expect(call).toBeDefined();
-      const args = call?.[1] as string[];
-      expect(args[args.length - 1]).toBe(
+      const launched = lastLaunch();
+      expect(launched.command).toBe(
         `claude --settings ${JSON.stringify(settingsPath)} --mcp-config ${JSON.stringify(mcpConfigPath)}${bundleFlag}`,
       );
     });
@@ -156,12 +163,8 @@ describe("PtyManager", () => {
       const bridgedManager = new PtyManager({ sessionsDir, sshAuthSock: "/tmp/ssh-agent.sock" });
       await spawnSession(bridgedManager);
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      expect(call).toBeDefined();
-      const opts = call?.[2] as { env?: Record<string, string> };
-      expect(opts.env?.SSH_AUTH_SOCK).toBe("/tmp/ssh-agent.sock");
+      const launched = lastLaunch();
+      expect(launched.env?.SSH_AUTH_SOCK).toBe("/tmp/ssh-agent.sock");
 
       // Same "this test's own manager, clean up its own timers/sessions"
       // reasoning as this describe block's other own-manager tests.
@@ -182,12 +185,10 @@ describe("PtyManager", () => {
         cwd: "/tmp/some-other-project",
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      expect(call).toBeDefined();
-      const opts = call?.[2] as { env?: Record<string, string> };
-      expect(opts.env?.SSH_AUTH_SOCK).toBe(path.resolve(process.cwd(), "relative/ssh-agent.sock"));
+      const launched = lastLaunch();
+      expect(launched.env?.SSH_AUTH_SOCK).toBe(
+        path.resolve(process.cwd(), "relative/ssh-agent.sock"),
+      );
 
       relativeManager.killAll();
     });
@@ -197,12 +198,8 @@ describe("PtyManager", () => {
         env: { CUSTOM_VAR: "hello" },
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      expect(call).toBeDefined();
-      const opts = call?.[2] as { env?: Record<string, string> };
-      expect(opts.env?.CUSTOM_VAR).toBe("hello");
+      const launched = lastLaunch();
+      expect(launched.env?.CUSTOM_VAR).toBe("hello");
     });
 
     it("a MULLION_* injection wins over a colliding key in CreateSessionOptions.env", async () => {
@@ -210,11 +207,8 @@ describe("PtyManager", () => {
         env: { MULLION_SESSION_ID: "attacker-value" },
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const opts = call?.[2] as { env?: Record<string, string> };
-      expect(opts.env?.MULLION_SESSION_ID).toBe("1");
+      const launched = lastLaunch();
+      expect(launched.env?.MULLION_SESSION_ID).toBe("1");
     });
 
     // Issue #822 — env is per-session config (CreateSessionOptions.env),
@@ -235,11 +229,8 @@ describe("PtyManager", () => {
         env: { CUSTOM_VAR: "hello" },
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const opts = call?.[2] as { env?: Record<string, string> };
-      expect(opts.env?.CUSTOM_VAR).toBe("hello");
+      const launched = lastLaunch();
+      expect(launched.env?.CUSTOM_VAR).toBe("hello");
 
       restarted.killAll();
     });
@@ -256,12 +247,8 @@ describe("PtyManager", () => {
       try {
         await spawnSession(manager);
 
-        const call = vi
-          .mocked(spawnChildProcess)
-          .mock.calls.findLast(([file]) => file === "systemd-run");
-        expect(call).toBeDefined();
-        const opts = call?.[2] as { env?: Record<string, string> };
-        expect(opts.env?.SSH_AUTH_SOCK).toBe("/run/user/1000/gnupg/S.gpg-agent.ssh");
+        const launched = lastLaunch();
+        expect(launched.env?.SSH_AUTH_SOCK).toBe("/run/user/1000/gnupg/S.gpg-agent.ssh");
       } finally {
         if (original === undefined) delete process.env.SSH_AUTH_SOCK;
         else process.env.SSH_AUTH_SOCK = original;
@@ -276,11 +263,8 @@ describe("PtyManager", () => {
       // across every test in this file, so earlier tests' own "systemd-run"
       // calls are still in its history — only the MOST RECENT one is this
       // test's own spawn.
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const args = call?.[1] as string[];
-      expect(args[args.length - 1]).toBe("bash");
+      const launched = lastLaunch();
+      expect(launched.command).toBe("bash");
     });
 
     it("appends the skip-permissions flag when skipPermissions is true", async () => {
@@ -289,11 +273,8 @@ describe("PtyManager", () => {
         skipPermissions: true,
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const args = call?.[1] as string[];
-      expect(args[args.length - 1]).toMatch(/claude.*--dangerously-skip-permissions/);
+      const launched = lastLaunch();
+      expect(launched.command).toMatch(/claude.*--dangerously-skip-permissions/);
     });
 
     it("does not append the skip-permissions flag when skipPermissions is false or absent", async () => {
@@ -302,11 +283,8 @@ describe("PtyManager", () => {
         command: "claude",
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const args = call?.[1] as string[];
-      expect(args[args.length - 1]).not.toMatch(/--dangerously-skip-permissions/);
+      const launched = lastLaunch();
+      expect(launched.command).not.toMatch(/--dangerously-skip-permissions/);
     });
 
     // Task Master's initial-prompt fix — a claim/retry/review spawn no
@@ -354,11 +332,8 @@ describe("PtyManager", () => {
         const mcpConfigPath = path.join(sessionsDir, "10.mcp.json");
         expect(fs.existsSync(settingsPath)).toBe(true);
 
-        const call = vi
-          .mocked(spawnChildProcess)
-          .mock.calls.findLast(([file]) => file === "systemd-run");
-        const args = call?.[1] as string[];
-        expect(args[args.length - 1]).toBe(
+        const launched = lastLaunch();
+        expect(launched.command).toBe(
           `claude --settings ${JSON.stringify(settingsPath)} --mcp-config ${JSON.stringify(mcpConfigPath)}${bundleFlag} ${quotedDangerousPrompt}`,
         );
         // Hooks stayed wired — the exact regression the rejected
@@ -380,11 +355,8 @@ describe("PtyManager", () => {
         const settingsPath = path.join(sessionsDir, "11.hooks.json");
         const mcpConfigPath = path.join(sessionsDir, "11.mcp.json");
 
-        const call = vi
-          .mocked(spawnChildProcess)
-          .mock.calls.findLast(([file]) => file === "systemd-run");
-        const args = call?.[1] as string[];
-        expect(args[args.length - 1]).toBe(
+        const launched = lastLaunch();
+        expect(launched.command).toBe(
           `claude --settings ${JSON.stringify(settingsPath)} --mcp-config ${JSON.stringify(mcpConfigPath)}${bundleFlag} --dangerously-skip-permissions ${quotedDangerousPrompt}`,
         );
       });
@@ -395,14 +367,9 @@ describe("PtyManager", () => {
           command: "claude",
         });
 
-        const call = vi
-          .mocked(spawnChildProcess)
-          .mock.calls.findLast(([file]) => file === "systemd-run");
-        const args = call?.[1] as string[];
-        expect(args[args.length - 1]).not.toContain(dangerousPrompt);
-        expect(args[args.length - 1].endsWith(JSON.stringify(resolveMullionBundleDir()))).toBe(
-          true,
-        );
+        const launched = lastLaunch();
+        expect(launched.command).not.toContain(dangerousPrompt);
+        expect(launched.command.endsWith(JSON.stringify(resolveMullionBundleDir()))).toBe(true);
       });
 
       // Hermes review, PR #538 — a task title starting with `-` is a real,
@@ -418,11 +385,8 @@ describe("PtyManager", () => {
 
         const settingsPath = path.join(sessionsDir, "15.hooks.json");
         const mcpConfigPath = path.join(sessionsDir, "15.mcp.json");
-        const call = vi
-          .mocked(spawnChildProcess)
-          .mock.calls.findLast(([file]) => file === "systemd-run");
-        const args = call?.[1] as string[];
-        expect(args[args.length - 1]).toBe(
+        const launched = lastLaunch();
+        expect(launched.command).toBe(
           `claude --settings ${JSON.stringify(settingsPath)} --mcp-config ${JSON.stringify(mcpConfigPath)}${bundleFlag} -- '- fix the leading-hyphen bug'`,
         );
       });
@@ -457,16 +421,13 @@ describe("PtyManager", () => {
             initialPrompt: dangerousPrompt,
           });
 
-          const call = vi
-            .mocked(spawnChildProcess)
-            .mock.calls.findLast(([file]) => file === "systemd-run");
-          const args = call?.[1] as string[];
+          const launched = lastLaunch();
           // Issue #906 + issue #880 — --add-dir .git (unconditional) lands
           // first, then the MCP -c flags, then the shell-quoted prompt
           // (commandTransform runs before initialPromptArgs — see
           // launch-plan.ts's own ordering comment).
           const mcpFlags = buildCodexMcpFlags(resolveMcpServerPath());
-          expect(args[args.length - 1]).toBe(
+          expect(launched.command).toBe(
             `codex --add-dir .git ${mcpFlags} ${quotedDangerousPrompt}`,
           );
         });
@@ -479,10 +440,7 @@ describe("PtyManager", () => {
             initialPrompt: dangerousPrompt,
           });
 
-          const call = vi
-            .mocked(spawnChildProcess)
-            .mock.calls.findLast(([file]) => file === "systemd-run");
-          const args = call?.[1] as string[];
+          const launched = lastLaunch();
           const mcpFlags = buildCodexMcpFlags(resolveMcpServerPath());
           // Folder-trust hang fix — ctx.skipPermissions && ctx.cwd
           // (both true here) also appends buildCodexTrustFlag, landing
@@ -491,7 +449,7 @@ describe("PtyManager", () => {
           // runs commandTransform, then appends the skip-permissions flag
           // as a separate later step).
           const trustFlag = buildCodexTrustFlag("/tmp");
-          expect(args[args.length - 1]).toBe(
+          expect(launched.command).toBe(
             `codex --add-dir .git ${mcpFlags} ${trustFlag} --dangerously-bypass-approvals-and-sandbox ${quotedDangerousPrompt}`,
           );
         });
@@ -506,16 +464,12 @@ describe("PtyManager", () => {
       const pluginPath = path.join(sessionsDir, "1.opencode-config", "plugin", "server.js");
       expect(fs.existsSync(pluginPath)).toBe(true);
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const args = call?.[1] as string[];
-      const opts = call?.[2] as { env?: Record<string, string> };
+      const launched = lastLaunch();
       // v2: a private per-session server instead of the shared background
       // service, and no OPENCODE_CONFIG_DIR (it would REPLACE the user's
       // global config root).
-      expect(args[args.length - 1]).toBe("opencode --standalone");
-      expect(opts.env).not.toHaveProperty("OPENCODE_CONFIG_DIR");
+      expect(launched.command).toBe("opencode --standalone");
+      expect(launched.env).not.toHaveProperty("OPENCODE_CONFIG_DIR");
     });
 
     // Issue #884 — session-lifecycle.ts's createSessionRecord threads a
@@ -598,11 +552,8 @@ describe("PtyManager", () => {
         command: "opencode",
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const opts = call?.[2] as { env?: Record<string, string> };
-      expect(opts.env?.OPENCODE_CONFIG_CONTENT).toBeDefined();
+      const launched = lastLaunch();
+      expect(launched.env?.OPENCODE_CONFIG_CONTENT).toBeDefined();
       const tier0Path = path.join(sessionsDir, "1.opencode-tier0.md");
       // getInjectMullionBundle also defaults to () => true, and this
       // checkout genuinely ships src/bundle/ — the payload carries
@@ -610,7 +561,7 @@ describe("PtyManager", () => {
       // --plugin-dir composing with --settings/--mcp-config
       // (this file's own claude-code case above). Issue
       // #881 — mcp.mullion is now unconditional, so it's present here too.
-      expect(JSON.parse(opts.env!.OPENCODE_CONFIG_CONTENT)).toEqual({
+      expect(JSON.parse(launched.env!.OPENCODE_CONFIG_CONTENT)).toEqual({
         skills: [path.join(resolveMullionBundleDir()!, "skills")],
         plugins: [path.join(sessionsDir, "1.opencode-config", "plugin")],
         mcp: buildOpenCodeMcpConfig(
@@ -622,7 +573,7 @@ describe("PtyManager", () => {
       });
       // v2 never reads the `instructions` config key, so the plugin gets the
       // file paths via this env var instead.
-      expect(JSON.parse(opts.env!.MULLION_OPENCODE_INSTRUCTIONS)).toEqual([tier0Path]);
+      expect(JSON.parse(launched.env!.MULLION_OPENCODE_INSTRUCTIONS)).toEqual([tier0Path]);
       // The tier-0 file itself is a real on-disk write (settingsFiles),
       // not just an env-var reference — same short block hooks.ts pushes
       // to the other three agents, `authEnabled` defaulting true here
@@ -669,11 +620,8 @@ describe("PtyManager", () => {
         command: "opencode",
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const opts = call?.[2] as { env?: Record<string, string> };
-      expect(JSON.parse(opts.env!.OPENCODE_CONFIG_CONTENT)).toEqual({
+      const launched = lastLaunch();
+      expect(JSON.parse(launched.env!.OPENCODE_CONFIG_CONTENT)).toEqual({
         mcp: buildOpenCodeMcpConfig(
           resolveMcpServerPath(),
           ungatedManager.hookSocketPath,
@@ -682,7 +630,7 @@ describe("PtyManager", () => {
         ),
         plugins: [path.join(sessionsDir, "2.opencode-config", "plugin")],
       });
-      expect(opts.env).not.toHaveProperty("MULLION_OPENCODE_INSTRUCTIONS");
+      expect(launched.env).not.toHaveProperty("MULLION_OPENCODE_INSTRUCTIONS");
       // The plugin mechanism is unaffected by this gate.
       expect(
         fs.existsSync(path.join(sessionsDir, "2.opencode-config", "plugin", "server.js")),
@@ -719,15 +667,12 @@ describe("PtyManager", () => {
       expect(fs.existsSync(seedPath)).toBe(true);
       expect(fs.readFileSync(seedPath, "utf8")).toBe("resume the refactor");
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const opts = call?.[2] as { env?: Record<string, string> };
-      expect(opts.env?.OPENCODE_CONFIG_CONTENT).toBeDefined();
+      const launched = lastLaunch();
+      expect(launched.env?.OPENCODE_CONFIG_CONTENT).toBeDefined();
       // injectAgentGuide is off on this manager, so only the seed path
       // should be present alongside the unconditional mcp entry (issue
       // #881) — proves the gate is independent of that setting.
-      expect(JSON.parse(opts.env!.OPENCODE_CONFIG_CONTENT)).toEqual({
+      expect(JSON.parse(launched.env!.OPENCODE_CONFIG_CONTENT)).toEqual({
         mcp: buildOpenCodeMcpConfig(
           resolveMcpServerPath(),
           ungatedManager.hookSocketPath,
@@ -736,7 +681,7 @@ describe("PtyManager", () => {
         ),
         plugins: [path.join(sessionsDir, "3.opencode-config", "plugin")],
       });
-      expect(JSON.parse(opts.env!.MULLION_OPENCODE_INSTRUCTIONS)).toEqual([seedPath]);
+      expect(JSON.parse(launched.env!.MULLION_OPENCODE_INSTRUCTIONS)).toEqual([seedPath]);
 
       ungatedManager.killAll();
     });
@@ -751,14 +696,11 @@ describe("PtyManager", () => {
         command: "opencode",
       });
 
-      const call = vi
-        .mocked(spawnChildProcess)
-        .mock.calls.findLast(([file]) => file === "systemd-run");
-      const opts = call?.[2] as { env?: Record<string, string> };
+      const launched = lastLaunch();
       // injectAgentGuide still defaults to true on this manager, so
       // OPENCODE_CONFIG_CONTENT is still present — just without skills.
       // mcp.mullion is unconditional (issue #881), so it's present too.
-      expect(JSON.parse(opts.env!.OPENCODE_CONFIG_CONTENT)).toEqual({
+      expect(JSON.parse(launched.env!.OPENCODE_CONFIG_CONTENT)).toEqual({
         mcp: buildOpenCodeMcpConfig(
           resolveMcpServerPath(),
           bundlelessManager.hookSocketPath,
@@ -767,7 +709,7 @@ describe("PtyManager", () => {
         ),
         plugins: [path.join(sessionsDir, "4.opencode-config", "plugin")],
       });
-      expect(JSON.parse(opts.env!.MULLION_OPENCODE_INSTRUCTIONS)).toEqual([
+      expect(JSON.parse(launched.env!.MULLION_OPENCODE_INSTRUCTIONS)).toEqual([
         path.join(sessionsDir, "4.opencode-tier0.md"),
       ]);
 
@@ -817,17 +759,14 @@ describe("PtyManager", () => {
         expect(written.hooks.Stop).toHaveLength(1);
         expect(written.hooks.PostToolUse[0].matcher).toBe("apply_patch");
 
-        const call = vi
-          .mocked(spawnChildProcess)
-          .mock.calls.findLast(([file]) => file === "systemd-run");
-        const args = call?.[1] as string[];
+        const launched = lastLaunch();
         // Issue #880 — the managed hooks.json write (above) and the
         // ephemeral --add-dir .git + MCP -c flags (here) are independent
         // mechanisms on the same adapter; this is the one test proving all
         // three fire from a single real spawn, not just each in isolation
         // via its own adapter-level unit test.
         const mcpFlags = buildCodexMcpFlags(resolveMcpServerPath());
-        expect(args[args.length - 1]).toBe(`codex --add-dir .git ${mcpFlags}`);
+        expect(launched.command).toBe(`codex --add-dir .git ${mcpFlags}`);
       });
     });
   });
