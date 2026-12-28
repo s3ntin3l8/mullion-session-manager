@@ -92,7 +92,7 @@ sidebar and pane tab.
 
 `needsYouReason(task)` returns a reason for: a failed task (`failureReason`),
 `worker-not-started`, a parked red CI check, a merge that cannot proceed
-(`rebase-exhausted`, `blocked-threads`, `pr-closed`, `ci-status-stalled`), the
+(`rebase-exhausted`, `blocked-threads`, `pr-closed`), the
 review round cap, a merge or release error, and a review that approved and
 waits for the human (`approvalState === "awaiting-human"`). These map to the
 owner's categories: **failed**, **review verdict** (awaiting approval), and a

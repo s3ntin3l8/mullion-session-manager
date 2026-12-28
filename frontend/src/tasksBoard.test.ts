@@ -84,7 +84,6 @@ function makeTask(overrides: Partial<Task>): Task {
     releaseError: null,
     rebaseStartedAt: null,
     lastReviewVerdict: null,
-    assignee: null,
     failureReason: null,
     dispatchFailingSince: null,
     githubSyncError: null,

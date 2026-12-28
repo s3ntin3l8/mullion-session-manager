@@ -1421,23 +1421,17 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   hours even without a webhook), or, if the work is abandoned, close the issue and
   archive the task. Give up does not apply to a `done` task (Reject does: it sends the PR's task back to its worker, and clears the
   hold as it starts a new round). Landing the work still needs the PR reopened.
-- `ci-status-stalled` — a check from another CI provider (Codecov's
-  `codecov/patch`) stayed `pending` for over half an hour on a head whose own
-  checks are all green, and Mullion's two attempts at re-uploading the coverage
-  did not settle it. Nothing in the diff can fix it: the provider is the one
-  that stopped reporting. Re-run the coverage upload by hand, or use **Merge
-  now** to override the hold.
 - `workflow-merge` — the base branch changed a workflow file the PR changes too,
   so GitHub lets Mullion merge it only with your approval of the workflow change
   and the App's Workflows: write permission, and one of those is missing. The
   merge error names the file. Merge it on GitHub, or send it back to rebase.
 
-`rebase-exhausted`, `blocked-threads`, `ci-status-stalled` and `workflow-merge`
-are merge holds that clear themselves when the cause goes away: the conflict or
-the threads are gone, the status settles, the merge error changes, or the PR
-merges. The first two are set whatever the task's status (`reviewing` or
-`done`); the last two are set on a `done` task. `merge-check-cancelled` is one
-too: it is set on a `done` task and clears once the check passes.
+`rebase-exhausted`, `blocked-threads` and `workflow-merge` are merge holds that
+clear themselves when the cause goes away: the conflict or the threads are gone,
+the merge error changes, or the PR merges. The first two are set whatever the
+task's status (`reviewing` or `done`); the last is set on a `done` task.
+`merge-check-cancelled` is one too: it is set on a `done` task and clears once the
+check passes.
 
 - `off-branch` — the task's worktree is not on the task's branch and could not
   be put back (another branch, diverged, behind, or an unfinished rebase or
@@ -2492,11 +2486,6 @@ extensive design comments.
   to one issue number. Without an App configured (the default), every write
   still shares the one install-wide PAT, same as before. The
   cap/budget/kill-switch above are unaffected either way.
-- **`tasks.assignee` is never populated.** The assignee flow is one-way: on
-  claim, Mullion assigns the linked issue to the integration's own login on
-  GitHub, but nothing ever writes the local `tasks.assignee` column, so it is
-  always null despite being plumbed through the API and rendered in the task
-  detail.
 - **GitHub only.** Non-GitHub issue trackers are out of scope.
 - **A re-parenting (or de-parenting) between polls produces no live push
   (`#701`).** Sub-issue hierarchy has no push-based path the way dependency

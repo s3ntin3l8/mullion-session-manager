@@ -105,6 +105,20 @@ describe.each(["blocked", "unstable"])("reconcileTasks — a waiting '%s' hold",
     expect(row.mergeWaiting).toBe(false);
   });
 
+  it("holds a pending codecov/patch with the ordinary message and no re-run", async () => {
+    const { app, taskId } = await pendingMerge(state);
+    mockFetchCheckRunsForHead.mockResolvedValue([green, { ...running, name: "codecov/patch" }]);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    const row = await tick(app, taskId);
+
+    expect(row.mergedAt).toBeNull();
+    expect(row.mergeError).toBe("Waiting for 1 check: codecov/patch");
+    expect(row.needsHumanReason).toBeNull();
+    expect(fetchSpy.mock.calls.filter(([url]) => String(url).includes("rerun"))).toEqual([]);
+    fetchSpy.mockRestore();
+  });
+
   it("has no waiting flag left once the PR is merged", async () => {
     const { app, taskId } = await pendingMerge(state);
     mockFetchCheckRunsForHead.mockResolvedValue([running]);
@@ -165,22 +179,6 @@ describe("reconcileTasks — a 'blocked' hold that needs a person", () => {
     expect(row.mergeError).toBe(note);
     expect(row.mergeWaiting).toBe(true);
     expect(row.needsHumanReason).toBeNull();
-  });
-
-  it("is not waiting once a stalled status replaces the message", async () => {
-    const { app, taskId } = await pendingMerge("blocked");
-    const startedAt = new Date(Date.now() - 45 * 60_000).toISOString();
-    mockFetchCheckRunsForHead.mockResolvedValue([
-      { name: "lint", conclusion: "success", status: "completed", app: "github-actions" },
-      { name: "codecov/patch", conclusion: null, status: "in_progress", app: "codecov", startedAt },
-    ]);
-    reconcilerMocks.mockFetchRunsForHead.mockResolvedValue([]);
-
-    const row = await tick(app, taskId);
-
-    expect(row.mergeError).toContain('"codecov/patch" has been pending');
-    expect(row.needsHumanReason).toBeNull();
-    expect(row.mergeWaiting).toBe(false);
   });
 });
 

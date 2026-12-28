@@ -13,7 +13,6 @@ export type NeedsHumanReason =
   | "blocked-threads"
   | "review-post-failed"
   | "pr-closed"
-  | "ci-status-stalled"
   | "review-comments-incomplete"
   | "workflow-merge"
   | "merge-check-cancelled"
@@ -94,7 +93,6 @@ export function isMergeNeedsHumanReason(
   | "rebase-exhausted"
   | "blocked-threads"
   | "pr-closed"
-  | "ci-status-stalled"
   | "review-comments-incomplete"
   | "workflow-merge"
   | "merge-check-cancelled" {
@@ -102,7 +100,6 @@ export function isMergeNeedsHumanReason(
     reason === "rebase-exhausted" ||
     reason === "blocked-threads" ||
     reason === "pr-closed" ||
-    reason === "ci-status-stalled" ||
     reason === "review-comments-incomplete" ||
     reason === "workflow-merge" ||
     reason === "merge-check-cancelled"
@@ -206,12 +203,6 @@ export function needsHumanText(
       return "the PR was closed without merging, so nothing landed";
     case "review-post-failed":
       return "approving review could not be posted to GitHub";
-    // #2904 — a non-Actions status (codecov's `codecov/patch`) stayed pending
-    // on a head whose Actions checks are all green, and re-running the
-    // coverage upload twice did not settle it. Nothing in the diff can fix
-    // it: the provider itself is the one that stopped reporting.
-    case "ci-status-stalled":
-      return "a CI status stayed pending after green CI — a Codecov-side stall; re-run the coverage upload";
     case "review-comments-incomplete":
       return "too many review comments to read them all, so not approved, merged or returned to the worker automatically — check them on the PR and merge it there";
     // #3234 — the provider quota resets beyond the park limit, so the worker

@@ -1943,15 +1943,12 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `clearedFor`, `resetMergeBackoff`). If another thread still blocks, the next
   attempt sets `blocked-threads` again. **Human-only by construction:** dashboard
   REST only, no control-socket op, MCP tool or CLI command; a test fails if any
-  of them mentions `blocking-alerts`. A third, `ci-status-stalled`
-  (#2904), is set when a non-Actions status stayed pending past
-  `COVERAGE_STATUS_STALL_MS` on a green head and the coverage re-uploads ran
-  out of budget — see "A stuck non-Actions status gets its coverage re-uploaded"
-  above. A fourth, `review-comments-incomplete`, is set when not all of the
-  PR's review comments could be read (`task-review-comments-gate.ts`). A fifth,
+  of them mentions `blocking-alerts`. A third,
+  `review-comments-incomplete`, is set when not all of the PR's review comments
+  could be read (`task-review-comments-gate.ts`). A fourth,
   `workflow-merge`, is set when the base changed a workflow file the PR changes
   and Mullion may not merge it (`task-merge-workflow.ts`; see "Merging an approved
-  workflow change" below). A sixth,
+  workflow change" below). A fifth,
   `merge-check-cancelled`, is set when a cancelled check holds an approved task's
   merge and re-running it did not help or could not be done: the merge sweep
   (`holdCancelledMergeChecks`, `task-merge-cancelled.ts`, both the `unstable`
@@ -3199,17 +3196,7 @@ GitHub blocks the merge without giving a reason.
 `null` means "asked, and this repo has no review requirement configured at
 all" — the checks fallback is correct then. A read that FAILED is a different
 answer again: the decision is `undefined` ("couldn't ask"), and the fallback
-stands too — but the coverage hold below is skipped, because a
-required APPROVAL may still be what holds the PR and a message naming a
-stuck status would hide that. The next tick reads the decision again.
-
-The `APPROVED` / `null` row is also where the coverage stall lands
-(#2971): a stuck non-Actions status that is what is actually holding the
-PR replaces that fallback with one that names the stuck status —
-see "The same recovery on a `blocked` PR" below. The `CHANGES_REQUESTED`
-and `REVIEW_REQUIRED` rows keep their message: a missing approval or a
-requested change is not a CI stall, and saying so is more actionable than
-naming a check.
+stands too.
 
 A hold that ends on the fallback is also logged at `warn` (#4270):
 task id, PR number, head SHA, `mergeableState` and `mergeable`, the review
@@ -3349,7 +3336,7 @@ the task's branch to fix the conflict instead of just backing off:
   A squash merge then writes a new version of the workflow file, which needs
   `workflows: write`, so GitHub reads the PR `blocked` to the ordinary token
   and gives no reason. Once the merge sweep has ruled out every other cause
-  (review decision, conversations, red, pending, cancelled or stuck checks) and
+  (review decision, conversations, red, pending or cancelled checks) and
   the credential is the App's, `task-merge-workflow.ts` reads the workflow trees
   through the API (the worktree is gone by then). The case is a workflow file the
   PR changes that also differs between the merge base and the base branch's tip.
@@ -3633,103 +3620,12 @@ every human merge request replaces it, and `CLEARED_MERGE_ERROR` and approval
 clear it; `blocked` (a required check) is never overridable. The flip side: a non-required check that never reports at all leaves a
 PR `unstable` — and therefore never auto-merging — forever.
 
-**A stuck non-Actions status gets its coverage re-uploaded (`#2904`).**
-`codecov/patch` is posted by Codecov's app, not by GitHub Actions: it is a check
-run of its own, so no workflow run of this repository stands behind it — the
-red-check path (below) cannot re-run anything for it, and it is _pending_, not
-red, so that path does not even look at it. When Codecov never resolves it, the
-PR stays `unstable` and the task never merges (the flip side above). The merge
-sweep's `unstable` arm now notices: a status posted by an app other than GitHub
-Actions that has been pending for more than 30 minutes
-(`COVERAGE_STATUS_STALL_MS`) on a head whose Actions checks are all green (every
-one of them completed and PASSING — `success`, `skipped` or `neutral`) is
-treated as stalled, and the Actions job that uploaded the coverage is re-run
-(`POST /actions/jobs/:id/rerun`) — Codecov reprocesses the commit and posts the
-status it never did, which is what unblocked PRs #2894 and #2897 by hand on
-2026-11-10. Two guards keep it honest: the head's own workflow runs must all
-have completed first (a status pending because its job is still running is the
-normal state of a CI that has not reported yet, not a stall), and the budget is
-two re-uploads per head, at least 20 minutes apart
-(`tasks.coverageReuploadCount` / `coverageReuploadHeadSha` /
-`coverageReuploadAt`; a new head starts the budget over). After the budget is
-spent and the status is still pending, the task is flagged
-`needsHumanReason: "ci-status-stalled"` — a merge-tied reason, so the card reads
-"needs a human" instead of "still reviewing" — and the merge error names the
-stuck status and says it is a Codecov-side stall. A job GitHub refuses to
-re-run (403/422 "cannot be rerun") is skipped, not an error: the next candidate
-job is tried, and one accepted re-run is enough. Only a definite answer
-spends an attempt — GitHub accepting the re-run, refusing every candidate, the
-head having no coverage job, or the token lacking Actions write (the last two are
-what a permanent misconfiguration keeps producing, so they must reach the cap and
-escalate). An ask that never landed (a rate limit, a 5xx, a job listing that
-could not be read) is not charged, so two blips
-cannot exhaust the cap and park the task with a false "provider stall"; it still
-stamps `coverageReuploadAt`, so the 20-minute spacing holds. A PR that also has a
-red non-required check keeps the red-check message and gets no re-upload — that
-one needs a fix, not a re-run.
-
-**The same recovery on a `blocked` PR (`#2971`).** The `unstable` arm above is
-where a NON-REQUIRED pending check holds a PR. A repository whose branch
-protection REQUIRES the provider's status never reaches that arm: the PR reads
-`mergeable_state: "blocked"` instead, and the `blocked` arm handled the review
-requirements without reading the PR's check runs at all — so the same stuck
-status held such a task indefinitely, with no re-upload, no
-`ci-status-stalled` flag and no message naming the stuck status. The `blocked`
-arm (`task-merge-blocked.ts`) therefore runs the same mechanism, with the
-same budget, spacing, cap and `ci-status-stalled` reason, and the same
-merge-error text apart from how it names the check — here "the check", not
-"the non-required check": a status that holds a PR at `blocked` is normally a
-REQUIRED one, and Mullion cannot read branch protection to tell which it is —
-it reads the PR's check runs through the shared `readPrCheckRuns` lookup, so
-"no checks" and "couldn't ask" stay different answers and only a list that was
-actually read can name a stuck status. The two guards are the same ones: every
-Actions check on the head — the latest run of each check name, see below —
-must be completed and PASSING (`success`, `skipped`
-or `neutral`), and the head's own workflow runs must all have completed — a
-status pending because its own Actions job is still running is not a provider
-stall. The `blocked` arm's own explanations keep their meaning: a PR blocked on
-a required approving review, on unresolved review conversations, or on a red
-check keeps the message it already had, and the coverage message replaces the
-generic "Required checks are red or still pending" only when a stuck non-Actions
-status is what is actually holding the PR. A review decision that could not be
-READ is "couldn't ask", not "no approval required", so it does not license the
-coverage message either — the next tick reads it again.
-
-**A CANCELLED check is not a provider stall (`#3546`).** "Green" above means
-PASSING, not "not red": a `cancelled` check is not red — nothing about it needs
-a fix, so the red-check path must not send a worker back for it — but it does
-not satisfy GitHub's merge gate either (a required check must be successful,
-skipped or neutral), so the head is NOT green and a pending provider status
-next to it says nothing about the provider. This repo cancels its own
-superseded runs (`cancel-in-progress` in `.github/workflows/ci-cd.yml` and
-`visual.yml`), so a cancelled check on a head is an ordinary state, not an
-exotic one. Both arms therefore re-run nothing, spend no budget
-(`coverageReuploadCount` stays 0) and keep their OWN message — the `unstable`
-arm's "A non-required check is failing or still running", or the `blocked` arm's
-explanation, either one replaced by "Waiting for N checks: …" when the shared
-`waitingChecksMessage` finds pending, red or cancelled checks to name (the text
-does not imply `mergeWaiting`) — instead of naming a stuck status
-and telling the human to re-upload the coverage by hand, which is the wrong
-lever for a cancelled check. The two questions have two predicates:
-`isPassingCheckConclusion` (`github.ts`) asks whether a check satisfies the
-merge gate, `isRedCheckConclusion` asks whether it is red.
-
 **A hold that only waits is flagged (`tasks.merge_waiting`, `#4565`).**
 `recordMergeError` stores it with the message, and every write of `mergeError`
 sets or clears it; the frontend reads it as `mergeWaiting` rather than parsing
 the message. It is true only when the check list was read, something is still
 queued or running, nothing is red or cancelled and nothing else holds the merge,
 or while an automatic rebase works on a conflict.
-
-Only the LATEST run of each check name counts towards "green"
-(`latestCheckRunsByName`, `github.ts`): a head can carry several runs of one
-name — a re-run of the same workflow on the same SHA, a second trigger on it —
-and the superseded one stays on the head next to the newer one (a cancelled
-attempt next to a passing one). GitHub returns a commit's check runs
-most-recent-first and its merge gate reads the NEWEST run of each name, so a
-superseded cancelled run must not hold the head forever: the head is green
-again as soon as the newer run of that name passed, and a pending provider
-status next to it is a stall again.
 
 **Exception — PR-title lint self-heals (`#1035`).** A failing **PR-title
 lint** check (e.g. `wagoid/commitlint-github-action` on repos that adopted

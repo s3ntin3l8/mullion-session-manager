@@ -217,7 +217,6 @@ describe("TaskDetailView needs a human", () => {
     ["rebase-exhausted", /Needs a human: auto-rebase gave up, the PR still conflicts with main/],
     ["blocked-threads", /Needs a human: merge blocked on unresolved review conversations/],
     ["pr-closed", /Needs a human: the PR was closed without merging/],
-    ["ci-status-stalled", /Needs a human: a CI status stayed pending after green CI/],
     ["review-comments-incomplete", /Needs a human: too many review comments/],
     ["workflow-merge", /Needs a human: .*merge it on GitHub/],
   ] as const)("labels a merge hold of %s", (reason, expected) => {

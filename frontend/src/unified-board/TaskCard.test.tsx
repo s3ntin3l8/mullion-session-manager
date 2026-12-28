@@ -1242,7 +1242,6 @@ describe("UnifiedBoard task columns", () => {
     ["blocked-threads", /Needs a human: merge blocked on unresolved review conversations/],
     // #2904 — a stuck non-Actions status must read as a Codecov-side stall, not
     // as a task that is merely reviewing.
-    ["ci-status-stalled", /Needs a human: a CI status stayed pending after green CI/],
     ["review-comments-incomplete", /Needs a human: too many review comments/],
     ["workflow-merge", /Needs a human: .*merge it on GitHub/],
     ["merge-check-cancelled", /Needs a human: a check was cancelled on GitHub/],

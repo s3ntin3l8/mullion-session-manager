@@ -261,7 +261,6 @@ const TASK_ROW_COLUMNS = {
   rapidExitRetryAfter: tasks.rapidExitRetryAfter,
   releaseRequestedAt: tasks.releaseRequestedAt,
   releaseError: tasks.releaseError,
-  assignee: tasks.assignee,
   failureReason: tasks.failureReason,
   failureDiagnostics: tasks.failureDiagnostics,
   // Issue #1997 — since when a queued task has been failing to dispatch.
