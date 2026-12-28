@@ -1052,30 +1052,53 @@ describe("useWorkspacePersistence — issue #1426 (phone never saves)", () => {
 });
 
 describe("useWorkspacePersistence — two open dashboards (#4427)", () => {
-  async function comeBack(fresh: unknown, dirty = false) {
+  async function comeBack(fresh: unknown, before?: (m: ReturnType<typeof makeMockApi>) => void) {
     vi.useFakeTimers();
     const mock = makeMockApi();
     reloadLayout = vi.fn();
     fetchNewerLayout.mockReset().mockResolvedValue(fresh);
     const hook = renderPersistence(mock.api);
     vi.advanceTimersByTime(0);
-    if (dirty) mock.edit();
-    await act(async () => void window.dispatchEvent(new Event("focus")));
+    before?.(mock);
+    // A return from a hidden tab fires both.
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
     hook.unmount();
     return reloadLayout;
   }
 
   it("takes a newer arrangement on focus, but not the same one again", async () => {
     const moved = makeWorkspace({ layout: { panels: { "session-2": {} } } });
-    expect(await comeBack(moved)).toHaveBeenCalledWith(1);
+    expect(await comeBack(moved)).toHaveBeenCalledExactlyOnceWith(1);
+    expect(fetchNewerLayout).toHaveBeenCalledTimes(1);
     const same = makeWorkspace({ layout: { panels: {}, activeGroup: "2" } });
     expect(await comeBack(same)).not.toHaveBeenCalled();
     expect(adoptLayoutRevision).toHaveBeenLastCalledWith(same);
   });
 
-  it("does not ask on focus with an unsaved change", async () => {
-    expect(await comeBack(makeWorkspace(), true)).not.toHaveBeenCalled();
+  it.each([
+    ["an unsaved change", (m: ReturnType<typeof makeMockApi>) => m.edit()],
+    ["a conflict", () => (layoutConflicts[1] = { mine: true })],
+    ["the phone layout", () => (layoutMode = "phone")],
+  ])("does not ask on return with %s", async (_, before) => {
+    expect(await comeBack(makeWorkspace(), before)).not.toHaveBeenCalled();
     expect(fetchNewerLayout).not.toHaveBeenCalled();
+  });
+
+  it("does not serialize the grid for a title or active-panel event", () => {
+    vi.useFakeTimers();
+    const { api, fireLayoutChange } = makeMockApi();
+    renderPersistence(api);
+    vi.advanceTimersByTime(0);
+    vi.mocked(api.toJSON).mockClear();
+
+    fireLayoutChange("panelTitle");
+    fireLayoutChange("activePanel");
+    vi.advanceTimersByTime(AUTOSAVE_DEBOUNCE_MS);
+
+    expect(api.toJSON).not.toHaveBeenCalled();
   });
 
   it("ignores a focus check that answers after a switch of workspace", async () => {

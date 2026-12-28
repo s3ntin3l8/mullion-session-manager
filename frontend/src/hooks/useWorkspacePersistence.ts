@@ -540,7 +540,13 @@ export function useWorkspacePersistence({
         useDashboardStore.getState().reloadLayout(id);
       }
     };
-    const onReturn = () => void pickUp();
+    // One return can fire both events; check once.
+    let checking = false;
+    const onReturn = () => {
+      if (checking) return;
+      checking = true;
+      void pickUp().finally(() => (checking = false));
+    };
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);
     return () => {
