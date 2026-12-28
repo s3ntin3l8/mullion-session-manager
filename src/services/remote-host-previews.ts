@@ -106,8 +106,8 @@ export function createPreviewsClient({ transport, openChannel }: PreviewsClientD
      * the browser/global WebSocket API can't set). Callers (preview-proxy.ts)
      * own the open/error/close lifecycle and the actual frame piping.
      */
-    configuredWs(url: string): NodeWebSocket {
-      return openChannel("configured-preview", url, { url });
+    configuredWs(url: string, protocol?: string): NodeWebSocket {
+      return openChannel("configured-preview", url, { url, ...(protocol ? { protocol } : {}) });
     },
 
     /**
@@ -118,18 +118,15 @@ export function createPreviewsClient({ transport, openChannel }: PreviewsClientD
      * browser/global WebSocket API can't set). Callers (preview-proxy.ts) own
      * the open/error/close lifecycle and the actual frame piping.
      *
-     * No connect timeout, deliberately matching `streams.attach()`'s own gap rather
-     * than a bespoke one just for this method (Hermes review, PR #48): if the
-     * agent accepts the TCP/WS handshake but its own loopback dev server
-     * never answers, this connection can sit open with nothing flowing. A
-     * hung *preview* pane is a lower-stakes failure mode than the equivalent
-     * for a terminal attach — worth fixing for both together in a follow-up,
-     * not diverging on here in isolation.
+     * No connect timeout of its own: the agent's dial to its dev server has
+     * one (PREVIEW_WS_HANDSHAKE_TIMEOUT_MS), and closes this socket when the
+     * server never answers.
      */
-    ws(port: number, pathAndQuery: string): NodeWebSocket {
+    ws(port: number, pathAndQuery: string, protocol?: string): NodeWebSocket {
       return openChannel("preview", `${port}${pathAndQuery}`, {
         port: String(port),
         path: pathAndQuery,
+        ...(protocol ? { protocol } : {}),
       });
     },
   };

@@ -306,12 +306,18 @@ export async function internalRoutes(app: FastifyInstance) {
       websocket: true,
       config: INTERNAL_RATE_LIMIT.config,
       preValidation: async (request, reply) => {
-        const error = configuredPreviewQueryError(request.query as { url?: string });
+        const error = configuredPreviewQueryError(
+          request.query as { url?: string; protocol?: string },
+        );
         if (error !== null) return reply.badRequest(error);
       },
     },
     (socket, request) =>
-      acceptConfiguredPreviewStream(app, socket, request.query as { url: string }),
+      acceptConfiguredPreviewStream(
+        app,
+        socket,
+        request.query as { url: string; protocol?: string },
+      ),
   );
 
   // The two-hop preview proxy's agent-side half (issue #28 phase 6): the

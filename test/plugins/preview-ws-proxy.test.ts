@@ -5,6 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
+import type * as WsPipe from "../../src/services/ws-pipe.js";
 import type * as PreviewUpstream from "../../src/services/preview-upstream.js";
 import { WebSocket as NodeWebSocket, WebSocketServer } from "ws";
 import { buildApp } from "../../src/app.js";
@@ -22,6 +23,18 @@ vi.mock("../../src/services/preview-upstream.js", async (importOriginal) => {
     resolvePreviewTarget: async (...args: Parameters<typeof original.resolvePreviewTarget>) => {
       await lookup.during?.();
       return original.resolvePreviewTarget(...args);
+    },
+  };
+});
+
+// Shortened by the one test whose upstream never answers.
+const dial = vi.hoisted(() => ({ timeoutMs: undefined as number | undefined }));
+vi.mock("../../src/services/ws-pipe.js", async (importOriginal) => {
+  const original = await importOriginal<typeof WsPipe>();
+  return {
+    ...original,
+    get PREVIEW_WS_HANDSHAKE_TIMEOUT_MS() {
+      return dial.timeoutMs ?? original.PREVIEW_WS_HANDSHAKE_TIMEOUT_MS;
     },
   };
 });
@@ -220,6 +233,64 @@ describe("preview proxy plugin — HMR websocket (issue #28, phase 3)", () => {
     expect(await sendUntilEcho(ws, "ping")).toBe("echo:ping:path=/hmr");
 
     ws.close();
+    await app.close();
+  });
+
+  // Vite answers an upgrade only when it carries its own subprotocol, and
+  // leaves every other one unanswered.
+  async function viteLikeServer() {
+    const server = http.createServer();
+    const wss = new WebSocketServer({ noServer: true });
+    const unanswered: Duplex[] = [];
+    server.on("upgrade", (req, socket, head) => {
+      if (req.headers["sec-websocket-protocol"] !== "vite-hmr") {
+        socket.on("error", () => {});
+        unanswered.push(socket);
+        return;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.on("message", (data) => ws.send(`hmr:${data.toString()}`));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    onTestFinished(async () => {
+      for (const socket of unanswered) socket.destroy();
+      for (const ws of wss.clients) ws.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    });
+    return (server.address() as AddressInfo).port;
+  }
+
+  it("offers the browser's subprotocol to the dev server", async () => {
+    const vitePort = await viteLikeServer();
+    const { app, port } = await buildAndListen();
+    const projectId = await createProjectWithDevServer(app, String(vitePort));
+    const slug = await createProjectPreview(app, projectId);
+
+    const ws = new NodeWebSocket(`ws://127.0.0.1:${port}/`, "vite-hmr", {
+      headers: { host: `preview-${slug}.${PREVIEW_BASE_HOST}` },
+    });
+    expect(await waitForOpenOrClose(ws)).toBe("open");
+    expect(await sendUntilEcho(ws, "ping")).toBe("hmr:ping");
+
+    ws.close();
+    await app.close();
+  });
+
+  it("closes the browser socket when the dev server never answers the upgrade", async () => {
+    dial.timeoutMs = 200;
+    onTestFinished(() => {
+      dial.timeoutMs = undefined;
+    });
+    const vitePort = await viteLikeServer();
+    const { app, port } = await buildAndListen();
+    const projectId = await createProjectWithDevServer(app, String(vitePort));
+    const slug = await createProjectPreview(app, projectId);
+
+    const ws = openPreviewSocket(port, slug);
+    const closed = closeCode(ws);
+    await closed;
+
     await app.close();
   });
 

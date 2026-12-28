@@ -17,7 +17,7 @@ import net from "node:net";
 import { expandHome } from "./project-config.js";
 import { WebSocket as NodeWebSocket } from "ws";
 import { createMuxConnection } from "./ssh-agent-mux.js";
-import { pipeWsFrames, toWsUrl } from "./ws-pipe.js";
+import { PREVIEW_WS_HANDSHAKE_TIMEOUT_MS, pipeWsFrames, toWsUrl } from "./ws-pipe.js";
 import { getPinnedWsAgent } from "./pinned-connect.js";
 import { normalizePreviewDestination, CONFIGURED_PREVIEW_POLICY } from "./preview-targets.js";
 import { attachSocketToSession } from "./session-attach.js";
@@ -210,6 +210,14 @@ export function resolveLoopbackPreviewUrl(pathAndQuery: string, port: number): U
   }
 }
 
+// A single RFC 6455 token: the value comes from a browser and becomes a header
+// on this agent's own dial.
+const SUBPROTOCOL_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,128}$/;
+
+function subprotocolError(protocol: string | undefined): string | null {
+  return protocol === undefined || SUBPROTOCOL_PATTERN.test(protocol) ? null : "invalid protocol";
+}
+
 /** Why a preview WebSocket must be refused, or null: the checks
  * `/internal/ws/preview` runs before the upgrade completes. */
 export function previewQueryError(query: Record<string, string | undefined>): string | null {
@@ -217,7 +225,7 @@ export function previewQueryError(query: Record<string, string | undefined>): st
   if (port === null) return "port must be 1-65535";
   if (query.path === undefined) return "path query param is required";
   if (!resolveLoopbackPreviewUrl(query.path, port)) return "invalid preview path";
-  return null;
+  return subprotocolError(query.protocol);
 }
 
 export type LoopbackHost = "127.0.0.1" | "[::1]";
@@ -318,8 +326,9 @@ export function acceptPreviewStream(
       // opened now.
       if (socket.readyState !== NodeWebSocket.OPEN) return;
       const upstreamUrl = withLoopbackHost(base, host);
-      const upstream = new NodeWebSocket(toWsUrl(upstreamUrl), {
+      const upstream = new NodeWebSocket(toWsUrl(upstreamUrl), query.protocol ?? [], {
         headers: { host: upstreamUrl.host },
+        handshakeTimeout: PREVIEW_WS_HANDSHAKE_TIMEOUT_MS,
       });
       pipeWsFrames(app, socket as unknown as NodeWebSocket, upstream, { port });
     })
@@ -329,22 +338,26 @@ export function acceptPreviewStream(
     });
 }
 
-export function configuredPreviewQueryError(query: { url?: string }): string | null {
+export function configuredPreviewQueryError(query: {
+  url?: string;
+  protocol?: string;
+}): string | null {
   return normalizePreviewDestination(query.url ?? "")
-    ? null
+    ? subprotocolError(query.protocol)
     : "Invalid configured preview destination";
 }
 
 export function acceptConfiguredPreviewStream(
   app: FastifyInstance,
   socket: StreamSocket,
-  query: { url: string },
+  query: { url: string; protocol?: string },
 ): void {
   const destination = normalizePreviewDestination(query.url)!;
   const url = toWsUrl(new URL(destination));
-  const upstream = new NodeWebSocket(url, {
+  const upstream = new NodeWebSocket(url, query.protocol ?? [], {
     headers: { host: new URL(destination).host },
     agent: getPinnedWsAgent(CONFIGURED_PREVIEW_POLICY, url),
+    handshakeTimeout: PREVIEW_WS_HANDSHAKE_TIMEOUT_MS,
   });
   pipeWsFrames(app, socket as unknown as NodeWebSocket, upstream, { kind: "configured-preview" });
 }

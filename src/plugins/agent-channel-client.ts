@@ -99,7 +99,10 @@ export function createAgentStreamHandlers(app: FastifyInstance): AgentStreamHand
     preview: (socket, query) => acceptPreviewStream(app, socket, query),
     validateConfiguredPreview: configuredPreviewQueryError,
     configuredPreview: (socket, query) =>
-      acceptConfiguredPreviewStream(app, socket, { url: query.url ?? "" }),
+      acceptConfiguredPreviewStream(app, socket, {
+        url: query.url ?? "",
+        protocol: query.protocol,
+      }),
     // The device panel's socket (#3273): the same gating and the same attach
     // the agent's own `/internal/ws/device/:id` route runs.
     validateDevice: (query) => deviceQueryError(app, query, query.id ?? ""),
