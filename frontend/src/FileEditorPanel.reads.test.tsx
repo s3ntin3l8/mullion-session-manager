@@ -38,11 +38,12 @@ async function openEnv() {
   const reload = async () => {
     const answer = hold(".env");
     mtimeMs = 200;
-    await act(async () => {
-      window.dispatchEvent(new Event("focus"));
+    // Fired until the read is issued: the panel may not be listening yet, and
+    // typing before that read would raise a conflict instead.
+    await waitFor(() => {
+      if (held) window.dispatchEvent(new Event("focus"));
+      expect(held).toBeUndefined();
     });
-    // Typing before the read is issued would raise a conflict instead.
-    await waitFor(() => expect(held).toBeUndefined());
     return answer;
   };
   return { hold, reload };
