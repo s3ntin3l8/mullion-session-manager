@@ -386,22 +386,29 @@ describe("TerminalPane shared size", () => {
     expect(sizesSent()).toHaveLength(2);
   });
 
-  it("learns an older agent's floor from its answer instead of resending forever", () => {
+  // An older agent names no floor (here 40x4): it applies each size raised to it.
+  it.each([
+    { own: [20, 3], grid: [40, 4], font: 8 },
+    { own: [100, 3], grid: [140, 4], font: 10 },
+    { own: [30, 24], grid: [42, 33], font: 10 },
+  ])("settles on an older agent's floor from $own", ({ own, grid, font }) => {
     const { term, pane, resize } = mount();
-    pane.cols = 20;
-    pane.rows = 3;
+    [pane.cols, pane.rows] = own as [number, number];
     resize(); // the pane has fitted itself before the first frame arrives
-    const answer = () =>
+    const answer = (size: { cols: number; rows: number }) =>
       act(() => {
-        const data = JSON.stringify({ type: "geometry", cols: 40, rows: 4 });
+        const cols = Math.max(size.cols, 40);
+        const data = JSON.stringify({ type: "geometry", cols, rows: Math.max(size.rows, 4) });
         for (const handler of fakeSocket._messageHandlers) handler({ data });
       });
-    answer();
+    answer({ cols: 80, rows: 24 }); // on attaching: the size the session has
+    for (let i = 0; i < 20 && i < sizesSent().length; i++) answer(sizesSent()[i]);
     const sends = sizesSent().length;
-    for (let i = 0; i < 5; i++) answer();
     resize();
+    expect(sends).toBeLessThan(5);
     expect(sizesSent()).toHaveLength(sends);
-    expect([term.cols, term.rows]).toEqual([40, 4]);
-    expect(screen.getByText("Pane too small")).toBeInTheDocument();
+    expect([term.cols, term.rows]).toEqual(grid);
+    expect(term.options.fontSize).toBe(font);
+    expect(screen.queryByText("Pane too small") !== null).toBe(font === 8);
   });
 });

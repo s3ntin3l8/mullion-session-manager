@@ -110,9 +110,10 @@ export function attachMountSizing(bag: MountBag, deps: MountSizingDeps) {
     } else if (asked && (grid.cols > asked.cols || grid.rows > asked.rows)) {
       // An older agent names no floor and answers only our own sizes, so a
       // larger answer is its floor. Unlearned, the pane would resend forever.
+      // 1, not 0, for an unknown side: the font fit rejects a zero target.
       bag.floor = {
-        cols: grid.cols > asked.cols ? grid.cols : (bag.floor?.cols ?? 0),
-        rows: grid.rows > asked.rows ? grid.rows : (bag.floor?.rows ?? 0),
+        cols: grid.cols > asked.cols ? grid.cols : (bag.floor?.cols ?? 1),
+        rows: grid.rows > asked.rows ? grid.rows : (bag.floor?.rows ?? 1),
       };
       bag.sent = bag.sent.map(floored);
     }
