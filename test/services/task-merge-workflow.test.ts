@@ -402,3 +402,50 @@ describe("merge sweep: an approved workflow change the base changed too", () => 
     expect(row.mergeError).toBe(message);
   });
 });
+
+describe("merge sweep: a workflow change sent back before its merge call", () => {
+  // Held at the elevated token's read, the last one before that merge.
+  it("does not merge or archive it", async () => {
+    const app = await openApp();
+    setGitHubApp(app, "555", privateKey);
+    const { taskId } = await createDoneTaskWithPendingMerge(app);
+    await setTask(app, taskId, {
+      workflowApprovedSha: "head",
+      agentCommand: "claude",
+      branchName: "mullion/task-x",
+    });
+    resetMergeBackoff(taskId);
+    reconcilerMocks.mockResumeTaskWorktree.mockResolvedValue({
+      path: "/tmp",
+      branch: "mullion/task-x",
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let reached = false;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const auth = new Headers(init?.headers).get("authorization") ?? "";
+      if (auth.endsWith(ELEVATED) && !reached) {
+        reached = true;
+        await released;
+      }
+      return real(input, init);
+    });
+
+    const tick = reconcileTasks(app);
+    await vi.waitFor(() => expect(reached).toBe(true));
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/tasks/${taskId}/reject`,
+      payload: { feedback: "not yet" },
+    });
+    release();
+    await tick;
+
+    expect(res.statusCode).toBe(200);
+    expect(merges()).toHaveLength(0);
+    const row = await getTask(app, taskId);
+    expect(row.archivedAt).toBeNull();
+    expect(row.mergedAt).toBeNull();
+  });
+});

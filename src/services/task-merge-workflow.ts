@@ -13,6 +13,7 @@ import { githubRequest } from "./github-request.js";
 import { getPullRequestByNumber, mergePullRequest } from "./github-write.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { recordMergeError } from "./task-merge-human.js";
+import { startMergeCall } from "./task-merged.js";
 import { allReviewCommentsRead } from "./task-review-comments-gate.js";
 
 const WORKFLOW_DIR = ".github/workflows/";
@@ -182,6 +183,7 @@ export async function settleWorkflowConflict(
     return "not-applicable";
   }
   if (await args.staleBase()) return "held";
+  if (!startMergeCall(app, task)) return "held";
   await mergePullRequest(elevated.token, repoRef.owner, repoRef.repo, prNumber, {
     sha: headSha,
     commitTitle: title,

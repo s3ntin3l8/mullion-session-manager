@@ -15,7 +15,14 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { readPrCheckRuns } from "./pr-check-runs.js";
 import { holdsForReviewPost } from "./task-review-post.js";
 import { cleanupTaskWorktree, cleanupTaskSessions } from "./task-approve.js";
-import { markTaskMerged, notifyTaskMerged } from "./task-merged.js";
+import {
+  endMergeCall,
+  isMergeCallInFlight,
+  markTaskMerged,
+  notifyTaskMerged,
+  readPendingMerge,
+  startMergeCall,
+} from "./task-merged.js";
 import { CLEARED_MERGE_ERROR, mergeRecordedSet, recordMergeError } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { holdBlockedPullRequest } from "./task-merge-blocked.js";
@@ -221,6 +228,8 @@ async function rebaseBehindPullRequest(
   // The note a successful push leaves, in place of the "behind" one.
   pushedNote?: string,
 ): Promise<RefreshOutcome> {
+  // "ended": this visit is over for the task, and nothing more is written.
+  if (!readPendingMerge(app, task.id)) return "ended";
   if (
     task.rebaseStartedAt !== null &&
     Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
@@ -239,6 +248,7 @@ async function rebaseBehindPullRequest(
     // #4621 — a rebase would flatten the merged parts, so the base is merged in.
     const repoRef = await resolveRepoRef(app, project);
     if (!repoRef) return "failed";
+    if (!readPendingMerge(app, task.id)) return "ended";
     const { owner, repo } = repoRef;
     await updatePullRequestBranch(token, owner, repo, task.prNumber!, pr.headSha);
     const note = pushedNote ?? `Branch was behind ${pr.baseRef} — merged it in, waiting for checks`;
@@ -262,6 +272,8 @@ async function rebaseBehindPullRequest(
     pr.headRef,
     pr.baseRef,
   );
+  // The rebase can take minutes, and everything below writes.
+  if (!readPendingMerge(app, task.id)) return "ended";
   if (!rebasedRes.ok) {
     recordMergeError(
       app,
@@ -354,9 +366,12 @@ async function rebaseBehindPullRequest(
 
 async function attemptMerge(
   app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
+  swept: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
 ): Promise<void> {
+  // The sweep selected its rows before visiting any of them.
+  const task = readPendingMerge(app, swept.id);
+  if (!task) return;
   if (task.prNumber === null) return; // WHERE below already guarantees this; narrows the type.
 
   // Resolve repoRef/token from `project` alone, never from
@@ -378,6 +393,7 @@ async function attemptMerge(
   try {
     const prNumber = task.prNumber;
     const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, prNumber);
+    if (!readPendingMerge(app, task.id)) return;
     const readiness = classifyMergeReadiness(pr, task.mergeOverrideHeadSha);
 
     // A finished auto-rebase attempt is judged while the PR reads settled and
@@ -421,6 +437,7 @@ async function attemptMerge(
         // does not skip this.
         if (!(await allReviewCommentsRead(app, task, project))) return;
         if (await staleBase()) return;
+        if (!startMergeCall(app, task)) return;
         await mergePullRequest(token, repoRef.owner, repoRef.repo, task.prNumber, {
           sha: pr.headSha,
           commitTitle: pr.title,
@@ -535,7 +552,9 @@ async function attemptMerge(
         // opt-in via project.autoApprove); falls back to today's plain
         // backoff-and-record-error behavior when that's off, exhausted, or
         // not applicable.
-        await attemptAutoRebase(app, task, project, pr.baseRef);
+        if (readPendingMerge(app, task.id)) {
+          await attemptAutoRebase(app, task, project, pr.baseRef);
+        }
         return;
       }
       case "blocked": {
@@ -578,6 +597,8 @@ async function attemptMerge(
     // prevent. Indefinite retry at a ceiling-bounded interval is this
     // sweep's whole posture.
   } catch (err) {
+    // A failure that was not a merge call's, on a task sent back meanwhile.
+    if (!isMergeCallInFlight(task.id) && !readPendingMerge(app, task.id)) return;
     // A failed PR read must still judge a rebase whose push was recorded as
     // clean: that refund does not depend on GitHub. A throw here must not
     // hide the merge error below.
@@ -599,6 +620,9 @@ async function attemptMerge(
       return;
     }
     recordMergeError(app, task.id, `Merge attempt failed: ${detail}`);
+  } finally {
+    // Held until the outcome above is recorded.
+    endMergeCall(task.id);
   }
 }
 
