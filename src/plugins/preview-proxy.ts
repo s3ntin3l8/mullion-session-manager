@@ -462,6 +462,8 @@ async function handlePreviewRequest(
 // clients send small JSON messages; this leaves generous room for an app's own
 // traffic.
 const PREVIEW_WS_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
+// How long a browser gets to answer the close frame at shutdown.
+const PREVIEW_WS_SHUTDOWN_GRACE_MS = 1000;
 
 function rejectUpgrade(socket: Duplex, statusLine: string) {
   // The socket hasn't been upgraded yet, so this is a plain pre-upgrade
@@ -1187,6 +1189,17 @@ export const previewProxyPlugin = fp(async (app: FastifyInstance) => {
   const previewWss = new WebSocketServer({
     noServer: true,
     maxPayload: PREVIEW_WS_MAX_PAYLOAD_BYTES,
+  });
+  // #4417 — server.close() waits for upgraded sockets, and @fastify/websocket
+  // only closes its own.
+  app.addHook("preClose", async () => {
+    // Makes handleUpgrade answer 503 from here on, including for an upgrade
+    // that is still resolving its target.
+    previewWss.close();
+    for (const client of previewWss.clients) client.close(1001, "Server shutting down");
+    setTimeout(() => {
+      for (const client of previewWss.clients) client.terminate();
+    }, PREVIEW_WS_SHUTDOWN_GRACE_MS).unref();
   });
   app.server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const slug = extractPreviewSlug(req.headers.host, hostPattern);

@@ -5,6 +5,7 @@ import "./process-title.js";
 // `promisify(execFile)` elsewhere in the graph captures the original.
 import "./services/windows-hide-install.js";
 import { buildApp } from "./app.js";
+import { boundedClose } from "./shutdown.js";
 import { listenWithAgentFallback } from "./listen.js";
 import { installOutboundDispatcher } from "./services/outbound-http.js";
 import { getCachedAgents } from "./services/agent-detect.js";
@@ -21,11 +22,12 @@ async function start() {
   const app = await buildApp();
 
   // Close the server (and DB via the onClose hook) on termination signals.
+  const close = boundedClose(app);
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.once(signal, async () => {
       app.log.info(`Received ${signal}, shutting down gracefully`);
       try {
-        await app.close();
+        await close();
         process.exit(0);
       } catch (err) {
         app.log.error(err);
