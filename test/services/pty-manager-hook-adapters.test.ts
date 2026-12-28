@@ -16,6 +16,7 @@ import {
   resetPtyManagerMocks,
   sessionOpts,
   spawnSession,
+  pinLinuxPlatform,
 } from "../helpers/pty-manager-harness.js";
 import { spawn as spawnChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -33,6 +34,7 @@ vi.mock("node-pty", () => nodePtyMock());
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncMock());
 vi.mock("node:child_process", async (importOriginal) => childProcessMock(await importOriginal()));
 vi.mock("../../src/services/cgroup-inventory.js", () => cgroupInventoryMock());
+pinLinuxPlatform();
 
 const { PtyManager, Session } = await import("../../src/services/pty-manager.js");
 const { getAdapterEmits } = await import("../../src/services/hook-adapters/index.js");

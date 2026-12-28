@@ -193,9 +193,15 @@ afterEach(() => {
 
 describe("getScopeBackend — platform selection", () => {
   it("returns the systemd backend on linux", () => {
-    expect(getScopeBackend({ sessionsDir: SESSIONS_DIR, instanceId: INSTANCE_ID }).kind).toBe(
-      "systemd",
-    );
+    const original = process.platform;
+    Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+    try {
+      expect(getScopeBackend({ sessionsDir: SESSIONS_DIR, instanceId: INSTANCE_ID }).kind).toBe(
+        "systemd",
+      );
+    } finally {
+      Object.defineProperty(process, "platform", { value: original, configurable: true });
+    }
   });
 
   // The backend is chosen on the host that OWNS the scope, from that host's

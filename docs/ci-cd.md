@@ -4,7 +4,7 @@ Workflows are **callers** of `s3ntin3l8/.github/.github/workflows/*.yml@main`
 — every one of them tracks `@main` (no SHA pins on these reusable refs; third-party actions are still pinned, see _Action pinning_), so a fix in the shared
 repo is live on the next run:
 
-- `ci-cd.yml` (test-node + test-frontend + test-e2e + test-windows — no Docker image is built)
+- `ci-cd.yml` (test-node + test-frontend + test-e2e + test-windows + test-macos — no Docker image is built)
 - `codeql.yml`, `dependency-review.yml`, `release-please.yml`
 - **Exceptions (custom multi-step jobs, no upstream reusable workflow exists):**
   `build-tarball` and `publish-tarball` in `release-please.yml`, which
@@ -150,8 +150,8 @@ A push to `main` runs both, and so does a pull request whose file list is empty
 or cannot be read. `test-node` and `test-frontend` always run: the result is
 passed as the shared workflow's `run-tests` input, which skips only the test and
 coverage jobs, so lint, typecheck and format still run and the required
-`test-merge` checks still report (as skipped). `test-e2e` and `test-windows` run
-only when the backend does. `patch-coverage` runs when at least one suite ran and
+`test-merge` checks still report (as skipped). `test-e2e`, `test-windows` and
+`test-macos` run only when the backend does. `patch-coverage` runs when at least one suite ran and
 both calling jobs succeeded.
 
 `changes` is not a required check, so the other jobs run under `!cancelled()`
@@ -167,8 +167,8 @@ it to the shared files in the script.
 fails when either is forgotten. It matches the path shapes the tree uses today,
 so a path assembled another way can still slip past it.
 
-`test-e2e`, `test-windows` and `patch-coverage` are skipped on a release-please
-pull request (#4254): it changes only versions, the changelog and lockfiles,
+`test-e2e`, `test-windows`, `test-macos` and `patch-coverage` are skipped on a
+release-please pull request (#4254): it changes only versions, the changelog and lockfiles,
 and the push to `main` already tested the code. The condition requires all of:
 a `pull_request` event, author `github-actions[bot]`, a head branch in this
 repository, and a `release-please--` branch name.
@@ -282,6 +282,15 @@ gate). This repo's own `.secrets.baseline` is verified clean, so
   file so nothing is cached, skips that one test, and the next run tries
   again (#2768). The test checks the file's SHA-256 against the same pin
   and never downloads rcedit itself.
+- **`test-macos`**: a custom `ci-cd.yml` job on `macos-latest` for the macOS
+  primary and agent host (#2155). After a plain `npm ci` it runs the scope,
+  device (drivers included), PTY and keep-awake suites, so a test that silently
+  relies on Linux (the platform's own scope backend while faking `systemctl`,
+  say) fails in CI. The file list is path prefixes, so a new file in those
+  families is picked up. The suites fake launchd, simulators, emulators and
+  `dtach`, so the job installs no tool and starts nothing on the runner. It
+  allows 60s per test and hook, for the cold app import. It is **advisory**:
+  `continue-on-error: true`, not a required check, until it has a track record.
 - **Test sharding**:
   - Node tests shard into 4×`test-shard` → `test-merge`. Frontend tests
     shard into 2×`test-shard` → `test-merge`.

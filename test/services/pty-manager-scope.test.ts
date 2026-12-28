@@ -18,6 +18,7 @@ import {
   scopeLine,
   scopeMocks,
   sessionOpts,
+  pinLinuxPlatform,
 } from "../helpers/pty-manager-harness.js";
 import { spawn as spawnChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -27,6 +28,7 @@ vi.mock("node-pty", () => nodePtyMock());
 vi.mock("../../src/services/bundle-sync.js", () => bundleSyncMock());
 vi.mock("node:child_process", async (importOriginal) => childProcessMock(await importOriginal()));
 vi.mock("../../src/services/cgroup-inventory.js", () => cgroupInventoryMock());
+pinLinuxPlatform();
 
 const { PtyManager } = await import("../../src/services/pty-manager.js");
 const { listScopeProcesses } = await import("../../src/services/cgroup-inventory.js");

@@ -515,3 +515,36 @@ jobs:
           test/scripts/windows-releases-in-use.test.ts
           test/services/windows-gh-launcher-shells.test.ts
           test/services/update-apply-windows.test.ts
+
+  # macOS is a primary and an agent host, and a test that silently relies on
+  # Linux passes in test-node and fails there (#2155): the scope, device, PTY
+  # and keep-awake suites run here too. Advisory until it has a track record.
+  # The filters are path prefixes, so a new file in these families is picked up.
+  test-macos:
+    # Skipped on a release pull request (#4254), like test-windows.
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--')) }}
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "26"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+      # No tool to install: these suites fake launchd, simctl, adb and dtach.
+      # 90s timeouts: the first app build of a file includes the cold import
+      # of the whole app, which passes 20s when every worker does it at once.
+      - name: macOS host tests
+        run: >-
+          npx vitest run --testTimeout=90000 --hookTimeout=90000
+          test/services/scope
+          test/services/device-
+          test/services/pty-manager
+          test/plugins/pty-
+          test/services/keep-awake
