@@ -12,12 +12,13 @@ vi.mock("../../src/services/host-files.js", async (importOriginal) => {
   const actual = await importOriginal<typeof HostFiles>();
   return {
     ...actual,
-    readHostFiles: vi.fn(actual.readHostFiles),
+    readHostFilesWithRealPaths: vi.fn(actual.readHostFilesWithRealPaths),
     writeHostFiles: vi.fn(actual.writeHostFiles),
   };
 });
 
-const { readHostFiles, writeHostFiles } = await import("../../src/services/host-files.js");
+const { readHostFilesWithRealPaths, writeHostFiles } =
+  await import("../../src/services/host-files.js");
 const { PathEscapeError } = await import("../../src/services/safe-path.js");
 
 // Issue #4420 — a repository's own committed symlinks must not lead a setup
@@ -173,7 +174,7 @@ describe("setup preview and committed symlinks", () => {
     [
       "a remote host's refused read",
       () =>
-        vi.mocked(readHostFiles).mockResolvedValueOnce({
+        vi.mocked(readHostFilesWithRealPaths).mockResolvedValueOnce({
           ok: false,
           reason: "unreachable",
           status: 400,

@@ -71,6 +71,16 @@ function isRecorded(app: FastifyInstance, checkout: ProjectCheckout, name: strin
   return paths.some((dir) => dir !== null && folderNameIn(dir) === wanted);
 }
 
+/** The part of `isOwned` that asks no host: a task or a record holds it. */
+function isClaimed(app: FastifyInstance, checkout: ProjectCheckout, folder: LeftoverFolder) {
+  const taskId = taskIdOfFolder(folder.path);
+  return (
+    (taskId !== null && isTaskWorktreeTaken(taskId)) ||
+    stillNeeded(app, folder.path, taskId) ||
+    isRecorded(app, checkout, folder.name)
+  );
+}
+
 /** Whether something still owns the folder. True when it cannot be told. */
 async function isOwned(
   app: FastifyInstance,
@@ -78,11 +88,7 @@ async function isOwned(
   folder: LeftoverFolder,
   deadHistory: DeadHistoryHint,
 ): Promise<boolean> {
-  const taskId = taskIdOfFolder(folder.path);
-  const recorded = (): boolean =>
-    (taskId !== null && isTaskWorktreeTaken(taskId)) ||
-    stillNeeded(app, folder.path, taskId) ||
-    isRecorded(app, checkout, folder.name);
+  const recorded = (): boolean => isClaimed(app, checkout, folder);
   try {
     if (recorded()) return true;
     const usage = await sessionsUsingWorktree(
@@ -175,6 +181,8 @@ export async function removeUnownedLeftover(
     }
     const remove = () =>
       withHostSteps(async (): Promise<LeftoverRemoveResponse> => {
+        // Asked again with the sweep mark set: a task may have taken it.
+        if (isClaimed(app, checkout, folder)) return refused("owned");
         if (!claimHostStep(hostId, "removing a leftover worktree folder")) {
           return refused("host-updating");
         }

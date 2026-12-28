@@ -201,6 +201,7 @@ describe("restoring a conversation after a host reboot", () => {
     "codex | tee log",
     "codex # a note",
     "codex -m $MODEL",
+    "codex -m",
     "codex\nls",
     "codex -c 'unterminated",
   ])("leaves %j alone", (command) => {

@@ -847,8 +847,8 @@ function stripHandWrittenAgentsImport(text: string): string {
  * comment for the one input shape (a preserved reviewer using a
  * block-scalar YAML description) where it resolves to no entry at all.
  *
- * `realPaths` (host-files.ts's readHostRealPaths) says where a path really
- * lands, so two paths a committed link joins are written once.
+ * `realPaths` (host-files.ts's readHostFilesWithRealPaths) says where a path
+ * really lands, so two paths a committed link joins are written once.
  */
 export function computeScaffold(
   existingFiles: Record<string, string | undefined>,

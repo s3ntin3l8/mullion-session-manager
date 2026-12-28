@@ -13,6 +13,7 @@ const backends = await import("../../src/services/session-backend.js");
 const { HostUnreachableError, HostRequestError } =
   await import("../../src/services/remote-host-client.js");
 
+const busy = await import("../../src/services/task-worktree-busy.js");
 const { dockCheckoutsInSetup } = await import("../../src/services/dock-setup.js");
 const { trackPreviewWorktree, deletePreviewWorktree } =
   await import("../../src/services/git-worktree.js");
@@ -278,6 +279,21 @@ describe("POST /api/storage/leftover-worktrees/remove", () => {
       removed: false,
       reason: "owned",
     });
+  });
+
+  it("keeps a task's folder that was taken back after the ownership check", async () => {
+    const cwd = repo();
+    const dir = leftover(cwd, "mullion-task-4242");
+    const projectId = addProject({ cwd });
+    vi.spyOn(busy, "whileSweepRemoves").mockImplementationOnce((taskId, work) => {
+      busy.holdReopenedTaskWorktree(taskId);
+      return work();
+    });
+    expect((await remove(projectId, "mullion-task-4242", { force: true })).json()).toEqual({
+      removed: false,
+      reason: "owned",
+    });
+    expect(fs.existsSync(dir)).toBe(true);
   });
 
   it("treats a folder as owned when ownership cannot be told", async () => {

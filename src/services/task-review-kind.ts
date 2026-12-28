@@ -1,7 +1,7 @@
 // What kind of problem a review finding is, next to how severe the reviewer
-// said it was. Reviewers file real defects as `suggestion`, which is applied
-// once and never re-reviewed, so a suggestion they also tag `defect` counts as
-// a warning.
+// said it was. Reviewers file real defects as `suggestion`, which never blocks
+// (it is collected for a later sweep), so a suggestion they also tag `defect`
+// counts as a warning.
 
 const FINDING_KINDS = ["defect", "test", "docs", "nit"] as const;
 

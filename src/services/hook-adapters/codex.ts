@@ -833,7 +833,8 @@ function codexRestoreSessionArgs(agentSessionId: string, command: string): strin
   for (let i = 1; i < words.length; i++) {
     const word = words[i]!;
     if (!word.startsWith("-") || word === "--") return null;
-    if (CODEX_VALUE_OPTIONS.has(word)) i++;
+    // An option left without its value: nothing may follow it.
+    if (CODEX_VALUE_OPTIONS.has(word) && ++i >= words.length) return null;
   }
   return `resume ${shellQuote(agentSessionId)}`;
 }
