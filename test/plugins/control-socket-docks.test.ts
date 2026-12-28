@@ -7,7 +7,7 @@ import type { FastifyInstance } from "fastify";
 import { buildTestApp } from "../helpers/app.js";
 import { makeConnectionState } from "../helpers/control-socket.js";
 import { dispatch } from "../../src/plugins/control-socket.js";
-import { projects, sessions } from "../../src/db/schema.js";
+import { hosts, projects, sessions } from "../../src/db/schema.js";
 
 // #2494 — a session may list/start/stop the dock controls of its OWN project
 // through `docks.*`, and nothing else about docks.
@@ -478,6 +478,21 @@ describe("docks.* ops (#2494)", () => {
         .set({ hostCwds: JSON.stringify({ mac: MAC_CWD }) })
         .where(eq(projects.id, base.projectA))
         .run();
+      const approvedAt = new Date();
+      const mac = { id: "mac", name: "Mac", approvedAt, drained: false };
+      base.app.db
+        .insert(hosts)
+        .values(mac)
+        .onConflictDoUpdate({ target: hosts.id, set: mac })
+        .run();
+      base.app.hostHeartbeatTracker?.recordSuccess("mac");
+      base.app.hostCapacityTracker?.record("mac", {
+        platform: "darwin",
+        logicalCores: 8,
+        loadAverage1m: 0.2,
+        memory: { totalBytes: 1000, freeBytes: 500 },
+        sessions: { tracked: 0, alive: 0 },
+      });
       remote.unreachable = false;
       remote.dock
         .mockReset()
@@ -608,11 +623,14 @@ describe("docks.* ops (#2494)", () => {
     });
 
     it.each([
-      ["has no checkout", "elsewhere", null],
-      ["is one the project's flags exclude", "mac", JSON.stringify({ hosts: ["local"] })],
-    ])("switch stops nothing when the host %s", async (_, hostId, placementConstraints) => {
+      ["has no checkout", "elsewhere", false, [], "no checkout on host"],
+      ["is parked", "mac", true, [], "parked/drained"],
+      ["is outside the flags", "mac", false, ["local"], "project allows only chosen hosts"],
+    ])("switch stops nothing when the host %s", async (_, hostId, drained, allowed, why) => {
       const { app, agentSession, projectA } = await setupMac();
+      const placementConstraints = JSON.stringify({ hosts: allowed });
       app.db.update(projects).set({ placementConstraints }).where(eq(projects.id, projectA)).run();
+      app.db.update(hosts).set({ drained }).where(eq(hosts.id, "mac")).run();
       const { conn, frames } = makeConnectionState("session", agentSession);
       const dockControlId = "dev-server";
       await dispatch(app, conn, { id: 1, op: "docks.start", body: { dockControlId } });
@@ -623,6 +641,7 @@ describe("docks.* ops (#2494)", () => {
         body: { dockControlId, branch: "b", hostId },
       });
       expect(frames[1]).toMatchObject({ ok: false, status: 409 });
+      expect(JSON.stringify(frames[1])).toContain(why);
       expect(app.db.select().from(sessions).where(eq(sessions.id, running)).get()?.status).toBe(
         "active",
       );

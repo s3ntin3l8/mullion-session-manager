@@ -364,8 +364,9 @@ async function validateTarget(
   const base = resolveLaunchBase(project, target.hostId);
   if (!base.ok) return { ok: false, error: base };
   // The launch carries no parent session, so it reads as a person's and skips
-  // the project's placement flags: an agent's host is held to them here.
-  if (target.hostId !== undefined && project.placementConstraints !== null) {
+  // the project's placement flags: an agent's host is held to them here. An
+  // offline or parked host is refused here too, before a switch stops anything.
+  if (target.hostId !== undefined) {
     const allowed = resolveTargetHost(app, {
       project,
       target: { hostId: target.hostId },

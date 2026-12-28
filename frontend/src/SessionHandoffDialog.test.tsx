@@ -181,7 +181,7 @@ describe("handoffHostOptions", () => {
     ["no capacity reported", { capacity: null }, {}],
     ["no checkout of this project", {}, { hostCwds: {} }],
     [
-      "not used by Auto",
+      "outside placement flags",
       {},
       {
         placementConstraints: {

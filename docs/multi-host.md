@@ -618,8 +618,8 @@ explicit request:
   launcher's Host choice, a handoff to another host, the host picked in the Dock, and
   `targetHostId` / `targetPlatform` on a session without a parent. The host must
   still be online, not parked, have the project and have the agent CLI. The
-  launcher marks a host that `platform`, `hosts` or `capabilities` keeps Auto off
-  with "(not used by Auto)".
+  launcher, the Dock and the handoff dialog mark a host that `platform`, `hosts` or
+  `capabilities` excludes with "(outside placement flags)".
 - **A dock launch that names no host stays on the project's own host**, on an
   `auto` project too: its checkout and containers are there.
 - **An agent's target (a child session's, or `mullion dock start --host`) is

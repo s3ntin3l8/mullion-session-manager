@@ -1,6 +1,6 @@
 import { LOCAL_HOST_ID } from "../../src/shared/constants.js";
 import type { Host, Project } from "./api/index.js";
-import { autoSkipNote } from "./command-palette/hostTarget.js";
+import { placementFlagNote } from "./command-palette/hostTarget.js";
 
 export interface HandoffHostOption {
   value: string;
@@ -64,7 +64,7 @@ export function handoffHostOptions(
       const name = handoffHostName(host, host.id);
       return {
         value: host.id,
-        label: `${name}${blocker ? ` (${blocker})` : autoSkipNote(host.id, host, project?.placementConstraints)}`,
+        label: `${name}${blocker ? ` (${blocker})` : placementFlagNote(host.id, host, project?.placementConstraints)}`,
         disabled: blocker !== null,
       };
     }),

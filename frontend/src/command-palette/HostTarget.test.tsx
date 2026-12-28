@@ -275,7 +275,7 @@ describe("project placement flags in the host chip (#2241)", () => {
     ["capability (#2306)", { capabilities: ["xcode"] }, ["__own__", "lin"]],
     ["allowed-hosts (#4209)", { hosts: ["mac"] }, ["__own__", "lin", "new"]],
     ["no", {}, []],
-  ])("marks what the %s flag keeps Auto off, and keeps it selectable", (_, flags, marked) => {
+  ])("marks what the %s flag excludes, and keeps it selectable", (_, flags, marked) => {
     const project = {
       hostId: "local",
       placement: "auto",
@@ -283,7 +283,7 @@ describe("project placement flags in the host chip (#2241)", () => {
       placementConstraints: { ...NONE, ...flags },
     };
     const opts = buildHostTargetOptions(project, HOSTS);
-    const noted = opts.filter((o) => o.label.endsWith(" (not used by Auto)"));
+    const noted = opts.filter((o) => o.label.endsWith(" (outside placement flags)"));
     expect(noted.map((o) => o.value)).toEqual(marked);
     expect(opts.some((o) => o.disabled)).toBe(false);
     expect(resolveHostChoice("lin", project, HOSTS)).toBe("lin");

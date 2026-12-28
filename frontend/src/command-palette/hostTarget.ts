@@ -29,23 +29,23 @@ function unavailableState(host: Host | undefined): string | null {
 }
 
 /**
- * Issues #2241/#2306/#4209 — " (not used by Auto)" for a host the project's
- * placement flags keep Auto off. A note, never a block: the flags bound what
+ * Issues #2241/#2306/#4209 — " (outside placement flags)" for a host the
+ * project's placement flags exclude. A note, never a block: the flags bound what
  * Mullion decides, not a host the user names. A platform or capability the host
  * has not reported is not held against it.
  */
-export function autoSkipNote(
+export function placementFlagNote(
   hostId: string,
   host: Host | undefined,
   constraints: PlacementConstraints | undefined,
 ): string {
   const { hosts = [], platform = [], capabilities = [] } = constraints ?? {};
   const reported = host?.platform?.toLowerCase();
-  const skipped =
+  const excluded =
     (hosts.length > 0 && !hosts.includes(hostId)) ||
     (platform.length > 0 && !!reported && !platform.some((p) => p === reported)) ||
     (!!host?.capabilities && capabilities.some((c) => !host.capabilities?.includes(c)));
-  return skipped ? " (not used by Auto)" : "";
+  return excluded ? " (outside placement flags)" : "";
 }
 
 /**
@@ -65,7 +65,7 @@ export function buildHostTargetOptions(
   const byId = new Map(hosts.map((h) => [h.id, h]));
   const nameOf = (id: string) => byId.get(id)?.name ?? id;
   const own = project.hostId;
-  const noteOf = (id: string) => autoSkipNote(id, byId.get(id), project.placementConstraints);
+  const noteOf = (id: string) => placementFlagNote(id, byId.get(id), project.placementConstraints);
   const ownLabel = own === LOCAL_HOST_ID ? "this server" : nameOf(own);
   const options: HostTargetOption[] = [
     { value: OWN_HOST_VALUE, label: `${ownLabel}${noteOf(own)}`, disabled: false },
