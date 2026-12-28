@@ -2,11 +2,9 @@
 // only inside `.mullion-worktrees/`. Git is real apart from the removal.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import type * as GitRun from "../../src/services/git-run.js";
-import { gitEnv } from "../../src/services/git-env.js";
+import { git, createRepo, tempDir } from "../helpers/git-worktree-fixture.js";
 
 const fake = vi.hoisted(() => ({
   /** What `git worktree remove` answers instead of running; null runs it. */
@@ -31,29 +29,17 @@ vi.mock("../../src/services/git-run.js", async (importOriginal) => {
 const { removeWorktree } = await import("../../src/services/git-worktree.js");
 const { WORKTREE_REMOVE_TIMEOUT_MS } = await import("../../src/services/git-worktree-timeouts.js");
 
-const roots: string[] = [];
 afterEach(() => {
   fake.stderr = "timed out";
-  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
-
-function tmp(): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "mullion-remove-")));
-  roots.push(dir);
-  return dir;
-}
 
 /** A repository with a worktree at `rel` that has a file left in it. */
 function repoWithWorktree(rel: string) {
-  const cwd = tmp();
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd, env: gitEnv(), stdio: "pipe" }).toString();
-  git("init", "-q");
-  git("commit", "-qm", "i", "--allow-empty");
+  const cwd = createRepo();
   const worktree = path.resolve(cwd, rel);
-  git("worktree", "add", "-q", "--detach", worktree);
+  git(cwd, ["worktree", "add", "-q", "--detach", worktree]);
   fs.writeFileSync(path.join(worktree, "left"), "x");
-  return { cwd, worktree, git };
+  return { cwd, worktree };
 }
 
 describe("removeWorktree when git does not finish", () => {
@@ -64,7 +50,7 @@ describe("removeWorktree when git does not finish", () => {
 
     expect(fake.timeouts.at(-1)).toBe(WORKTREE_REMOVE_TIMEOUT_MS);
     expect(fs.existsSync(t.worktree)).toBe(false);
-    expect(t.git("worktree", "list")).not.toContain("mullion-task-1-x");
+    expect(git(t.cwd, ["worktree", "list"])).not.toContain("mullion-task-1-x");
   });
 
   it("deletes nothing outside .mullion-worktrees/", async () => {
@@ -76,7 +62,7 @@ describe("removeWorktree when git does not finish", () => {
 
   it("does not follow a link out of .mullion-worktrees/", async () => {
     const t = repoWithWorktree(".mullion-worktrees/mullion-task-1-x");
-    const outside = tmp();
+    const outside = tempDir();
     fs.mkdirSync(path.join(outside, "victim"));
     const link = path.join(t.cwd, ".mullion-worktrees", "link");
     fs.symlinkSync(outside, link, "junction");

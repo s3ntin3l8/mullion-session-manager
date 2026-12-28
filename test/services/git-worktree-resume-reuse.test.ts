@@ -1,15 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import os from "node:os";
+import { describe, it, expect, beforeEach } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
-import { createWorktree, resumeTaskWorktree } from "../../src/services/git-worktree.js";
-import { gitEnv } from "../../src/services/git-env.js";
+import { resumeTaskWorktree } from "../../src/services/git-worktree.js";
+import { addWorktree, createRepo } from "../helpers/git-worktree-fixture.js";
 import { buildWorkerPrompt } from "../../src/services/task-prompt.js";
-
-function git(cwd: string, args: string[]) {
-  execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
-}
 
 // A failed task whose worktree was dirty keeps it on disk (removeWorktreeIfClean
 // never discards work), so Retry must adopt that checkout rather than collide
@@ -18,27 +12,12 @@ describe("resumeTaskWorktree adopting a leftover worktree", () => {
   let tmpDir: string;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-reuse-"));
-    git(tmpDir, ["init", "-b", "main"]);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    git(tmpDir, ["add", "-A"]);
-    git(tmpDir, ["commit", "-m", "initial", "--no-verify"]);
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    tmpDir = createRepo();
   });
 
   it("returns the existing worktree as reused, keeping its uncommitted changes", async () => {
     const branch = "mullion/task-8-test";
-    const created = await createWorktree({
-      cwd: tmpDir,
-      baseRef: "main",
-      seed: branch,
-      branchName: branch,
-    });
-    expect(created.created).toBe(true);
-    const worktreePath = created.path as string;
+    const worktreePath = await addWorktree(tmpDir, branch, branch);
     fs.writeFileSync(path.join(worktreePath, "wip.txt"), "uncommitted");
 
     const result = await resumeTaskWorktree(tmpDir, branch);
@@ -67,28 +46,14 @@ describe("buildWorkerPrompt reusedWorktree", () => {
 
 describe("resumeTaskWorktree with a prunable registration", () => {
   it("prunes a registration whose directory was deleted, then checks the branch out", async () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-prunable-"));
-    try {
-      git(root, ["init", "-b", "main"]);
-      fs.writeFileSync(path.join(root, "a.txt"), "a");
-      git(root, ["add", "-A"]);
-      git(root, ["commit", "-m", "initial", "--no-verify"]);
-      const branch = "mullion/task-5-test";
-      const created = await createWorktree({
-        cwd: root,
-        baseRef: "main",
-        seed: branch,
-        branchName: branch,
-      });
-      const worktreePath = created.path as string;
-      fs.rmSync(worktreePath, { recursive: true, force: true });
+    const root = createRepo();
+    const branch = "mullion/task-5-test";
+    const worktreePath = await addWorktree(root, branch, branch);
+    fs.rmSync(worktreePath, { recursive: true, force: true });
 
-      const result = await resumeTaskWorktree(root, branch);
+    const result = await resumeTaskWorktree(root, branch);
 
-      expect(result).toEqual({ path: worktreePath, branch });
-      expect(fs.existsSync(worktreePath)).toBe(true);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+    expect(result).toEqual({ path: worktreePath, branch });
+    expect(fs.existsSync(worktreePath)).toBe(true);
   });
 });

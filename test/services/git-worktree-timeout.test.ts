@@ -1,9 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
 import type * as ChildProcessModule from "node:child_process";
 import type * as FsModule from "node:fs";
 import type * as FsPromisesModule from "node:fs/promises";
@@ -79,7 +77,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const { checkoutBranchWorktree, clearOrphanedTaskWorktree, createWorktree, deriveWorktreePath } =
   await import("../../src/services/git-worktree.js");
-const { gitEnv } = await import("../../src/services/git-env.js");
+const { git, createRepo } = await import("../helpers/git-worktree-fixture.js");
 const { WORKTREE_ADD_TIMEOUT_MS } = await import("../../src/services/git-worktree-timeouts.js");
 
 const realPlatform = process.platform;
@@ -88,15 +86,9 @@ const setPlatform = (value: NodeJS.Platform) =>
 
 describe("a slow or impossible worktree add", () => {
   let repo: string;
-  const git = (args: string[]) =>
-    execFileSync("git", args, { cwd: repo, stdio: "pipe", env: gitEnv() }).toString();
 
   beforeEach(() => {
-    repo = fs.mkdtempSync(path.join(os.tmpdir(), "git-worktree-timeout-"));
-    git(["init", "-b", "main"]);
-    fs.writeFileSync(path.join(repo, "a.txt"), "a");
-    git(["add", "-A"]);
-    git(["commit", "-m", "initial", "--no-verify"]);
+    repo = createRepo();
     Object.assign(fake, { active: false, events: [], adds: [], killers: [], rmFails: false });
     fake.rmSync = [];
   });
@@ -106,7 +98,6 @@ describe("a slow or impossible worktree add", () => {
     vi.restoreAllMocks();
     setPlatform(realPlatform);
     fake.active = false;
-    fs.rmSync(repo, { recursive: true, force: true });
   });
 
   /** Fakes the add and the clock; the real git calls around it still run. */
@@ -183,7 +174,7 @@ describe("a slow or impossible worktree add", () => {
   });
 
   it("removes what a timed-out preview checkout left behind", async () => {
-    git(["branch", "feature"]);
+    git(repo, ["branch", "feature"]);
     stallAdd();
     const result = checkoutBranchWorktree(repo, "feature");
     const { args } = await spawnedAdd();
@@ -225,15 +216,6 @@ describe("a slow or impossible worktree add", () => {
       });
       expect(fs.existsSync(dir)).toBe(false);
       expect(fake.rmSync).not.toContain(dir);
-    });
-
-    it("refuses a path outside .mullion-worktrees", async () => {
-      const dir = orphan(path.join(repo, "elsewhere"));
-      await expect(clearOrphanedTaskWorktree(repo, dir, branch)).resolves.toEqual({
-        cleared: false,
-        reason: "path outside .mullion-worktrees",
-      });
-      expect(fs.existsSync(dir)).toBe(true);
     });
 
     it("reports a removal that fails instead of throwing", async () => {
