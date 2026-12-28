@@ -24,6 +24,8 @@ const { RemoteHostClient } = await import("../../src/services/remote-host-client
 // null that every caller turned into "Failed to create worktree".
 
 describe("gitStderrTail", () => {
+  const progress = Array.from({ length: 40 }, (_, i) => `Updating files:  ${i}% (${i}/40)`);
+
   it.each<[string, Parameters<typeof gitStderrTail>, string]>([
     [
       "keeps the last lines, where git prints its fatal reason",
@@ -36,22 +38,20 @@ describe("gitStderrTail", () => {
       `${"a".repeat(10)}\nfatal: no`,
     ],
     ["is empty when git printed nothing", ["\n  \n"], ""],
-  ])("%s", (_name, args, expected) => {
-    expect(gitStderrTail(...args)).toBe(expected);
-  });
-
-  it("drops carriage-return progress and keeps the errors", () => {
-    const progress = Array.from({ length: 40 }, (_, i) => `Updating files:  ${i}% (${i}/40)`);
-    const stderr =
-      `Preparing worktree (new branch 'x')\n${progress.join("\r")}\r` +
-      "error: unable to create file a/b: Filename too long\n" +
-      "Updating files: 100% (40/40)\rUpdating files: 100% (40/40), done.\n" +
-      "fatal: Could not reset index file to revision 'HEAD'.\r\n";
-    expect(gitStderrTail(stderr)).toBe(
+    [
+      "drops carriage-return progress and keeps the errors",
+      [
+        `Preparing worktree (new branch 'x')\n${progress.join("\r")}\r` +
+          "error: unable to create file a/b: Filename too long\n" +
+          "Updating files: 100% (40/40)\rUpdating files: 100% (40/40), done.\n" +
+          "fatal: Could not reset index file to revision 'HEAD'.\r\n",
+      ],
       "Preparing worktree (new branch 'x')\n" +
         "error: unable to create file a/b: Filename too long\n" +
         "fatal: Could not reset index file to revision 'HEAD'.",
-    );
+    ],
+  ])("%s", (_name, args, expected) => {
+    expect(gitStderrTail(...args)).toBe(expected);
   });
 });
 

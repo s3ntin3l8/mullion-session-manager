@@ -22,6 +22,7 @@ import {
   commitFile,
   createRepo,
   createRepoWithOrigin,
+  initRepo,
   revParse,
   tempDir,
 } from "../helpers/git-worktree-fixture.js";
@@ -250,7 +251,9 @@ describe("createWorktree (issue #271)", () => {
   });
 
   it("routes every git call through gitEnv() — a leaked GIT_DIR must not redirect it (issue #205)", async () => {
-    const otherRepo = createRepo();
+    // No commits: a leaked GIT_DIR then can't resolve `main`.
+    const otherRepo = path.join(tempDir(), "other");
+    initRepo(otherRepo);
 
     const originalEnv = { ...process.env };
     try {
