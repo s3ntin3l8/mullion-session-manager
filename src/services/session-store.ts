@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import type { getDb } from "../db/client.js";
 import { projects, sessions } from "../db/schema.js";
 
@@ -13,6 +13,8 @@ export interface SessionListFilter {
   projectId?: number;
   kind?: SessionRow["kind"];
   status?: SessionRow["status"];
+  /** false: every session that was not killed (the dashboard's poll). */
+  killed?: boolean;
   parentSessionId?: number;
 }
 
@@ -28,21 +30,20 @@ export function getProjectRow(db: Db, id: number): ProjectRow | undefined {
 
 /** Every session row matching all the given filters (none → the whole table). */
 export function listSessionRows(db: Db, filter: SessionListFilter = {}): SessionRow[] {
-  const conditions = [
-    filter.projectId !== undefined ? eq(sessions.projectId, filter.projectId) : undefined,
-    filter.kind !== undefined ? eq(sessions.kind, filter.kind) : undefined,
-    filter.status !== undefined ? eq(sessions.status, filter.status) : undefined,
-    filter.parentSessionId !== undefined
-      ? eq(sessions.parentSessionId, filter.parentSessionId)
-      : undefined,
-  ].filter((c) => c !== undefined);
-  return conditions.length > 0
-    ? db
-        .select()
-        .from(sessions)
-        .where(and(...conditions))
-        .all()
-    : db.select().from(sessions).all();
+  const { projectId, kind, status, killed, parentSessionId } = filter;
+  return db
+    .select()
+    .from(sessions)
+    .where(
+      and(
+        projectId !== undefined ? eq(sessions.projectId, projectId) : undefined,
+        kind !== undefined ? eq(sessions.kind, kind) : undefined,
+        status !== undefined ? eq(sessions.status, status) : undefined,
+        killed !== undefined ? (killed ? eq : ne)(sessions.status, "killed") : undefined,
+        parentSessionId !== undefined ? eq(sessions.parentSessionId, parentSessionId) : undefined,
+      ),
+    )
+    .all();
 }
 
 /** The stored model choices of a session (a parent's, to inherit into a child). */

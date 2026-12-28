@@ -16,7 +16,7 @@ const READ_NOTE =
 
 export const listTasks = {
   name: "list_tasks",
-  description: `List Task Master tasks, optionally filtered by status or projectId. ${READ_NOTE}`,
+  description: `List Task Master tasks, optionally filtered by status or projectId. An archived task comes without its reviewFindings: use get_task. ${READ_NOTE}`,
   inputSchema: {
     type: "object",
     properties: {

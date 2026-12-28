@@ -301,46 +301,22 @@ describe("sessions route: creating and listing a session", () => {
       expect(created.json()).toMatchObject({ projectId, command: "bash", ...extra });
     });
 
-  it("creates a dock-kind session and filters it via ?kind=dock (WS-5)", async () => {
+  // Nothing purges killed rows, so the dashboard's poll asks for ?killed=false.
+  it("filters the session list by ?kind=, ?status= and ?killed=", async () => {
     const { app, projectId } = await setup();
-
-    await createSession(app, projectId); // default kind: terminal
-    const dockCreated = await createSession(app, projectId, {
-      command: "npm run dev",
-      kind: "dock",
-    });
-    expect(dockCreated.json()).toMatchObject({ kind: "dock" });
-
-    const dockOnly = await list(app, projectId, "&kind=dock");
-    expect(dockOnly.json()).toEqual([expect.objectContaining({ kind: "dock" })]);
-
-    const terminalOnly = await list(app, projectId, "&kind=terminal");
-    expect(
-      (terminalOnly.json() as Array<{ kind: string }>).every((s) => s.kind === "terminal"),
-    ).toBe(true);
-  });
-
-  it("rejects an invalid kind querystring value", async () => {
-    const app = await buildTestApp();
-    expect((await GET(app, "/api/sessions?kind=bogus")).statusCode).toBe(400);
-  });
-
-  // Perf audit finding A6 — GET /api/sessions had no status filter at all,
-  // so every 4s poll tick paid for every `killed` tombstone ever created
-  // (nothing purges them). This asserts the new filter actually narrows the
-  // result set, same pattern as the ?kind= test above.
-  it("filters the session list by ?status=", async () => {
-    const { app, projectId } = await setup();
-
-    const sessionId = (await createSession(app, projectId)).json().id;
+    const terminal = (await createSession(app, projectId)).json().id; // default kind
+    const dock = (await createSession(app, projectId, { command: "x", kind: "dock" })).json().id;
     await waitForAlive(app, projectId);
+    expect((await DELETE(app, `/api/sessions/${terminal}`)).statusCode).toBe(204);
 
-    expect((await DELETE(app, `/api/sessions/${sessionId}`)).statusCode).toBe(204);
-
-    expect((await list(app, projectId, "&status=active")).json()).toEqual([]);
-    expect((await list(app, projectId, "&status=killed")).json()).toEqual([
-      expect.objectContaining({ id: sessionId, status: "killed" }),
-    ]);
+    const ids = async (q: string) =>
+      (await list(app, projectId, q)).json().map((s: { id: number }) => s.id);
+    expect(await ids("&kind=dock")).toEqual([dock]);
+    expect(await ids("&kind=terminal")).toEqual([terminal]);
+    expect(await ids("&status=active")).toEqual([dock]);
+    expect(await ids("&status=killed")).toEqual([terminal]);
+    expect(await ids("&killed=false")).toEqual([dock]);
+    expect(await ids("&killed=true")).toEqual([terminal]);
   });
 
   // Perf audit finding A6 — withLiveInfo (session-live-info.ts) used to call

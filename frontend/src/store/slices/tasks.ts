@@ -6,10 +6,10 @@ import { watchSettings } from "../settingsSync.js";
 import { resolveTaskMaster } from "../../taskConfig.js";
 import { describeError } from "../../lib/describeError.js";
 import { askAboutPrerequisites, askPrompt } from "../../claimPrerequisites.js";
+import { createRefreshQueue, endedRowsChanged, refreshList } from "../helpers.js";
 import type { DashboardState, TasksSlice } from "../types.js";
 
-// Dedups overlapping refreshTasks() calls (same shape as
-// gitStatusesRefreshInFlight in slices/git.ts). taskMasterEnv (the six
+// taskMasterEnv (the six
 // deploy-time MULLION_TASK_* values) IS server-restart-only, so it's
 // fetched via GET /api/server-info once and cached in state rather than on
 // every refreshTasks tick. taskMasterEnabled itself, however, is no longer
@@ -20,19 +20,7 @@ import type { DashboardState, TasksSlice } from "../types.js";
 // retries on the next call (taskMasterEnvLoaded stays false).
 // clearTaskMasterEnvCacheForTests below resets it between test cases — same
 // precedent as agent-detect.ts's clearAgentsCacheForTests.
-let tasksRefreshInFlight: Promise<void> | null = null;
-// Independent review, PR #477 — a plain "return the in-flight promise"
-// dedup (refreshGitStatuses's own shape) is wrong for refreshTasks
-// specifically: every task mutation (createTask/updateTask/...) calls
-// refreshTasks() *after* its own write lands, precisely to pick that write
-// up. If a refresh was already in flight when the mutation's PATCH/POST
-// resolved, that in-flight GET was very likely issued *before* the write —
-// deduping onto it silently drops the mutation's own result, visible for
-// up to a full TASKS_REFRESH_EVERY_N_TICKS tick (~60s). Set when a call
-// arrives while one is already running; the running call's own loop
-// re-fetches once more before resolving, so every caller's returned
-// promise reflects state at least as fresh as when IT was called.
-let tasksRefreshQueued = false;
+const tasksQueue = createRefreshQueue();
 let taskMasterEnvLoaded = false;
 
 export function clearTaskMasterEnvCacheForTests(): void {
@@ -64,14 +52,6 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
     // here against the settings already in state, and independently
     // recomputed by slices/ui.ts's applySettings whenever settings change.
     refreshTasks: () => {
-      if (tasksRefreshInFlight) {
-        // See tasksRefreshQueued's own doc comment above — this makes the
-        // running call loop once more instead of just deduping onto a fetch
-        // that may already be stale relative to this call.
-        tasksRefreshQueued = true;
-        return tasksRefreshInFlight;
-      }
-
       const fetchOnce = async () => {
         if (!taskMasterEnvLoaded) {
           try {
@@ -92,7 +72,12 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
           }
         }
         try {
-          const tasks = await api.listTasks();
+          const tasks = await refreshList(
+            get().tasks,
+            (t) => t.archivedAt !== null,
+            () => api.listTasks({ archived: false }),
+            api.listTasks,
+          );
           set({ tasks, tasksLoaded: true, tasksError: null });
         } catch (err) {
           console.warn("[tasks] refreshTasks failed", err);
@@ -119,17 +104,7 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
         }
       };
 
-      const run = async () => {
-        do {
-          tasksRefreshQueued = false;
-          await fetchOnce();
-        } while (tasksRefreshQueued);
-      };
-
-      tasksRefreshInFlight = run().finally(() => {
-        tasksRefreshInFlight = null;
-      });
-      return tasksRefreshInFlight;
+      return tasksQueue.run(fetchOnce);
     },
 
     createTask: async (projectId, title, body, opts) => {
@@ -146,6 +121,7 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
 
     deleteTask: async (id, opts) => {
       const result = await api.deleteTask(id, opts);
+      endedRowsChanged();
       void get().refreshTasks();
       // The task is gone, but part of an Abandon's cleanup may or may not have
       // run: say so where it will be seen after the panel closes.
@@ -168,6 +144,7 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
 
     clearDoneTasks: async (opts) => {
       const result = await api.clearDoneTasks(opts);
+      endedRowsChanged();
       void get().refreshTasks();
       return result;
     },
@@ -319,7 +296,7 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
 
     startTasksStream: () => {
       // Debounced refetch, not payload-driven patching — refreshTasks()
-      // already has queue-once-more semantics (tasksRefreshQueued, above)
+      // already has queue-once-more semantics (createRefreshQueue)
       // that make a refetch safe to call from here without a second dedup
       // mechanism. The 60s poll (SessionsSlice's startLiveRefresh) stays as
       // the fallback for whenever this channel is disconnected or

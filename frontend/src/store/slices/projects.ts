@@ -1,3 +1,4 @@
+import { endedRowsChanged } from "../helpers.js";
 import type { StateCreator } from "zustand";
 import { api } from "../../api/index.js";
 import { describeError } from "../../lib/describeError.js";
@@ -65,6 +66,7 @@ export const createProjectsSlice: StateCreator<DashboardState, [], [], ProjectsS
 
   deleteProject: async (id) => {
     await api.deleteProject(id);
+    endedRowsChanged();
     get().clearScaffoldDraft(id);
     await Promise.all([get().refreshProjects(), get().refreshSessions()]);
   },

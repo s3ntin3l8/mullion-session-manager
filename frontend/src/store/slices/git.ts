@@ -6,7 +6,9 @@ import type {
   GitHubPRsStatus,
   RepairOutcome,
   RepairPlan,
+  Session,
 } from "../../api/index.js";
+import { pruneSessionKeyedRecord } from "../helpers.js";
 import type { DashboardState, GitSlice } from "../types.js";
 
 // Dedups overlapping refreshGitStatuses() calls — mirrors git-status.ts's own
@@ -20,16 +22,37 @@ import type { DashboardState, GitSlice } from "../types.js";
 // #164). Sharing one in-flight promise across overlapping callers, instead
 // of each starting its own fetch batch, removes the race entirely rather
 // than just narrowing it.
-let gitStatusesRefreshInFlight: Promise<void> | null = null;
-// Issue #2991: whether the running batch above already covers exited sessions.
-// An `includeExited` call that finds an active-only batch running must not
-// join it (its exited ids would silently never be fetched), so it chains after.
-let gitStatusesInFlightIncludesExited = false;
-// Same dedup shape as gitStatusesRefreshInFlight above, for the diff-stats
-// batch (issue #202) — a distinct endpoint/cache, so it needs its own guard
-// rather than sharing that one.
-let gitDiffStatsRefreshInFlight: Promise<void> | null = null;
-let gitDiffStatsInFlightIncludesExited = false;
+//
+// Issue #2991: an `includeExited` call that finds an active-only batch running
+// must not join it (its exited ids would silently never be fetched), so it
+// chains after.
+type SessionScope = { includeExited?: boolean };
+function shareBatch() {
+  let running: Promise<void> | null = null;
+  let coversExited = false;
+  const share = (opts: SessionScope | undefined, batch: () => Promise<void>): Promise<void> => {
+    const includeExited = opts?.includeExited === true;
+    if (running)
+      return !includeExited || coversExited ? running : running.then(() => share(opts, batch));
+    coversExited = includeExited;
+    return (running = batch().finally(() => {
+      running = null;
+    }));
+  };
+  return share;
+}
+const shareGitStatuses = shareBatch();
+const shareGitDiffStats = shareBatch();
+
+// Terminal sessions that are active or exited, never killed: the scope of
+// Sidebar.tsx's own row filter, deliberately NOT narrowed by hideEndedSessions
+// (a display toggle). `sessionIds` are the ones this batch asks for.
+function gitSessionIds(sessions: Session[], opts: SessionScope | undefined) {
+  const listed = sessions.filter((s) => s.kind === "terminal" && s.status !== "killed");
+  const asked = opts?.includeExited ? listed : listed.filter((s) => s.status === "active");
+  return { listedIds: listed.map((s) => s.id), sessionIds: asked.map((s) => s.id) };
+}
+
 // Same dedup shape again, for the slower-cadence branches/worktrees + PR
 // list refresh (issue #202) — see refreshGitRefs's own doc comment for why
 // this runs on a different cadence than the two above.
@@ -45,19 +68,6 @@ let gitRefsRefreshInFlight: Promise<void> | null = null;
 // wins over anything scoped queued alongside it, since it already needs
 // every project.
 let gitRefsRequeue: { scoped: boolean; ids: Set<number> } | null = null;
-
-// Issue #2991: a refresh that has nothing to request (only exited sessions are
-// listed, on an active-only tick) still has to forget sessions that were killed
-// or removed. Returns a pruned copy of `map`, or null when nothing was stale —
-// so the common case sets no state and re-renders nothing.
-function prunedTo<T>(map: Record<number, T>, listedIds: number[]): Record<number, T> | null {
-  const keep = new Set(listedIds);
-  const keys = Object.keys(map);
-  if (keys.every((k) => keep.has(Number(k)))) return null;
-  return Object.fromEntries(
-    keys.filter((k) => keep.has(Number(k))).map((k) => [k, map[Number(k)]]),
-  );
-}
 
 export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (set, get) => ({
   gitStatuses: {},
@@ -93,24 +103,10 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
   // call per tick for nothing. `includeExited` (the slow ~60 s cadence in
   // startLiveRefresh) refreshes them too; between those, their last value is
   // kept, not dropped.
-  refreshGitStatuses: (opts) => {
-    const includeExited = opts?.includeExited === true;
-    if (gitStatusesRefreshInFlight) {
-      if (!includeExited || gitStatusesInFlightIncludesExited) return gitStatusesRefreshInFlight;
-      return gitStatusesRefreshInFlight.then(() => get().refreshGitStatuses(opts));
-    }
-
-    const run = async () => {
+  refreshGitStatuses: (opts) =>
+    shareGitStatuses(opts, async () => {
       const projectIds = get().projects.map((p) => p.id);
-      // Same "still active or exited, never killed" scope as Sidebar.tsx's
-      // own session-row filter — deliberately NOT further narrowed by
-      // hideEndedSessions, which is a display-only toggle a user can flip
-      // back on without this data needing a fresh fetch first.
-      const listed = get().sessions.filter((s) => s.kind === "terminal" && s.status !== "killed");
-      const listedIds = listed.map((s) => s.id);
-      const sessionIds = listed
-        .filter((s) => includeExited || s.status === "active")
-        .map((s) => s.id);
+      const { listedIds, sessionIds } = gitSessionIds(get().sessions, opts);
       if (projectIds.length === 0 && listedIds.length === 0) {
         set({ gitStatuses: {}, gitProblems: {}, sessionGitStatuses: {} });
         return;
@@ -119,8 +115,11 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
       // to ask for (a parameterless request would just be wasted), but a killed
       // session's last value must still go.
       if (projectIds.length === 0 && sessionIds.length === 0) {
-        const pruned = prunedTo(get().sessionGitStatuses, listedIds);
-        if (pruned) set({ sessionGitStatuses: pruned });
+        const sessionGitStatuses = pruneSessionKeyedRecord(
+          get().sessionGitStatuses,
+          new Set(listedIds),
+        );
+        if (sessionGitStatuses !== get().sessionGitStatuses) set({ sessionGitStatuses });
         return;
       }
 
@@ -144,34 +143,16 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
       } catch (err) {
         console.warn("[git] refreshGitStatuses batch failed", err);
       }
-    };
-
-    gitStatusesInFlightIncludesExited = includeExited;
-    gitStatusesRefreshInFlight = run().finally(() => {
-      gitStatusesRefreshInFlight = null;
-      gitStatusesInFlightIncludesExited = false;
-    });
-    return gitStatusesRefreshInFlight;
-  },
+    }),
 
   // Batch diff-stats fetch (issue #202, greenfield) — same shape/dedup/
   // last-known-good pattern as refreshGitStatuses above, but its own
-  // separate endpoint/cache and in-flight guard (gitDiffStatsRefreshInFlight).
+  // separate endpoint/cache and in-flight guard.
   // Active sessions only unless `includeExited` — see refreshGitStatuses above
   // (issue #2991).
-  refreshGitDiffStats: (opts) => {
-    const includeExited = opts?.includeExited === true;
-    if (gitDiffStatsRefreshInFlight) {
-      if (!includeExited || gitDiffStatsInFlightIncludesExited) return gitDiffStatsRefreshInFlight;
-      return gitDiffStatsRefreshInFlight.then(() => get().refreshGitDiffStats(opts));
-    }
-
-    const run = async () => {
-      const listed = get().sessions.filter((s) => s.kind === "terminal" && s.status !== "killed");
-      const listedIds = listed.map((s) => s.id);
-      const sessionIds = listed
-        .filter((s) => includeExited || s.status === "active")
-        .map((s) => s.id);
+  refreshGitDiffStats: (opts) =>
+    shareGitDiffStats(opts, async () => {
+      const { listedIds, sessionIds } = gitSessionIds(get().sessions, opts);
       if (listedIds.length === 0) {
         set({ gitDiffStats: {} });
         return;
@@ -180,8 +161,8 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
       // tick: nothing to ask for, and their last stats stay. Anything killed
       // since is still dropped.
       if (sessionIds.length === 0) {
-        const pruned = prunedTo(get().gitDiffStats, listedIds);
-        if (pruned) set({ gitDiffStats: pruned });
+        const gitDiffStats = pruneSessionKeyedRecord(get().gitDiffStats, new Set(listedIds));
+        if (gitDiffStats !== get().gitDiffStats) set({ gitDiffStats });
         return;
       }
 
@@ -196,15 +177,7 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
       } catch (err) {
         console.warn("[git] refreshGitDiffStats batch failed", err);
       }
-    };
-
-    gitDiffStatsInFlightIncludesExited = includeExited;
-    gitDiffStatsRefreshInFlight = run().finally(() => {
-      gitDiffStatsRefreshInFlight = null;
-      gitDiffStatsInFlightIncludesExited = false;
-    });
-    return gitDiffStatsRefreshInFlight;
-  },
+    }),
 
   // Branches + worktrees + open-PR list per project (issue #202). Batched
   // into a single GET /api/projects/git-refs request (issue #1007) —

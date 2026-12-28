@@ -1,3 +1,4 @@
+import { endedRowsChanged } from "../helpers.js";
 import type { StateCreator } from "zustand";
 import { api } from "../../api/index.js";
 import type { DashboardState, HostsSlice } from "../types.js";
@@ -32,6 +33,7 @@ export const createHostsSlice: StateCreator<DashboardState, [], [], HostsSlice> 
 
   deleteHost: async (id, opts) => {
     await api.deleteHost(id, opts);
+    endedRowsChanged();
     // A cascade delete also removes the host's projects/sessions
     // server-side — refresh all three so the sidebar doesn't keep
     // showing now-deleted rows until the next unrelated refresh.

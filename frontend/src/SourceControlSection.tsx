@@ -240,7 +240,7 @@ function SourceControlView({
       // Two separate staleness traps, both avoided here:
       //  1. Deliberately NOT store.refreshGitStatuses() — that batch call
       //     dedupes against the 4s live-refresh's own in-flight request
-      //     (gitStatusesRefreshInFlight in store.ts), so a click mid-tick
+      //     (shareBatch in store/slices/git.ts), so a click mid-tick
       //     would await a request issued *before* this fetch landed.
       //  2. `fresh: true` bypasses the backend's own ~5s git-status cache
       //     (git-status.ts's CACHE_TTL_MS) — without it, the direct call

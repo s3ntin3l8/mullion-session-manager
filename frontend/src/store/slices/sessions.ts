@@ -2,7 +2,12 @@ import type { StateCreator, StoreApi } from "zustand";
 import { api, AuthExpiredError, RateLimitedError } from "../../api/index.js";
 import type { PreparingCheckoutResponse, Session } from "../../api/index.js";
 import { BACKEND_UNREACHABLE_THRESHOLD, LIVE_REFRESH_INTERVAL_MS } from "../constants.js";
-import { pruneDismissedEventKeys, pruneSessionKeyedRecord } from "../helpers.js";
+import {
+  createRefreshQueue,
+  pruneDismissedEventKeys,
+  pruneSessionKeyedRecord,
+  refreshList,
+} from "../helpers.js";
 import { writeDismissedEventKeys } from "../../lib/persistedState.js";
 import type { DashboardState, SessionsSlice } from "../types.js";
 
@@ -39,32 +44,7 @@ export function __resetSessionRefreshBlockForTests(): void {
   consecutiveSessionFetchFailures = 0;
 }
 
-// In-flight coalescing (issue #1008) — refreshSessions had no dedupe at
-// all, unlike its sibling refreshGitStatuses' gitStatusesRefreshInFlight
-// (slices/git.ts): Sidebar.tsx's own mount fetch and startLiveRefresh's
-// immediate first tick both call it independently, which is what actually
-// fired 3 near-simultaneous GET /api/sessions in the 0.3.8 incident.
-//
-// Deliberately NOT a bare "return the currently-running promise" dedup
-// like refreshGitStatuses/refreshGitRefs use — those are safe because
-// every caller only wants "whatever the latest periodic fetch returns."
-// refreshSessions is different: createSession/renameSession/deleteSession/
-// promoteSession/declinePromote all `await get().refreshSessions()`
-// specifically to see their OWN just-completed mutation reflected. If a
-// concurrent call arrived, a bare dedup could hand a mutation's caller
-// back an already-in-flight fetch that STARTED BEFORE that mutation's own
-// POST even resolved — the mutation would appear to silently not have
-// happened until the next unrelated refresh.
-//
-// So: a call that arrives while a fetch is already running does NOT share
-// that fetch. It shares a QUEUED run instead — one fresh fetch that starts
-// only after the current one finishes, guaranteeing its own GET fires
-// strictly after whatever the caller just awaited (its mutation's POST).
-// Concurrent queuers share the same queued run (further coalescing), which
-// is safe: they all only need "the next state after whatever's currently
-// in flight resolves," and they all get exactly that.
-let refreshSessionsActiveRun: Promise<void> | null = null;
-let refreshSessionsQueuedRun: Promise<void> | null = null;
+const sessionsQueue = createRefreshQueue();
 
 // Issue #2255 — sessions createSession() put into the store from the POST's
 // own response, before any list fetch has seen them. A list fetch that was
@@ -109,8 +89,7 @@ function publishCreatedSession(
 }
 
 export function __resetRefreshSessionsInFlightForTests(): void {
-  refreshSessionsActiveRun = null;
-  refreshSessionsQueuedRun = null;
+  sessionsQueue.resetForTests();
   pendingCreatedSessions.clear();
 }
 
@@ -176,7 +155,14 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
   refreshSessions: () => {
     const runOnce = async (): Promise<void> => {
       try {
-        const sessions = withPendingCreated(await api.listSessions());
+        const sessions = withPendingCreated(
+          await refreshList(
+            get().sessions,
+            (s) => s.status === "killed",
+            () => api.listSessions({ killed: false }),
+            api.listSessions,
+          ),
+        );
         // Prune the three per-session-id maps down to only currently-live
         // session ids — see pruneSessionKeyedRecord's own doc comment
         // (store/helpers.ts) for the exact boundary (gone-from-the-API-
@@ -256,37 +242,9 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
       }
     };
 
-    // Coalesce concurrent callers WITHOUT sharing an already-in-flight
-    // fetch (see the long comment on refreshSessionsActiveRun/
-    // refreshSessionsQueuedRun above for why a bare "return the current
-    // promise" dedup — safe for refreshGitStatuses/refreshGitRefs — is
-    // wrong here). A call that arrives while one is running gets a shared
-    // QUEUED run instead: one fresh runOnce() that starts only once the
-    // current one settles (success or failure — .catch(() => {}) below
-    // exists purely to normalize that outcome so the queued run always
-    // starts, never inherits the current run's rejection).
-    if (refreshSessionsActiveRun) {
-      if (!refreshSessionsQueuedRun) {
-        refreshSessionsQueuedRun = refreshSessionsActiveRun
-          .catch(() => {})
-          .then(() => {
-            refreshSessionsQueuedRun = null;
-            if (get().sessionExpired) {
-              throw new AuthExpiredError();
-            }
-            refreshSessionsActiveRun = runOnce().finally(() => {
-              refreshSessionsActiveRun = null;
-            });
-            return refreshSessionsActiveRun;
-          });
-      }
-      return refreshSessionsQueuedRun;
-    }
-
-    refreshSessionsActiveRun = runOnce().finally(() => {
-      refreshSessionsActiveRun = null;
+    return sessionsQueue.run(runOnce, () => {
+      if (get().sessionExpired) throw new AuthExpiredError();
     });
-    return refreshSessionsActiveRun;
   },
 
   createSession: async (projectId, command, opts) => {

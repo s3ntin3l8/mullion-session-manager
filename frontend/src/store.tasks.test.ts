@@ -130,7 +130,9 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
     await useDashboardStore.getState().refreshTasks();
     await useDashboardStore.getState().refreshTasks();
     expect(serverInfoCalls).toBe(1);
-    expect(fetchMock.mock.calls.filter((c) => String(c[0]) === "/api/tasks")).toHaveLength(3);
+    expect(fetchMock.mock.calls.filter((c) => String(c[0]).startsWith("/api/tasks"))).toHaveLength(
+      3,
+    );
   });
 
   it("preserves the previous task list on a transient GET /api/tasks failure", async () => {
@@ -145,11 +147,77 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
     expect(useDashboardStore.getState().tasks).toEqual([TASK]);
   });
 
-  it("dedups overlapping calls onto the same returned promise", async () => {
-    const first = useDashboardStore.getState().refreshTasks();
-    const second = useDashboardStore.getState().refreshTasks();
-    expect(second).toBe(first);
-    await Promise.all([first, second]);
+  it("refreshes only the open tasks, keeps archived ones, and reloads all when a task leaves the board", async () => {
+    const archived = { ...TASK, id: 2, status: "done", archivedAt: "2026-01-01T00:00:00.000Z" };
+    let all = [TASK, archived];
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
+      jsonResponse(
+        200,
+        String(input) === "/api/tasks" ? all : all.filter((t) => t.archivedAt === null),
+      ),
+    );
+    const refresh = async () => {
+      fetchMock.mockClear();
+      await useDashboardStore.getState().refreshTasks();
+      return fetchMock.mock.calls
+        .map((c) => String(c[0]))
+        .filter((u) => u.startsWith("/api/tasks"));
+    };
+
+    expect(await refresh()).toEqual(["/api/tasks"]);
+    expect(await refresh()).toEqual(["/api/tasks?archived=false"]);
+    expect(useDashboardStore.getState().tasks).toEqual([TASK, archived]);
+
+    all = [{ ...TASK, status: "done", archivedAt: "2026-01-02T00:00:00.000Z" }];
+    expect(await refresh()).toEqual(["/api/tasks?archived=false", "/api/tasks"]);
+    expect(useDashboardStore.getState().tasks).toEqual(all);
+
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
+    expect(await refresh()).toEqual(["/api/tasks"]);
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["deleteTask", () => useDashboardStore.getState().deleteTask(2)],
+    ["clearDoneTasks", () => useDashboardStore.getState().clearDoneTasks()],
+  ])("drops a deleted archived task after %s, also during a full load", async (_name, remove) => {
+    const archived = { ...TASK, id: 2, status: "done", archivedAt: "2026-01-01T00:00:00.000Z" };
+    let all = [TASK, archived];
+    let release: (() => void) | undefined;
+    let hold = false;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? "GET") !== "GET") {
+        all = [TASK];
+        return jsonResponse(200, {});
+      }
+      const rows = String(input) === "/api/tasks" ? all : [TASK];
+      if (hold && String(input) === "/api/tasks")
+        await new Promise<void>((resolve) => (release = resolve));
+      return jsonResponse(200, rows);
+    });
+    const { refreshTasks } = useDashboardStore.getState();
+    const settled = () =>
+      vi.waitFor(() => expect(useDashboardStore.getState().tasks).toEqual([TASK]));
+    const nextMs = () => new Promise((resolve) => setTimeout(resolve, 2));
+
+    await refreshTasks();
+    await nextMs();
+    await remove();
+    await settled();
+
+    // Again, with the delete landing while a full load that still has the row runs.
+    all = [TASK, archived];
+    useDashboardStore.setState({ tasks: [] });
+    hold = true;
+    void refreshTasks();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await nextMs();
+    await remove();
+    await nextMs();
+    hold = false;
+    release!();
+    await refreshTasks();
+    await settled();
   });
 
   it("re-fetches once more when a call arrives while one is already in flight, instead of silently dropping it (independent review, PR #477)", async () => {
@@ -158,38 +226,40 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
     // window unambiguous.
     await useDashboardStore.getState().refreshTasks();
 
+    const written = { ...TASK, title: "written meanwhile" };
     let releaseFirst: (() => void) | undefined;
     let tasksCallCount = 0;
     fetchMock.mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url !== "/api/tasks") throw new Error(`unhandled fetch in test: ${url}`);
+      if (!url.startsWith("/api/tasks")) throw new Error(`unhandled fetch in test: ${url}`);
       tasksCallCount++;
       if (tasksCallCount === 1) {
         // Simulates a still-in-flight GET issued before a mutation's own
         // write landed — held open until the test releases it below.
         return new Promise<Response>((resolve) => {
-          releaseFirst = () => resolve(jsonResponse(200, []));
+          releaseFirst = () => resolve(jsonResponse(200, [TASK]));
         });
       }
       // The second call reflects state a mutation has since changed —
       // this is what a real createTask/updateTask/... call's own
       // `refreshTasks()` is trying to observe.
-      return Promise.resolve(jsonResponse(200, [TASK]));
+      return Promise.resolve(jsonResponse(200, [written]));
     });
 
-    const first = useDashboardStore.getState().refreshTasks();
+    void useDashboardStore.getState().refreshTasks();
     await vi.waitFor(() => expect(releaseFirst).toBeDefined());
 
     // Simulates the mutation's own post-write refreshTasks() call, arriving
     // while the (now-stale) first GET is still in flight.
     const second = useDashboardStore.getState().refreshTasks();
-    expect(second).toBe(first);
+    const third = useDashboardStore.getState().refreshTasks();
+    expect(third).toBe(second);
 
     releaseFirst!();
-    await first;
+    await second;
 
     expect(tasksCallCount).toBe(2);
-    expect(useDashboardStore.getState().tasks).toEqual([TASK]);
+    expect(useDashboardStore.getState().tasks).toEqual([written]);
   });
 
   it("claimTask returns the spawned session and refreshes sessions + tasks", async () => {

@@ -12,6 +12,80 @@ import {
 import type { ResolvedTheme, ViewMode } from "./types.js";
 
 /**
+ * Runs one refresh at a time. A call that arrives during a run shares ONE
+ * further run that starts after it, never the running one: a caller that just
+ * wrote something must not get a response from before its own write (#1008,
+ * PR #477). That further run does not inherit the running one's failure;
+ * `beforeQueued` may throw to skip it.
+ */
+export function createRefreshQueue() {
+  let active: Promise<void> | null = null;
+  let queued: Promise<void> | null = null;
+  return {
+    run(refresh: () => Promise<void>, beforeQueued?: () => void): Promise<void> {
+      const start = () =>
+        (active = refresh().finally(() => {
+          active = null;
+        }));
+      if (!active && !queued) return start();
+      return (queued ??= (active ?? Promise.resolve())
+        .catch(() => {})
+        .then(() => {
+          queued = null;
+          beforeQueued?.();
+          return start();
+        }));
+    },
+    resetForTests() {
+      active = queued = null;
+    },
+  };
+}
+
+/** How long the ended rows of a list are kept before they are loaded again. */
+const FULL_LIST_MAX_AGE_MS = 10 * 60_000;
+/** When a list `refreshList` returned was last loaded in full. */
+const fullLoadedAt = new WeakMap<object, number>();
+let endedRowsChangedAt = 0;
+
+/** Call after deleting or changing rows that may have ended: the next refresh
+ * of either list loads everything, also when a refresh is running now. */
+export function endedRowsChanged(): void {
+  endedRowsChangedAt = Date.now();
+}
+
+/**
+ * Refresh a list whose ended rows (killed sessions, archived tasks) pile up
+ * and rarely change: load the open rows and keep the ended ones of `known`.
+ * Loads everything when an open row is gone (it ended, or was deleted), when
+ * `known` did not come from here (first load, a local edit), after
+ * `endedRowsChanged`, and every ten minutes, which picks up another client's
+ * change to a row that had already ended.
+ */
+export async function refreshList<T extends { id: number }>(
+  known: T[],
+  isEnded: (row: T) => boolean,
+  loadOpen: () => Promise<T[]>,
+  loadAll: () => Promise<T[]>,
+): Promise<T[]> {
+  const fullAt = fullLoadedAt.get(known) ?? 0;
+  if (fullAt > endedRowsChangedAt && Date.now() - fullAt < FULL_LIST_MAX_AGE_MS) {
+    const open = await loadOpen();
+    const openIds = new Set(open.map((row) => row.id));
+    const others = known.filter((row) => !openIds.has(row.id));
+    if (others.every(isEnded)) {
+      const rows = [...open, ...others];
+      fullLoadedAt.set(rows, fullAt);
+      return rows;
+    }
+  }
+  const startedAt = Date.now();
+  const rows = await loadAll();
+  fullLoadedAt.set(rows, startedAt);
+  return rows;
+}
+
+/**
  * Task Master is OFF, and known to be (#2461): settings and server-info have
  * both loaded. `taskMasterEnabled` starts false and stays so until they do, so
  * a check on it alone would treat every cold start as "off" and throw away a
@@ -225,6 +299,14 @@ export function addEvent(
   return { ...events, [event.sessionId]: next };
 }
 
+// Returns the SAME reference when nothing was dropped: a no-op prune must not
+// give a slice's subscribers a new identity every tick.
+function pruneRecord<R extends object>(record: R, keep: (key: string) => boolean): R {
+  const entries = Object.entries(record);
+  const kept = entries.filter(([key]) => keep(key));
+  return kept.length === entries.length ? record : (Object.fromEntries(kept) as R);
+}
+
 // P6 perf/correctness fix — `events`, `lastSeenSeq`, and
 // `dismissedEventKeys` are keyed by session id and, unlike `gitStatuses`
 // (which refreshGitStatuses rebuilds fresh from the live session id list
@@ -249,19 +331,7 @@ export function pruneSessionKeyedRecord<T>(
   record: Record<number, T>,
   liveIds: ReadonlySet<number>,
 ): Record<number, T> {
-  const keys = Object.keys(record);
-  // Fast path returns the SAME reference (not a fresh shallow copy) when
-  // there's nothing to prune — a no-op prune must not itself manufacture a
-  // new identity every tick for whatever's selecting this slice, which
-  // would undo this same PR's P1 fine-grained-selector work for any
-  // events/lastSeenSeq subscriber.
-  if (keys.every((k) => liveIds.has(Number(k)))) return record;
-  const next: Record<number, T> = {};
-  for (const key of keys) {
-    const id = Number(key);
-    if (liveIds.has(id)) next[id] = record[id];
-  }
-  return next;
+  return pruneRecord(record, (key) => liveIds.has(Number(key)));
 }
 
 // Same shape as pruneSessionKeyedRecord above, but `dismissedEventKeys` is
@@ -273,22 +343,13 @@ export function pruneDismissedEventKeys(
   record: Record<string, true>,
   liveIds: ReadonlySet<number>,
 ): Record<string, true> {
-  const keys = Object.keys(record);
-  const isLive = (key: string): boolean => {
-    // Every key in this map is written by dismissEvent() via eventKey()
-    // above, so this should always parse — but a key this prune pass
-    // can't confidently attribute to a session id is kept, not dropped:
-    // this pass only removes keys it can PROVE belong to a gone session.
+  // Every key in this map is written by dismissEvent() via eventKey()
+  // above, so this should always parse — but a key this prune pass
+  // can't confidently attribute to a session id is kept, not dropped:
+  // this pass only removes keys it can PROVE belong to a gone session.
+  return pruneRecord(record, (key) => {
     const sep = key.indexOf(":");
-    if (sep <= 0) return true;
     const sessionId = Number(key.slice(0, sep));
-    if (!Number.isFinite(sessionId)) return true;
-    return liveIds.has(sessionId);
-  };
-  if (keys.every(isLive)) return record;
-  const next: Record<string, true> = {};
-  for (const key of keys) {
-    if (isLive(key)) next[key] = record[key];
-  }
-  return next;
+    return sep <= 0 || !Number.isFinite(sessionId) || liveIds.has(sessionId);
+  });
 }
