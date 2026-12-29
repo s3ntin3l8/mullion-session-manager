@@ -288,8 +288,8 @@ export interface CwdChangedHookMessage {
    * opens it when it resolves inside the CLI's own config directory. */
   transcriptPath?: string;
   /** Claude Code's own `session_id` — the conversation id `claude --resume`
-   * takes. Rides on this message exactly like `transcriptPath` above. Absent
-   * for every other CLI (opencode reports its own through `agent_session`). */
+   * takes, or grok's, for `grok --resume`. Rides on this message exactly like
+   * `transcriptPath` above. Absent for every other CLI (opencode reports its own through `agent_session`). */
   sessionId?: string;
 }
 

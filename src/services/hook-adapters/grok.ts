@@ -37,10 +37,11 @@ import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./typ
 import { writeUserConfig } from "./write-user-config.js";
 
 const GROK_COMMAND_RE = /^(?:\S*\/)?grok(?:\s|$)/;
-const TRUST_FLAG_RE = /(?:^|\s)--trust(?:\s|$)/;
-/** Flags that already pick a conversation (or a new worktree) to open. */
+/** Already trusted, or ended by `--`, after which a flag is prompt text. */
+const NO_TRUST_FLAG_RE = /(?:^|\s)--(?:trust)?(?:\s|$)/;
+/** Flags that already pick a conversation (or a new worktree), or that `--`. */
 const SESSION_FLAG_RE =
-  /(?:^|\s)(?:-[rcsw]\S*|--(?:resume|continue|session-id|fork|fork-session|worktree)(?:[\s=]|$))/;
+  /(?:^|\s)(?:-[rcsw]\S*|--(?:|resume|continue|session-id|fork|fork-session|worktree)(?:[\s=]|$))/;
 
 /** The tools whose end Mullion reads: file edits, shell commands and todos for
  * what they say, the rest because they can hold a permission prompt open. Grok
@@ -115,7 +116,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   return {
     envAdditions: { GROK_SHARED_DAEMON: "0" },
     commandTransform: (command) =>
-      ctx.skipPermissions && !TRUST_FLAG_RE.test(command) ? `${command} --trust` : command,
+      ctx.skipPermissions && !NO_TRUST_FLAG_RE.test(command) ? `${command} --trust` : command,
   };
 }
 

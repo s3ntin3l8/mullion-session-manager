@@ -95,6 +95,7 @@ describe("grokAdapter", () => {
       grokAdapter.prepareLaunch({ ...ctx, skipPermissions }).commandTransform?.(command);
     expect(launch("grok", true)).toBe("grok --trust");
     expect(launch("grok --trust", true)).toBe("grok --trust");
+    expect(launch("grok -- 'fix it'", true)).toBe("grok -- 'fix it'");
     expect(launch("grok", false)).toBe("grok");
   });
 
@@ -108,6 +109,7 @@ describe("grokAdapter", () => {
     ["grok -c", null],
     ["grok --resume=-1", null],
     ["grok -w", null],
+    ["grok -- 'fix it'", null],
   ])("restores %j with %j", (command, expected) => {
     expect(grokAdapter.restoreSessionArgs?.("abc", command)).toBe(expected);
   });

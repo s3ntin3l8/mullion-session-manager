@@ -94,7 +94,7 @@ export interface SessionHookContext {
   liveBranch: string | null;
   /** The agent CLI's own conversation id. opencode reports it through the
    * "agent_session" hook (issue #271 follow-up; see hook-protocol.ts), Codex
-   * through the same one on `SessionStart`, Claude Code on every `cwd_changed`
+   * through the same one on `SessionStart`, Claude Code and grok on every `cwd_changed`
    * (its `session_id`). `null` for every other agent, and before the first
    * report. */
   agentSessionId: string | null;

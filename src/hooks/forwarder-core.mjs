@@ -932,7 +932,7 @@ function mapGrokEventCore(kind, payload) {
 
 /** Grok Build's hook events (hook-adapters/grok.ts registers them). */
 export function mapGrokEvent(kind, raw) {
-  const inSubagent = raw.subagentType !== undefined;
+  const inSubagent = isNonEmptyString(raw.subagentType);
   if (inSubagent && GROK_SESSION_EVENTS.has(kind)) return null;
   const payload = {
     ...raw,
