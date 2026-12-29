@@ -44,7 +44,7 @@ describe("Task Master round models", () => {
     render(<ModelsSection />);
 
     const codex = await screen.findByTestId("models-rounds-codex");
-    await screen.findByRole("button", { name: /Show 3 more/ });
+    await screen.findByRole("button", { name: /Show 4 more/ });
     expect(codex.hasAttribute("open")).toBe(false);
     expect(within(codex).getByText("Task Master rounds · 2 set")).toBeTruthy();
     expect(dropdownValue(field("Codex CI fix round model"))).toBe("gpt-6-sol");

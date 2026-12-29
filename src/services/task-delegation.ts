@@ -17,7 +17,8 @@ const SETTINGS_KEY = {
   codex: "codex",
   agy: "agy",
   mcode: "mcode",
-} as const satisfies Record<ModelInjectingCli, "claudeCode" | "codex" | "agy" | "mcode">;
+  grok: "grok",
+} as const satisfies Record<ModelInjectingCli, "claudeCode" | "codex" | "agy" | "mcode" | "grok">;
 
 /**
  * What a Task Master worker's prompt needs to decide whether to tell it to

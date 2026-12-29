@@ -167,4 +167,5 @@ export const systemApi = {
   // own config.yaml (not from `mcode provider list --json`, which reports an
   // empty model list for mcode's own MiniMax providers).
   listMcodeModels: () => request<string[]>("/api/mcode/models"),
+  listGrokModels: () => request<string[]>("/api/grok/models"),
 };

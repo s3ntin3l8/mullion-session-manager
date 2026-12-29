@@ -200,7 +200,7 @@ Commands:
   triage stop <runId>
   mcp
   config
-  models [--agent <claude|codex|opencode|agy|mcode>]   primary host's spawn models
+  models [--agent <claude|codex|opencode|agy|mcode|grok>]   primary host's spawn models
   show-html <file> --title <t>   show a static HTML/CSS/SVG file (max 512 KiB) in a dashboard pane
 
 Aliases: ps -> session list, kill -> session kill, logs -> session logs, exec -> session exec

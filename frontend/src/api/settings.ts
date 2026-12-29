@@ -315,6 +315,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   agy: { defaultModel: null, reviewerModel: null, delegateModel: null },
   // Issue: mcode support — mcode takes `-m <provider/model>`.
   mcode: { defaultModel: null, reviewerModel: null, delegateModel: null },
+  grok: { defaultModel: null, reviewerModel: null, delegateModel: null },
   opencode: {
     implementerModel: null,
     reviewerModel: null,

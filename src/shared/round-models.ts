@@ -12,7 +12,7 @@ export type RoundModelReason = (typeof ROUND_MODEL_REASONS)[number];
 /** `{ ci: { claude: "sonnet" } }` — agent names, not CLI ids. */
 export type RoundModels = Partial<Record<RoundModelReason, Record<string, string>>>;
 
-const AGENTS = ["claude", "codex", "opencode", "agy", "mcode"];
+const AGENTS = ["claude", "codex", "opencode", "agy", "mcode", "grok"];
 
 /** Keeps known reasons and agents with a non-blank value; drops everything else. */
 export function sanitizeRoundModels(value: unknown): RoundModels {

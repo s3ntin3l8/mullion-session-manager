@@ -39,6 +39,7 @@ function stubFetch() {
     "GET /api/agy/models": empty,
     "GET /api/opencode/models": empty,
     "GET /api/mcode/models": empty,
+    "GET /api/grok/models": empty,
     "GET /api/sessions": empty,
     "GET /api/groups": empty,
     "POST /api/sessions": ({ init }) => {

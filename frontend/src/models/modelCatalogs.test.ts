@@ -11,6 +11,7 @@ describe("commandModelCli", () => {
     expect(commandModelCli("opencode")).toBe("opencode");
     // Issue #1784 — mcode (MiniMax Code) has its own model catalog.
     expect(commandModelCli("mcode")).toBe("mcode");
+    expect(commandModelCli("grok")).toBe("grok");
   });
 
   it("strips a leading path and trailing args, same as commandToBinary", () => {
@@ -49,6 +50,9 @@ describe("commandHasModelFlag", () => {
     expect(commandHasModelFlag("mcode -m minimax/MiniMax-M3", "mcode")).toBe(true);
     expect(commandHasModelFlag("mcode --model minimax/MiniMax-M3", "mcode")).toBe(true);
     expect(commandHasModelFlag("mcode", "mcode")).toBe(false);
+    expect(commandHasModelFlag("grok -m grok-4.6", "grok")).toBe(true);
+    expect(commandHasModelFlag("grok -- 'fix it'", "grok")).toBe(true);
+    expect(commandHasModelFlag("grok --trust", "grok")).toBe(false);
   });
 
   it("is always false for opencode, which never reads --model out of the command line", () => {
@@ -77,6 +81,7 @@ describe("MODEL_CATALOG_FETCHERS", () => {
     expect(Object.keys(MODEL_CATALOG_FETCHERS).sort()).toEqual([
       "agy",
       "codex",
+      "grok",
       "mcode",
       "opencode",
     ]);
@@ -90,12 +95,14 @@ describe("MODEL_CATALOG_FETCHERS", () => {
     await MODEL_CATALOG_FETCHERS.codex();
     await MODEL_CATALOG_FETCHERS.agy();
     await MODEL_CATALOG_FETCHERS.opencode();
+    await MODEL_CATALOG_FETCHERS.grok();
 
     expect(calls).toEqual([
       "/api/mcode/models",
       "/api/codex/models",
       "/api/agy/models",
       "/api/opencode/models",
+      "/api/grok/models",
     ]);
   });
 });

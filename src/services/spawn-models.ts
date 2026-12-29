@@ -4,7 +4,12 @@
 import { CLAUDE_MODELS, CLAUDE_SMALL_MODELS } from "../shared/claude-models.js";
 import { getCachedAgents, type DetectedAgent } from "./agent-detect.js";
 import { listMcodeModels } from "./mcode-models.js";
-import { listAgyModels, listCodexModels, listOpenCodeModels } from "./opencode-models.js";
+import {
+  listAgyModels,
+  listCodexModels,
+  listGrokModels,
+  listOpenCodeModels,
+} from "./opencode-models.js";
 
 export interface SpawnModelRow {
   agent: string;
@@ -29,6 +34,7 @@ const CLI_AGENTS: { agent: string; list: Lister }[] = [
   { agent: "agy", list: listAgyModels },
   { agent: "codex", list: listCodexModels },
   { agent: "mcode", list: listMcodeModels },
+  { agent: "grok", list: listGrokModels },
 ];
 
 function values(options: { value: string }[]): string[] {

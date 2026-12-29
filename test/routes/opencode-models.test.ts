@@ -11,6 +11,7 @@ vi.mock("../../src/services/opencode-models.js", () => ({
     .fn()
     .mockResolvedValue(["anthropic/claude-sonnet-4-5", "openrouter/minimax-m3"]),
   listAgyModels: vi.fn().mockResolvedValue(["gemini-3.1-pro-high", "claude-sonnet-4-6"]),
+  listGrokModels: vi.fn().mockResolvedValue(["grok-4.6"]),
   listCodexModels: vi.fn().mockResolvedValue(["gpt-6-astra", "gpt-5.6-sol"]),
 }));
 
@@ -74,6 +75,15 @@ describe("GET /api/mcode/models", () => {
     const body = response.json();
     expect(Array.isArray(body)).toBe(true);
     expect(body).toEqual(["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"]);
+    await app.close();
+  });
+});
+
+describe("GET /api/grok/models", () => {
+  it("returns a bare array of model ids", async () => {
+    const app = await buildApp();
+    const response = await app.inject({ method: "GET", url: "/api/grok/models" });
+    expect(response.json()).toEqual(["grok-4.6"]);
     await app.close();
   });
 });

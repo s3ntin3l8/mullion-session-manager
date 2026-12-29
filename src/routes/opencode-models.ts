@@ -1,5 +1,10 @@
 import type { FastifyInstance } from "fastify";
-import { listAgyModels, listCodexModels, listOpenCodeModels } from "../services/opencode-models.js";
+import {
+  listAgyModels,
+  listCodexModels,
+  listGrokModels,
+  listOpenCodeModels,
+} from "../services/opencode-models.js";
 import { listMcodeModels } from "../services/mcode-models.js";
 
 export async function opencodeModelsRoute(app: FastifyInstance) {
@@ -25,7 +30,12 @@ export async function opencodeModelsRoute(app: FastifyInstance) {
     return await listCodexModels();
   });
 
-  // Issue #1784 — mcode's model catalog. Unlike the three above this is NOT a
+  app.get("/api/grok/models", async (_request, reply) => {
+    reply.type("application/json");
+    return await listGrokModels();
+  });
+
+  // Issue #1784 — mcode's model catalog. Unlike the ones above this is NOT a
   // shell-out: `mcode provider list --json` hardcodes an empty model list for
   // mcode's own MiniMax providers, so the catalog is read from mcode's
   // `config.yaml` instead (see src/services/mcode-models.ts for the full

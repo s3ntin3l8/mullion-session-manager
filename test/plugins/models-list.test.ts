@@ -12,6 +12,7 @@ vi.mock("../../src/services/opencode-models.js", () => ({
   listOpenCodeModels: vi.fn(async () => ["oc"]),
   listAgyModels: vi.fn(async () => ["agy-1"]),
   listCodexModels: vi.fn(async () => ["cx"]),
+  listGrokModels: vi.fn(async () => ["gk"]),
 }));
 vi.mock("../../src/services/mcode-models.js", () => ({
   listMcodeModels: vi.fn(async () => {

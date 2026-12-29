@@ -193,15 +193,9 @@ export type LaunchTarget = ReturnType<typeof useLaunchTarget>;
 // The settings default model for a CLI, for the model select's "Default (…)"
 // option.
 export function settingsDefaultModel(settings: AppSettings, cli: ModelCli | null) {
-  return cli === "claude-code"
-    ? settings.claudeCode?.defaultModel
-    : cli === "codex"
-      ? settings.codex?.defaultModel
-      : cli === "agy"
-        ? settings.agy?.defaultModel
-        : cli === "opencode"
-          ? settings.opencode?.implementerModel
-          : null;
+  if (cli === null) return null;
+  if (cli === "opencode") return settings.opencode?.implementerModel;
+  return settings[cli === "claude-code" ? "claudeCode" : cli]?.defaultModel;
 }
 
 // Whether a launcher's command gets a per-session Model choice: it runs a

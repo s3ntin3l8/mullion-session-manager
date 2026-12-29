@@ -32,13 +32,19 @@ import {
   resolveForwarderShimPath,
   resolveWindowsSh,
 } from "./forwarder-shim.js";
-import { shellQuote, SHELL_METACHARACTERS_RE, standardPromptFraming } from "./shared.js";
+import {
+  buildModelFlag,
+  shellQuote,
+  SHELL_METACHARACTERS_RE,
+  standardPromptFraming,
+} from "./shared.js";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
 import { writeUserConfig } from "./write-user-config.js";
 
 const GROK_COMMAND_RE = /^(?:\S*\/)?grok(?:\s|$)/;
-/** Already trusted, or ended by `--`, after which a flag is prompt text. */
-const NO_TRUST_FLAG_RE = /(?:^|\s)--(?:trust)?(?:\s|$)/;
+const TRUST_FLAG_RE = /(?:^|\s)--trust(?:\s|$)/;
+/** A `--`: whatever is appended after it is prompt text, not a flag. */
+const OPTIONS_END_RE = /(?:^|\s)--(?:\s|$)/;
 /** Flags that already pick a conversation (or a new worktree), or that `--`. */
 const SESSION_FLAG_RE =
   /(?:^|\s)(?:-[rcsw]\S*|--(?:|resume|continue|session-id|fork|fork-session|worktree)(?:[\s=]|$))/;
@@ -115,8 +121,11 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   }
   return {
     envAdditions: { GROK_SHARED_DAEMON: "0" },
-    commandTransform: (command) =>
-      ctx.skipPermissions && !NO_TRUST_FLAG_RE.test(command) ? `${command} --trust` : command,
+    commandTransform: (command) => {
+      if (OPTIONS_END_RE.test(command)) return command;
+      const trust = ctx.skipPermissions && !TRUST_FLAG_RE.test(command) ? " --trust" : "";
+      return `${command}${buildModelFlag(command, ctx.model, "-m")}${trust}`;
+    },
   };
 }
 
@@ -162,4 +171,14 @@ export const grokAdapter: HookAgentAdapter = {
   restoreSessionArgs: (agentSessionId, command) =>
     SESSION_FLAG_RE.test(command) ? null : `--resume ${shellQuote(agentSessionId)}`,
   submitPrompt: standardPromptFraming,
+  // The tool is `Task` or `spawn_subagent`, depending on grok's toolset. Its own
+  // description allows `model` only when the user asks for it, hence the wording.
+  delegationHint: (delegateModel) =>
+    "A subagent adds its own cost to this task, so delegate only parts that are independent and sizeable " +
+    "(mechanical edits across many files, a broad search) and do small or sequential work yourself. " +
+    "The user explicitly requests this model for the parts you delegate: pass " +
+    `\`model: "${delegateModel}"\` to your subagent tool. ` +
+    "Brief a subagent with the goal, the files and what is ruled out — it sees nothing else. Keep the " +
+    "parts that need your own judgement for yourself. A delegated part may run in its own workspace or " +
+    "fork, so whatever you delegate has to land on this branch — you remain responsible for the final commit here.",
 };

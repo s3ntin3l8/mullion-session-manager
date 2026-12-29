@@ -185,6 +185,19 @@ const agyCatalog = createModelCatalog({
     ),
 });
 
+// `grok models` prints its models as `  * id (default)` and `  - id` rows, below
+// lines about the login and the default model. Signed out it still exits 0 and
+// lists only a placeholder named `default`, which is no model to offer.
+const grokCatalog = createModelCatalog({
+  file: "grok",
+  args: ["models"],
+  cacheEmpty: false,
+  parse: (stdout) =>
+    [...stdout.matchAll(/^\s+[*-]\s+(\S+)/gm)]
+      .map((row) => row[1])
+      .filter((id) => id !== "default" && validateCliModel(id)),
+});
+
 // `codex debug models` prints JSON: { models: [{ slug, visibility, priority }] }.
 // Only `visibility: "list"` entries are user-selectable (the rest are internal,
 // e.g. codex-auto-review); `priority` is Codex's own ordering.
@@ -247,5 +260,7 @@ export async function openCodeModelAvailability(
 }
 export const listAgyModels = agyCatalog.list;
 export const resetAgyModelsCache = agyCatalog.reset;
+export const listGrokModels = grokCatalog.list;
+export const resetGrokModelsCache = grokCatalog.reset;
 export const listCodexModels = codexCatalog.list;
 export const resetCodexModelsCache = codexCatalog.reset;

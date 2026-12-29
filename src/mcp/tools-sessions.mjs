@@ -163,7 +163,7 @@ const spawnChildSession = {
         type: "string",
         description:
           "Optional model override for the child session: opencode's provider/model, or " +
-          "the bare --model value for a Claude Code, Codex, or agy command. When omitted " +
+          "the bare --model value for a Claude Code, Codex, agy, mcode or grok command. When omitted " +
           "and parentSessionId is set, inherits the parent session's model (opencode only). " +
           "Ignored for any other command. An invalid value is rejected.",
       },
@@ -259,7 +259,7 @@ const listSpawnModels = {
     "List the models this session can pass as model or smallModel to spawn_child_session. " +
     "The lists describe the primary host's CLIs, not a remote agent host. An agent whose CLI " +
     "is missing is reported with error set, and the call still succeeds. Optional agent " +
-    "filter: claude, codex, opencode, agy or mcode.",
+    "filter: claude, codex, opencode, agy, mcode or grok.",
   inputSchema: {
     type: "object",
     properties: {
