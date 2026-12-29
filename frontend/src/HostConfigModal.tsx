@@ -86,6 +86,7 @@ function DraftRow<T extends string | number | null>({
       <div className="settings-numberfield">
         <input
           {...input}
+          inputMode={input.type === "number" ? "numeric" : undefined}
           aria-label={label}
           aria-invalid={error !== null}
           style={{
@@ -420,23 +421,23 @@ export function HostConfigModal({
         )}
         <TaskLimits host={host} onSave={onSave} />
       </div>
+      {error && (
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <ErrorText style={{ flex: 1 }}>{error}</ErrorText>
+          <button
+            className="create-modal-cancel"
+            onClick={() => {
+              setError(null);
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <details className="storage-details">
         <summary>Details: folders, versions, session environment</summary>
         <div className="create-modal-body" style={{ padding: "14px 0 0" }}>
-          {error && (
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <ErrorText style={{ flex: 1 }}>{error}</ErrorText>
-              <button
-                className="create-modal-cancel"
-                onClick={() => {
-                  setError(null);
-                  setAttempt((n) => n + 1);
-                }}
-              >
-                Retry
-              </button>
-            </div>
-          )}
           {!config && !error && (
             <div style={{ fontSize: "0.75rem", color: "var(--dim)" }}>Loading…</div>
           )}
