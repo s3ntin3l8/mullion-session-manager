@@ -50,7 +50,7 @@ terminal) — the same env-leak protection `session-env.ts`'s
 (issue #70).
 
 Separately from the session env above, the MCP server's own config carries a constant `MULLION_MCP_HOST`
-(`claude-code`, `codex`, `opencode`, `agy`; unset for mcode) naming the CLI
+(`claude-code`, `codex`, `opencode`, `agy`, `grok`; unset for mcode) naming the CLI
 that launched it. `src/mcp/request-context.mjs` hands it to every tool call:
 Claude Code moves a main-conversation MCP call that is still running after two
 minutes to a background task and tells the agent when it settles, so there the
@@ -64,7 +64,7 @@ connection, which ends the server-side wait.
 
 `MULLION_MCP_CONFIRM=1` rides in the same per-session MCP config (Claude Code's
 `<id>.mcp.json`, Codex's `-c mcp_servers.mullion.env.*`, opencode's
-`OPENCODE_CONFIG_CONTENT`), never in the session env, when the primary resolved
+`OPENCODE_CONFIG_CONTENT`), not in the session env, when the primary resolved
 `HookAdapterContext.mcpConfirm` on: the `sessions.confirmDestructiveMcpTools`
 setting is on and the session is neither a Task Master session nor an
 agent-spawned child. Then `src/mcp/confirm.mjs` asks the human through MCP
@@ -84,7 +84,9 @@ every confirm would read as a decline. This follows Mullion's skip-permissions
 spawn option, fixed at launch: bypass mode typed into the command by hand, or
 switched on mid-session, still asks. agy is left out (its MCP config is one host-wide file, which carries no
 per-session setting) and so is mcode (no per-session MCP
-env). In Claude Code the dashboard already shows a session waiting on the
+env). grok is the exception to the first sentence: its flag is set in the session
+env, and the shared `config.toml` entry expands `${MULLION_MCP_CONFIRM:-}` from
+it. In Claude Code the dashboard already shows a session waiting on the
 dialog as blocked on a human, through the `Elicitation` hook; no other adapter
 registers an elicitation hook, so a Codex or opencode session waiting on it
 still reads as running. It is a guardrail, not a security
@@ -1738,10 +1740,28 @@ grok 2.0.31 in an isolated home directory.
   offered in Mullion (`GET /api/grok/models`) comes from `grok models`, so it is
   what the signed-in account may use, plus the models in `~/.grok/config.toml`.
   Signed out, grok lists a placeholder called `default`; Mullion then shows none.
-- **Not wired yet:** the `mullion` MCP server, the bundled skills, and the agent
-  guide and project briefing (grok ignores `SessionStart` context).
+- **MCP server.** Grok has no per-session way to add one, so Mullion keeps a
+  `[mcp_servers.mullion]` entry in `~/.grok/config.toml`
+  (`hook-adapters/grok-mcp.ts`). It is written before a launch when it is missing
+  or out of date, touches nothing else in the file (a file it cannot parse is left
+  alone), and holds no session value: grok starts servers without its own
+  environment, so the entry forwards the `MULLION_*` variables as `${VAR:-}`,
+  which are empty outside a Mullion session. `grok mcp disable mullion` is
+  respected. The model reaches the tools through
+  grok's own MCP tools (`CallMcpTool`, or `use_tool` in its other toolset),
+  and grok asks before each one unless the session skips permissions. The extra MCP servers from Settings are not
+  passed to grok.
+- **Guide, conventions, briefing.** Grok ignores `SessionStart` context, so they
+  are passed as `--rules`, which grok adds to the system prompt and keeps for a
+  resumed conversation. The text is part of the command line, so other users of
+  the host can see it in the process list. A command with its own `--rules`, or with a `--`, gets
+  none.
+- **Skills.** Grok reads `~/.agents/skills` and `~/.claude/skills`, where Mullion
+  installs its skills for Codex and Claude Code, and loads each name once. There
+  is no separate copy, and no grok row under Settings → Agent context & skills.
 - **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
-  This follows grok's documentation and has not been run on Windows.
+  This follows grok's documentation and has not been run on Windows. A long
+  `--rules` text also counts towards the command-line limit there.
 
 ## Worktree placement (issue #1979)
 
@@ -2016,7 +2036,9 @@ release.
 - **agy** — open `~/.gemini/config/hooks.json` and delete the top-level
   `"mullion-hook-forwarder"` key.
 - **grok** — delete `~/.grok/hooks/mullion.json` (or
-  `$GROK_HOME/hooks/mullion.json`). The file is Mullion's alone.
+  `$GROK_HOME/hooks/mullion.json`). The file is Mullion's alone. The
+  `[mcp_servers.mullion]` entry in `config.toml` beside it goes with
+  `mullion bundle remove`; the next grok launch writes both again.
 - **The shim itself** — `rm -rf ~/.mullion/hooks` removes
   `mullion-forwarder-shim.sh`. Safe at any time: every hook command that
   invokes it carries its own fail-open guard (see "How a hook command finds

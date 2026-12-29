@@ -57,6 +57,14 @@ describe("grokAdapter", () => {
     expect(JSON.stringify(written)).not.toContain(ctx.forwarderPath);
     expect(readFileSync(other, "utf8")).toBe("{}");
     expect(plan.envAdditions).toEqual({ GROK_SHARED_DAEMON: "0" });
+    const withFlags = { ...ctx, browserEnabled: true, mcpConfirm: true };
+    expect(grokAdapter.prepareLaunch(withFlags).envAdditions).toMatchObject({
+      MULLION_BROWSER_ENABLED: "1",
+      MULLION_MCP_CONFIRM: "1",
+    });
+    expect(
+      grokAdapter.prepareLaunch({ ...withFlags, skipPermissions: true }).envAdditions,
+    ).not.toHaveProperty("MULLION_MCP_CONFIRM");
   });
 
   it("still launches when the hook file cannot be written", () => {
@@ -100,6 +108,28 @@ describe("grokAdapter", () => {
     expect(launch("grok", true, "grok-4.6")).toBe("grok --model 'grok-4.6' --trust");
     expect(launch("grok -m other", false, "grok-4.6")).toBe("grok -m other");
     expect(launch("grok -- 'fix it'", false, "grok-4.6")).toBe("grok -- 'fix it'");
+  });
+
+  it("hands over the guide, conventions, briefing and seed as --rules", () => {
+    const write = (name: string, text: string) => writeFileSync(path.join(home, name), text);
+    write("1.workflow-conventions.md", "CONVENTIONS\n");
+    write("1.briefing.md", "it's the BRIEFING");
+    const launch = (command: string, extra: Partial<HookAdapterContext> = {}) =>
+      grokAdapter
+        .prepareLaunch({ ...ctx, sessionsDir: home, ...extra })
+        .commandTransform?.(command);
+    expect(launch("grok")).toBe("grok --rules 'CONVENTIONS'");
+    const full = launch("grok", {
+      injectAgentGuide: true,
+      injectProjectBriefing: true,
+      seedPrompt: "SEED",
+    });
+    expect(full).toMatch(
+      /^grok --rules 'You'\\''re in a Mullion[^]*1\.agent-guide\.md[^]*CONVENTIONS\n\nit'\\''s the BRIEFING\n\nSEED'$/,
+    );
+    expect(launch("grok --rules mine")).toBe("grok --rules mine");
+    expect(launch("grok -- 'fix it'")).toBe("grok -- 'fix it'");
+    expect(readFileSync(path.join(home, "config.toml"), "utf8")).toContain("[mcp_servers.mullion]");
   });
 
   it("passes the first prompt after `--`, so a leading dash is no option", () => {
