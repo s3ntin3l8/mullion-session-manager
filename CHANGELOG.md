@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.102](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.101...v0.3.102) (2026-12-29)
+
+
+### Features
+
+* **browser:** open the Browser pane's page in the system browser ([c2019cf](https://github.com/s3ntin3l8/mullion-session-manager/commit/c2019cffa680d977723a5f4244d9d8f33496f16f))
+* **hooks:** detect Grok Build as an agent CLI ([#4833](https://github.com/s3ntin3l8/mullion-session-manager/issues/4833)) ([5cac02a](https://github.com/s3ntin3l8/mullion-session-manager/commit/5cac02a0caf555b4510d09af3d786993f92c16da))
+* **hooks:** give Grok Build sessions Mullion's tools, guide and briefing ([#4847](https://github.com/s3ntin3l8/mullion-session-manager/issues/4847)) ([aa463b1](https://github.com/s3ntin3l8/mullion-session-manager/commit/aa463b1875a59a81cadb44f86baee5da2599223d))
+* **hooks:** report Grok Build sessions' status and submit first prompts ([#4838](https://github.com/s3ntin3l8/mullion-session-manager/issues/4838)) ([7e132e4](https://github.com/s3ntin3l8/mullion-session-manager/commit/7e132e408b8773f110931556ef98d3cf354312a5))
+* **settings:** choose Grok Build models in Mullion ([#4846](https://github.com/s3ntin3l8/mullion-session-manager/issues/4846)) ([e7cfeae](https://github.com/s3ntin3l8/mullion-session-manager/commit/e7cfeae27a904e79dcdf11021117b78f5c1e44d5))
+
+
+### Bug Fixes
+
+* **dock:** give a preview control a port when it is started from the Dock ([66d2a79](https://github.com/s3ntin3l8/mullion-session-manager/commit/66d2a79acb2607da4e9458313bc04910ba8bc9f0))
+* **dock:** open a running branch preview from the Dock and the Browser pane ([6dc5388](https://github.com/s3ntin3l8/mullion-session-manager/commit/6dc53887ce78198ed6554aebedbe7de0a2701a4b)), refs [#4840](https://github.com/s3ntin3l8/mullion-session-manager/issues/4840)
+* **tasks:** ask for one preview of a feature build, when it is finished ([bc2044c](https://github.com/s3ntin3l8/mullion-session-manager/commit/bc2044c4aa870c46f6b814fd0e8faa26ec740568))
+* **uiux:** keep a pane's close button visible when its title is long ([cca2a8a](https://github.com/s3ntin3l8/mullion-session-manager/commit/cca2a8a2878b00ca5ead1e519755c1695b8f5c36))
+
 ## [0.3.101](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.100...v0.3.101) (2026-12-28)
 
 
