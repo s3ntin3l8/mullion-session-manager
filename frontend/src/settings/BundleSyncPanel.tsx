@@ -87,7 +87,7 @@ function fieldNote(
   if (status === "not-synced") {
     return HAS_SESSION_FALLBACK[cli]
       ? "Not installed globally yet, but sessions still receive it. Nothing is missing."
-      : `No ${kind === "skills" ? "skills" : "agents"} delivered yet. Click Re-sync now.`;
+      : `No ${kind === "skills" ? "skills" : "agents"} delivered yet. Click Re-sync now. Your own files named mullion-… are never replaced.`;
   }
   return null;
 }

@@ -442,6 +442,18 @@ describe("syncBundleContent — prune", () => {
     expect(readFileSync(path.join(userOwnedDir, "SKILL.md"), "utf8")).toBe(mine);
   });
 
+  it("skips an unreadable path under a shipped agent's name instead of failing the sync", () => {
+    writeSkill("host");
+    writeAgent("reviewer");
+    const blocked = path.join(resolveClaudeConfigDir(), "agents", "mullion-reviewer.md");
+    mkdirSync(blocked, { recursive: true });
+
+    expect(syncBundleContent().changed).toBe(true);
+    expect(syncBundleContent().changed).toBe(false);
+    expect(statSync(blocked).isDirectory()).toBe(true);
+    expect(isBundleSyncedFor("agy")).toBe(true);
+  });
+
   it("restores a hand-deleted marker on a skill directory the manifest records", () => {
     writeSkill("host");
     syncBundleContent();

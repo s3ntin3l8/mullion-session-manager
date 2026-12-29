@@ -430,7 +430,10 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   and the legacy per-launch `installBundleSkills`/`uninstallBundleSkills`
   share — issues #947/#1090 — and neither ever removes a same-prefixed
   `mullion-*` skill directory or agent file that lacks its marker, even with
-  no manifest at all (PR #891's ownership-safety rule).
+  no manifest at all (PR #891's ownership-safety rule). The same marker gates
+  the install: an existing directory or file under a shipped name that has no
+  marker and no manifest entry is the user's own, and is neither overwritten
+  nor marked.
 - `src/routes/` — `health` (`/health`, `/ready`), `auth` (`/api/auth/login`,
   `/logout`, `/me`, and `/oidc/login`, `/oidc/callback` — see
   [`auth.md`](auth.md)), `root` (placeholder `/`, disabled once the

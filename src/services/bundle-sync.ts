@@ -357,15 +357,20 @@ function manifestEntriesStillValid(manifest: BundleSyncManifest): boolean {
 
 /** Whether `destPath` is an agent file the user wrote under a name Mullion also
  * uses: it has no marker, no manifest records it, and it isn't the unmarked
- * copy an older Mullion installed. The file counterpart of the check in
- * `isUsersOwnSkillDir`. */
+ * copy an older Mullion installed. Something unreadable there is left alone too.
+ * The file counterpart of `isUsersOwnSkillDir`. */
 function isUsersOwnAgentFile(
   destPath: string,
   shipped: string,
   tracked: ReadonlySet<string>,
 ): boolean {
   if (tracked.has(destPath) || !existsSync(destPath)) return false;
-  return !isCurrentMullionManagedFile(destPath) && readFileSync(destPath, "utf8") !== shipped;
+  if (isCurrentMullionManagedFile(destPath)) return false;
+  try {
+    return readFileSync(destPath, "utf8") !== shipped;
+  } catch {
+    return true;
+  }
 }
 
 /**
