@@ -44,7 +44,7 @@ stdin and redeems it for an identity in `$SESSIONS_DIR/agent-identity.json`
 
 For **zero-touch fleet deploys** (e.g. an Ansible playbook provisioning many
 hosts without manual per-host UI steps), mint one-off pairing codes via
-**automation tokens** (Settings → Hosts → _Automation tokens_). See
+**automation tokens** (Settings → Hosts → Advanced → _Automation tokens_). See
 [`deploy/README.md`](../deploy/README.md)'s "Automating agent deploys"
 section for the full deploy-tooling contract (`install.sh --role agent`,
 the systemd unit, an example Ansible role); the protocol itself is
@@ -361,12 +361,18 @@ creates no duplicate identity. A new `requestId`, a renewed or revoked host,
 or a later retry needs a new code. Revoking a host
 (`POST /api/hosts/:id/revoke`) is final for its pairing too.
 
-### Hosts row menu
+### Hosts row and its settings
 
-Every remote host has **View config**, **Edit**, **Park host** (or **Unpark host**),
-**Re-pair** and **Delete host**. **Revoke identity** is available unless the
-identity is already revoked. **Test** is disabled while the identity is
-revoked. A host's credential comes from pairing only: there is no per-host
+A row in Settings → Hosts shows the host's role, load and task worker limit, and
+below that only what needs attention. Its **Settings** button opens everything
+that is set or looked up for one host: name, role, task limits, project roots,
+versions, session environment and **Test connection** (disabled while the
+identity is revoked).
+
+The row menu of a remote host has **Park host** (or **Unpark host**), **Re-pair**
+and **Delete host**, and **Unbind channel** while its channel is bound but not
+connected. **Revoke identity** is available unless the identity is already
+revoked. This machine's menu has **Park host** only. A host's credential comes from pairing only: there is no per-host
 token to rotate (issue #3617).
 
 | Host kind                                     | Credential actions                         |
@@ -451,7 +457,7 @@ configuration or main Traefik router.
 
 ### Automation tokens (minting pairing codes from Ansible or CI)
 
-For automated fleets (replacing the removed fleet-wide `MULLION_ENROLLMENT_SECRET`), operators can mint **automation tokens** (`mat_<64 hex>`) in Settings → Hosts → _Automation tokens_ (or `POST /api/automation-tokens`):
+For automated fleets (replacing the removed fleet-wide `MULLION_ENROLLMENT_SECRET`), operators can mint **automation tokens** (`mat_<64 hex>`) in Settings → Hosts → Advanced → _Automation tokens_ (or `POST /api/automation-tokens`):
 
 - **Single capability:** an automation token is accepted **only** on `POST /api/host-pairings` to mint one-off pairing codes (`POST /api/internal/pair` still redeems every code). It is rejected with `401` on every other route, including `GET /api/hosts` and `/api/automation-tokens`.
 - **Scopes:** `enroll` allows minting a code without `hostId` (new hosts); `repair` allows minting a host-bound code with `hostId` (rebuilding/re-pairing an existing host). Calling with the wrong scope returns `403`.
@@ -559,14 +565,14 @@ Mullion than the primary is flagged `(agent vX, older than the primary)`.
 
 Each CLI's own version is carried beside the binary list: `agentVersions` in
 `GET /api/hosts` is keyed like `agents`, and is recorded by the same detection
-pass (`/internal/agents`) that finds the binary. Settings → Hosts shows it next
-to the host's Mullion version, and `agentVersionWarnings` flags a remote CLI
+pass (`/internal/agents`) that finds the binary. The host's settings
+dialog lists it, and `agentVersionWarnings` flags a remote CLI
 whose version is older than the primary's copy of the same binary as an
-advisory tooltip on the host row. That warning never gates placement, and a
+advisory warning on the host row. That warning never gates placement, and a
 missing or unparseable version is **unknown**, not older. The map is nullable,
 so a host (or a primary) that predates it still reads normally.
 
-**Host roles.** Each host has a role, set in **Settings → Hosts** or with
+**Host roles.** Each host has a role, set in the host's settings (**Settings → Hosts**) or with
 `PATCH /api/hosts/:id` `{"role": "worker" | "burst"}`:
 
 - `main` — the primary (`local`). Fixed; it cannot be set on a remote host or
@@ -1638,7 +1644,7 @@ guard used to be one flag for the whole sweep, and a single request that never
 settled froze every host's health until the primary restarted: an
 outbound-only Mac stayed "offline" for hours after it had reconnected.)
 
-**Test agrees with placement** (#3515). **Test** in Settings → Hosts
+**Test agrees with placement** (#3515). **Test connection** in a host's settings
 (`POST /api/hosts/:id/ping`) runs the same probe as the sweep, under the same
 deadline (a probe that never answers is reported offline, not left hanging), and
 records its result in the same place. A success marks the host online and, after a
@@ -1672,7 +1678,7 @@ Simulator toolchain; also one of the conditions for the device panel's iOS
 Simulator, together with `DEVICE_IOS_ENABLED` and `DEVICE_IDB_COMPANION_PATH`) and `android-emulator` (an emulator Mullion can start).
 `GET /internal/capabilities` on the agent answers `{ "capabilities": [...] }`,
 and the primary keeps it beside the agent list (same TTL, same invalidation).
-`GET /api/hosts` exposes it as `capabilities`; Settings → Hosts shows chips.
+`GET /api/hosts` exposes it as `capabilities`; the host's settings dialog lists them.
 
 - `xcode`: darwin only, and all of these hold, checked in order and stopping
   at the first failure: `xcrun --find simctl` exits 0 (Command Line Tools alone
@@ -1695,7 +1701,7 @@ and the primary keeps it beside the agent list (same TTL, same invalidation).
   patched in when it lands, and the agent list and protocol are recorded
   without waiting for it. The agent logs at info, once per change,
   which step failed (`simctl missing`, `first launch incomplete`,
-  `no simulator runtime`); Settings → Hosts shows the `Xcode` chip when present
+  `no simulator runtime`); the host's settings list `Xcode` when present
   (and does not show the failing-step reason). It does **not** promise
   swiftlint, xcbeautify, fastlane, CocoaPods or an Android SDK, or that
   Homebrew tools are on a session's `PATH`, so a task on an `xcode` host can
@@ -1743,8 +1749,8 @@ their values) configured by `SESSION_ENV_RECOVER_KEYS`.
 The primary reads it beside the capabilities (same TTL) and `GET /api/hosts`
 returns it as `sessionEnv`. As with capabilities, a 404 (an older agent) means
 unknown (`null`, shown as "not reported"), and any other failure keeps the
-previous reading. Settings → Hosts shows a collapsed "Session environment"
-detail per host, with a warning chip naming the reason on a fallback. A task
+previous reading. The host's settings dialog shows it under "Session environment", and
+the host's row warns with the reason on a fallback. A task
 that fails while placed on an agent host also records this reading in its
 failure diagnostics (skipped when unknown).
 
@@ -1799,8 +1805,9 @@ hostId)` (`src/services/host-agents.ts`) read the cache; the local host is this
   refreshes in the background, so a routine renewal never opens an ungated
   window.
 - **Hosts API / UI.** `GET /api/hosts` adds `protocol: { protocolVersion,
-incompatible, missingOperations, legacy } | null`; Settings → Hosts shows the
-  version, "incompatible" and the missing operations. The remedy is the row's
+incompatible, missingOperations, legacy } | null`; Settings → Hosts warns
+  about "incompatible" and missing operations on the row; the version is in the
+  host's settings dialog. The remedy is the row's
   existing **Update** action.
 
 ### Gating launches and operations on negotiated support
@@ -2214,7 +2221,7 @@ An agent's **project roots** (`PROJECTS_ROOTS`) are the folders it scans for
 projects **and the containment barrier for its file and git routes**: a path
 outside them is refused (`… must be within this agent's PROJECTS_ROOTS`). They
 come from the agent's own `.env`, and can be changed from the primary without
-logging in to the host: **Settings → Hosts → the host's menu → config → Projects
+logging in to the host: **Settings → Hosts → the host's Settings → Details → Projects
 roots → Edit roots** (add/remove directories, **Save roots**; **Reset to
 default** goes back to the `.env` value).
 
@@ -2258,9 +2265,9 @@ default** goes back to the `.env` value).
 Issue [#647](https://github.com/s3ntin3l8/mullion-session-manager/issues/647)
 / roadmap 7.8 — an agent updates the same way the primary does
 (`scripts/self-update.sh`, unchanged), just triggered remotely instead of
-from its own dashboard. Settings → Hosts & SSH bridges shows each
-registered agent's running version next to the primary's own, and — when
-they differ — an "Update" button. There is deliberately no "update all
+from its own dashboard. When a registered agent's version differs from
+the primary's own, its row in Settings → Hosts shows both and an "Update"
+button. There is deliberately no "update all
 hosts": applying is
 always a per-host, manually-triggered action, since a concurrent fleet-wide
 apply is how every host goes down at once.
@@ -2379,7 +2386,7 @@ can go through the button.
 
 If a session on an agent host needs to authenticate with a key that lives on
 your laptop (1Password, `ssh-agent`, ...), pair the SSH agent bridge once
-from the primary's Settings → Hosts & SSH bridges → SSH agent bridges — that
+from the primary's Settings → Hosts → Advanced → SSH agent bridges — that
 single pairing serves every enrolled agent host, with no per-host tunnel or
 laptop-side change needed when you enroll another one later. See
 [`ssh-agent.md`](ssh-agent.md) for setup, the manual per-host `ssh -R`
