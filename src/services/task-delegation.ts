@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { DelegationContext } from "./hook-adapters/delegation.js";
 import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
-import type { ModelInjectingCli } from "./hook-adapters/index.js";
+import { modelSettingsKey } from "../shared/agent-clis.js";
 import { getStoredSettings } from "./settings.js";
 import {
   resolveCliModel,
@@ -11,14 +11,6 @@ import {
   validateModel,
   type WorkerRoundReason,
 } from "./task-model-resolve.js";
-
-const SETTINGS_KEY = {
-  "claude-code": "claudeCode",
-  codex: "codex",
-  agy: "agy",
-  mcode: "mcode",
-  grok: "grok",
-} as const satisfies Record<ModelInjectingCli, "claudeCode" | "codex" | "agy" | "mcode" | "grok">;
 
 /**
  * What a Task Master worker's prompt needs to decide whether to tell it to
@@ -58,7 +50,7 @@ export function resolveWorkerDelegation(
   }
   const cli = commandModelCli(command);
   if (cli === null) return null;
-  const delegate = settings[SETTINGS_KEY[cli]].delegateModel;
+  const delegate = settings[modelSettingsKey(cli)].delegateModel;
   return {
     workerModel: resolveCliModel(app, cli, resolveOpts),
     delegateModel: delegate && validateCliModel(delegate) ? delegate : null,

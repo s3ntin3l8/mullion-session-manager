@@ -29,7 +29,8 @@ const NOTE_MISSING = "CLI not found on the primary host";
 
 type Lister = () => Promise<string[]>;
 
-const CLI_AGENTS: { agent: string; list: Lister }[] = [
+/** The CLIs that can list their own models. */
+export const CLI_MODEL_LISTERS: { agent: string; list: Lister }[] = [
   { agent: "opencode", list: listOpenCodeModels },
   { agent: "agy", list: listAgyModels },
   { agent: "codex", list: listCodexModels },
@@ -92,7 +93,7 @@ export async function listSpawnModels(
       values(CLAUDE_SMALL_MODELS),
     ),
   ];
-  for (const spec of CLI_AGENTS) {
+  for (const spec of CLI_MODEL_LISTERS) {
     const found = byCommand.get(spec.agent);
     rows.push(await rowFor(spec.agent, "cli", found?.available, found?.probeError, spec.list));
   }

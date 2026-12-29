@@ -3,7 +3,6 @@ import { claudeCodeAdapter } from "../../../src/services/hook-adapters/claude-co
 import { codexAdapter } from "../../../src/services/hook-adapters/codex.js";
 import { agyAdapter } from "../../../src/services/hook-adapters/agy.js";
 import { buildModelFlag, extractModelFlag } from "../../../src/services/hook-adapters/shared.js";
-import { commandModelCli } from "../../../src/services/hook-adapters/index.js";
 import type { HookAdapterContext } from "../../../src/services/hook-adapters/types.js";
 
 function ctx(model?: string): HookAdapterContext {
@@ -94,16 +93,5 @@ describe("model injection per adapter", () => {
   });
   it("agy leaves a chained command untouched", () => {
     expect(agyAdapter.prepareLaunch(ctx("m")).commandTransform?.("agy && ls")).toBe("agy && ls");
-  });
-});
-
-describe("commandModelCli", () => {
-  it("classifies each CLI and rejects others", () => {
-    expect(commandModelCli("claude")).toBe("claude-code");
-    expect(commandModelCli("codex")).toBe("codex");
-    expect(commandModelCli("agy")).toBe("agy");
-    expect(commandModelCli("grok")).toBe("grok");
-    expect(commandModelCli("opencode")).toBeNull();
-    expect(commandModelCli("bash")).toBeNull();
   });
 });

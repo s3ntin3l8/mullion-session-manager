@@ -248,8 +248,8 @@ export function formatStatusLabel(
 // agent's `emits` array for that status to be reachable. Statuses with empty
 // arrays are always reachable (derived from byte-heuristic PTY analysis,
 // Mullion's own gate logic, or other non-hook sources — never wrong to show).
-// Verified against src/services/agent-detect.ts's HOOK_ADAPTER_EMITS_BY_BIN
-// table: the keys here are HookMessageKind values each adapter actually emits.
+// Verified against each adapter's `emits` (src/services/hook-adapters/): the
+// keys here are HookMessageKind values it actually emits.
 const EMITS_REQUIREMENTS: Record<SessionStatus, readonly string[]> = {
   exited: [],
   // Issue #1727 — not hook-driven: it is derived from the host not

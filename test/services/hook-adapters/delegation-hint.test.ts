@@ -58,6 +58,7 @@ describe("getAdapterDelegationHint", () => {
     const hint = getAdapterDelegationHint("codex", ctx("gpt-6-luna"));
     expect(hint).toBeTruthy();
     expect(hint).toContain("spawn_agent");
+    expect(hint).toContain('`model: "gpt-6-luna"`');
     // Codex's per-child model override sits behind
     // `multi_agent_v2.expose_spawn_agent_model_overrides`, so the clause
     // must not tell the worker to pass a field the tool may not expose —
@@ -143,10 +144,6 @@ describe("getAdapterDelegationHint", () => {
     ).toBeNull();
   });
 
-  it("names Codex's delegate model and a reasoning effort", () => {
-    expect(getAdapterDelegationHint("codex", ctx("gpt-6-luna"))).toContain('`model: "gpt-6-luna"`');
-  });
-
   it("returns null when no Delegate model is configured", () => {
     for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
       expect(getAdapterDelegationHint(command, { workerModel: null, delegateModel: null })).toBe(
@@ -186,43 +183,22 @@ describe("getAdapterDelegationHint", () => {
     expect(getAdapterDelegationHint("", ctx("sonnet"))).toBeNull();
   });
 
-  it("keeps the worker responsible for the final commit in every CLI's clause", () => {
-    // The load-bearing invariant: a delegated implementation must not be
-    // able to satisfy Task Master's "commits past base" gate on its own,
-    // or the reviewer would judge a diff the worker never read.
-    for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
-      const hint = getAdapterDelegationHint(
-        command,
-        ctx(command === "claude" ? "sonnet" : "some-model"),
-      )!;
+  it.each(["claude", "codex", "opencode", "agy", "grok"])(
+    "keeps the worker responsible for the result in %s's clause",
+    (command) => {
+      const hint = getAdapterDelegationHint(command, ctx("sonnet"))!;
+      // A delegated implementation must not be able to satisfy Task Master's
+      // "commits past base" gate on its own, or the reviewer would judge a diff
+      // the worker never read.
       expect(hint).toContain("responsible for the final commit");
-    }
-  });
-
-  it("requires the delegated work to land on this branch, in every CLI's clause", () => {
-    // The mechanism that breaks the invariant above: a child can work in
-    // its own workspace or fork (Claude Code's Task tool has
-    // `isolation: "worktree"`; codex's spawn_agent forks the workspace).
-    // Its edits then land elsewhere and are never merged back — so the
-    // clause has to name the landing requirement, not just restate the
-    // worker's general responsibility for committing.
-    for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
-      const hint = getAdapterDelegationHint(
-        command,
-        ctx(command === "claude" ? "sonnet" : "some-model"),
-      )!;
+      // A child can work in its own workspace or fork (Claude Code's Task tool
+      // has `isolation: "worktree"`; codex's spawn_agent forks the workspace),
+      // so the clause has to name the landing requirement too.
       expect(hint).toContain("land on this branch");
       expect(hint).toContain("workspace or fork");
-    }
-  });
-
-  it("tells the worker to keep the judgement-heavy parts itself", () => {
-    for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
-      const hint = getAdapterDelegationHint(
-        command,
-        ctx(command === "claude" ? "sonnet" : "some-model"),
-      )!;
       expect(hint).toContain("judgement");
-    }
-  });
+      // The CLI's own sentence sits between the shared ones, one space apart.
+      expect(hint).not.toMatch(/ {2}|\.[A-Z`]/);
+    },
+  );
 });

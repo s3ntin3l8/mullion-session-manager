@@ -1,4 +1,5 @@
 import { paletteSchema } from "./terminal-palette.js";
+import { AGENT_CLI_IDS } from "../shared/agent-clis.js";
 import type { McpServerEntry } from "../shared/types.js";
 import type { TerminalPalette } from "../services/terminal-query-reply.js";
 import type { BrowserTarget } from "../services/browser-manager.js";
@@ -1332,10 +1333,7 @@ export const toggleSkillBodySchema = {
     required: ["agent", "name", "enabled"],
     additionalProperties: false,
     properties: {
-      agent: {
-        type: "string",
-        enum: ["claude-code", "codex", "opencode", "agy", "mcode", "grok"],
-      },
+      agent: { type: "string", enum: AGENT_CLI_IDS },
       name: { type: "string", minLength: 1 },
       enabled: { type: "boolean" },
     },

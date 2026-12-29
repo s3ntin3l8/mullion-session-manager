@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { modelSettingsKey } from "../../../src/shared/agent-clis.js";
 import { api } from "../api/index.js";
 import type { AppSettings, Launcher, Project, Session } from "../api/index.js";
 import type { PlacementPreview } from "../api/types.js";
@@ -195,7 +196,7 @@ export type LaunchTarget = ReturnType<typeof useLaunchTarget>;
 export function settingsDefaultModel(settings: AppSettings, cli: ModelCli | null) {
   if (cli === null) return null;
   if (cli === "opencode") return settings.opencode?.implementerModel;
-  return settings[cli === "claude-code" ? "claudeCode" : cli]?.defaultModel;
+  return settings[modelSettingsKey(cli)]?.defaultModel;
 }
 
 // Whether a launcher's command gets a per-session Model choice: it runs a

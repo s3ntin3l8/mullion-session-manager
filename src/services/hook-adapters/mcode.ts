@@ -935,7 +935,7 @@ export function removeMcodePlugin(): void {
  * plugin's (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop,
  * SessionEnd) plus the CODEX-format plugin's (PermissionRequest, issue
  * #1814) — mapped through the Claude Code dialect. `emits` feeds pty-manager's
- * `hookEmits` and `HOOK_ADAPTER_EMITS_BY_BIN`, i.e. it is what the frontend
+ * `hookEmits` and agent detection, i.e. it is what the frontend
  * offers as reachable for an mcode session, so it must not claim kinds this
  * adapter cannot produce (Hermes review, PR #1793).
  *

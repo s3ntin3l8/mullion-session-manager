@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { agentCli } from "../../../src/shared/agent-clis.js";
 import { useDashboardStore } from "../store/index.js";
 import { api, ApiError } from "../api/index.js";
 import type { BundleSyncCli, BundleSyncStatusReport, BundleSyncStatus } from "../api/index.js";
@@ -42,17 +43,6 @@ const HAS_SESSION_FALLBACK: Record<BundleSyncCli, boolean> = {
   // so "not-synced" for mcode genuinely means nothing is installed yet.
   mcode: false,
   grok: false,
-};
-
-const CLI_META: Record<BundleSyncCli, { label: string; logoBinary: string }> = {
-  "claude-code": { label: "Claude Code", logoBinary: "claude" },
-  codex: { label: "Codex", logoBinary: "codex" },
-  opencode: { label: "opencode", logoBinary: "opencode" },
-  agy: { label: "Antigravity", logoBinary: "agy" },
-  // Issue: mcode support — the MiniMax mark is vendored (cliLogos.ts maps
-  // the `mcode` binary to it).
-  mcode: { label: "MiniMax Code", logoBinary: "mcode" },
-  grok: { label: "Grok Build", logoBinary: "grok" },
 };
 
 function fieldDotClass(status: BundleSyncStatus): "on" | "off" | "warn" | null {
@@ -317,8 +307,8 @@ export function BundleSyncPanel() {
             </div>
           )}
           {detectedClis.map((c) => {
-            const meta = CLI_META[c.cli];
-            const logo = resolveAgentLogo(meta.logoBinary, theme);
+            const meta = agentCli(c.cli);
+            const logo = meta ? resolveAgentLogo(meta.bin, theme) : null;
             return (
               <div
                 key={c.cli}
@@ -327,7 +317,7 @@ export function BundleSyncPanel() {
               >
                 <div className="bundle-sync-cli-name">
                   {logo && <img src={logo} alt="" width={16} height={16} />}
-                  <span>{meta.label}</span>
+                  <span>{meta?.label ?? c.cli}</span>
                 </div>
                 <BundleSyncField label="Skills" cli={c.cli} kind="skills" field={c.skills} />
                 <BundleSyncField label="Agents" cli={c.cli} kind="agents" field={c.agents} />

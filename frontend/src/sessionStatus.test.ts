@@ -9,8 +9,7 @@ import type { SessionSeverity, SessionStatus } from "./api/index.js";
 
 const ALL_STATUSES = Object.keys(STATUS_PRESENTATION) as SessionStatus[];
 
-// Known emits from src/services/hook-adapters/ — mirrors
-// HOOK_ADAPTER_EMITS_BY_BIN in agent-detect.ts so these tests verify
+// Mirrors each adapter's `emits` (src/services/hook-adapters/) so these tests verify
 // real backend capabilities, not aspirational ones.
 const BASH_EMITS: string[] = [];
 const CLAUDE_CODE_EMITS = [

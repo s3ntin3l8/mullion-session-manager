@@ -25,65 +25,23 @@ vi.mock("../../src/services/mcode-models.js", () => ({
 
 import { buildApp } from "../../src/app.js";
 
-describe("GET /api/opencode/models", () => {
-  // Regression: the route used to `return { models }`, an object, while
-  // frontend/src/api/system.ts's listOpenCodeModels() is typed
-  // `request<string[]>` — a bare array. The mismatch typechecked fine (the
-  // client casts the JSON response `as Promise<T>`) but crashed
-  // ModelsSection's `.map()` at runtime. This test pins the wire contract so
-  // that regression can't silently return.
-  it("returns a bare array, not an object wrapping the models", async () => {
+describe("GET /api/<cli>/models", () => {
+  // Regression: the route used to `return { models }`, an object, while the
+  // frontend's client is typed `request<string[]>`. The mismatch typechecked
+  // fine but crashed ModelsSection's `.map()` at runtime, so this pins the bare
+  // array. Each CLI must also get its own catalog.
+  it.each([
+    ["opencode", ["anthropic/claude-sonnet-4-5", "openrouter/minimax-m3"]],
+    ["agy", ["gemini-3.1-pro-high", "claude-sonnet-4-6"]],
+    ["codex", ["gpt-6-astra", "gpt-5.6-sol"]],
+    ["mcode", ["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"]],
+    ["grok", ["grok-4.6"]],
+  ])("returns %s's models as a bare array", async (cli, models) => {
     const app = await buildApp();
-    const response = await app.inject({ method: "GET", url: "/api/opencode/models" });
+    const response = await app.inject({ method: "GET", url: `/api/${cli}/models` });
     expect(response.statusCode).toBe(200);
-
-    const body = response.json();
-    expect(Array.isArray(body)).toBe(true);
-    expect(body).toEqual(["anthropic/claude-sonnet-4-5", "openrouter/minimax-m3"]);
-    await app.close();
-  });
-});
-
-describe("GET /api/agy/models", () => {
-  it("returns a bare array of model slugs", async () => {
-    const app = await buildApp();
-    const response = await app.inject({ method: "GET", url: "/api/agy/models" });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual(["gemini-3.1-pro-high", "claude-sonnet-4-6"]);
-    await app.close();
-  });
-});
-
-describe("GET /api/codex/models", () => {
-  it("returns a bare array of model slugs", async () => {
-    const app = await buildApp();
-    const response = await app.inject({ method: "GET", url: "/api/codex/models" });
-    expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual(["gpt-6-astra", "gpt-5.6-sol"]);
-    await app.close();
-  });
-});
-
-// Issue #1784 — mcode's catalog. Same bare-array contract as the three above;
-// the ids are `provider/model`, the shape mcode's `-m, --model` flag takes.
-describe("GET /api/mcode/models", () => {
-  it("returns a bare array of provider/model ids", async () => {
-    const app = await buildApp();
-    const response = await app.inject({ method: "GET", url: "/api/mcode/models" });
-    expect(response.statusCode).toBe(200);
-
-    const body = response.json();
-    expect(Array.isArray(body)).toBe(true);
-    expect(body).toEqual(["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"]);
-    await app.close();
-  });
-});
-
-describe("GET /api/grok/models", () => {
-  it("returns a bare array of model ids", async () => {
-    const app = await buildApp();
-    const response = await app.inject({ method: "GET", url: "/api/grok/models" });
-    expect(response.json()).toEqual(["grok-4.6"]);
+    expect(response.headers["content-type"]).toContain("application/json");
+    expect(response.json()).toEqual(models);
     await app.close();
   });
 });

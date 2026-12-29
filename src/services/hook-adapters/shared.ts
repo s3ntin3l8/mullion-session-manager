@@ -364,3 +364,21 @@ export function resolveExtraMcpServers(ctx: HookAdapterContext): ResolvedMcpServ
     console.warn(`[mcp-servers] session ${ctx.sessionId}: ${message}`),
   );
 }
+
+/**
+ * Runs every step of a `managedInstall`, even after one failed, and then throws
+ * the first error so applyHookAdapters logs it. Each failure is also logged
+ * here: only one of them can reach that caller.
+ */
+export function runInstallSteps(agent: string, steps: ReadonlyArray<[string, () => void]>): void {
+  let firstError: unknown;
+  for (const [name, step] of steps) {
+    try {
+      step();
+    } catch (err) {
+      console.error(`[${agent}] managedInstall step "${name}" failed:`, err);
+      firstError ??= err;
+    }
+  }
+  if (firstError !== undefined) throw firstError;
+}

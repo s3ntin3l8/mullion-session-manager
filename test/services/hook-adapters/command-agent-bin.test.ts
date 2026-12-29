@@ -1,22 +1,39 @@
 import { describe, it, expect } from "vitest";
-import { commandAgentBin } from "../../../src/services/hook-adapters/index.js";
+import {
+  commandAgentBin,
+  commandIsMcode,
+  commandIsOpencode,
+  commandModelCli,
+  commandModelShortFlag,
+} from "../../../src/services/hook-adapters/index.js";
 
-// Issue #2240 — a launch command maps to the KNOWN_AGENTS binary placement
-// must find on a host; shells and unknown commands map to null (no filter).
-describe("commandAgentBin", () => {
+// What each launch command resolves to. The expected values are written out
+// rather than read from AGENT_CLIS, so a wrong entry there fails here.
+//
+// - bin (#2240): the KNOWN_AGENTS binary placement must find on a host.
+// - modelCli: the CLIs whose adapter adds `--model`; opencode reads its model
+//   from its config instead, which is what `commandIsOpencode` (#957) gates.
+describe("command lookups", () => {
   it.each([
-    ["claude", "claude"],
-    ["claude --model opus", "claude"],
-    ["codex", "codex"],
-    ["opencode", "opencode"],
-    ["agy", "agy"],
-    ["mcode", "mcode"],
-    ["grok", "grok"],
-  ])("maps %s to %s", (command, bin) => {
+    ["claude", "claude", "claude-code", undefined],
+    ["claude --model opus", "claude", "claude-code", undefined],
+    ["/usr/local/bin/codex", "codex", "codex", "-m"],
+    ["opencode", "opencode", null, undefined],
+    ["opencode --foo", "opencode", null, undefined],
+    ["/usr/local/bin/opencode", "opencode", null, undefined],
+    ["agy", "agy", "agy", undefined],
+    ["mcode", "mcode", "mcode", "-m"],
+    ["grok", "grok", "grok", "-m"],
+    ["bash", null, null, undefined],
+    ["npm run dev", null, null, undefined],
+    ["ssh user@host", null, null, undefined],
+    ["gemini", null, null, undefined],
+    ["", null, null, undefined],
+  ])("resolves %j", (command, bin, modelCli, shortFlag) => {
     expect(commandAgentBin(command)).toBe(bin);
-  });
-
-  it.each(["bash", "zsh", "npm run dev", "gemini", ""])("returns null for %j", (command) => {
-    expect(commandAgentBin(command)).toBeNull();
+    expect(commandModelCli(command)).toBe(modelCli);
+    expect(commandModelShortFlag(command)).toBe(shortFlag);
+    expect(commandIsOpencode(command)).toBe(bin === "opencode");
+    expect(commandIsMcode(command)).toBe(bin === "mcode");
   });
 });

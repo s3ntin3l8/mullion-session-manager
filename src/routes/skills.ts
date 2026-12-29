@@ -8,6 +8,7 @@
 // everything via toggleSkillEnabled (skills.ts), which re-runs discovery
 // itself rather than trusting anything the caller sent beyond that pair.
 import type { FastifyInstance } from "fastify";
+import { AGENT_CLI_IDS } from "../shared/agent-clis.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import { getProjectRow } from "../services/session-host.js";
 import { getRemoteHostClient, HostRequestError } from "../services/remote-host-client.js";
@@ -37,10 +38,7 @@ const toggleSkillSchema = {
     required: ["agent", "name", "enabled"],
     additionalProperties: false,
     properties: {
-      agent: {
-        type: "string",
-        enum: ["claude-code", "codex", "opencode", "agy", "mcode", "grok"],
-      },
+      agent: { type: "string", enum: AGENT_CLI_IDS },
       name: { type: "string", minLength: 1 },
       enabled: { type: "boolean" },
     },

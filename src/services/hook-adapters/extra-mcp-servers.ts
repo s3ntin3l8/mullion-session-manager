@@ -27,6 +27,27 @@ import { writeUserConfig } from "./write-user-config.js";
 export type McpEntries = Record<string, unknown>;
 type Warn = (message: string) => void;
 
+function unlessEmpty(key: string, pairs: Record<string, string>): McpEntries {
+  return Object.keys(pairs).length > 0 ? { [key]: pairs } : {};
+}
+
+/** The entry shape agy, mcode and grok share. `stdio` and `remote` are the parts
+ * they name differently: a local server's extra keys, and where a URL goes. */
+function mcpEntry(
+  server: ResolvedMcpServer,
+  stdio: McpEntries,
+  remote: (url: string) => McpEntries,
+): McpEntries {
+  return "command" in server
+    ? {
+        ...stdio,
+        command: server.command,
+        args: server.args,
+        ...unlessEmpty("env", server.env),
+      }
+    : { ...remote(server.url), ...unlessEmpty("headers", server.headers) };
+}
+
 /** opencode's `mcp.<name>`: `local` takes one array INCLUDING the executable and
  * `environment`; `remote` takes `url` and `headers`. */
 export function openCodeExtraServers(servers: readonly ResolvedMcpServer[]): McpEntries {
@@ -37,13 +58,13 @@ export function openCodeExtraServers(servers: readonly ResolvedMcpServer[]): Mcp
         ? {
             type: "local",
             command: [server.command, ...server.args],
-            ...(Object.keys(server.env).length > 0 ? { environment: server.env } : {}),
+            ...unlessEmpty("environment", server.env),
             enabled: true,
           }
         : {
             type: "remote",
             url: server.url,
-            ...(Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
+            ...unlessEmpty("headers", server.headers),
             enabled: true,
           },
     ]),
@@ -56,17 +77,7 @@ export function agyExtraServers(servers: readonly ResolvedMcpServer[]): McpEntri
   return Object.fromEntries(
     servers.map((server) => [
       server.name,
-      "command" in server
-        ? {
-            type: "stdio",
-            command: server.command,
-            args: server.args,
-            ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
-          }
-        : {
-            serverUrl: server.url,
-            ...(Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
-          },
+      mcpEntry(server, { type: "stdio" }, (url) => ({ serverUrl: url })),
     ]),
   );
 }
@@ -104,19 +115,7 @@ export function mcodeExtraServers(
       );
       continue;
     }
-    out[server.name] =
-      "command" in server
-        ? {
-            type: "stdio",
-            command: server.command,
-            args: server.args,
-            ...(Object.keys(server.env).length > 0 ? { env: server.env } : {}),
-          }
-        : {
-            type: "http",
-            url: server.url,
-            ...(Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
-          };
+    out[server.name] = mcpEntry(server, { type: "stdio" }, (url) => ({ type: "http", url }));
   }
   return out;
 }
@@ -149,11 +148,7 @@ export function grokExtraServers(
       warn(`skipping extra MCP server "${name}": ${reason}`);
       continue;
     }
-    const [scalars, pairs, key] =
-      "command" in server
-        ? [{ command: server.command, args: server.args }, server.env, "env"]
-        : [{ url: server.url }, server.headers, "headers"];
-    out[name] = { ...scalars, ...(Object.keys(pairs).length > 0 ? { [key]: pairs } : {}) };
+    out[name] = mcpEntry(server, {}, (url) => ({ url }));
   }
   return out;
 }

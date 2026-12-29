@@ -24,6 +24,8 @@
 // area, re-exported at the bottom of this file, which stays the one entry
 // point both workspaces import.
 
+import type { AgentCliId } from "./agent-clis.js";
+
 // ---------------------------------------------------------------------------
 // session-status.ts — SessionStatus / SessionSeverity
 // ---------------------------------------------------------------------------
@@ -151,7 +153,7 @@ export interface NotificationEvent {
 // skills.ts — SkillInfo / SkillAgent / SkillScope
 // ---------------------------------------------------------------------------
 
-export type SkillAgent = "claude-code" | "codex" | "opencode" | "agy" | "mcode" | "grok";
+export type SkillAgent = AgentCliId;
 export type SkillScope = "builtin" | "global" | "project";
 // Issue #885 — a "skill" is a `SKILL.md`-carrying directory (as before); an
 // "agent" is a Claude Code/opencode subagent definition file; a "command" is

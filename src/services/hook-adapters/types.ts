@@ -8,6 +8,7 @@
 // index.ts's ADAPTERS list — the spawn seam itself never special-cases an
 // agent by name.
 
+import type { AgentCliId } from "../../shared/agent-clis.js";
 import type { McpServerEntry } from "../../shared/types.js";
 import type { HookMessageKind } from "../hook-protocol.js";
 
@@ -334,7 +335,7 @@ export interface AgentVersionProbe {
 export interface HookAgentAdapter {
   /** Short, stable identifier — also the `<agent>` argv the shared forwarder
    * receives (see src/hooks/forwarder.mjs), e.g. "claude-code". */
-  name: string;
+  name: AgentCliId;
   /** Conservative program-token match against the (untouched) command about
    * to be spawned — same posture as agent-detect.ts's KNOWN_AGENTS list:
    * anchored, no partial/substring matches, and (for adapters that go on to

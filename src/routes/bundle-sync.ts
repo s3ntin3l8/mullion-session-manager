@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { AGENT_CLIS } from "../shared/agent-clis.js";
 import { hasReachablePath } from "../services/agent-channel-tunnel.js";
 import { getCachedAgents } from "../services/agent-detect.js";
 import {
@@ -48,21 +49,9 @@ export async function bundleSyncRoute(app: FastifyInstance) {
     const availableIds = new Set(
       agents.filter((agent) => agent.available).map((agent) => agent.id),
     );
-    const byCli: Record<BundleSyncCli, string> = {
-      "claude-code": "agent:claude",
-      codex: "agent:codex",
-      agy: "agent:agy",
-      opencode: "agent:opencode",
-      // Issue: mcode support — mcode's agent id, as reported by
-      // agent-detect.ts's probe.
-      mcode: "agent:mcode",
-      grok: "agent:grok",
-    };
-    const result = new Set<BundleSyncCli>();
-    for (const cli of Object.keys(byCli) as BundleSyncCli[]) {
-      if (availableIds.has(byCli[cli])) result.add(cli);
-    }
-    return result;
+    return new Set(
+      AGENT_CLIS.filter((cli) => availableIds.has(`agent:${cli.bin}`)).map((cli) => cli.id),
+    );
   }
 
   app.get("/api/bundle-sync/status", async (_request, reply) => {

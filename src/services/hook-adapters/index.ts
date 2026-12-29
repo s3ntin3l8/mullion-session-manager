@@ -7,6 +7,7 @@ import type {
   PromptFraming,
 } from "./types.js";
 import type { HookMessageKind } from "../hook-protocol.js";
+import { agentCli, type ModelFlagCli } from "../../shared/agent-clis.js";
 import { claudeCodeAdapter } from "./claude-code.js";
 import { openCodeAdapter } from "./opencode.js";
 import { codexAdapter } from "./codex.js";
@@ -42,6 +43,10 @@ const ADAPTERS: HookAgentAdapter[] = [
   grokAdapter,
 ];
 
+function findAdapter(command: string): HookAgentAdapter | undefined {
+  return ADAPTERS.find((candidate) => candidate.matches(command));
+}
+
 export interface AppliedHooks {
   /** The command to actually spawn — unchanged unless an adapter's
    * `commandTransform` ran. */
@@ -72,8 +77,7 @@ export interface AppliedHooks {
  * bootstrapMaster() is skipped.
  */
 export function getAdapterEmits(command: string): readonly HookMessageKind[] {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  return adapter?.emits ?? [];
+  return findAdapter(command)?.emits ?? [];
 }
 
 /**
@@ -83,8 +87,7 @@ export function getAdapterEmits(command: string): readonly HookMessageKind[] {
  * version output. Pure lookup, no I/O.
  */
 export function getAdapterVersionProbe(command: string): AgentVersionProbe | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  return adapter?.versionProbe ?? null;
+  return findAdapter(command)?.versionProbe ?? null;
 }
 
 /**
@@ -101,7 +104,7 @@ export function getAdapterVersionProbe(command: string): AgentVersionProbe | nul
  * doc comments.
  */
 export function getAdapterInitialPromptArgs(command: string, prompt: string): string | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  const adapter = findAdapter(command);
   return adapter?.initialPromptArgs?.(prompt) ?? null;
 }
 
@@ -114,7 +117,7 @@ export function getAdapterInitialPromptArgs(command: string, prompt: string): st
  * getAdapterInitialPromptArgs above.
  */
 export function adapterHasInitialPromptArgs(command: string): boolean {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  const adapter = findAdapter(command);
   return adapter?.initialPromptArgs !== undefined;
 }
 
@@ -130,7 +133,7 @@ export function getAdapterPromptFraming(
   text: string,
   ctx: { bracketedPaste: boolean },
 ): PromptFraming | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  const adapter = findAdapter(command);
   return adapter?.submitPrompt?.(text, ctx) ?? null;
 }
 
@@ -140,8 +143,7 @@ export function getAdapterPromptFraming(
  * adapter matches). Same pure lookup shape as getAdapterPromptFraming.
  */
 export function getAdapterInterruptSequence(command: string): string | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  return adapter?.interruptSequence ?? null;
+  return findAdapter(command)?.interruptSequence ?? null;
 }
 
 /**
@@ -151,8 +153,7 @@ export function getAdapterInterruptSequence(command: string): string | null {
  * family without parsing `command`.
  */
 export function getAdapterTranscriptFormat(command: string): "claude-code" | "codex" | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  return adapter?.transcriptFormat ?? null;
+  return findAdapter(command)?.transcriptFormat ?? null;
 }
 
 /**
@@ -166,7 +167,7 @@ export function getAdapterResumeSessionArgs(
   command: string,
   agentSessionId: string,
 ): string | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  const adapter = findAdapter(command);
   return (
     adapter?.resumeSessionArgs?.(agentSessionId) ??
     adapter?.restoreSessionArgs?.(agentSessionId, command) ??
@@ -182,7 +183,7 @@ export function getAdapterResumeSessionArgs(
  * command: an adapter may decline one it cannot safely append to (Codex).
  */
 export function adapterCanRestoreConversation(command: string): boolean {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  const adapter = findAdapter(command);
   if (adapter?.resumeSessionArgs !== undefined) return true;
   // The id only fills in the suffix; whether there is one depends on `command`.
   return (adapter?.restoreSessionArgs?.("id", command) ?? null) !== null;
@@ -215,7 +216,7 @@ export function adapterCanRestoreConversation(command: string): boolean {
  * a model and a modelTier.
  */
 export function getAdapterDelegationHint(command: string, ctx: DelegationContext): string | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  const adapter = findAdapter(command);
   if (!adapter?.delegationHint) return null;
   if (!delegationApplies(ctx, adapter.modelTier)) return null;
   return adapter.delegationHint(ctx.delegateModel as string);
@@ -229,7 +230,7 @@ export function getAdapterDelegationHint(command: string, ctx: DelegationContext
  * trying. Same pure lookup shape as adapterHasInitialPromptArgs above.
  */
 export function adapterHasResumeSessionArgs(command: string): boolean {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  const adapter = findAdapter(command);
   return adapter?.resumeSessionArgs !== undefined;
 }
 
@@ -246,8 +247,7 @@ export function adapterHasResumeSessionArgs(command: string): boolean {
  * Pure lookup, no I/O.
  */
 export function commandIsOpencode(command: string): boolean {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  return adapter === openCodeAdapter;
+  return findAdapter(command) === openCodeAdapter;
 }
 
 /**
@@ -263,37 +263,26 @@ export function commandIsOpencode(command: string): boolean {
  * above.
  */
 export function commandIsMcode(command: string): boolean {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  return adapter === mcodeAdapter;
+  return findAdapter(command) === mcodeAdapter;
 }
-
-export type ModelInjectingCli = "claude-code" | "codex" | "agy" | "mcode" | "grok";
 
 /**
  * Which non-opencode CLI (if any) `command` resolves to, for the CLIs whose
  * adapters inject `--model`. `null` for opencode (see commandIsOpencode),
  * shells, and unmatched commands. Pure lookup, no I/O.
  */
-export function commandModelCli(command: string): ModelInjectingCli | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  if (adapter === claudeCodeAdapter) return "claude-code";
-  if (adapter === codexAdapter) return "codex";
-  if (adapter === agyAdapter) return "agy";
-  // Issue: mcode support — mcode takes `-m <provider/model>` too.
-  if (adapter === mcodeAdapter) return "mcode";
-  if (adapter === grokAdapter) return "grok";
-  return null;
+export function commandModelCli(command: string): ModelFlagCli | null {
+  const name = findAdapter(command)?.name;
+  return name === undefined || name === "opencode" ? null : name;
 }
 
 /**
  * The short alias (`-m`) a model-injecting CLI accepts for `--model`, or
- * `undefined` for one with only the long flag. Codex, mcode and grok take `-m`; this
- * is the single place that says so for code that reads a command's own model
- * flag (the same `shortFlag` their adapters hand to `buildModelFlag`).
+ * `undefined` for one with only the long flag: for code that reads a command's
+ * own model flag (the same `shortFlag` the adapters hand to `buildModelFlag`).
  */
 export function commandModelShortFlag(command: string): string | undefined {
-  const cli = commandModelCli(command);
-  return cli === "codex" || cli === "mcode" || cli === "grok" ? "-m" : undefined;
+  return agentCli(findAdapter(command)?.name)?.modelShortFlag;
 }
 
 /**
@@ -303,14 +292,7 @@ export function commandModelShortFlag(command: string): string | undefined {
  * anything unmatched: no CLI to require. Pure lookup, no I/O.
  */
 export function commandAgentBin(command: string): string | null {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
-  if (adapter === claudeCodeAdapter) return "claude";
-  if (adapter === openCodeAdapter) return "opencode";
-  if (adapter === codexAdapter) return "codex";
-  if (adapter === agyAdapter) return "agy";
-  if (adapter === mcodeAdapter) return "mcode";
-  if (adapter === grokAdapter) return "grok";
-  return null;
+  return agentCli(findAdapter(command)?.name)?.bin ?? null;
 }
 
 /**
@@ -327,7 +309,7 @@ export function applyHookAdapters(
   ctx: HookAdapterContext,
   log: { error: (obj: unknown, msg: string) => void } = console,
 ): AppliedHooks {
-  const adapter = ADAPTERS.find((candidate) => candidate.matches(command));
+  const adapter = findAdapter(command);
   if (!adapter) {
     return { command, envAdditions: {}, matched: false, emits: [] };
   }

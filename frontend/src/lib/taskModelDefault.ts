@@ -1,3 +1,4 @@
+import { modelSettingsKey } from "../../../src/shared/agent-clis.js";
 import type { AppSettings } from "../api/index.js";
 import type { ModelCli } from "../models/modelCatalogs.js";
 
@@ -42,7 +43,7 @@ export function resolvedDefaultModel(
     );
   }
   if (cli === "claude-code" && role === "small") return settings.claudeCode.smallModel || null;
-  const s = cli === "claude-code" ? settings.claudeCode : settings[cli];
+  const s = settings[modelSettingsKey(cli)];
   if (role === "small") return null;
   return (role === "reviewer" ? s.reviewerModel || s.defaultModel : s.defaultModel) || null;
 }
