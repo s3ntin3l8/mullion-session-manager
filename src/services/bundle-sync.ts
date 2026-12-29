@@ -55,6 +55,8 @@ import {
   resolveAgyGlobalAgentsDir,
   removeAgyMcpMullionEntry,
 } from "./hook-adapters/agy.js";
+import { resolveGrokConfigPath } from "./hook-adapters/grok.js";
+import { removeGrokMcpServer } from "./hook-adapters/grok-mcp.js";
 import { resolveOpenCodeConfigHome } from "./hook-adapters/opencode-skills.js";
 import { resolveMcodeGlobalSkillsDir, removeMcodePlugin } from "./hook-adapters/mcode.js";
 import {
@@ -763,7 +765,7 @@ export interface BundleContentRemovalResult {
   /** Manifest-tracked paths removed (removeBundleContent's own count). */
   removed: number;
   /** Additional marker-owned skill directories removed by the legacy sweep
-   * below, PLUS agy's mcp_config.json `mullion` entry if one was removed —
+   * below, PLUS agy's and grok's `mullion` MCP entry if one was removed —
    * content the manifest never knew about (installed by a pre-#941 host via
    * the old per-launch installBundleSkills, or a manifest that's itself
    * missing/corrupt). */
@@ -814,6 +816,7 @@ export function uninstallBundleContent(): Promise<BundleContentRemovalResult> {
       legacySwept += uninstallBundleSkills(target.root());
     }
     if (removeAgyMcpMullionEntry()) legacySwept++;
+    if (removeGrokMcpServer(resolveGrokConfigPath())) legacySwept++;
     // Issue: mcode support — Mullion's mcode integration is a HOST-GLOBAL
     // plugin (~/.minimax/plugins/mullion/ for the Claude-format hooks, plus
     // ~/.minimax/plugins/mullion-permission/ for the CODEX-format

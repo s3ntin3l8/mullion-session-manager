@@ -1,3 +1,5 @@
+import { mergeGrokMcpServer } from "../../src/services/hook-adapters/grok-mcp.js";
+import { resolveGrokConfigPath } from "../../src/services/hook-adapters/grok.js";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   chmodSync,
@@ -1077,10 +1079,13 @@ describe("uninstallBundleContent", () => {
     writeFileSync(path.join(legacyDir, "SKILL.md"), "---\nname: legacy-skill\n---\nBody.\n");
     writeFileSync(path.join(legacyDir, INSTALLED_MARKER_NAME), INSTALLED_MARKER_CONTENT);
 
+    mergeGrokMcpServer(resolveGrokConfigPath());
+
     const result = await uninstallBundleContent();
     expect(result.removed).toBe(0);
-    expect(result.legacySwept).toBeGreaterThan(0);
+    expect(result.legacySwept).toBeGreaterThan(1);
     expect(existsSync(legacyDir)).toBe(false);
+    expect(readFileSync(resolveGrokConfigPath(), "utf8")).not.toContain("mullion");
   });
 
   it("PR #891 regression: never deletes a mullion-prefixed directory lacking the ownership marker", async () => {

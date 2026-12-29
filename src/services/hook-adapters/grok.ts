@@ -21,17 +21,28 @@
 // - There is no PermissionRequest hook, so no remote approval: a permission
 //   prompt arrives as a Notification and is only shown.
 // - SessionStart and UserPromptSubmit hook output never reaches the model, so
-//   the SessionStart context the other CLIs get is not delivered.
+//   what the other CLIs get at SessionStart goes in `--rules`, which grok adds
+//   to the system prompt and keeps for a resumed conversation.
+// - Mullion's skills need nothing here: grok reads `~/.agents/skills` and
+//   `~/.claude/skills`, where bundle-sync.ts installs them, once per name.
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  agentGuideSourceExists,
+  buildAgentGuideBlock,
+  sessionAgentGuidePath,
+} from "../agent-guide.js";
+import { sessionBriefingPath } from "../project-briefing.js";
+import { sessionWorkflowConventionsPath } from "../workflow-conventions.js";
 import {
   ensureForwarderShim,
   forwarderHookCommand,
   resolveForwarderShimPath,
   resolveWindowsSh,
 } from "./forwarder-shim.js";
+import { mergeGrokMcpServer } from "./grok-mcp.js";
 import {
   buildModelFlag,
   shellQuote,
@@ -43,6 +54,7 @@ import { writeUserConfig } from "./write-user-config.js";
 
 const GROK_COMMAND_RE = /^(?:\S*\/)?grok(?:\s|$)/;
 const TRUST_FLAG_RE = /(?:^|\s)--trust(?:\s|$)/;
+const RULES_FLAG_RE = /(?:^|\s)--(?:rules|append-system-prompt)(?:[\s=]|$)/;
 /** A `--`: whatever is appended after it is prompt text, not a flag. */
 const OPTIONS_END_RE = /(?:^|\s)--(?:\s|$)/;
 /** Flags that already pick a conversation (or a new worktree), or that `--`. */
@@ -76,10 +88,11 @@ const GROK_HOOKS: Record<string, { matcher?: string; timeout: number }> = {
   SessionEnd: { timeout: 5 },
 };
 
-export function resolveGrokHooksPath(): string {
-  const home = process.env.GROK_HOME || path.join(os.homedir(), ".grok");
-  return path.join(home, "hooks", "mullion.json");
+function grokHomePath(...segments: string[]): string {
+  return path.join(process.env.GROK_HOME || path.join(os.homedir(), ".grok"), ...segments);
 }
+export const resolveGrokHooksPath = () => grokHomePath("hooks", "mullion.json");
+export const resolveGrokConfigPath = () => grokHomePath("config.toml");
 
 /** One command handler. On Windows grok picks PowerShell or Git Bash for a
  * plain command string, but runs one with `args` without any shell. */
@@ -112,6 +125,28 @@ function installGrokHooks(): void {
   writeUserConfig(hooksPath, `${JSON.stringify(buildGrokHooks(), null, 2)}\n`);
 }
 
+/** The guide pointer, workflow conventions, project briefing and seed note, in
+ * hooks.ts's order and behind the same settings (see opencode.ts). */
+function sessionRules(ctx: HookAdapterContext): string {
+  const { sessionsDir, sessionId } = ctx;
+  const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
+  return [
+    ctx.injectAgentGuide && agentGuideSourceExists()
+      ? buildAgentGuideBlock(
+          sessionAgentGuidePath(sessionsDir, sessionId),
+          ctx.authEnabled ?? true,
+          ctx.browserEnabled ?? false,
+        )
+      : "",
+    read(sessionWorkflowConventionsPath(sessionsDir, sessionId)),
+    ctx.injectProjectBriefing ? read(sessionBriefingPath(sessionsDir, sessionId)) : "",
+    ctx.seedPrompt ?? "",
+  ]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   try {
     installGrokHooks();
@@ -119,12 +154,20 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     // The session still starts, without hook events.
     console.error("grok hook adapter: failed to write the hook file", err);
   }
+  try {
+    mergeGrokMcpServer(resolveGrokConfigPath());
+  } catch (err) {
+    console.error("grok hook adapter: failed to add the mullion MCP server", err);
+  }
+  const rules = sessionRules(ctx);
   return {
     envAdditions: { GROK_SHARED_DAEMON: "0" },
     commandTransform: (command) => {
       if (OPTIONS_END_RE.test(command)) return command;
       const trust = ctx.skipPermissions && !TRUST_FLAG_RE.test(command) ? " --trust" : "";
-      return `${command}${buildModelFlag(command, ctx.model, "-m")}${trust}`;
+      const rulesFlag =
+        rules && !RULES_FLAG_RE.test(command) ? ` --rules ${shellQuote(rules)}` : "";
+      return `${command}${buildModelFlag(command, ctx.model, "-m")}${trust}${rulesFlag}`;
     },
   };
 }
