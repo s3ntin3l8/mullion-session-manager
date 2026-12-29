@@ -350,7 +350,6 @@
   ],
   "settings-models": [
     "frontend/src/settings/sections/ModelsSection.tsx",
-    "frontend/src/settings/sections/RoundModelFields.tsx",
     "frontend/src/settings/ModelPicker.tsx",
     "frontend/src/settings/agentOptions.ts",
     "frontend/src/models/modelCatalogs.ts",
