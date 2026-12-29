@@ -1,12 +1,10 @@
 import { isValidCliModelName, isValidOpenCodeModel } from "./cliModel.js";
-import { AGENT_OPTIONS } from "./settings/agentOptions.js";
+import { AGENT_CLIS, modelSettingsKey } from "../../src/shared/agent-clis.js";
 
 // DOM-free mirror of the install-wide model-role fallback in
 // src/services/task-model-resolve.ts — same algorithm, same sentinel
 // semantics, kept in its own module (the taskConfig.ts convention) so it's
 // independently unit-testable and keeps Settings.tsx react-refresh-clean.
-// settings/agentOptions.ts is DOM-free too (a plain array of option
-// values), so importing it here does not break that property.
 //
 // Why this exists: the backend resolves a task's implementer and reviewer
 // models by a precedence chain that ends in the install-wide per-CLI
@@ -103,70 +101,33 @@ export function resolveInstalledRoleModels(opts: {
   };
 }
 
-/** The per-CLI model settings the panel reads, in the shape it needs them. */
-export interface CliModelSettings {
-  claudeCode?: { defaultModel?: string | null; reviewerModel?: string | null } | null;
-  codex?: { defaultModel?: string | null; reviewerModel?: string | null } | null;
-  agy?: { defaultModel?: string | null; reviewerModel?: string | null } | null;
-  // Issue: mcode support — mcode takes `-m <provider/model>`, same shape as
-  // the other CLI-model agents.
-  mcode?: { defaultModel?: string | null; reviewerModel?: string | null } | null;
-  grok?: { defaultModel?: string | null; reviewerModel?: string | null } | null;
-  opencode?: { implementerModel?: string | null; reviewerModel?: string | null } | null;
-}
+type RoleSettings = { defaultModel?: string | null; reviewerModel?: string | null } | null;
 
-/**
- * How each CLI's two roles are read out of the settings object.
- *
- * This map is the ONE hand-written part, and it has to stay hand-written:
- * each CLI stores its models under a different key (claudeCode, codex, agy,
- * opencode) and opencode splits the two roles while the others do not, so
- * there is no shape the four share.
- *
- * The KEYS of the pairs map are NOT written here — buildCliModelPairs
- * derives them from AGENT_OPTIONS, so a new agent option can never be
- * missing from the comparison. This map only says HOW a CLI's settings are
- * read, and the resolver-coverage test in modelRoles.test.ts fails when an
- * agent option has no entry here. That test is what keeps the derivation
- * honest: deriving the keys means an option with no resolver would
- * otherwise be handed null roles and quietly skipped — the very silent gap
- * the hand-written key list used to make a CI failure.
- */
-export const CLI_MODEL_ROLE_RESOLVERS: Record<
-  string,
-  (settings: CliModelSettings) => ModelRoleResolution
-> = {
-  claude: (s) => resolveCliModelRoles(s.claudeCode?.defaultModel, s.claudeCode?.reviewerModel),
-  codex: (s) => resolveCliModelRoles(s.codex?.defaultModel, s.codex?.reviewerModel),
-  agy: (s) => resolveCliModelRoles(s.agy?.defaultModel, s.agy?.reviewerModel),
-  opencode: (s) =>
-    resolveOpencodeModelRoles(s.opencode?.implementerModel, s.opencode?.reviewerModel),
-  // Issue: mcode support — mcode takes `-m <provider/model>`, the same shape
-  // the other CLI-model agents take, so it uses the same two-role resolver.
-  mcode: (s) => resolveCliModelRoles(s.mcode?.defaultModel, s.mcode?.reviewerModel),
-  grok: (s) => resolveCliModelRoles(s.grok?.defaultModel, s.grok?.reviewerModel),
+/** The per-CLI model settings the panel reads, in the shape it needs them. */
+export type CliModelSettings = Partial<
+  Record<ReturnType<typeof modelSettingsKey>, RoleSettings>
+> & {
+  opencode?: { implementerModel?: string | null; reviewerModel?: string | null } | null;
 };
 
 /**
- * Each model-capable CLI's two roles, keyed by the agent-option value the
- * install-wide agent settings use — "claude", "codex", "agy", "opencode"
- * (see frontend/src/settings/agentOptions.ts's AGENT_OPTIONS, and the
- * backend's own KNOWN_AGENTS in agent-detect.ts).
- *
- * The key set comes from AGENT_OPTIONS, so it cannot drift from the list
- * the settings dropdowns offer; an option with no resolver in
- * CLI_MODEL_ROLE_RESOLVERS resolves to null roles (the comparison skips it)
- * and fails the resolver-coverage test in CI.
+ * Each model-capable CLI's two roles, keyed by the binary name the install-wide
+ * agent settings store (AGENT_CLIS' `bin`). opencode splits the two roles into
+ * settings of their own; the others share one shape.
  */
 export function buildCliModelPairs(
   settings: CliModelSettings,
 ): Record<string, ModelRoleResolution> {
-  const pairs: Record<string, ModelRoleResolution> = {};
-  for (const { value } of AGENT_OPTIONS) {
-    const resolve = CLI_MODEL_ROLE_RESOLVERS[value];
-    pairs[value] = resolve ? resolve(settings) : { implementer: null, reviewer: null };
-  }
-  return pairs;
+  return Object.fromEntries(
+    AGENT_CLIS.map(({ id, bin }) => {
+      if (id === "opencode") {
+        const own = settings.opencode;
+        return [bin, resolveOpencodeModelRoles(own?.implementerModel, own?.reviewerModel)];
+      }
+      const own = settings[modelSettingsKey(id)];
+      return [bin, resolveCliModelRoles(own?.defaultModel, own?.reviewerModel)];
+    }),
+  );
 }
 
 /**

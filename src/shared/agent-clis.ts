@@ -2,7 +2,7 @@
 // and model flags derive from, in both workspaces. What only one consumer needs
 // (hooks, logos, skill folders) stays with that consumer.
 
-interface AgentCli {
+export interface AgentCli {
   /** The adapter's name; also the id in skills, bundle sync and the forwarder. */
   id: string;
   /** The binary: the `KNOWN_AGENTS` entry that settings and tasks store. */

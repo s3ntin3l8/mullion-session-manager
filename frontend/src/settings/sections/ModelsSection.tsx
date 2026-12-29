@@ -18,37 +18,14 @@ import {
   resolveInstalledRoleModels,
   type InstalledRoleModels,
 } from "../../modelRoles.js";
-import { AGENT_OPTIONS } from "../agentOptions.js";
 import { RoundModelFields } from "./RoundModelFields.js";
+import { AGENT_CLIS, modelSettingsKey } from "../../../../src/shared/agent-clis.js";
 import { countRoundModels } from "../../../../src/shared/round-models.js";
 
 // Issue #2073 — one row per CLI, columns for the roles (a fourth, Delegate, tells a
-// Task Master worker which cheaper model to hand sizeable parts to). Order and
-// visible names come from AGENT_OPTIONS so this list cannot drift from the
-// Agents page (Antigravity, not "agy"). A CLI with no entry here is not a
-// model-capable agent and is not rendered.
-function cliLayout(key: string): { hasSmall: boolean; allowCustom: boolean } | null {
-  switch (key) {
-    case "claude":
-      return { hasSmall: true, allowCustom: true };
-    case "codex":
-      return { hasSmall: false, allowCustom: true };
-    case "opencode":
-      return { hasSmall: true, allowCustom: false };
-    case "agy":
-      return { hasSmall: false, allowCustom: true };
-    case "mcode":
-    case "grok":
-      return { hasSmall: false, allowCustom: true };
-    default:
-      return null;
-  }
-}
-
-const MODEL_CLIS = AGENT_OPTIONS.flatMap((option) => {
-  const layout = cliLayout(option.value);
-  return layout ? [{ ...option, ...layout }] : [];
-});
+// Task Master worker which cheaper model to hand sizeable parts to). Rows and
+// names come from AGENT_CLIS, as on the Agents page (Antigravity, not "agy").
+type Cli = (typeof AGENT_CLIS)[number];
 
 // Column header copy. The phone card hides that header, but it does not
 // repeat these sentences: the legend already covers new sessions, and an
@@ -68,18 +45,42 @@ const ROLE_COPY = {
 } as const;
 
 type ModelRole = keyof typeof ROLE_COPY;
+const ROLES = ["implementer", "reviewer", "small", "delegate"] as const;
 
-function cardDesc(cli: string, role: ModelRole): string | null {
+const SETTING_FIELD = {
+  implementer: "defaultModel",
+  reviewer: "reviewerModel",
+  small: "smallModel",
+  delegate: "delegateModel",
+} as const;
+const OPENCODE_FIELD = {
+  ...SETTING_FIELD,
+  implementer: "implementerModel",
+  small: "defaultSmallModel",
+} as const;
+
+const settingsKey = (cli: Cli) => (cli.id === "opencode" ? cli.id : modelSettingsKey(cli.id));
+
+const storedModels = (settings: AppSettings, cli: Cli): Record<string, string | null | undefined> =>
+  settings[settingsKey(cli)];
+
+function cardDesc(cli: Cli, role: ModelRole): string | null {
   if (role === "reviewer") {
     // opencode's empty reviewer is its own default, not the implementer, so
     // the shared "except opencode" clause would be talking about this row.
-    return cli === "opencode"
+    return cli.id === "opencode"
       ? "Empty stays on opencode's own default."
       : "Empty follows the implementer.";
   }
   if (role === "small") return "Background work.";
   if (role === "delegate") return "Task Master workers hand parts to it. Empty: no delegation.";
   return null;
+}
+
+function defaultLabel(cli: Cli, role: ModelRole): string {
+  if (role === "delegate") return "No delegation";
+  if (role === "reviewer" && cli.id !== "opencode") return "Same as implementer";
+  return `${cli.id === "mcode" ? "mcode" : cli.label} default`;
 }
 
 type AgentProbe =
@@ -122,51 +123,21 @@ function useDetectedAgents(): AgentProbe {
   return probe;
 }
 
-function hasStoredModel(settings: AppSettings, key: string): boolean {
-  const present = (value: string | null | undefined) => value != null && value !== "";
-  if (countRoundModels(settings.taskMaster.roundModels, key) > 0) return true;
-  switch (key) {
-    case "claude":
-      return (
-        present(settings.claudeCode.defaultModel) ||
-        present(settings.claudeCode.reviewerModel) ||
-        present(settings.claudeCode.smallModel) ||
-        present(settings.claudeCode.delegateModel)
-      );
-    case "codex":
-      return (
-        present(settings.codex.defaultModel) ||
-        present(settings.codex.reviewerModel) ||
-        present(settings.codex.delegateModel)
-      );
-    case "agy":
-    case "mcode":
-    case "grok":
-      return (
-        present(settings[key].defaultModel) ||
-        present(settings[key].reviewerModel) ||
-        present(settings[key].delegateModel)
-      );
-    case "opencode":
-      return (
-        present(settings.opencode.implementerModel) ||
-        present(settings.opencode.reviewerModel) ||
-        present(settings.opencode.defaultSmallModel) ||
-        present(settings.opencode.delegateModel)
-      );
-    default:
-      return false;
-  }
+function hasStoredModel(settings: AppSettings, cli: Cli): boolean {
+  return (
+    countRoundModels(settings.taskMaster.roundModels, cli.bin) > 0 ||
+    Object.values(storedModels(settings, cli)).some(Boolean)
+  );
 }
 
 /** In the main list, not behind "Show N more". */
-function isPrimary(settings: AppSettings, key: string, probe: AgentProbe): boolean {
+function isPrimary(settings: AppSettings, cli: Cli, probe: AgentProbe): boolean {
   if (probe.status !== "ready") return true;
-  if (probe.available.has(key)) return true;
-  if (settings.taskMaster.defaultAgent === key || settings.taskMaster.defaultReviewAgent === key) {
-    return true;
-  }
-  return hasStoredModel(settings, key);
+  if (probe.available.has(cli.bin)) return true;
+  const { defaultAgent, defaultReviewAgent } = settings.taskMaster;
+  return (
+    defaultAgent === cli.bin || defaultReviewAgent === cli.bin || hasStoredModel(settings, cli)
+  );
 }
 
 function moreLabel(count: number, open: boolean): string {
@@ -231,33 +202,29 @@ function smallModelAliasWarning(value: string | null): ReactNode {
   );
 }
 
-function ariaName(label: string, role: ModelRole): string {
-  return `${label} ${role} model`;
-}
-
 export function ModelsSection() {
   const { settings, updateSettings } = useDashboardStore();
-  const opencode = useCatalog(api.listOpenCodeModels);
-  const agy = useCatalog(api.listAgyModels);
-  const codex = useCatalog(api.listCodexModels);
-  // Issue #1784 — mcode's catalog, read from mcode's own config.yaml by the
-  // backend (GET /api/mcode/models).
-  const mcode = useCatalog(api.listMcodeModels);
-  const grok = useCatalog(api.listGrokModels);
+  const catalogs = {
+    opencode: useCatalog(api.listOpenCodeModels),
+    agy: useCatalog(api.listAgyModels),
+    codex: useCatalog(api.listCodexModels),
+    mcode: useCatalog(api.listMcodeModels),
+    grok: useCatalog(api.listGrokModels),
+  };
   const probe = useDetectedAgents();
   const [showRest, setShowRest] = useState(false);
 
-  const setOpencode = (
-    key: "implementerModel" | "reviewerModel" | "defaultSmallModel" | "delegateModel",
-    value: string | null,
-  ) => updateSettings({ opencode: { [key]: value } });
+  const optionsFor = (cli: Cli, role: ModelRole): ModelOption[] => {
+    if (cli.id === "claude-code") {
+      if (role === "small") return CLAUDE_SMALL_MODELS;
+      return role === "delegate" ? CLAUDE_DELEGATE_MODELS : CLAUDE_MODELS;
+    }
+    const { models } = catalogs[cli.id];
+    if (cli.id === "codex" && models.length === 0) return CODEX_FALLBACK_MODELS;
+    return models.map((value) => ({ value }));
+  };
 
-  const opencodeOptions = opencode.models.map((value) => ({ value }));
-  const codexOptions =
-    codex.models.length > 0 ? codex.models.map((value) => ({ value })) : CODEX_FALLBACK_MODELS;
-
-  // Each CLI's own two roles, keyed by the agent-option value the
-  // install-wide agent settings use ("claude", "codex", "agy", "opencode").
+  // Each CLI's own two roles, keyed by the binary name the agent settings store.
   const cliPairs = buildCliModelPairs(settings);
 
   // The models the two roles ACTUALLY run — the worker agent and the
@@ -275,158 +242,30 @@ export function ModelsSection() {
     pairs: cliPairs,
   });
 
-  const primaryCount = MODEL_CLIS.filter((cli) => isPrimary(settings, cli.value, probe)).length;
-  const showAll = primaryCount === 0 || primaryCount === MODEL_CLIS.length;
-  const hiddenCount = showAll ? 0 : MODEL_CLIS.length - primaryCount;
+  const primaryCount = AGENT_CLIS.filter((cli) => isPrimary(settings, cli, probe)).length;
+  const showAll = primaryCount === 0 || primaryCount === AGENT_CLIS.length;
+  const hiddenCount = showAll ? 0 : AGENT_CLIS.length - primaryCount;
 
-  const catalogNote = (key: string): string | null => {
-    if (key === "agy") {
-      if (agy.status === "error") {
-        return "Couldn't load the agy model list. Try reopening Settings, or use Custom….";
-      }
-      if (agy.status === "ready" && agy.models.length === 0) {
-        return "No models found. Check that agy is installed and signed in, or use Custom….";
-      }
-      return null;
-    }
-    if (key === "opencode") {
-      if (opencode.status === "error") {
-        // Reached only for a genuine HTTP/network failure fetching
-        // GET /api/opencode/models — NOT for "opencode isn't installed":
-        // listOpenCodeModels() swallows exec failures (ENOENT included) and
-        // returns [], so that case lands in the "ready && empty" branch.
-        return "Couldn't load the model list. Try reopening Settings.";
-      }
-      if (opencode.status === "ready" && opencode.models.length === 0) {
+  const catalogNote = (cli: Cli): string | null => {
+    // Claude Code's list is static, and an empty Codex one has a fallback.
+    if (cli.id === "claude-code" || cli.id === "codex") return null;
+    const { status, models } = catalogs[cli.id];
+    if (cli.id === "opencode") {
+      // An error is a genuine HTTP/network failure, NOT "opencode isn't
+      // installed": the backend swallows exec failures (ENOENT included) and
+      // returns [], so that case is the empty one below.
+      if (status === "error") return "Couldn't load the model list. Try reopening Settings.";
+      if (status === "ready" && models.length === 0) {
         return "No models found. Check that opencode is installed and has a provider configured.";
       }
       return "Pick from opencode's list — no custom id. A task can also set SmallModel:.";
     }
-    if (key === "mcode" || key === "grok") {
-      const [catalog, label] = key === "mcode" ? [mcode, "MiniMax Code"] : [grok, "Grok Build"];
-      if (catalog.status === "error") {
-        return `Couldn't load the ${label} model list. Try reopening Settings, or use Custom….`;
-      }
-      if (catalog.status === "ready" && catalog.models.length === 0) {
-        return `No models found. Check that ${key} is installed and signed in, or use Custom….`;
-      }
-      return null;
+    if (status === "error") {
+      const name = cli.id === "agy" ? "agy" : cli.label;
+      return `Couldn't load the ${name} model list. Try reopening Settings, or use Custom….`;
     }
-    return null;
-  };
-
-  const roleBinding = (
-    key: string,
-    role: ModelRole,
-    label: string,
-  ): {
-    value: string | null;
-    options: ModelOption[];
-    defaultLabel: string;
-    allowCustom: boolean;
-    onChange: (value: string | null) => void;
-  } | null => {
-    const layout = cliLayout(key);
-    if (!layout) return null;
-    if (role === "small" && !layout.hasSmall) return null;
-    const allowCustom = layout.allowCustom;
-    if (key === "claude") {
-      if (role === "delegate") {
-        return {
-          value: settings.claudeCode.delegateModel ?? null,
-          options: CLAUDE_DELEGATE_MODELS,
-          defaultLabel: "No delegation",
-          allowCustom: false,
-          onChange: (v) => updateSettings({ claudeCode: { delegateModel: v } }),
-        };
-      }
-      if (role === "small") {
-        return {
-          value: settings.claudeCode.smallModel,
-          options: CLAUDE_SMALL_MODELS,
-          defaultLabel: "Claude Code default",
-          allowCustom,
-          onChange: (v) => updateSettings({ claudeCode: { smallModel: v } }),
-        };
-      }
-      return role === "implementer"
-        ? {
-            value: settings.claudeCode.defaultModel,
-            options: CLAUDE_MODELS,
-            defaultLabel: "Claude Code default",
-            allowCustom,
-            onChange: (v) => updateSettings({ claudeCode: { defaultModel: v } }),
-          }
-        : {
-            value: settings.claudeCode.reviewerModel,
-            options: CLAUDE_MODELS,
-            defaultLabel: "Same as implementer",
-            allowCustom,
-            onChange: (v) => updateSettings({ claudeCode: { reviewerModel: v } }),
-          };
-    }
-    if (key === "codex") {
-      if (role === "delegate") {
-        return {
-          value: settings.codex.delegateModel ?? null,
-          options: codexOptions,
-          defaultLabel: "No delegation",
-          allowCustom,
-          onChange: (v) => updateSettings({ codex: { delegateModel: v } }),
-        };
-      }
-      return {
-        value: role === "implementer" ? settings.codex.defaultModel : settings.codex.reviewerModel,
-        options: codexOptions,
-        defaultLabel: role === "implementer" ? "Codex default" : "Same as implementer",
-        allowCustom,
-        onChange: (v) =>
-          updateSettings(
-            role === "implementer"
-              ? { codex: { defaultModel: v } }
-              : { codex: { reviewerModel: v } },
-          ),
-      };
-    }
-    if (key === "agy" || key === "mcode" || key === "grok") {
-      const options = { agy, mcode, grok }[key].models.map((value) => ({ value }));
-      if (role === "delegate") {
-        return {
-          value: settings[key].delegateModel ?? null,
-          options,
-          defaultLabel: "No delegation",
-          allowCustom,
-          onChange: (v) => updateSettings({ [key]: { delegateModel: v } }),
-        };
-      }
-      const field = role === "implementer" ? "defaultModel" : "reviewerModel";
-      return {
-        value: settings[key][field],
-        options,
-        defaultLabel:
-          role === "reviewer"
-            ? "Same as implementer"
-            : `${key === "mcode" ? "mcode" : label} default`,
-        allowCustom,
-        onChange: (v) => updateSettings({ [key]: { [field]: v } }),
-      };
-    }
-    if (key === "opencode") {
-      const field =
-        role === "implementer"
-          ? "implementerModel"
-          : role === "reviewer"
-            ? "reviewerModel"
-            : role === "small"
-              ? "defaultSmallModel"
-              : "delegateModel";
-      return {
-        value: settings.opencode[field] ?? null,
-        options: opencodeOptions,
-        defaultLabel: role === "delegate" ? "No delegation" : "opencode default",
-        allowCustom,
-        onChange: (v) => setOpencode(field, v),
-      };
+    if (status === "ready" && models.length === 0) {
+      return `No models found. Check that ${cli.bin} is installed and signed in, or use Custom….`;
     }
     return null;
   };
@@ -445,98 +284,85 @@ export function ModelsSection() {
       <div className="settings-models-grid">
         <div className="settings-models-head">
           <span />
-          {(["implementer", "reviewer", "small", "delegate"] as const).map((role) => (
+          {ROLES.map((role) => (
             <span key={role}>
               <span className="settings-models-col">{ROLE_COPY[role].label}</span>
               <span className="settings-models-col-desc">{ROLE_COPY[role].desc}</span>
             </span>
           ))}
         </div>
-        {MODEL_CLIS.filter(
-          (cli) => showAll || showRest || isPrimary(settings, cli.value, probe),
-        ).map((cli) => {
-          const note = catalogNote(cli.value);
-          const notDetected = probe.status === "ready" && !probe.available.has(cli.value);
-          const implementer = roleBinding(cli.value, "implementer", cli.label);
-          const reviewer = roleBinding(cli.value, "reviewer", cli.label);
-          const small = roleBinding(cli.value, "small", cli.label);
-          const delegate = roleBinding(cli.value, "delegate", cli.label);
-          return (
-            <div
-              key={cli.value}
-              className="settings-models-row"
-              data-testid={`models-row-${cli.value}`}
-            >
-              <div className="settings-models-name">
-                {cli.label}
-                {notDetected && <span className="settings-models-missing">not detected</span>}
-              </div>
-              {implementer && (
-                <RoleCell
-                  label={ROLE_COPY.implementer.label}
-                  desc={cardDesc(cli.value, "implementer")}
-                  ariaLabel={ariaName(cli.label, "implementer")}
-                  {...implementer}
-                />
-              )}
-              {reviewer && (
-                <RoleCell
-                  label={ROLE_COPY.reviewer.label}
-                  desc={cardDesc(cli.value, "reviewer")}
-                  ariaLabel={ariaName(cli.label, "reviewer")}
-                  {...reviewer}
-                />
-              )}
-              {small ? (
-                <RoleCell
-                  label={ROLE_COPY.small.label}
-                  desc={cardDesc(cli.value, "small")}
-                  ariaLabel={ariaName(cli.label, "small")}
-                  {...small}
-                />
-              ) : (
-                <div className="settings-models-cell settings-models-cell-empty">
-                  <span className="settings-models-role" aria-hidden="true">
-                    Small
-                  </span>
-                  <span className="settings-models-empty">
-                    <span aria-hidden="true">—</span>
-                    <span className="visually-hidden">{cli.label} has no small-model setting</span>
-                  </span>
+        {AGENT_CLIS.filter((cli) => showAll || showRest || isPrimary(settings, cli, probe)).map(
+          (cli) => {
+            const note = catalogNote(cli);
+            const notDetected = probe.status === "ready" && !probe.available.has(cli.bin);
+            const fields: Record<ModelRole, string> =
+              cli.id === "opencode" ? OPENCODE_FIELD : SETTING_FIELD;
+            const allowCustom = cli.id !== "opencode";
+            return (
+              <div
+                key={cli.bin}
+                className="settings-models-row"
+                data-testid={`models-row-${cli.bin}`}
+              >
+                <div className="settings-models-name">
+                  {cli.label}
+                  {notDetected && <span className="settings-models-missing">not detected</span>}
                 </div>
-              )}
-              {delegate && (
-                <RoleCell
-                  label={ROLE_COPY.delegate.label}
-                  desc={cardDesc(cli.value, "delegate")}
-                  ariaLabel={ariaName(cli.label, "delegate")}
-                  {...delegate}
-                />
-              )}
-              <div className="settings-models-wide">
-                {note && <p className="settings-models-note">{note}</p>}
-                {/* Always mounted so a warning's arrival is announced. Empty
+                {ROLES.map((role) =>
+                  role === "small" && cli.id !== "claude-code" && cli.id !== "opencode" ? (
+                    <div key={role} className="settings-models-cell settings-models-cell-empty">
+                      <span className="settings-models-role" aria-hidden="true">
+                        Small
+                      </span>
+                      <span className="settings-models-empty">
+                        <span aria-hidden="true">—</span>
+                        <span className="visually-hidden">
+                          {cli.label} has no small-model setting
+                        </span>
+                      </span>
+                    </div>
+                  ) : (
+                    <RoleCell
+                      key={role}
+                      label={ROLE_COPY[role].label}
+                      desc={cardDesc(cli, role)}
+                      ariaLabel={`${cli.label} ${role} model`}
+                      value={storedModels(settings, cli)[fields[role]] ?? null}
+                      options={optionsFor(cli, role)}
+                      defaultLabel={defaultLabel(cli, role)}
+                      // The Task tool takes only the aliases listed for it.
+                      allowCustom={
+                        allowCustom && !(cli.id === "claude-code" && role === "delegate")
+                      }
+                      onChange={(value) =>
+                        updateSettings({ [settingsKey(cli)]: { [fields[role]]: value } })
+                      }
+                    />
+                  ),
+                )}
+                <div className="settings-models-wide">
+                  {note && <p className="settings-models-note">{note}</p>}
+                  {/* Always mounted so a warning's arrival is announced. Empty
                     when there is nothing to say. Catalog notes stay outside
                     this region: they appear because a fetch finished, not
                     because the user changed a dropdown. */}
-                <div className="settings-models-status" role="status">
-                  {reviewerModelWarning(cli.value, installedRoles)}
-                  {cli.value === "claude"
-                    ? smallModelAliasWarning(settings.claudeCode.smallModel)
-                    : null}
+                  <div className="settings-models-status" role="status">
+                    {reviewerModelWarning(cli.bin, installedRoles)}
+                    {cli.id === "claude-code"
+                      ? smallModelAliasWarning(settings.claudeCode.smallModel)
+                      : null}
+                  </div>
                 </div>
-              </div>
-              {implementer && (
                 <RoundModelFields
-                  agent={cli.value}
+                  agent={cli.bin}
                   agentLabel={cli.label}
-                  options={implementer.options}
-                  allowCustom={implementer.allowCustom}
+                  options={optionsFor(cli, "implementer")}
+                  allowCustom={allowCustom}
                 />
-              )}
-            </div>
-          );
-        })}
+              </div>
+            );
+          },
+        )}
       </div>
       {hiddenCount > 0 && (
         <button
