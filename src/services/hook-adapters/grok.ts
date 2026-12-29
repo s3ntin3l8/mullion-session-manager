@@ -171,4 +171,14 @@ export const grokAdapter: HookAgentAdapter = {
   restoreSessionArgs: (agentSessionId, command) =>
     SESSION_FLAG_RE.test(command) ? null : `--resume ${shellQuote(agentSessionId)}`,
   submitPrompt: standardPromptFraming,
+  // The tool is `Task` or `spawn_subagent`, depending on grok's toolset. Its own
+  // description allows `model` only when the user asks for it, hence the wording.
+  delegationHint: (delegateModel) =>
+    "A subagent adds its own cost to this task, so delegate only parts that are independent and sizeable " +
+    "(mechanical edits across many files, a broad search) and do small or sequential work yourself. " +
+    "The user explicitly requests this model for the parts you delegate: pass " +
+    `\`model: "${delegateModel}"\` to your subagent tool. ` +
+    "Brief a subagent with the goal, the files and what is ruled out — it sees nothing else. Keep the " +
+    "parts that need your own judgement for yourself. A delegated part may run in its own workspace or " +
+    "fork, so whatever you delegate has to land on this branch — you remain responsible for the final commit here.",
 };

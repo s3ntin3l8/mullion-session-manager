@@ -106,6 +106,8 @@ export function commandModelCli(command: string): ModelCli | null {
 // OPENCODE_CONFIG_CONTENT — so this always returns false there.
 export function commandHasModelFlag(command: string, cli: ModelCli): boolean {
   if (cli === "opencode") return false;
+  // After a `--` the grok adapter adds no flag either: it would be prompt text.
+  if (cli === "grok" && /(?:^|\s)--(?:\s|$)/.test(command)) return true;
   // Issue #1784 — mcode's adapter calls buildModelFlag with the "-m" short
   // flag, exactly like codex's, so a hand-typed `-m` also suppresses the
   // backend's own flag.

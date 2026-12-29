@@ -1902,7 +1902,7 @@ autonomous pickup, and neither should a stale project setting.
 additional issue-body directives, all matched case-insensitively on the
 **key** (same shape as `Agent:` above) but case-sensitively on the value
 against an allowlist. **`Model:` works for every CLI** — claude-code, codex,
-and agy resolve it as a bare `--model` value (`resolveCliModel`/
+agy, mcode and grok resolve it as a bare `--model` value (`resolveCliModel`/
 `validateCliModel`, `task-model-resolve.ts`, a strict charset allowlist with
 no whitespace/quotes/`$`/backticks/leading `-`); opencode resolves it (along
 with `Reviewer-Model:`/`SmallModel:`) as a `provider/model` string

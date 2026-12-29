@@ -114,6 +114,12 @@ describe("getAdapterDelegationHint", () => {
     expect(hint).toContain('`model: "gemini-flash"`');
   });
 
+  it("gives grok the model as the user's explicit request, which its tool asks for", () => {
+    const hint = getAdapterDelegationHint("grok", ctx("grok-code-fast"));
+    expect(hint).toMatch(/user explicitly requests/);
+    expect(hint).toContain('`model: "grok-code-fast"`');
+  });
+
   it("passes the Task tool one of its four model aliases, whatever was stored", () => {
     for (const [stored, alias] of [
       ["sonnet[1m]", "sonnet"],
@@ -142,7 +148,7 @@ describe("getAdapterDelegationHint", () => {
   });
 
   it("returns null when no Delegate model is configured", () => {
-    for (const command of ["claude", "codex", "opencode", "agy"]) {
+    for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
       expect(getAdapterDelegationHint(command, { workerModel: null, delegateModel: null })).toBe(
         null,
       );
@@ -184,7 +190,7 @@ describe("getAdapterDelegationHint", () => {
     // The load-bearing invariant: a delegated implementation must not be
     // able to satisfy Task Master's "commits past base" gate on its own,
     // or the reviewer would judge a diff the worker never read.
-    for (const command of ["claude", "codex", "opencode", "agy"]) {
+    for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
       const hint = getAdapterDelegationHint(
         command,
         ctx(command === "claude" ? "sonnet" : "some-model"),
@@ -200,7 +206,7 @@ describe("getAdapterDelegationHint", () => {
     // Its edits then land elsewhere and are never merged back — so the
     // clause has to name the landing requirement, not just restate the
     // worker's general responsibility for committing.
-    for (const command of ["claude", "codex", "opencode", "agy"]) {
+    for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
       const hint = getAdapterDelegationHint(
         command,
         ctx(command === "claude" ? "sonnet" : "some-model"),
@@ -211,7 +217,7 @@ describe("getAdapterDelegationHint", () => {
   });
 
   it("tells the worker to keep the judgement-heavy parts itself", () => {
-    for (const command of ["claude", "codex", "opencode", "agy"]) {
+    for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
       const hint = getAdapterDelegationHint(
         command,
         ctx(command === "claude" ? "sonnet" : "some-model"),

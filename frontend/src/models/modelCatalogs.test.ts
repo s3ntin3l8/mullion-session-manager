@@ -51,6 +51,8 @@ describe("commandHasModelFlag", () => {
     expect(commandHasModelFlag("mcode --model minimax/MiniMax-M3", "mcode")).toBe(true);
     expect(commandHasModelFlag("mcode", "mcode")).toBe(false);
     expect(commandHasModelFlag("grok -m grok-4.6", "grok")).toBe(true);
+    expect(commandHasModelFlag("grok -- 'fix it'", "grok")).toBe(true);
+    expect(commandHasModelFlag("grok --trust", "grok")).toBe(false);
   });
 
   it("is always false for opencode, which never reads --model out of the command line", () => {
