@@ -163,8 +163,8 @@ Events that happen while the server is down are not replayed.
 
 `mcpServers` in the settings blob (managed in **Settings → MCP servers** — add,
 edit, rename, enable, disable, and delete — or via `PATCH /api/settings`) names
-MCP servers to add to every **Claude Code**, **Codex**, **opencode**, **agy**
-and **mcode** session, beside Mullion's own `mullion` server, so a server is
+MCP servers to add to every **Claude Code**, **Codex**, **opencode**, **agy**,
+**mcode** and **grok** session, beside Mullion's own `mullion` server, so a server is
 configured once instead of once per CLI.
 
 ```json
@@ -222,6 +222,15 @@ configured once instead of once per CLI.
   own `<dataDir>/mcp.json` defines is skipped with a warning, as is a server
   with a value containing `${CLAUDE_PLUGIN_ROOT}`, which mcode would expand.
   Your own `~/.minimax` config is not edited.
+- grok gets them as `[mcp_servers.<name>]` tables in its own
+  `~/.grok/config.toml`, by the same rules as agy (sidecar
+  `config.toml.mullion-managed`, your entries win, resolved values in a file
+  Mullion then sets to 0600). Your comments and layout stay, and a server you
+  switch off with `grok mcp disable` stays off. Skipped with a warning: a name
+  your `~/.claude.json` or `~/.cursor/mcp.json` defines, since grok reads those
+  too; a name grok would refuse (it has to start with a letter or `_`, without
+  `__` or a trailing `_`); and a server with a value containing `$NAME`,
+  `${NAME}` or `$$` after Mullion resolved it, which grok would expand again.
 - Codex servers are skipped, like Mullion's own, when the launch command is a
   chain or pipe (`codex && …`).
 - Only the full-scope settings API changes this: no session-scoped token, hook

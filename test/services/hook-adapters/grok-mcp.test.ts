@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse } from "smol-toml";
@@ -7,6 +7,7 @@ import {
   mergeGrokMcpServer,
   removeGrokMcpServer,
 } from "../../../src/services/hook-adapters/grok-mcp.js";
+import type { ResolvedMcpServer } from "../../../src/shared/mcp-servers.js";
 
 const USER = `# my comment
 [ui]   # odd   spacing
@@ -26,8 +27,12 @@ describe("grok's config.toml", () => {
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), "grok-mcp-"));
     file = path.join(dir, "config.toml");
+    vi.stubEnv("HOME", dir);
   });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   it("adds an entry without session values, keeps the user's text, and removes it again", () => {
     writeFileSync(file, USER);
@@ -83,5 +88,93 @@ describe("grok's config.toml", () => {
     writeFileSync(file, text);
     expect(() => mergeGrokMcpServer(file)).toThrow();
     expect(read()).toBe(text);
+  });
+
+  describe("extra servers from Settings", () => {
+    const local: ResolvedMcpServer = {
+      name: "local",
+      command: "node",
+      args: ["a b", 'q"\\'],
+      env: { TOKEN: "s3cret\nx" },
+    };
+    const remote: ResolvedMcpServer = {
+      name: "remote",
+      url: "https://example.com/mcp",
+      headers: { "X.Key": "Bearer s3cret" },
+    };
+    const servers = () =>
+      (parse(read()) as { mcp_servers: Record<string, unknown> }).mcp_servers as Record<
+        string,
+        Record<string, unknown>
+      >;
+    const warn = vi.fn();
+    beforeEach(() => warn.mockClear());
+
+    it("adds, updates and removes its own servers and keeps the user's text", () => {
+      writeFileSync(file, USER, { mode: 0o644 });
+      mergeGrokMcpServer(file, [local, remote], warn);
+      expect(read().startsWith(USER)).toBe(true);
+      expect(servers().local).toEqual({
+        command: "node",
+        args: local.args,
+        env: local.env,
+        enabled: true,
+      });
+      expect(servers().remote).toEqual({
+        url: "https://example.com/mcp",
+        headers: remote.headers,
+        enabled: true,
+      });
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      expect(readFileSync(`${file}.mullion-managed`, "utf8")).not.toContain("s3cret");
+
+      const first = read();
+      mergeGrokMcpServer(file, [local, remote], warn);
+      expect(read()).toBe(first);
+
+      mergeGrokMcpServer(file, [{ ...local, command: "node2" }], warn);
+      expect(servers().local?.command).toBe("node2");
+      expect(Object.keys(servers()).sort()).toEqual(["local", "mine", "mullion"]);
+
+      expect(removeGrokMcpServer(file)).toBe(true);
+      expect(read().trimEnd()).toBe(USER.trimEnd());
+      expect(existsSync(`${file}.mullion-managed`)).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("keeps a server switched off by the user off, and still updates and removes it", () => {
+      mergeGrokMcpServer(file, [local], warn);
+      writeFileSync(file, read().replaceAll("enabled = true", "enabled = false"));
+      mergeGrokMcpServer(file, [{ ...local, command: "node2" }], warn);
+      expect(servers().local).toMatchObject({ command: "node2", enabled: false });
+      mergeGrokMcpServer(file, [], warn);
+      expect(Object.keys(servers())).toEqual(["mullion"]);
+    });
+
+    it("leaves an entry the user added or edited alone", () => {
+      writeFileSync(file, USER);
+      mergeGrokMcpServer(file, [local, { ...local, name: "mine" }], warn);
+      expect(servers().mine).toEqual({ command: "true" });
+      writeFileSync(file, read().replace('command = "node"', 'command = "edited"'));
+      const edited = read();
+      mergeGrokMcpServer(file, [local], warn);
+      mergeGrokMcpServer(file, [], warn);
+      expect(read()).toBe(edited);
+      expect(warn.mock.calls.join()).toMatch(/"mine".*"local"/);
+    });
+
+    it("skips what grok would shadow, refuse or rewrite", () => {
+      writeFileSync(path.join(dir, ".claude.json"), '{"mcpServers":{"claudes":{"command":"x"}}}');
+      const named = (name: string, arg = "") => ({ ...local, name, args: [arg] });
+      const skipped = [
+        ...["claudes", "9a", "-a", "a__b", "a_", "_", "__a"].map((name) => named(name)),
+        ...["a$HOME", "${X:-y}", "a$$b"].map((arg, i) => named(`value${i}`, arg)),
+        { ...remote, headers: { A: "$TOKEN" } },
+      ];
+      mergeGrokMcpServer(file, [...skipped, named("_ok-1", "$5 $(id) $")], warn);
+      expect(Object.keys(servers()).sort()).toEqual(["_ok-1", "mullion"]);
+      expect(warn).toHaveBeenCalledTimes(skipped.length);
+      expect(warn.mock.calls.join()).not.toContain("s3cret");
+    });
   });
 });

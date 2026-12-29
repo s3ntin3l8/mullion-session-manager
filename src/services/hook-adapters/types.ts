@@ -113,8 +113,8 @@ export interface HookAdapterContext {
    * `${VAR}` unresolved), added beside the `mullion` one by the claude-code and
    * codex adapters (resolveMcpServers, shared/mcp-servers.ts, resolves them on
    * THIS host). Never set by a session: it comes from the full-scope settings
-   * and is threaded through the spawn body like `mcpConfirm`. opencode, agy and
-   * mcode take them too (extra-mcp-servers.ts). Optional, absent = none. */
+   * and is threaded through the spawn body like `mcpConfirm`. opencode, agy,
+   * mcode and grok take them too (extra-mcp-servers.ts). Optional, absent = none. */
   mcpServers?: Record<string, McpServerEntry>;
   /** This session's effective temp directory — the value that ends up in
    * the session env's `TMPDIR`/`TEMP`/`TMP`.

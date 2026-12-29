@@ -804,7 +804,8 @@ export interface BundleContentRemovalResult {
  * file is therefore still left alone here; only manifest-tracked agent
  * files are ever removed by this function.
  *
- * Also removes agy's and grok's `mullion` MCP entries
+ * Also removes agy's and grok's `mullion` MCP entries, and the extra servers
+ * from Settings beside them
  * (`removeAgyMcpMullionEntry`, `removeGrokMcpServer`) —
  * non-durable by design, since each adapter re-adds its own, ungated,
  * on the next launch regardless of

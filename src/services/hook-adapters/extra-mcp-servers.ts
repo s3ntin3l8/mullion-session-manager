@@ -1,10 +1,11 @@
 // The user's shared MCP servers (`AppSettings.mcpServers`) in the config shape
-// of opencode, agy and mcode. Claude Code and Codex build theirs inline (see
-// claude-code.ts, codex.ts); these three get one home so the two rules that
+// of opencode, agy, mcode and grok. Claude Code and Codex build theirs inline (see
+// claude-code.ts, codex.ts); these four get one home so the two rules that
 // matter here are written once:
 //
 //  1. A user's own MCP entry is never altered or removed. Where an adapter
-//     writes into a file the user also edits (agy's `mcp_config.json`),
+//     writes into a file the user also edits (agy's `mcp_config.json`, grok's
+//     `config.toml`),
 //     `reconcileManagedServers` touches only entries Mullion added, which it
 //     recognises by a hash recorded in a sidecar file. An entry of the same
 //     name that Mullion did not add, or that the user has since edited, wins.
@@ -74,12 +75,10 @@ export function agyExtraServers(servers: readonly ResolvedMcpServer[]): McpEntri
 // value that carries it would not reach the server as written.
 const MCODE_ROOT_TOKEN = "${CLAUDE_PLUGIN_ROOT}";
 
-function hasMcodeToken(server: ResolvedMcpServer): boolean {
-  const values =
-    "command" in server
-      ? [server.command, ...server.args, ...Object.values(server.env)]
-      : [server.url, ...Object.values(server.headers)];
-  return values.some((v) => v.includes(MCODE_ROOT_TOKEN));
+function serverValues(server: ResolvedMcpServer): string[] {
+  return "command" in server
+    ? [server.command, ...server.args, ...Object.values(server.env)]
+    : [server.url, ...Object.values(server.headers)];
 }
 
 /**
@@ -99,7 +98,7 @@ export function mcodeExtraServers(
       warn(`skipping extra MCP server "${server.name}": your own mcode mcp.json defines that name`);
       continue;
     }
-    if (hasMcodeToken(server)) {
+    if (serverValues(server).some((v) => v.includes(MCODE_ROOT_TOKEN))) {
       warn(
         `skipping extra MCP server "${server.name}": a value contains ${MCODE_ROOT_TOKEN}, which mcode would expand`,
       );
@@ -118,6 +117,43 @@ export function mcodeExtraServers(
             url: server.url,
             ...(Object.keys(server.headers).length > 0 ? { headers: server.headers } : {}),
           };
+  }
+  return out;
+}
+
+// grok expands `$NAME` and `${NAME}` in every value and turns `$$` into `$`,
+// more than once (2.0.31), so no escape is safe to rely on.
+const GROK_EXPANSION_RE = /\$[A-Za-z_{$]/;
+// grok offers a server's tools as `<server>__<tool>` and drops those of a name
+// that breaks this pattern.
+const GROK_NAME_RE = /^(?!.*__)(?!.*_$)[a-z_]/;
+
+/** grok's `mcp_servers.<name>`: `command`/`args`/`env`, or `url`/`headers`. */
+export function grokExtraServers(
+  servers: readonly ResolvedMcpServer[],
+  warn: Warn,
+  /** Names the user defines in files that rank below grok's `config.toml`. */
+  userNames: ReadonlySet<string>,
+): McpEntries {
+  const out: McpEntries = {};
+  for (const server of servers) {
+    const { name } = server;
+    const reason = userNames.has(name)
+      ? "your own Claude Code or Cursor config, which grok reads, defines that name"
+      : !GROK_NAME_RE.test(name)
+        ? 'grok needs a name that starts with a letter, has no "__" and does not end in "_"'
+        : serverValues(server).some((v) => GROK_EXPANSION_RE.test(v))
+          ? "a value contains a $ that grok would expand"
+          : null;
+    if (reason) {
+      warn(`skipping extra MCP server "${name}": ${reason}`);
+      continue;
+    }
+    const [scalars, pairs, key] =
+      "command" in server
+        ? [{ command: server.command, args: server.args }, server.env, "env"]
+        : [{ url: server.url }, server.headers, "headers"];
+    out[name] = { ...scalars, ...(Object.keys(pairs).length > 0 ? { [key]: pairs } : {}) };
   }
   return out;
 }

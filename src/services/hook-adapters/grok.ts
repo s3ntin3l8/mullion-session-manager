@@ -47,6 +47,7 @@ import { mergeGrokMcpServer } from "./grok-mcp.js";
 import {
   buildModelFlag,
   mcpConfirmOn,
+  resolveExtraMcpServers,
   shellQuote,
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
@@ -158,9 +159,11 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     console.error("grok hook adapter: failed to write the hook file", err);
   }
   try {
-    mergeGrokMcpServer(resolveGrokConfigPath());
+    mergeGrokMcpServer(resolveGrokConfigPath(), resolveExtraMcpServers(ctx), (message) =>
+      console.warn(`[mcp-servers] session ${ctx.sessionId}: ${message}`),
+    );
   } catch (err) {
-    console.error("grok hook adapter: failed to add the mullion MCP server", err);
+    console.error("grok hook adapter: failed to update the MCP servers", err);
   }
   const rules = sessionRules(ctx);
   return {

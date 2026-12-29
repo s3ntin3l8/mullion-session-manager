@@ -104,7 +104,7 @@ export interface HeadDivergenceInfo {
 }
 
 /**
- * One extra MCP server offered to every Claude Code and Codex session beside
+ * One extra MCP server offered to every agent CLI session beside
  * Mullion's own (`AppSettings.mcpServers`): a local process (`command`) or a
  * remote one (`url`). `${VAR}` in `env` and `headers` values is resolved on
  * the host that launches the session (src/shared/mcp-servers.ts).
@@ -798,7 +798,7 @@ export interface AppSettings {
     reviewerModel: string | null;
     delegateModel: string | null;
   };
-  // Extra MCP servers for every session (Claude Code, Codex, opencode, agy, mcode), by name (`[a-z0-9_-]`,
+  // Extra MCP servers for every session (Claude Code, Codex, opencode, agy, mcode, grok), by name (`[a-z0-9_-]`,
   // `mullion` reserved). The whole map is replaced by a PATCH that carries it.
   mcpServers: Record<string, McpServerEntry>;
   // #4226 — the Task Master board's saved views, the same on every device.
