@@ -91,3 +91,17 @@ export function delegationApplies(
   if (workerTier === null || delegateTier === null) return true;
   return delegateTier < workerTier;
 }
+
+/** The paragraph every adapter's `delegationHint` shares, around the CLI's own
+ * sentence on how to choose a subagent's model. */
+export function delegationText(how: string): string {
+  return (
+    "A subagent adds its own cost to this task, so delegate only parts that are independent and sizeable " +
+    "(mechanical edits across many files, a broad search) and do small or sequential work yourself. " +
+    `${how} ` +
+    "Brief a subagent with the goal, the files and what is ruled out — it sees nothing else. Keep the " +
+    "parts that need your own judgement for yourself. A delegated part may run in its own workspace or " +
+    "fork, so whatever you delegate has to land on this branch — you remain responsible for the final " +
+    "commit here."
+  );
+}

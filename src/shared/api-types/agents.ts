@@ -7,6 +7,8 @@
 // Type-only: no runtime code, and no import from outside src/shared/ (an
 // import back from types.ts would be a cycle).
 
+import type { AgentCliId } from "../agent-clis.js";
+
 export type CodexHookTrust = "trusted" | "pending" | "not-installed";
 
 export interface BrowserDestination {
@@ -71,7 +73,7 @@ export interface AgentRuleTarget {
   isSymlink: boolean;
 }
 
-export type BundleSyncCli = "claude-code" | "codex" | "agy" | "opencode" | "mcode" | "grok";
+export type BundleSyncCli = AgentCliId;
 
 export type BundleSyncStatus = "synced" | "not-synced" | "stale" | "n-a" | "disabled";
 

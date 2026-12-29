@@ -2,6 +2,7 @@
 // follow-up round, per agent. Shared by both workspaces, so the backend merge
 // and the frontend's optimistic one cannot drift apart.
 
+import { AGENT_CLIS } from "./agent-clis.js";
 import { isPlainObject } from "./is-plain-object.js";
 
 /** The rounds that can have their own model. A review-feedback round cannot.
@@ -12,8 +13,6 @@ export type RoundModelReason = (typeof ROUND_MODEL_REASONS)[number];
 /** `{ ci: { claude: "sonnet" } }` — agent names, not CLI ids. */
 export type RoundModels = Partial<Record<RoundModelReason, Record<string, string>>>;
 
-const AGENTS = ["claude", "codex", "opencode", "agy", "mcode", "grok"];
-
 /** Keeps known reasons and agents with a non-blank value; drops everything else. */
 export function sanitizeRoundModels(value: unknown): RoundModels {
   const out: RoundModels = {};
@@ -22,7 +21,7 @@ export function sanitizeRoundModels(value: unknown): RoundModels {
     const byAgent = value[reason];
     if (!isPlainObject(byAgent)) continue;
     const clean: Record<string, string> = {};
-    for (const agent of AGENTS) {
+    for (const agent of AGENT_CLIS.map((cli) => cli.bin)) {
       const model = byAgent[agent];
       if (typeof model === "string" && model.trim() !== "") clean[agent] = model.trim();
     }

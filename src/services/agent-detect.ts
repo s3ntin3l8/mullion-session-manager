@@ -7,13 +7,8 @@ import {
 } from "./user-shell-env.js";
 import { getCodexHookTrust, type CodexHookTrust } from "./hook-adapters/codex-trust.js";
 import type { HookMessageKind } from "./hook-protocol.js";
-import { claudeCodeAdapter } from "./hook-adapters/claude-code.js";
-import { codexAdapter } from "./hook-adapters/codex.js";
-import { openCodeAdapter, opencodeVersionWarning } from "./hook-adapters/opencode.js";
-import { agyAdapter } from "./hook-adapters/agy.js";
-import { mcodeAdapter } from "./hook-adapters/mcode.js";
-import { grokAdapter } from "./hook-adapters/grok.js";
-import { getAdapterVersionProbe } from "./hook-adapters/index.js";
+import { opencodeVersionWarning } from "./hook-adapters/opencode.js";
+import { getAdapterEmits, getAdapterVersionProbe } from "./hook-adapters/index.js";
 import { parseLastDottedVersion } from "./hook-adapters/shared.js";
 import type { AgentVersionProbe } from "./hook-adapters/types.js";
 
@@ -95,22 +90,6 @@ export const KNOWN_AGENTS = [
   // Grok Build (xAI).
   "grok",
 ];
-
-// Issue: extend surfaced session statuses — maps a KNOWN_AGENTS binary name
-// to the hook adapter that actually instruments it (see
-// hook-adapters/index.ts's ADAPTERS list and each adapter's own `matches()`,
-// which pattern-match the full launch COMMAND rather than this bare binary
-// name — this is a separate, narrower lookup for capability reporting only,
-// not a second source of truth for which adapter handles a given launch).
-// Binaries with no entry (gemini, pi) have no hook adapter at all.
-const HOOK_ADAPTER_EMITS_BY_BIN: Partial<Record<string, readonly HookMessageKind[]>> = {
-  claude: claudeCodeAdapter.emits,
-  codex: codexAdapter.emits,
-  opencode: openCodeAdapter.emits,
-  agy: agyAdapter.emits,
-  mcode: mcodeAdapter.emits,
-  grok: grokAdapter.emits,
-};
 
 const KNOWN_BINS = [...KNOWN_SHELLS, ...KNOWN_AGENTS];
 // Each builtin writes its result in the current shell. Start on a fresh line
@@ -213,7 +192,7 @@ export async function detectAgents(
       ...(bin === "codex" ? { hookTrust: getCodexHookTrust() } : {}),
       ...(version ? { version } : {}),
       ...(versionWarning ? { versionWarning } : {}),
-      emits: HOOK_ADAPTER_EMITS_BY_BIN[bin] ?? [],
+      emits: getAdapterEmits(bin),
     };
   });
 }

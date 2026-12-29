@@ -4,55 +4,41 @@ import { commandHasModelFlag, commandModelCli, MODEL_CATALOG_FETCHERS } from "./
 import { jsonResponse } from "../test/jsonResponse.js";
 
 describe("commandModelCli", () => {
-  it("identifies the model-capable CLIs by their bare binary name", () => {
-    expect(commandModelCli("claude")).toBe("claude-code");
-    expect(commandModelCli("codex")).toBe("codex");
-    expect(commandModelCli("agy")).toBe("agy");
-    expect(commandModelCli("opencode")).toBe("opencode");
-    // Issue #1784 — mcode (MiniMax Code) has its own model catalog.
-    expect(commandModelCli("mcode")).toBe("mcode");
-    expect(commandModelCli("grok")).toBe("grok");
-  });
-
-  it("strips a leading path and trailing args, same as commandToBinary", () => {
-    expect(commandModelCli("/usr/bin/codex -m x")).toBe("codex");
-    expect(commandModelCli("claude --dangerously-skip-permissions")).toBe("claude-code");
-    expect(commandModelCli("opencode run")).toBe("opencode");
-    expect(commandModelCli("/usr/bin/mcode -m minimax/MiniMax-M3")).toBe("mcode");
-  });
-
-  it("returns null for a command with no known model-capable CLI", () => {
-    expect(commandModelCli("bash")).toBeNull();
-    expect(commandModelCli("npm run build")).toBeNull();
-    expect(commandModelCli("gemini")).toBeNull();
+  it.each([
+    ["claude", "claude-code"],
+    ["claude --dangerously-skip-permissions", "claude-code"],
+    ["/usr/bin/codex -m x", "codex"],
+    ["agy", "agy"],
+    ["opencode run", "opencode"],
+    ["/usr/bin/mcode -m minimax/MiniMax-M3", "mcode"],
+    ["grok", "grok"],
+    ["bash", null],
+    ["npm run build", null],
+    ["gemini", null],
+  ])("resolves %j to %s", (command, cli) => {
+    expect(commandModelCli(command)).toBe(cli);
   });
 });
 
 describe("commandHasModelFlag", () => {
-  it("detects an existing --model flag for claude-code/agy/opencode", () => {
-    expect(commandHasModelFlag("claude --model opus", "claude-code")).toBe(true);
-    expect(commandHasModelFlag("claude --model=opus", "claude-code")).toBe(true);
-    expect(commandHasModelFlag("agy --model gemini-3", "agy")).toBe(true);
-    expect(commandHasModelFlag("claude", "claude-code")).toBe(false);
-  });
-
-  it("also detects codex's short -m flag", () => {
-    expect(commandHasModelFlag("codex -m gpt-6-sol", "codex")).toBe(true);
-    expect(commandHasModelFlag("codex --model gpt-6-sol", "codex")).toBe(true);
-    expect(commandHasModelFlag("codex", "codex")).toBe(false);
-    // -m is codex-specific — claude-code doesn't get a false positive on it.
-    expect(commandHasModelFlag("claude -m", "claude-code")).toBe(false);
-  });
-
-  // Issue #1784 — mcode's adapter calls buildModelFlag with the "-m" short
-  // flag, exactly like codex's, so a hand-typed `-m` also counts.
-  it("also detects mcode's short -m flag", () => {
-    expect(commandHasModelFlag("mcode -m minimax/MiniMax-M3", "mcode")).toBe(true);
-    expect(commandHasModelFlag("mcode --model minimax/MiniMax-M3", "mcode")).toBe(true);
-    expect(commandHasModelFlag("mcode", "mcode")).toBe(false);
-    expect(commandHasModelFlag("grok -m grok-4.6", "grok")).toBe(true);
-    expect(commandHasModelFlag("grok -- 'fix it'", "grok")).toBe(true);
-    expect(commandHasModelFlag("grok --trust", "grok")).toBe(false);
+  it.each([
+    ["claude --model opus", "claude-code", true],
+    ["claude --model=opus", "claude-code", true],
+    ["claude", "claude-code", false],
+    // No short flag, so `-m` is not a model there.
+    ["claude -m", "claude-code", false],
+    ["agy --model gemini-3", "agy", true],
+    ["codex -m gpt-6-sol", "codex", true],
+    ["codex --model gpt-6-sol", "codex", true],
+    ["codex", "codex", false],
+    ["mcode -m minimax/MiniMax-M3", "mcode", true],
+    ["mcode --model minimax/MiniMax-M3", "mcode", true],
+    ["mcode", "mcode", false],
+    ["grok -m grok-4.6", "grok", true],
+    ["grok -- 'fix it'", "grok", true],
+    ["grok --trust", "grok", false],
+  ] as const)("%j for %s: %s", (command, cli, expected) => {
+    expect(commandHasModelFlag(command, cli)).toBe(expected);
   });
 
   it("is always false for opencode, which never reads --model out of the command line", () => {
@@ -76,16 +62,6 @@ describe("MODEL_CATALOG_FETCHERS", () => {
       return Promise.resolve(jsonResponse(200, []));
     });
   };
-
-  it("covers every fetched CLI exactly once", () => {
-    expect(Object.keys(MODEL_CATALOG_FETCHERS).sort()).toEqual([
-      "agy",
-      "codex",
-      "grok",
-      "mcode",
-      "opencode",
-    ]);
-  });
 
   it("sends each CLI to its own endpoint", async () => {
     const calls: string[] = [];

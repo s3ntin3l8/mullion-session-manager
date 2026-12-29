@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import type { tasks } from "../db/schema.js";
 import { getStoredSettings } from "./settings.js";
-import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
+import { commandAgentBin, commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
+import { modelSettingsKey, type ModelFlagCli } from "../shared/agent-clis.js";
 import {
   isClaudeModelAlias,
   validateClaudeSmallModel,
@@ -177,20 +178,7 @@ export function resolveOpenCodeSmallModel(
   return null;
 }
 
-export type CliModelAgent = "claude-code" | "codex" | "agy" | "mcode" | "grok";
-
 export { validateCliModel };
-
-const SETTINGS_KEY = {
-  "claude-code": "claudeCode",
-  codex: "codex",
-  agy: "agy",
-  // Issue: mcode support — mcode's model flag is `-m <provider/model>`
-  // (verified against mcode 0.6.12's own `--help`), the same shape the
-  // other CLI-model agents use, so it takes the same resolver chain.
-  mcode: "mcode",
-  grok: "grok",
-} as const;
 
 /**
  * Resolve the `--model` value for a Claude Code, Codex, or agy session. Same
@@ -203,7 +191,7 @@ const SETTINGS_KEY = {
  */
 export function resolveCliModel(
   app: FastifyInstance,
-  agent: CliModelAgent,
+  agent: ModelFlagCli,
   opts: {
     taskModel?: string | null;
     issueBody: string | null;
@@ -212,7 +200,7 @@ export function resolveCliModel(
   },
 ): string | null {
   const reviewer = opts.role === "reviewer";
-  const stored = getStoredSettings(app.db)[SETTINGS_KEY[agent]];
+  const stored = getStoredSettings(app.db)[modelSettingsKey(agent)];
   const candidates: Array<[string, string | null | undefined]> = [["task's model", opts.taskModel]];
   if (reviewer) {
     candidates.push([
@@ -338,8 +326,7 @@ export function resolveRoundModel(
   reason: WorkerRoundReason | null | undefined,
   featureMode?: boolean | null,
 ): string | null {
-  const cli = commandModelCli(command);
-  const agent = commandIsOpencode(command) ? "opencode" : cli === "claude-code" ? "claude" : cli;
+  const agent = commandAgentBin(command);
   if (agent === null || (!featureMode && (!reason || reason === "review"))) return null;
   const { roundModels } = getStoredSettings(app.db).taskMaster;
   const feature = featureMode ? roundModels.feature?.[agent] : undefined;

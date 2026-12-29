@@ -8,6 +8,7 @@ import {
   reconcileManagedServers,
   removeManagedServers,
 } from "./extra-mcp-servers.js";
+import { delegationText } from "./delegation.js";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
 import {
   resolveMcpServerPath,
@@ -17,6 +18,7 @@ import {
   standardPromptFraming,
   SHELL_METACHARACTERS_RE,
   parseLastDottedVersion,
+  runInstallSteps,
 } from "./shared.js";
 import { ensureForwarderShim, forwarderHookCommand } from "./forwarder-shim.js";
 import { installBundleSkills, uninstallBundleSkills } from "./mullion-bundle.js";
@@ -491,8 +493,8 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     // mcp_config.json failing just means this session runs with reduced
     // integration (no forwarder events, no Mullion MCP tools) — degraded,
     // never blocking.
-    managedInstall: async () => {
-      const steps: Array<[string, () => void]> = [
+    managedInstall: async () =>
+      runInstallSteps("agy", [
         [
           "mergeAgyTrustedWorkspace",
           () => {
@@ -515,26 +517,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
             else uninstallBundleSkills(skillsDir);
           },
         ],
-      ];
-      let firstError: unknown;
-      for (const [name, step] of steps) {
-        try {
-          step();
-        } catch (err) {
-          // Logged here, per-step — applyHookAdapters' own catch only ever
-          // sees whichever error this function ultimately rethrows, so a
-          // step that fails but isn't the one rethrown (see firstError
-          // below) would otherwise vanish with no trace at all.
-          console.error(`[agy] managedInstall step "${name}" failed:`, err);
-          firstError ??= err;
-        }
-      }
-      // Re-throw so applyHookAdapters' existing "managed install failed"
-      // log line still fires too (dual logging is intentional — this loop's
-      // per-step log is the only way to see steps 2/3 when step 1 also
-      // failed, since only one rejection ever reaches that outer catch).
-      if (firstError !== undefined) throw firstError;
-    },
+      ]),
   };
 }
 
@@ -576,14 +559,10 @@ export const agyAdapter: HookAgentAdapter = {
   prepareLaunch,
   emits: AGY_EMITS,
   delegationHint: (delegateModel) =>
-    "A subagent adds its own cost to this task, so delegate only parts that are independent and sizeable " +
-    "(mechanical edits across many files, a broad search) and do small or sequential work yourself. " +
-    "`invoke_subagent` takes a subagent spec carrying its own `model` and `modelTier`: use " +
-    `\`model: "${delegateModel}"\` for the parts you delegate. ` +
-    "Brief a subagent with the goal, the files and what is ruled out — it sees nothing else. Keep the " +
-    "parts that need your own judgement for yourself. A delegated part may run in its own workspace or " +
-    "fork, so whatever you delegate has to land on this branch — you remain responsible for the final " +
-    "commit here.",
+    delegationText(
+      "`invoke_subagent` takes a subagent spec carrying its own `model` and `modelTier`: use " +
+        `\`model: "${delegateModel}"\` for the parts you delegate.`,
+    ),
   // `-i <prompt>`/`--prompt-interactive` — "Run an initial prompt
   // interactively and continue the session." Unlike Claude Code/Codex this
   // is a flag+value, not a bare positional, so it's built as one unit here

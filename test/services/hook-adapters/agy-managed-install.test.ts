@@ -144,7 +144,8 @@ describe("agyAdapter.prepareLaunch managedInstall independent step guarding (tri
       cwd: "/srv/repo/.mullion-worktrees/mullion-task-220921",
     });
 
-    await expect(agyAdapter.prepareLaunch(ctx).managedInstall?.()).rejects.toThrow();
+    // Still rejects, so applyHookAdapters' own failure log fires too.
+    await expect(agyAdapter.prepareLaunch(ctx).managedInstall?.()).rejects.toThrow(/EACCES/);
 
     // The whole point of the fix: the trust write and the hooks write both
     // still happened, even though mcp_config.json's step threw.
@@ -170,20 +171,6 @@ describe("agyAdapter.prepareLaunch managedInstall independent step guarding (tri
     expect(trustedWorkspacesWriteCalls()).toHaveLength(0);
     expect(hooksWriteCalls()).toHaveLength(1);
     expect(mcpConfigWriteCalls()).toHaveLength(1);
-  });
-
-  it("still rejects (so applyHookAdapters' own failure log still fires) when only one step fails", async () => {
-    mockReadFileSync.mockImplementation((filePath: unknown) => {
-      if (String(filePath).includes("mcp_config.json")) {
-        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
-      }
-      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-    });
-    const ctx = baseCtx({ skipPermissions: true, cwd: "/srv/repo/x" });
-
-    await expect(agyAdapter.prepareLaunch(ctx).managedInstall?.()).rejects.toThrow(
-      /EACCES|permission denied/,
-    );
   });
 
   it("runs the trust write BEFORE hooks/MCP wiring (order, not just independence)", async () => {

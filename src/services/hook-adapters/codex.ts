@@ -4,7 +4,7 @@ import { readFileSync, mkdirSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
-import { codexModelTier } from "./delegation.js";
+import { codexModelTier, delegationText } from "./delegation.js";
 import {
   shellQuote,
   tomlString as posixTomlString,
@@ -15,6 +15,7 @@ import {
   mcpConfirmOn,
   resolveExtraMcpServers,
   parseLastDottedVersion,
+  runInstallSteps,
 } from "./shared.js";
 import {
   ensureForwarderShim,
@@ -776,8 +777,8 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     // install failure — e.g. EACCES on ~/.agents — must never skip
     // mergeCodexHooks, which is the step that actually matters for a
     // session's hook wiring).
-    managedInstall: async () => {
-      const steps: Array<[string, () => void]> = [
+    managedInstall: async () =>
+      runInstallSteps("codex", [
         ["mergeCodexHooks", () => mergeCodexHooks()],
         [
           "installBundleSkills",
@@ -787,18 +788,7 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
             else uninstallBundleSkills(skillsDir);
           },
         ],
-      ];
-      let firstError: unknown;
-      for (const [name, step] of steps) {
-        try {
-          step();
-        } catch (err) {
-          console.error(`[codex] managedInstall step "${name}" failed:`, err);
-          firstError ??= err;
-        }
-      }
-      if (firstError !== undefined) throw firstError;
-    },
+      ]),
   };
 }
 
@@ -885,15 +875,11 @@ export const codexAdapter: HookAgentAdapter = {
   prepareLaunch,
   emits: CODEX_EMITS,
   delegationHint: (delegateModel) =>
-    "A subagent adds its own cost to this task, so delegate only parts that are independent and sizeable " +
-    "(mechanical edits across many files, a broad search) and do small or sequential work yourself. " +
-    "`spawn_agent` creates a child agent; if the tool offers a `model` and a reasoning effort for it, " +
-    `give the child \`model: "${delegateModel}"\` (with a low or medium reasoning effort) for the parts ` +
-    "you delegate. " +
-    "Brief a subagent with the goal, the files and what is ruled out — it sees nothing else. Keep the " +
-    "parts that need your own judgement for yourself. A delegated part may run in its own workspace or " +
-    "fork, so whatever you delegate has to land on this branch — you remain responsible for the final " +
-    "commit here.",
+    delegationText(
+      "`spawn_agent` creates a child agent; if the tool offers a `model` and a reasoning effort for it, " +
+        `give the child \`model: "${delegateModel}"\` (with a low or medium reasoning effort) for the parts ` +
+        "you delegate.",
+    ),
   modelTier: codexModelTier,
   // `codex [OPTIONS] [PROMPT]` — "Optional user prompt to start the
   // session," a plain trailing positional in interactive mode (the default;

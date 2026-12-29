@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/index.js";
 import { commandToBinary } from "../cliLogos.js";
 import type { ModelOption } from "../settings/ModelPicker.js";
+import { AGENT_CLIS, agentCli, type AgentCliId } from "../../../src/shared/agent-clis.js";
 import { CLAUDE_MODELS, CLAUDE_SMALL_MODELS } from "../../../src/shared/claude-models.js";
 
 export type { ClaudeModelOption } from "../../../src/shared/claude-models.js";
@@ -14,7 +15,7 @@ export { CLAUDE_MODELS, CLAUDE_SMALL_MODELS };
 // Claude has no `models` command. These are the shared alias lists
 // (src/shared/claude-models.ts); a full model id goes through Custom….
 
-export type ModelCli = "claude-code" | "codex" | "agy" | "opencode" | "mcode" | "grok";
+export type ModelCli = AgentCliId;
 
 export type CatalogStatus = "loading" | "ready" | "error";
 
@@ -77,25 +78,8 @@ export function useCatalog(fetcher: () => Promise<string[]>) {
 // only shows an inert control; the backend is still the one source of truth
 // that decides whether a model actually applies.
 export function commandModelCli(command: string): ModelCli | null {
-  switch (commandToBinary(command)) {
-    case "claude":
-      return "claude-code";
-    case "codex":
-      return "codex";
-    case "agy":
-      return "agy";
-    case "opencode":
-      return "opencode";
-    case "mcode":
-      // Issue #1784 — mcode's CLI binary is `mcode` and it takes
-      // `-m, --model <provider/model>`, so it has its own model catalog
-      // (GET /api/mcode/models).
-      return "mcode";
-    case "grok":
-      return "grok";
-    default:
-      return null;
-  }
+  const binary = commandToBinary(command);
+  return AGENT_CLIS.find((cli) => cli.bin === binary)?.id ?? null;
 }
 
 // True if `command` already has an explicit --model (or, for codex, mcode and
@@ -108,14 +92,9 @@ export function commandHasModelFlag(command: string, cli: ModelCli): boolean {
   if (cli === "opencode") return false;
   // After a `--` the grok adapter adds no flag either: it would be prompt text.
   if (cli === "grok" && /(?:^|\s)--(?:\s|$)/.test(command)) return true;
-  // Issue #1784 — mcode's adapter calls buildModelFlag with the "-m" short
-  // flag, exactly like codex's, so a hand-typed `-m` also suppresses the
-  // backend's own flag.
-  const re =
-    cli === "codex" || cli === "mcode" || cli === "grok"
-      ? /(?:^|\s)(?:--model|-m)(?:[\s=]|$)/
-      : /(?:^|\s)--model(?:[\s=]|$)/;
-  return re.test(command);
+  const shortFlag = agentCli(cli)?.modelShortFlag;
+  const flag = shortFlag ? `(?:--model|${shortFlag})` : "--model";
+  return new RegExp(`(?:^|\\s)${flag}(?:[\\s=]|$)`).test(command);
 }
 
 // The CLIs whose catalog comes from the backend. Claude Code is deliberately

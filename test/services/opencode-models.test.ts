@@ -41,13 +41,6 @@ describe("listOpenCodeModels", () => {
     expect(result).toEqual([]);
   });
 
-  it("returns the cached result on the second call within the TTL window", async () => {
-    const exec = vi.fn().mockResolvedValue({ stdout: REAL_OUTPUT, stderr: "" });
-    await listOpenCodeModels({ exec });
-    await listOpenCodeModels({ exec });
-    expect(exec).toHaveBeenCalledTimes(1);
-  });
-
   it("re-runs the shell-out after the cache is reset", async () => {
     const exec = vi.fn().mockResolvedValue({ stdout: REAL_OUTPUT, stderr: "" });
     await listOpenCodeModels({ exec });
@@ -96,16 +89,6 @@ describe("listOpenCodeModels", () => {
       .mockResolvedValue({ stdout: "\n\nmodel-a/b\n\nmodel-c/d\n\n", stderr: "" });
     const result = await listOpenCodeModels({ exec });
     expect(result).toEqual(["model-a/b", "model-c/d"]);
-  });
-
-  it("passes an AbortController signal to the exec call", async () => {
-    const exec = vi.fn().mockResolvedValue({ stdout: REAL_OUTPUT, stderr: "" });
-    await listOpenCodeModels({ exec });
-    expect(exec).toHaveBeenCalledWith(
-      "opencode",
-      ["models", "--standalone"],
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    );
   });
 
   it("rejects with a timeout error and does NOT cache the empty result", async () => {

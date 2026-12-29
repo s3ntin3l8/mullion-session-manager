@@ -267,7 +267,7 @@ describe("hook adapter emits capability parity (issue: extend surfaced session s
 
   it("mcode: every kind in emits is actually REACHABLE from a registered event", () => {
     // The mirror image of the check above. `emits` feeds pty-manager's
-    // `hookEmits` and `HOOK_ADAPTER_EMITS_BY_BIN` — i.e. it is what the
+    // `hookEmits` and agent detection — i.e. it is what the
     // frontend advertises as reachable for an mcode session. A kind that no
     // registered event can produce is a false promise (Hermes review,
     // PR #1793: `notification`, `cwd_changed` and `compact` were claimed
