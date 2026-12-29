@@ -24,6 +24,9 @@ async function openEditor() {
       disconnect() {}
     },
   );
+  // jsdom lays nothing out, and a zero-size slot reads as scrolled out of the
+  // strip, which hides the close button.
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 19, 19));
   let api!: DockviewApi;
   render(
     <>
@@ -53,6 +56,7 @@ const tab = () => screen.getByRole("tab", { name: /Files: demo/ });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("a file editor's tab", () => {
@@ -84,6 +88,28 @@ describe("a file editor's tab", () => {
     await user.click(await screen.findByRole("button", { name: "Discard" }));
     await waitFor(() => expect(api.getPanel(PANEL)).toBeUndefined());
     expect(getDraft(1, undefined, ".env")).toBeUndefined();
+  });
+
+  it("keeps the close button outside the tab and its list", async () => {
+    await openEditor();
+    const button = closeButton();
+    expect(button.closest('[role="tab"], [role="tablist"]')).toBeNull();
+    expect(button.closest(".dv-tabs-and-actions-container")).not.toBeNull();
+  });
+
+  it("moves the close button with the pane to another group", async () => {
+    const api = await openEditor();
+    act(() => {
+      api.addPanel({
+        id: "other",
+        component: "file-editor",
+        title: "Other",
+        position: { direction: "right" },
+      });
+    });
+    act(() => api.getPanel(PANEL)!.api.moveTo({ group: api.getPanel("other")!.group }));
+    const header = () => tab().closest(".dv-tabs-and-actions-container")!;
+    await waitFor(() => expect(header().querySelectorAll(".guarded-tab-close")).toHaveLength(2));
   });
 
   it("shows the current title as the tab's tooltip", async () => {

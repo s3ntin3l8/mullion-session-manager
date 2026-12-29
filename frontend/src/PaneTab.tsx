@@ -19,6 +19,7 @@ import { describeError } from "./lib/describeError.js";
 import { sameCwd } from "./lib/sameCwd.js";
 import { TextInput } from "./ui/primitives.js";
 import { requestClosePanel } from "./lib/fileDrafts.js";
+import { positionOverlay, useTabOverlay, useTabPortalHost } from "./PaneTab.portal.js";
 
 // Below this tab width the status badge ("Working"/"Idle"/"Attention") no
 // longer fits alongside the dot, name, and the two action buttons, and would
@@ -286,151 +287,24 @@ export function PaneTab(props: IDockviewPanelHeaderProps<TerminalPaneParams>) {
   // changes, a frame later, once the new tab holds this content.
   const nameId = useId();
   const { api, containerApi } = props;
-  // Portal the close/actions cluster and SetupBadge button into
-  // .dv-tabs-and-actions-container (a sibling outside role="tablist" and
-  // role="tab"), overlaid on matching spacers inside .pane-tab. Falls back to
-  // inline rendering when there is no header-row ancestor (e.g. standalone
-  // unit tests).
+  // Portal the close/actions cluster and SetupBadge button into the header
+  // row, overlaid on matching spacers inside .pane-tab (PaneTab.portal.ts).
+  // Falls back to inline rendering when there is no header-row ancestor (e.g.
+  // standalone unit tests).
   const actionsSlotRef = useRef<HTMLDivElement>(null);
   const portalActionsRef = useRef<HTMLDivElement>(null);
   const setupSlotRef = useRef<HTMLSpanElement>(null);
   const portalSetupRef = useRef<HTMLDivElement>(null);
-  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
-
-  useEffect(() => {
-    let labelled: Element | null = null;
-    const apply = () => {
-      const tab = tabRef.current?.closest(".dv-tab") ?? null;
-      if (tab !== labelled) {
-        labelled?.removeAttribute("aria-labelledby");
-        tab?.setAttribute("aria-labelledby", nameId);
-        labelled = tab;
-      }
-      const nextHost =
-        tabRef.current?.closest<HTMLElement>(".dv-tabs-and-actions-container") ?? null;
-      setPortalHost((prev) => (prev === nextHost ? prev : nextHost));
-    };
-    let frame = 0;
-    const later = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(apply);
-    };
-    apply();
-    // Mounted before dockview put this content in its .dv-tab: try once more
-    // a frame later rather than leave the tab unnamed or actions unportaled.
-    if (!labelled || !tabRef.current?.closest(".dv-tabs-and-actions-container")) later();
-    const moved = [api.onDidGroupChange(later), api.onDidLocationChange(later)];
-    return () => {
-      cancelAnimationFrame(frame);
-      for (const d of moved) d.dispose();
-      labelled?.removeAttribute("aria-labelledby");
-    };
-  }, [api, nameId]);
+  const portalHost = useTabPortalHost(tabRef, api, nameId);
 
   const setupStatus = session?.setupStatus ?? null;
 
-  useEffect(() => {
-    if (!portalHost) return;
-    const positionOverlay = (
-      slot: HTMLElement | null,
-      node: HTMLElement | null,
-      clipToLeading = false,
-    ) => {
-      if (!slot || !node) return;
-      const hostRect = portalHost.getBoundingClientRect();
-      const slotRect = slot.getBoundingClientRect();
-      const listRect = slot.closest<HTMLElement>(".dv-tabs-container")?.getBoundingClientRect();
-      const leadingRect = clipToLeading
-        ? slot.closest<HTMLElement>(".pane-tab-leading")?.getBoundingClientRect()
-        : undefined;
-      const clipped =
-        slotRect.width === 0 ||
-        slotRect.height === 0 ||
-        (listRect !== undefined &&
-          (slotRect.left < listRect.left - 1 || slotRect.right > listRect.right + 1)) ||
-        (leadingRect !== undefined &&
-          (slotRect.left < leadingRect.left - 1 || slotRect.left >= leadingRect.right - 1));
-      if (clipped) {
-        node.style.visibility = "hidden";
-        node.style.pointerEvents = "none";
-        return;
-      }
-      const width =
-        leadingRect !== undefined
-          ? Math.max(0, Math.min(slotRect.right, leadingRect.right) - slotRect.left)
-          : slotRect.width;
-      if (width === 0) {
-        node.style.visibility = "hidden";
-        node.style.pointerEvents = "none";
-        return;
-      }
-      node.style.visibility = "";
-      node.style.pointerEvents = "";
-      node.style.left = `${slotRect.left - hostRect.left}px`;
-      node.style.top = `${slotRect.top - hostRect.top}px`;
-      node.style.width = `${width}px`;
-      node.style.height = `${slotRect.height}px`;
-    };
-    const position = () => {
-      positionOverlay(actionsSlotRef.current, portalActionsRef.current);
-      positionOverlay(setupSlotRef.current, portalSetupRef.current, true);
-    };
-    let frame = 0;
-    const schedule = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(position);
-    };
-    position();
-    const observer = new ResizeObserver(schedule);
-    observer.observe(portalHost);
-    const tabsList = tabRef.current?.closest<HTMLElement>(".dv-tabs-container");
-    const observedTabs = new Set<Element>();
-    let listMutationObserver: MutationObserver | null = null;
-    if (tabsList) {
-      observer.observe(tabsList);
-      tabsList.addEventListener("scroll", schedule, { passive: true });
-      // Sibling tabs shifting inside a fixed-width .dv-tabs-container (e.g.
-      // desktop scrollbars="custom") do not resize this tab or the strip, so
-      // observe every .dv-tab in the strip and re-sync when tabs change.
-      const syncObservedTabs = () => {
-        const currentTabs = new Set(tabsList.querySelectorAll(".dv-tab"));
-        for (const tab of observedTabs) {
-          if (!currentTabs.has(tab)) {
-            observer.unobserve(tab);
-            observedTabs.delete(tab);
-          }
-        }
-        for (const tab of currentTabs) {
-          if (!observedTabs.has(tab)) {
-            observer.observe(tab);
-            observedTabs.add(tab);
-          }
-        }
-      };
-      syncObservedTabs();
-      if (typeof MutationObserver === "function") {
-        listMutationObserver = new MutationObserver(() => {
-          syncObservedTabs();
-          schedule();
-        });
-        listMutationObserver.observe(tabsList, { childList: true, subtree: true });
-      }
-    }
-    if (tabRef.current) observer.observe(tabRef.current);
-    const disposables = [api.onDidActiveChange(schedule)];
-    if (typeof containerApi?.onDidLayoutChange === "function") {
-      disposables.push(containerApi.onDidLayoutChange(schedule));
-    }
-    window.addEventListener("resize", schedule);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      listMutationObserver?.disconnect();
-      tabsList?.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-      for (const d of disposables) d.dispose();
-    };
-  }, [portalHost, api, containerApi, narrow, setupStatus]);
+  const positionPortals = useCallback(() => {
+    positionOverlay(actionsSlotRef.current, portalActionsRef.current);
+    positionOverlay(setupSlotRef.current, portalSetupRef.current, ".pane-tab-leading");
+  }, []);
+  // narrow/setupStatus mount or unmount the slots, so position again.
+  useTabOverlay(portalHost, tabRef, api, containerApi, positionPortals, `${narrow}:${setupStatus}`);
 
   // Clears the unread badge by advancing the read cursor (store.ts's
   // markEventSeen, which updates the local lastSeenSeq and sends the "seen"
