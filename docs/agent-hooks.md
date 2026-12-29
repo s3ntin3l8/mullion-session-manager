@@ -1743,14 +1743,15 @@ grok 2.0.31 in an isolated home directory.
 - **MCP server.** Grok has no per-session way to add one, so Mullion keeps a
   `[mcp_servers.mullion]` entry in `~/.grok/config.toml`
   (`hook-adapters/grok-mcp.ts`). It is written before a launch when it is missing
-  or out of date, touches nothing else in the file (a file it cannot parse is left
+  or out of date, touches none of your entries or comments (a file it cannot parse is left
   alone), and holds no session value: grok starts servers without its own
   environment, so the entry forwards the `MULLION_*` variables as `${VAR:-}`,
   which are empty outside a Mullion session. `grok mcp disable mullion` is
   respected. The model reaches the tools through
   grok's own MCP tools (`CallMcpTool`, or `use_tool` in its other toolset),
-  and grok asks before each one unless the session skips permissions. The extra MCP servers from Settings are not
-  passed to grok.
+  and grok asks before each one unless the session skips permissions. The extra MCP servers from Settings are
+  kept in the same file, see
+  [`configuration.md`](configuration.md#extra-mcp-servers-for-every-agent-cli).
 - **Guide, conventions, briefing.** Grok ignores `SessionStart` context, so they
   are passed as `--rules`, which grok adds to the system prompt and keeps for a
   resumed conversation. The text is part of the command line, so other users of

@@ -128,8 +128,12 @@ describe("grokAdapter", () => {
       /^grok --rules 'You'\\''re in a Mullion[^]*1\.agent-guide\.md[^]*CONVENTIONS\n\nit'\\''s the BRIEFING\n\nSEED'$/,
     );
     expect(launch("grok --rules mine")).toBe("grok --rules mine");
-    expect(launch("grok -- 'fix it'")).toBe("grok -- 'fix it'");
-    expect(readFileSync(path.join(home, "config.toml"), "utf8")).toContain("[mcp_servers.mullion]");
+    expect(
+      launch("grok -- 'fix it'", { mcpServers: { docs: { enabled: true, url: "http://x" } } }),
+    ).toBe("grok -- 'fix it'");
+    const config = readFileSync(path.join(home, "config.toml"), "utf8");
+    expect(config).toContain("[mcp_servers.mullion]");
+    expect(config).toContain("[mcp_servers.docs]");
   });
 
   it("passes the first prompt after `--`, so a leading dash is no option", () => {

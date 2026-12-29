@@ -703,13 +703,13 @@ own text default of ""):
 
 Separately from these four, the **extra MCP servers** a user configures once for
 every agent CLI (`mcpServers`, managed in **Settings → MCP servers** or via the settings
-API, passed to Claude Code, Codex, opencode, agy and mcode; see
+API, passed to Claude Code, Codex, opencode, agy, mcode and grok; see
 [`configuration.md`](configuration.md#extra-mcp-servers-for-every-agent-cli))
 are added next to the `mullion` server at launch. Changes apply to newly
 started sessions, local commands run on the session's host (the remote agent
 host for remote-hosted sessions), and `${VAR}` references are preferred over
 literal secrets in `env` and `headers`. Where a CLI keeps them in a file you
-also edit (agy's `mcp_config.json`), only entries Mullion added are updated or
+also edit (agy's `mcp_config.json`, grok's `config.toml`), only entries Mullion added are updated or
 removed, and a same-named entry of yours wins. They are not agent context a
 session can change: the settings API at full scope is the only writer.
 

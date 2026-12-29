@@ -297,7 +297,7 @@ export function McpServersSection() {
         <SettingsGroup
           title="Shared MCP servers"
           desc={
-            "Extra MCP servers added beside Mullion's own server for Claude Code and Codex. " +
+            "Extra MCP servers added beside Mullion's own server for every agent CLI. " +
             "Changes apply to newly started sessions."
           }
         >
