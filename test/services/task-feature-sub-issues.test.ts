@@ -211,7 +211,7 @@ describe("sub-issues of a feature build", () => {
     expect(comments.map(([n]) => n).filter((n) => n !== 7)).toEqual([9]);
   });
 
-  it("still takes back a mark after the plan gained a part, and marks nothing after a stop", async () => {
+  it("marks once across plan edits, takes it back, and marks nothing after a stop", async () => {
     const t = await setup("feature-replan", [
       ["a", 8],
       ["c", 9],
@@ -226,7 +226,26 @@ describe("sub-issues of a feature build", () => {
     ]);
     expect(added.ok).toBe(true);
 
+    // Part `b` merging completes #8 again: no second comment, no second write.
     comments.length = 0;
+    github.graphql.mockClear();
+    t.app.db
+      .update(taskParts)
+      .set({ state: "review", prNumber: 43 })
+      .where(eq(taskParts.key, "b"))
+      .run();
+    await t.merge(43);
+    await settled();
+    expect(comments).toEqual([]);
+    expect(github.graphql).not.toHaveBeenCalled();
+
+    // No part names #8 any more; the stop finds its mark all the same.
+    const cleared = setTaskParts(t.app, t.epic.id, [
+      { key: "a", title: "a" },
+      { key: "b", title: "b" },
+      { key: "c", title: "c", issueNumber: 9 },
+    ]);
+    expect(cleared.ok).toBe(true);
     expect(stopFeatureBuild(t.app, t.repo, 7).ok).toBe(true);
     await vi.waitFor(() => expect(shown.get(8)).toBe("planned"));
     await settled();
@@ -238,6 +257,15 @@ describe("sub-issues of a feature build", () => {
     expect(listTaskParts(t.app.db, t.epic.id).find((p) => p.key === "c")?.state).toBe("merged");
     expect(comments).toEqual([]);
     expect(shown.has(9)).toBe(false);
+  });
+
+  it("sets no status when the merge comment fails, as a stop could not take it back", async () => {
+    const t = await setup("feature-no-comment", [["a", 8]]);
+    github.createComment.mockRejectedValueOnce(new Error("boom"));
+    await t.merge(41);
+    await settled();
+    expect(github.createComment).toHaveBeenCalledTimes(1);
+    expect(shown.has(8)).toBe(false);
   });
 
   it("marks on a plan update that drops the last open part, also without issue statuses", async () => {

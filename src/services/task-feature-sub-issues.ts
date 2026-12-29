@@ -77,22 +77,24 @@ async function isMarked(
   return last !== undefined && last.body !== stoppedNote(epic);
 }
 
-/** Runs `write` for those of `numbers` that are direct sub-issues of the epic,
- * in its own repository: a part's issue number is what an agent wrote. */
+/** Runs `write` for the direct sub-issues of the epic in its own repository,
+ * all of them or those in `numbers`: a part's issue number is what an agent
+ * wrote. */
 function forSubIssues(
   app: FastifyInstance,
   task: TaskRow,
-  numbers: number[],
+  numbers: number[] | null,
   write: (at: Awaited<ReturnType<typeof fetchEpicSubIssues>>, number: number) => Promise<void>,
 ): void {
-  if (numbers.length === 0) return;
+  if (numbers?.length === 0) return;
   const failed = (err: unknown) =>
     app.log.warn({ err, taskId: task.id }, "feature build: could not update a sub-issue");
   const work = async () => {
     const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get()!;
     const epic = await fetchEpicSubIssues(app, task, project);
     for (const s of epic.subIssues) {
-      if (!numbers.includes(s.number) || !isIssueUrl(s.html_url, epic.repo, s.number)) continue;
+      if (numbers?.includes(s.number) === false || !isIssueUrl(s.html_url, epic.repo, s.number))
+        continue;
       await write(epic, s.number).catch(failed);
     }
   };
@@ -121,25 +123,25 @@ export function noteBuiltSubIssues(app: FastifyInstance, task: TaskRow, before: 
     const links = parts
       .filter((p) => p.issueNumber === number && p.state === "merged")
       .flatMap((p) => p.prUrl ?? []);
-    // The comment does not wait for the status: a repo may have none.
-    await Promise.all([
-      queueSubIssueStatus(app, { token, repo, number, projectId: task.projectId }, "in_review"),
-      createComment(
-        token,
-        ref.owner,
-        ref.repo,
-        number,
-        `${mergedNote(task.issueNumber)}${links.join(" and ")}. This issue closes when the feature is merged.`,
-      ),
-    ]);
+    // The comment first: it is the mark, so a failed one must leave no status.
+    await createComment(
+      token,
+      ref.owner,
+      ref.repo,
+      number,
+      `${mergedNote(task.issueNumber)}${links.join(" and ")}. This issue closes when the feature is merged.`,
+    );
+    await queueSubIssueStatus(app, { token, repo, number, projectId: task.projectId }, "in_review");
   });
 }
 
 /** The build ends without a merge: says so on the sub-issues marked above. */
 export function noteFeatureBuildStopped(app: FastifyInstance, task: TaskRow): void {
-  if (task.mergedAt !== null) return;
-  const named = listTaskParts(app.db, task.id).flatMap((p) => p.issueNumber ?? []);
-  forSubIssues(app, task, named, async (at, number) => {
+  // A later plan can clear or move a merged part's issue number, so every
+  // sub-issue is asked. A merged part itself stays, and without one none is marked.
+  const merged = listTaskParts(app.db, task.id).some((p) => p.state === "merged");
+  if (task.mergedAt !== null || !merged) return;
+  forSubIssues(app, task, null, async (at, number) => {
     if (!(await isMarked(at, task.issueNumber, number))) return;
     const { repo, token, ref } = at;
     await Promise.all([
