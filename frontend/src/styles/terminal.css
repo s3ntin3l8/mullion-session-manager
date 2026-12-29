@@ -107,8 +107,82 @@
 }
 /* Anchor the portaled tab actions without creating a stacking context (same
    rationale as the attention-ring rule below). */
-.cmux-root .dv-tabs-and-actions-container:has(.pane-tab-actions-portal, .pane-tab-setup-portal) {
+.cmux-root
+  .dv-tabs-and-actions-container:has(
+    .pane-tab-actions-portal,
+    .pane-tab-setup-portal,
+    .guarded-tab-close
+  ) {
   position: relative;
+}
+/* The default tab's close button (GuardedTab.tsx), portaled out of role="tab".
+   These repeat dockview.css's .dv-default-tab-action size, colour and
+   visibility rules, which only match inside .dv-tab. */
+.guarded-tab {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+.guarded-tab > .dv-default-tab {
+  flex: 1;
+  min-width: 0;
+}
+.guarded-tab-slot {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+}
+/* The wrapper lets clicks through to the tab while the button is hidden. */
+.guarded-tab-close {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  pointer-events: none;
+}
+.guarded-tab-close button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.guarded-tab-close button:hover {
+  border-radius: 2px;
+  background-color: var(--dv-icon-hover-background-color);
+}
+.dv-active-group .guarded-tab-close {
+  color: var(--dv-activegroup-hiddenpanel-tab-color);
+}
+.dv-active-group .guarded-tab-close[data-active] {
+  color: var(--dv-activegroup-visiblepanel-tab-color);
+}
+.dv-inactive-group .guarded-tab-close {
+  color: var(--dv-inactivegroup-hiddenpanel-tab-color);
+}
+.dv-inactive-group .guarded-tab-close[data-active] {
+  color: var(--dv-inactivegroup-visiblepanel-tab-color);
+}
+/* Never `visibility: visible`: it would override the wrapper's own hidden
+   (scrolled out of the strip). */
+@media (hover: hover) {
+  .guarded-tab-close:not([data-active], [data-hover], :hover) button {
+    visibility: hidden;
+  }
+}
+@media (pointer: coarse) {
+  .guarded-tab-slot {
+    width: 27px;
+    height: 27px;
+  }
+  .guarded-tab-close button {
+    padding: 8px;
+  }
 }
 /* #3122 — "added here while you were away": a pane a fold or phone open
    added in the background. Blue (--b), not the theme accent: --accent-solid
