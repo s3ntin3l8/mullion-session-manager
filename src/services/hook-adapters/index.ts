@@ -12,6 +12,7 @@ import { openCodeAdapter } from "./opencode.js";
 import { codexAdapter } from "./codex.js";
 import { agyAdapter } from "./agy.js";
 import { mcodeAdapter } from "./mcode.js";
+import { grokAdapter } from "./grok.js";
 import { delegationApplies, type DelegationContext } from "./delegation.js";
 
 export type {
@@ -38,6 +39,7 @@ const ADAPTERS: HookAgentAdapter[] = [
   codexAdapter,
   agyAdapter,
   mcodeAdapter,
+  grokAdapter,
 ];
 
 export interface AppliedHooks {
@@ -306,6 +308,7 @@ export function commandAgentBin(command: string): string | null {
   if (adapter === codexAdapter) return "codex";
   if (adapter === agyAdapter) return "agy";
   if (adapter === mcodeAdapter) return "mcode";
+  if (adapter === grokAdapter) return "grok";
   return null;
 }
 

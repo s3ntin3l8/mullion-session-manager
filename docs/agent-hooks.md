@@ -15,7 +15,8 @@ before.
 ## Capability matrix
 
 The five integrations below are independently wired per CLI and drift
-independently — this table is the single summary; "Auto-injected agents"
+independently — this table is the single summary (grok, the newest, has only
+its own section, [Grok Build](#grok-build)); "Auto-injected agents"
 further down carries the full per-CLI detail each row links back to.
 
 | Capability                  | Claude Code                                                                                                                                                       | opencode                                                                                                                                                           | codex                                                                                                                                          | agy                                                                                                                                         | mcode                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -216,7 +217,7 @@ it must not retry against a socket that does not answer in this protocol.
 
 The forwarder makes up to six attempts, with backoffs of 2, 5, 10, 20 and
 30 seconds and a five-second timeout per attempt (at most about 97 seconds).
-Claude Code, Codex and agy declare a 120-second Stop hook timeout. mcode
+Claude Code, Codex, agy and grok declare a 120-second Stop hook timeout. mcode
 clamps hook timeouts to ten seconds, so its Stop command replaces the hook
 shell with `exec` and hands the complete delivery to a detached worker over
 IPC before attempting it. The hook returns immediately; the worker inherits
@@ -1704,6 +1705,40 @@ skill. Every skill-vs-skill ambiguity/collision check
 basename with an unrelated skill can never make that skill spuriously
 non-toggleable.
 
+### Grok Build
+
+**grok** (Grok Build, xAI's CLI) also reuses the shared forwarder, through the
+same host-stable shim. Its hooks are Claude Code's format with grok's own tool
+names, which `mapGrokEvent` in `forwarder-core.mjs` translates. Checked against
+grok 2.0.31 in an isolated home directory.
+
+- **Hook file.** Grok reads every file in `~/.grok/hooks/`. Mullion writes one
+  of its own there, `mullion.json`, before each launch, and touches no other.
+  A grok you start outside Mullion runs these hooks too; the shim then does
+  nothing.
+- **Folder trust.** In a folder you have not trusted, grok asks first, and runs
+  no hooks until you accept, even with `--always-approve`. A skip-permissions
+  session therefore gets `--always-approve` and `--trust`; grok remembers that
+  trust in `~/.grok/trusted_folders.toml`. Any other session shows grok's
+  question, and its status is estimated from the terminal until you answer.
+- **One process per session.** When grok shares a daemon between windows, hooks
+  run with the first window's environment, so a second session's events would
+  be credited to the first. Mullion sets `GROK_SHARED_DAEMON=0`. A `--leader`
+  typed into the launch command overrides it, so do not use that in Mullion.
+- **Permission prompts are shown, not answered.** Grok has no
+  `PermissionRequest` hook. Its `permission_prompt` notification sets "Needs
+  permission" without naming the tool, and the end of any tool call clears it.
+- **Subagents.** A subagent runs in a child session that fires its own prompt,
+  stop and end events. Those carry `subagentType` and are dropped; its edits
+  and commands are credited to the subagent.
+- **Prompts and resume.** The first prompt is a positional argument after `--`,
+  a later one is pasted, and a restore uses `--resume <id>`.
+- **Not wired yet:** the `mullion` MCP server, the bundled skills, the agent
+  guide and project briefing (grok ignores `SessionStart` context), and a model
+  chosen in Mullion. A `-m <model>` in the launch command works.
+- **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
+  This follows grok's documentation and has not been run on Windows.
+
 ## Worktree placement (issue #1979)
 
 When a session's workflow conventions put worktrees under `.wt/<branch>`
@@ -1716,6 +1751,7 @@ _before_ a worktree is created; the rest can only be observed after the fact.
 | Claude Code | `WorktreeCreate`/`WorktreeRemove` (`hook-adapters/claude-code.ts`, `src/hooks/worktree-hook.mjs`): its own sub-agent worktrees land in `.wt/<name>`, with the main checkout's `.worktreeinclude` copied in (`create --no-include` for a Task Master session, which skips it; [`sessions.md`](sessions.md#files-a-new-worktree-gets-worktreeinclude)) | yes, PostToolUse `hookSpecificOutput.additionalContext`                                                                                                                                                                                  |
 | Codex       | none. Codex's hook events are `SessionStart`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Pre`/`PostCompact`, `Subagent*`, `Stop` and the like; its experimental `--worktree` flag makes a managed worktree with no hook to redirect it                                                                                                       | yes, schema-verified: codex-cli 0.164.0's embedded `post-tool-use.command.output` schema carries the same `additionalContext` field (a live hook firing is still unverified, see `hook-adapters/codex.ts`)                               |
 | mcode       | none that Mullion registers                                                                                                                                                                                                                                                                                                                          | yes: mcode reads Claude Code's hook-result dialect, `hookSpecificOutput.additionalContext` included. Its hook child drops `MULLION_*` env vars, so the flag reaches the forwarder through the hook-handoff file and `mcode-hook-shim.sh` |
+| grok        | none that Mullion registers                                                                                                                                                                                                                                                                                                                          | yes, PostToolUse `hookSpecificOutput.additionalContext` (seen reaching the model with grok 2.0.31)                                                                                                                                       |
 | opencode    | none. Its plugin bus reports `worktree.ready`/`worktree.failed` after its own worktree API has made one; nothing chooses the path                                                                                                                                                                                                                    | no: opencode runs Mullion's plugin, not this forwarder, and the plugin has no nudge                                                                                                                                                      |
 | agy         | none. Its hook protocol (`hooks_pb`) has pre/post tool, pre/post invocation, session-start, prompt and stop hooks only                                                                                                                                                                                                                               | no: agy's post-tool hook has no result message to carry context back                                                                                                                                                                     |
 
@@ -1975,6 +2011,8 @@ release.
   directly instead — the same rule applies, delete it.
 - **agy** — open `~/.gemini/config/hooks.json` and delete the top-level
   `"mullion-hook-forwarder"` key.
+- **grok** — delete `~/.grok/hooks/mullion.json` (or
+  `$GROK_HOME/hooks/mullion.json`). The file is Mullion's alone.
 - **The shim itself** — `rm -rf ~/.mullion/hooks` removes
   `mullion-forwarder-shim.sh`. Safe at any time: every hook command that
   invokes it carries its own fail-open guard (see "How a hook command finds

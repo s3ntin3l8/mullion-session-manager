@@ -145,6 +145,8 @@ export const SKIP_PERMISSION_FLAGS: Record<string, string> = {
   // value per `agy --help`, so this never depends on — or mutates — the
   // user's own global `agentMode` default.
   agy: "--dangerously-skip-permissions --mode accept-edits",
+  // Approvals only; the adapter adds `--trust` (hook-adapters/grok.ts).
+  grok: "--always-approve",
   // Issue: mcode support — DELIBERATELY ABSENT.
   //
   // mcode's TUI has NO permission flag at all (verified empirically against

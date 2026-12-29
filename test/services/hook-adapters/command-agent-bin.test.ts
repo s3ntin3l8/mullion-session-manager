@@ -11,6 +11,7 @@ describe("commandAgentBin", () => {
     ["opencode", "opencode"],
     ["agy", "agy"],
     ["mcode", "mcode"],
+    ["grok", "grok"],
   ])("maps %s to %s", (command, bin) => {
     expect(commandAgentBin(command)).toBe(bin);
   });

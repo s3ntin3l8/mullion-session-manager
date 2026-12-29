@@ -113,14 +113,14 @@ function resolveWorktreePath(segment, worktree, baseCwd, seenCd) {
   return base ? path.resolve(base, worktree) : worktree;
 }
 
-export function mapClaudeCodeNotification(payload) {
+export function mapClaudeCodeNotification(payload, title = "Claude Code") {
   if (payload?.notification_type === "idle_prompt") {
     // `source` marks this as the idle fallback, not a real Stop: after a
     // StopFailure it must not end the turn a second time (hook-handlers.ts).
     return { kind: "progress", phase: "done", source: "idle_prompt" };
   }
   const body = typeof payload?.message === "string" ? payload.message : "";
-  return { kind: "notification", title: "Claude Code", body };
+  return { kind: "notification", title, body };
 }
 
 export function mapClaudeCodeStop(payload) {
@@ -344,6 +344,9 @@ function parseWorktreeAddCommand(command) {
   return { branch: resolvedBranch, worktree };
 }
 
+// The shell tool of Claude Code/Codex/mcode, of agy and of grok.
+const SHELL_TOOLS = new Set(["Bash", "run_command", "run_terminal_command"]);
+
 /** Issue: sidebar worktree detection — parses a PostToolUse payload for a
  * Bash tool call and detects `git worktree add` commands, including ones
  * chained with other shell commands (`mkdir -p .worktrees && git worktree
@@ -369,7 +372,7 @@ export function detectWorktreeAdd(payload, resolveCwd) {
   const command = payload?.tool_input?.command;
   if (typeof command !== "string" || command.length === 0) return null;
 
-  if (toolName !== "Bash" && toolName !== "run_command") return null;
+  if (!SHELL_TOOLS.has(toolName)) return null;
 
   let seenCd = false;
   let result = null;
@@ -394,7 +397,8 @@ export function detectWorktreeAdd(payload, resolveCwd) {
 // CLAUDE-format result parser reads it too (see formatSessionStartOutput's
 // mcode case). agy's PostToolUse has no result message at all, and opencode
 // is a plugin that never runs this forwarder.
-const WORKTREE_NUDGE_AGENTS = new Set(["claude-code", "codex", "mcode"]);
+// Grok reads the same field (its hooks guide, "PostToolUse Output").
+const WORKTREE_NUDGE_AGENTS = new Set(["claude-code", "codex", "mcode", "grok"]);
 
 /** Whether a worktree path sits somewhere under a `.wt/` directory: a path
  * segment named `.wt` with something after it. Relative paths count too, so a
@@ -530,7 +534,7 @@ export function detectGitCheckout(payload) {
   const command = payload?.tool_input?.command;
   if (typeof command !== "string" || command.length === 0) return null;
 
-  if (toolName !== "Bash" && toolName !== "run_command") return null;
+  if (!SHELL_TOOLS.has(toolName)) return null;
 
   // Chained (`cd X && git checkout Y`) or sequential (`git checkout Y; npm
   // test`) commands are tried segment by segment — see splitShellSegments.
@@ -869,6 +873,82 @@ function mapClaudeCodeEventCore(kind, payload) {
 // see the mcode adapter's header for the full spike record).
 export function mapMcodeEvent(kind, payload) {
   return applyAgentEnvelope(payload, mapClaudeCodeEventCore(kind, payload));
+}
+
+// Grok Build sends Claude Code's payload shape with its own tool names.
+const GROK_TOOL_NAMES = {
+  run_terminal_command: "Bash",
+  write: "Write",
+  search_replace: "Edit",
+  hashline_edit: "Edit",
+  todo_write: "TodoWrite",
+  ask_user_question: "AskUserQuestion",
+  exit_plan_mode: "ExitPlanMode",
+};
+// A subagent fires these for its own child session, not for this one.
+const GROK_SESSION_EVENTS = new Set([
+  "SessionStart",
+  "UserPromptSubmit",
+  "Stop",
+  "StopFailure",
+  "StopCancelled",
+  "SessionEnd",
+]);
+
+function mapGrokEventCore(kind, payload) {
+  switch (kind) {
+    case "Stop":
+      // Also fired while the session closes, with no turn ending.
+      return payload.reason === "shutdown" || payload.reason === "channel_closed"
+        ? null
+        : mapClaudeCodeStop(payload);
+    case "StopCancelled":
+      // Fires instead of Stop when a turn is interrupted or declined.
+      return mapClaudeCodeStop(payload);
+    case "Notification":
+      // The payload does not name the tool.
+      if (payload.notification_type === "permission_prompt") {
+        return { kind: "permission_request", tool: "a tool", summary: payload.message ?? "" };
+      }
+      // Stop already reported the end of the turn, and a subagent's is not ours.
+      if (payload.notification_type === "task_complete" || payload.subagentType) return null;
+      return mapClaudeCodeNotification(payload, "Grok");
+    case "PreToolUse":
+      return payload.tool_name === "AskUserQuestion"
+        ? mapClaudeCodePermissionRequest(payload)
+        : mapClaudeCodeEventCore(kind, payload);
+    case "PostToolUse":
+    case "PostToolUseFailure":
+      // The permission prompt did not say which tool it was for, so the end of
+      // any tool is what releases it.
+      return [
+        { kind: "permission_resolved" },
+        ...[mapClaudeCodeEventCore(kind, payload) ?? []].flat(),
+      ];
+    default:
+      return mapClaudeCodeEventCore(kind, payload);
+  }
+}
+
+/** Grok Build's hook events (hook-adapters/grok.ts registers them). */
+export function mapGrokEvent(kind, raw) {
+  const inSubagent = isNonEmptyString(raw.subagentType);
+  if (inSubagent && GROK_SESSION_EVENTS.has(kind)) return null;
+  const payload = {
+    ...raw,
+    tool_name: GROK_TOOL_NAMES[raw.tool_name] ?? raw.tool_name,
+    // The two fields read here that grok sends in camelCase only.
+    background_tasks: raw.backgroundTasks,
+    session_crons: raw.sessionCrons,
+  };
+  // A subagent's id is its child session's id; its tool calls carry only that.
+  if (inSubagent) payload.agent_id ??= raw.session_id;
+  const mapped = applyAgentEnvelope(payload, mapGrokEventCore(kind, payload));
+  if (inSubagent || typeof raw.cwd !== "string" || raw.cwd.length === 0) return mapped;
+  // As for Claude Code: the cwd and the conversation id `--resume` takes.
+  const cwdMessage = { kind: "cwd_changed", cwd: raw.cwd };
+  if (typeof raw.session_id === "string") cwdMessage.sessionId = raw.session_id;
+  return [cwdMessage, ...[mapped ?? []].flat()];
 }
 
 // Phase 5 (Track A) — the wire kinds hook-protocol.ts declares an
@@ -1480,6 +1560,8 @@ function mapForAgent(agent, kind, payload) {
       return mapAgyEvent(kind, payload ?? {});
     case "mcode":
       return mapMcodeEvent(kind, payload ?? {});
+    case "grok":
+      return mapGrokEvent(kind, payload ?? {});
     default:
       return null;
   }
