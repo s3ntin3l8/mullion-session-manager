@@ -26,6 +26,7 @@ describe("grokAdapter", () => {
   beforeEach(() => {
     home = mkdtempSync(path.join(os.tmpdir(), "grok-home-"));
     vi.stubEnv("GROK_HOME", home);
+    vi.stubEnv("HOME", home);
   });
   afterEach(() => {
     vi.unstubAllEnvs();

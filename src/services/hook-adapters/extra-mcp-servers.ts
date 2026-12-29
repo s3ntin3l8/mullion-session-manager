@@ -126,7 +126,7 @@ export function mcodeExtraServers(
 const GROK_EXPANSION_RE = /\$[A-Za-z_{$]/;
 // grok offers a server's tools as `<server>__<tool>` and drops those of a name
 // that breaks this pattern.
-const GROK_NAME_RE = /^[a-z_](?!.*__)(?:.*[^_])?$/;
+const GROK_NAME_RE = /^(?!.*__)(?!.*_$)[a-z_]/;
 
 /** grok's `mcp_servers.<name>`: `command`/`args`/`env`, or `url`/`headers`. */
 export function grokExtraServers(

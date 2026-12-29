@@ -167,7 +167,7 @@ describe("grok's config.toml", () => {
       writeFileSync(path.join(dir, ".claude.json"), '{"mcpServers":{"claudes":{"command":"x"}}}');
       const named = (name: string, arg = "") => ({ ...local, name, args: [arg] });
       const skipped = [
-        ...["claudes", "9a", "a__b", "a_"].map((name) => named(name)),
+        ...["claudes", "9a", "-a", "a__b", "a_", "_", "__a"].map((name) => named(name)),
         ...["a$HOME", "${X:-y}", "a$$b"].map((arg, i) => named(`value${i}`, arg)),
         { ...remote, headers: { A: "$TOKEN" } },
       ];

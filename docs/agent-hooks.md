@@ -1743,7 +1743,7 @@ grok 2.0.31 in an isolated home directory.
 - **MCP server.** Grok has no per-session way to add one, so Mullion keeps a
   `[mcp_servers.mullion]` entry in `~/.grok/config.toml`
   (`hook-adapters/grok-mcp.ts`). It is written before a launch when it is missing
-  or out of date, touches none of your entries or comments (a file it cannot parse is left
+  or out of date, touches nothing outside its own tables (a file it cannot parse is left
   alone), and holds no session value: grok starts servers without its own
   environment, so the entry forwards the `MULLION_*` variables as `${VAR:-}`,
   which are empty outside a Mullion session. `grok mcp disable mullion` is

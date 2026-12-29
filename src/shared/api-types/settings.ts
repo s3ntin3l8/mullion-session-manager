@@ -104,7 +104,7 @@ export interface HeadDivergenceInfo {
 }
 
 /**
- * One extra MCP server offered to every Claude Code and Codex session beside
+ * One extra MCP server offered to every agent CLI session beside
  * Mullion's own (`AppSettings.mcpServers`): a local process (`command`) or a
  * remote one (`url`). `${VAR}` in `env` and `headers` values is resolved on
  * the host that launches the session (src/shared/mcp-servers.ts).
