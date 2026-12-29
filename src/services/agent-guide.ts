@@ -212,6 +212,7 @@ export function buildAgentGuideBlock(
           "For browser work on this project (localhost, dev server, UI checks) use Mullion's browser — the `use_browser` MCP tool / `mullion browser` — not Claude in Chrome.",
         ]
       : []),
+    "To compare UI options or show the human a chart, diagram or mockup, use the `show_html` MCP tool / `mullion show-html` instead of describing it in text.",
     "For the rest — the full env-var/scope table and CLI vs. MCP — load the Mullion host skill.",
   ].join("\n\n");
 }
