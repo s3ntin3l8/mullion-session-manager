@@ -799,9 +799,10 @@ export interface BundleContentRemovalResult {
  * file is therefore still left alone here; only manifest-tracked agent
  * files are ever removed by this function.
  *
- * Also removes agy's `mullion` MCP entry (`removeAgyMcpMullionEntry`) —
- * non-durable by design, since agy's own `mergeAgyMcpConfig` is ungated and
- * re-adds it on the next agy launch regardless of
+ * Also removes agy's and grok's `mullion` MCP entries
+ * (`removeAgyMcpMullionEntry`, `removeGrokMcpServer`) —
+ * non-durable by design, since each adapter re-adds its own, ungated,
+ * on the next launch regardless of
  * `sessions.injectMullionBundle` (see that function's own doc comment).
  *
  * Serialized through the same queue as `runBundleSyncExclusive` (issue

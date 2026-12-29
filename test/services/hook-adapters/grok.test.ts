@@ -57,6 +57,11 @@ describe("grokAdapter", () => {
     expect(JSON.stringify(written)).not.toContain(ctx.forwarderPath);
     expect(readFileSync(other, "utf8")).toBe("{}");
     expect(plan.envAdditions).toEqual({ GROK_SHARED_DAEMON: "0" });
+    const withFlags = { ...ctx, browserEnabled: true, mcpConfirm: true };
+    expect(grokAdapter.prepareLaunch(withFlags).envAdditions).toMatchObject({
+      MULLION_BROWSER_ENABLED: "1",
+      MULLION_MCP_CONFIRM: "1",
+    });
   });
 
   it("still launches when the hook file cannot be written", () => {

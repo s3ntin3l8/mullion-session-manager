@@ -50,7 +50,7 @@ terminal) — the same env-leak protection `session-env.ts`'s
 (issue #70).
 
 Separately from the session env above, the MCP server's own config carries a constant `MULLION_MCP_HOST`
-(`claude-code`, `codex`, `opencode`, `agy`; unset for mcode) naming the CLI
+(`claude-code`, `codex`, `opencode`, `agy`, `grok`; unset for mcode) naming the CLI
 that launched it. `src/mcp/request-context.mjs` hands it to every tool call:
 Claude Code moves a main-conversation MCP call that is still running after two
 minutes to a background task and tells the agent when it settles, so there the
@@ -1751,13 +1751,15 @@ grok 2.0.31 in an isolated home directory.
   passed to grok.
 - **Guide, conventions, briefing.** Grok ignores `SessionStart` context, so they
   are passed as `--rules`, which grok adds to the system prompt and keeps for a
-  resumed conversation. A command with its own `--rules`, or with a `--`, gets
+  resumed conversation. The text is part of the command line, so other users of
+  the host can see it in the process list. A command with its own `--rules`, or with a `--`, gets
   none.
 - **Skills.** Grok reads `~/.agents/skills` and `~/.claude/skills`, where Mullion
   installs its skills for Codex and Claude Code, and loads each name once. There
   is no separate copy, and no grok row under Settings → Agent context & skills.
 - **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
-  This follows grok's documentation and has not been run on Windows.
+  This follows grok's documentation and has not been run on Windows. A long
+  `--rules` text also counts towards the command-line limit there.
 
 ## Worktree placement (issue #1979)
 
@@ -2032,7 +2034,9 @@ release.
 - **agy** — open `~/.gemini/config/hooks.json` and delete the top-level
   `"mullion-hook-forwarder"` key.
 - **grok** — delete `~/.grok/hooks/mullion.json` (or
-  `$GROK_HOME/hooks/mullion.json`). The file is Mullion's alone.
+  `$GROK_HOME/hooks/mullion.json`). The file is Mullion's alone. The
+  `[mcp_servers.mullion]` entry in `config.toml` beside it goes with
+  `mullion bundle remove`; the next grok launch writes both again.
 - **The shim itself** — `rm -rf ~/.mullion/hooks` removes
   `mullion-forwarder-shim.sh`. Safe at any time: every hook command that
   invokes it carries its own fail-open guard (see "How a hook command finds

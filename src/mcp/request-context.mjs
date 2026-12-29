@@ -6,7 +6,7 @@
 //
 // `ctx.host` names the CLI that launched this server. Each hook adapter sets
 // MULLION_MCP_HOST in the server's environment (claude-code, codex, opencode,
-// agy). It is how a tool adapts to what its client does with a long call:
+// agy, grok). It is how a tool adapts to what its client does with a long call:
 // Claude Code moves a main-conversation MCP call that is still running after
 // two minutes to a background task and tells the agent when it settles, so
 // one long wait beats a 50-second poll loop there; the other CLIs block, so

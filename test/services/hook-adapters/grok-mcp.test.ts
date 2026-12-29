@@ -37,6 +37,7 @@ describe("grok's config.toml", () => {
     expect(entry().env).toMatchObject({
       MULLION_MCP_HOST: "grok",
       MULLION_HOOK_TOKEN: "${MULLION_HOOK_TOKEN:-}",
+      MULLION_SESSION_ID: "${MULLION_SESSION_ID:-}",
     });
     const first = read();
     mergeGrokMcpServer(file);
@@ -64,6 +65,12 @@ describe("grok's config.toml", () => {
     expect(entry().command).not.toBe("/old/node");
     expect(entry().enabled).toBe(false);
     expect(entry().env).not.toHaveProperty("A");
+  });
+
+  it("removes an entry between two tables without leaving a gap", () => {
+    writeFileSync(file, '[a]\nx = 1\n\n[mcp_servers.mullion]\ncommand = "x"\n\n# b\n[b]\n');
+    expect(removeGrokMcpServer(file)).toBe(true);
+    expect(read()).toBe("[a]\nx = 1\n\n# b\n[b]\n");
   });
 
   it.each([

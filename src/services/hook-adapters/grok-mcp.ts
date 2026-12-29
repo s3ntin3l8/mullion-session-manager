@@ -24,6 +24,9 @@ const FORWARDED_ENV = [
   "MULLION_HOOK_TOKEN",
   "MULLION_SOCKET_PATH",
   "MULLION_CONTROL_UNAVAILABLE",
+  "MULLION_SESSION_ID",
+  "MULLION_BROWSER_ENABLED",
+  "MULLION_MCP_CONFIRM",
 ];
 
 const TABLE_RE = /^\s*\[/;
@@ -52,9 +55,14 @@ function split(text: string) {
 function withoutMullionTables(text: string): string {
   const kept: string[] = [];
   let trailing: string[] | null = null;
+  const keepTrailing = () => {
+    // The blank line above the removed table and the one below it become one.
+    while (trailing?.[0]?.trim() === "" && (kept.at(-1) ?? "").trim() === "") trailing.shift();
+    kept.push(...(trailing ?? []));
+  };
   for (const line of text.split("\n")) {
     if (TABLE_RE.test(line)) {
-      if (trailing) kept.push(...trailing);
+      keepTrailing();
       trailing = MULLION_TABLE_RE.test(line) ? [] : null;
       if (trailing) continue;
     }
@@ -62,7 +70,8 @@ function withoutMullionTables(text: string): string {
     else if (/^\s*(?:#.*)?$/.test(line)) trailing.push(line);
     else trailing = [];
   }
-  return [...kept, ...(trailing ?? [])].join("\n");
+  keepTrailing();
+  return kept.join("\n");
 }
 
 /** Writes `next` unless it would change anything but Mullion's entry. */

@@ -45,6 +45,7 @@ import {
 import { mergeGrokMcpServer } from "./grok-mcp.js";
 import {
   buildModelFlag,
+  mcpConfirmOn,
   shellQuote,
   SHELL_METACHARACTERS_RE,
   standardPromptFraming,
@@ -126,7 +127,7 @@ function installGrokHooks(): void {
 }
 
 /** The guide pointer, workflow conventions, project briefing and seed note, in
- * hooks.ts's order and behind the same settings (see opencode.ts). */
+ * opencode.ts's order and behind the same settings. */
 function sessionRules(ctx: HookAdapterContext): string {
   const { sessionsDir, sessionId } = ctx;
   const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
@@ -161,7 +162,12 @@ function prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
   }
   const rules = sessionRules(ctx);
   return {
-    envAdditions: { GROK_SHARED_DAEMON: "0" },
+    envAdditions: {
+      GROK_SHARED_DAEMON: "0",
+      // Read by the `mullion` MCP server, through the entry in config.toml.
+      ...(ctx.browserEnabled ? { MULLION_BROWSER_ENABLED: "1" } : {}),
+      ...(mcpConfirmOn(ctx) ? { MULLION_MCP_CONFIRM: "1" } : {}),
+    },
     commandTransform: (command) => {
       if (OPTIONS_END_RE.test(command)) return command;
       const trust = ctx.skipPermissions && !TRUST_FLAG_RE.test(command) ? " --trust" : "";
