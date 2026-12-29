@@ -9,7 +9,7 @@ import fs from "node:fs";
 import net from "node:net";
 import type { AddressInfo } from "node:net";
 import type * as ChildProcess from "node:child_process";
-import { DELETE, PATCH, POST } from "../helpers/inject.js";
+import { DELETE, GET, PATCH, POST } from "../helpers/inject.js";
 
 // #4839 — a `preview` control started directly (POST /api/sessions, as every
 // Dock, sidebar and agent start is) gets its `PORT` here. The remote-host case
@@ -24,6 +24,7 @@ const { buildApp } = await import("../../src/app.js");
 const { sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { dockSessionIdsByProject } = await import("../../src/services/project-store.js");
+const { listBrowserDestinations } = await import("../../src/services/browser-destinations.js");
 
 function listen(): Promise<net.Server> {
   return new Promise((resolve) => {
@@ -86,6 +87,11 @@ describe("PORT for a preview control started directly", () => {
     expect(env).toMatchObject({ FOO: "1", MULLION_PICKED_PORT: "1" });
     expect(Number(env.PORT)).toBeGreaterThan(0);
     expect(dockSessionIdsByProject(app).has(projectId)).toBe(false);
+    // Still listed as running, so its Dock row offers "Open in browser".
+    ptyMock.spawnedPtys.at(-1)!.emitData("  Local:   http://localhost:6006/\n");
+    expect((await listBrowserDestinations(app, projectId))!.destinations).toContainEqual(
+      expect.objectContaining({ key: `dock:${first.json().id}` }),
+    );
 
     await DELETE(app, `/api/sessions/${first.json().id}`);
     const again = await start(projectId);
@@ -103,6 +109,16 @@ describe("PORT for a preview control started directly", () => {
     const res = await start(projectId);
     expect(envOf(res.json().id)).toEqual({ PORT: String(port) });
     expect(dockSessionIdsByProject(app).has(projectId)).toBe(true);
+  });
+
+  it("tolerates a session row whose env is not JSON", async () => {
+    writeDock([{ ...control, preview: true }]);
+    const projectId = await projectFor();
+    const corrupt = (await start(projectId)).json().id as number;
+    app.db.update(sessions).set({ env: "{not json" }).where(eq(sessions.id, corrupt)).run();
+
+    expect((await start(projectId)).statusCode).toBe(201);
+    expect((await GET(app, "/api/projects")).statusCode).toBe(200);
   });
 
   it("adds no PORT without preview, and still refuses a client's own", async () => {

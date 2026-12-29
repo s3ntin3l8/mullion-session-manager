@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, sql } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { allocateHostPreviewPort, type HostGitResult } from "./host-git.js";
-import { listUpstreamPorts } from "./preview-registry.js";
+import { listUpstreamPorts, sessionEnvValue } from "./preview-registry.js";
 
 // The one place a `PORT` for a preview control is picked: branch previews
 // (branch-preview.ts) and direct dock starts (dock-preview-port.ts) share it,
@@ -21,7 +21,7 @@ const allocationQueues = new Map<string, Promise<unknown>>();
  * port only there, and it holds it for as long as the session runs. */
 function sessionPorts(app: FastifyInstance, hostId: string): number[] {
   return app.db
-    .select({ port: sql<string | null>`json_extract(${sessions.env}, '$.PORT')` })
+    .select({ port: sessionEnvValue("PORT") })
     .from(sessions)
     .innerJoin(projects, eq(sessions.projectId, projects.id))
     .where(
