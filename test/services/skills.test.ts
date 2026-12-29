@@ -218,6 +218,23 @@ describe("skills service", () => {
       expect(matches[0].agents.sort()).toEqual(["agy", "codex", "grok", "opencode"]);
     });
 
+    it("lists grok for its own and Cursor's skills, project and global, but not Codex's", async () => {
+      for (const root of [projectCwd, fakeHome]) {
+        for (const dir of [".grok", ".cursor", ".codex"]) {
+          const name = `${path.basename(root)}${dir}`;
+          writeSkill(path.join(root, dir, "skills", name), name, "a skill");
+        }
+      }
+      const names = (await listProjectSkills(projectCwd))
+        .filter((skill) => skill.agents.includes("grok"))
+        .map((skill) => skill.name);
+      expect(names.sort()).toEqual(
+        [projectCwd, fakeHome]
+          .flatMap((root) => [".cursor", ".grok"].map((dir) => `${path.basename(root)}${dir}`))
+          .sort(),
+      );
+    });
+
     it("discovers agy's documented global skills dir, ~/.gemini/config/skills (issue #888)", async () => {
       writeSkill(
         path.join(fakeHome, ".gemini", "config", "skills", "agy-global-skill"),

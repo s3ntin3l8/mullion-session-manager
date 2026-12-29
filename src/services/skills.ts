@@ -399,7 +399,7 @@ function projectSkillDirs(cwd: string): SkillSourceDir[] {
     { dir: path.join(cwd, ".claude", "skills"), agent: "opencode", scope: "project" },
     { dir: path.join(cwd, ".agents", "skills"), agent: "opencode", scope: "project" },
     { dir: path.join(cwd, ".agents", "skills"), agent: "agy", scope: "project" },
-    ...[".grok", ".agents", ".claude"].map((dir): SkillSourceDir => {
+    ...[".grok", ".agents", ".claude", ".cursor"].map((dir): SkillSourceDir => {
       return { dir: path.join(cwd, dir, "skills"), agent: "grok", scope: "project" };
     }),
   ];
@@ -462,10 +462,12 @@ function globalSkillDirs(): SkillSourceDir[] {
       agent: "mcode",
       scope: "global",
     },
-    // Unlike mcode, grok scans the shared roots by default.
-    ...[resolveGrokSkillsDir(), agentsSkills, claudeSkills].map((dir): SkillSourceDir => {
-      return { dir, agent: "grok", scope: "global" };
-    }),
+    // Unlike mcode, grok scans the shared roots by default. Not `.codex/skills`:
+    // 2.0.31 ignores it (checked with `grok inspect`; its guide calls
+    // `[compat.codex] skills` "currently inert").
+    ...[resolveGrokSkillsDir(), agentsSkills, claudeSkills, expandHome("~/.cursor/skills")].map(
+      (dir): SkillSourceDir => ({ dir, agent: "grok", scope: "global" }),
+    ),
   ];
 }
 
