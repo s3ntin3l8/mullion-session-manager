@@ -216,7 +216,7 @@ describe("host agent tracker (issue #2240)", () => {
       agent("claude", true, "agent", "2.1.331"),
       agent("codex", true, "agent", "0.174.0"),
       agent("agy", true, "agent"),
-      agent("gemini", false, "agent", "0.21.0"),
+      agent("pi", false, "agent", "0.21.0"),
     ]);
     client.config.read.mockResolvedValue({ version: "0.3.40" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");

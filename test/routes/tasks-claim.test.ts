@@ -320,11 +320,11 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
 
   it("still claims manually with an agent that has no seed channel, marking seedDelivered false once dispatched", async () => {
     const { app, projectId } = await claimSetup();
-    // gemini has no hook adapter at all, so no seed channel — see
+    // pi has no hook adapter at all, so no seed channel — see
     // task-agent-resolve.test.ts's commandSupportsSeed coverage.
     // opencode used to be this test's example too, but it gained
     // `initialPromptArgs` — see hook-adapters/opencode.ts.
-    await PATCH(app, `/api/projects/${projectId}`, { defaultAgent: "gemini" });
+    await PATCH(app, `/api/projects/${projectId}`, { defaultAgent: "pi" });
     const task = await insertTask(app, projectId, 53);
 
     const res = await claim(app, task.id);

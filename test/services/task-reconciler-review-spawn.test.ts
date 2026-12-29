@@ -877,7 +877,7 @@ describe("reconcileTasks — review-findings loop", () => {
 
     // Hermes review, PR #576, finding #5 — reseedTaskIfSessionExited delivers
     // the findings as an argv initial prompt only; a non-seed-capable worker
-    // adapter (e.g. gemini, which has no adapter at all) would auto-return
+    // adapter (e.g. pi, which has no adapter at all) would auto-return
     // to a fresh session with NO instructions, burning the task's one round
     // for nothing and leaving it to ride its budget out. Findings must
     // still be recorded/commented; only the auto-return itself is skipped.
@@ -885,9 +885,9 @@ describe("reconcileTasks — review-findings loop", () => {
     // `initialPromptArgs` — see hook-adapters/opencode.ts.)
     it("records and comments findings but does not auto-return when the worker's agent can't receive a seeded prompt", async () => {
       const { app, taskId, workerSessionId, reviewSessionId } = await reviewing();
-      // gemini matches no adapter at all, so no initialPromptArgs — see
+      // pi matches no adapter at all, so no initialPromptArgs — see
       // task-agent-resolve.ts's commandSupportsSeed.
-      await setTask(app, taskId, { agentCommand: "gemini" });
+      await setTask(app, taskId, { agentCommand: "pi" });
       writeFindings(app, taskId, 0, "This should reach the drawer and the PR, not the worker.");
 
       await reconcileTasks(app);

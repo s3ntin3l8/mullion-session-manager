@@ -844,6 +844,8 @@ separate from anything a session spawn does:
   you delete an installed skill by hand, the next boot's sync notices the
   on-disk state no longer matches the manifest and reinstalls it — nobody
   has to remember to re-run anything.
+  A `mullion-*` skill folder or agent file you made yourself is left alone,
+  even under a name Mullion ships.
 - **Content-hash-gated.** The whole bundle is hashed as one unit, and that
   hash is compared against the manifest's own `bundleHash` on every boot;
   the (cheap, but non-zero) reinstall work only runs when the shipped

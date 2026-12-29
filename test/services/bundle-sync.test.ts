@@ -10,6 +10,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -420,21 +421,51 @@ describe("syncBundleContent — prune", () => {
   // the ownership marker must never be touched by the new orphan scan,
   // even with no manifest present at all. The prefix alone is only a naming
   // convention; the marker is the actual ownership test.
-  it("issue #947 non-regression: never deletes a mullion-prefixed directory lacking the ownership marker, even with no manifest", () => {
+  it.each([
+    ["an unrelated name", "mullion-helper"],
+    ["the name of a shipped skill", "mullion-host"],
+  ])("leaves the user's own skill directory alone, under %s", async (_case, dirName) => {
     writeSkill("host");
-    const userOwnedDir = path.join(resolveClaudeConfigDir(), "skills", "mullion-helper");
+    const userOwnedDir = path.join(resolveClaudeConfigDir(), "skills", dirName);
+    const mine = `---\nname: ${dirName}\n---\nMine.\n`;
     mkdirSync(userOwnedDir, { recursive: true });
-    writeFileSync(path.join(userOwnedDir, "SKILL.md"), "---\nname: mullion-helper\n---\nMine.\n");
+    writeFileSync(path.join(userOwnedDir, "SKILL.md"), mine);
     // Deliberately no INSTALLED_MARKER_NAME file.
     expect(existsSync(resolveBundleSyncManifestPath())).toBe(false);
 
-    const result = syncBundleContent();
+    expect(syncBundleContent().changed).toBe(true);
+    // Skipping it must not make every later sync look incomplete.
+    expect(syncBundleContent().changed).toBe(false);
+    await uninstallBundleContent();
 
-    expect(result.changed).toBe(true);
-    expect(existsSync(userOwnedDir)).toBe(true);
-    expect(readFileSync(path.join(userOwnedDir, "SKILL.md"), "utf8")).toBe(
-      "---\nname: mullion-helper\n---\nMine.\n",
+    expect(readdirSync(userOwnedDir)).toEqual(["SKILL.md"]);
+    expect(readFileSync(path.join(userOwnedDir, "SKILL.md"), "utf8")).toBe(mine);
+  });
+
+  it("skips an unreadable path under a shipped agent's name instead of failing the sync", () => {
+    writeSkill("host");
+    writeAgent("reviewer");
+    const blocked = path.join(resolveClaudeConfigDir(), "agents", "mullion-reviewer.md");
+    mkdirSync(blocked, { recursive: true });
+
+    expect(syncBundleContent().changed).toBe(true);
+    expect(syncBundleContent().changed).toBe(false);
+    expect(statSync(blocked).isDirectory()).toBe(true);
+    expect(isBundleSyncedFor("agy")).toBe(true);
+  });
+
+  it("restores a hand-deleted marker on a skill directory the manifest records", () => {
+    writeSkill("host");
+    syncBundleContent();
+    const marker = path.join(
+      resolveClaudeConfigDir(),
+      "skills",
+      "mullion-host",
+      INSTALLED_MARKER_NAME,
     );
+    unlinkSync(marker);
+    expect(syncBundleContent().changed).toBe(true);
+    expect(existsSync(marker)).toBe(true);
   });
 
   // Codex's and agy's skill roots are targets of BOTH this module's own
@@ -504,22 +535,26 @@ describe("syncBundleContent — prune", () => {
   // `INSTALLED_AGENT_MARKER` must never be touched by the new orphan scan,
   // even with no manifest present at all. The prefix alone is only a naming
   // convention; the in-body marker is the actual ownership test.
-  it("issue #1090 non-regression: never deletes a mullion-prefixed agent file lacking the ownership marker, even with no manifest", () => {
+  it.each([
+    ["an unrelated name", "mullion-helper"],
+    ["the name of a shipped agent", "mullion-reviewer"],
+  ])("leaves the user's own agent file alone, under %s", async (_case, agentName) => {
     writeSkill("host");
     writeAgent("reviewer");
 
     const claudeAgentsDir = path.join(resolveClaudeConfigDir(), "agents");
     mkdirSync(claudeAgentsDir, { recursive: true });
-    const userOwnedPath = path.join(claudeAgentsDir, "mullion-helper.md");
-    writeFileSync(userOwnedPath, "---\nname: mullion-helper\n---\nMine.\n");
+    const userOwnedPath = path.join(claudeAgentsDir, `${agentName}.md`);
+    const mine = `---\nname: ${agentName}\n---\nMine.\n`;
+    writeFileSync(userOwnedPath, mine);
     // Deliberately no INSTALLED_AGENT_MARKER line.
     expect(existsSync(resolveBundleSyncManifestPath())).toBe(false);
 
-    const result = syncBundleContent();
+    expect(syncBundleContent().changed).toBe(true);
+    expect(syncBundleContent().changed).toBe(false);
+    await uninstallBundleContent();
 
-    expect(result.changed).toBe(true);
-    expect(existsSync(userOwnedPath)).toBe(true);
-    expect(readFileSync(userOwnedPath, "utf8")).toBe("---\nname: mullion-helper\n---\nMine.\n");
+    expect(readFileSync(userOwnedPath, "utf8")).toBe(mine);
   });
 
   // Regression test for a review finding on this same issue's own PR: the

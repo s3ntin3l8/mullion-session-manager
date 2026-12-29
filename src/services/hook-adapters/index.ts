@@ -82,7 +82,7 @@ export function getAdapterEmits(command: string): readonly HookMessageKind[] {
 
 /**
  * The version probe for the first adapter matching `command`, or null when no
- * adapter registers one (or none matches — gemini/pi have no adapter at all).
+ * adapter registers one (or none matches — pi has no adapter at all).
  * Issue #3812: agent-detect asks this rather than hard-coding each CLI's
  * version output. Pure lookup, no I/O.
  */
@@ -94,7 +94,7 @@ export function getAdapterVersionProbe(command: string): AgentVersionProbe | nul
  * Returns the argv suffix that starts the first adapter matching `command`
  * with `prompt` as its initial turn, or `null` when no adapter matches, or
  * the matched adapter has no `initialPromptArgs` (currently only agents with
- * no adapter at all — `gemini`/`pi` — lack this; every registered
+ * no adapter at all (`pi`) lack this; every registered
  * adapter, including opencode, has one). Same pure lookup shape as
  * getAdapterEmits above — no I/O, safe to call from a hot path. Task
  * Master's worker/review-agent spawns (task-claim.ts, task-reconciler.ts)
@@ -124,7 +124,7 @@ export function adapterHasInitialPromptArgs(command: string): boolean {
 /**
  * sessions.prompt — how to type `text` into the already-running agent that
  * `command` resolves to, or `null` when the matched adapter (or no adapter,
- * e.g. a plain shell or `gemini`) has no opt-in `submitPrompt`. Pure lookup,
+ * e.g. a plain shell or `pi`) has no opt-in `submitPrompt`. Pure lookup,
  * same shape as getAdapterInitialPromptArgs above — and the sanctioned way
  * for callers to branch on the agent family without parsing `command`.
  */
@@ -288,7 +288,7 @@ export function commandModelShortFlag(command: string): string | undefined {
 /**
  * The CLI binary (a `KNOWN_AGENTS` entry — `claude`, not `claude-code`) that
  * `command` launches, so placement can ask whether a host has it installed.
- * `null` for a shell, a KNOWN_AGENTS binary with no adapter (gemini, pi) and
+ * `null` for a shell, a KNOWN_AGENTS binary with no adapter (pi) and
  * anything unmatched: no CLI to require. Pure lookup, no I/O.
  */
 export function commandAgentBin(command: string): string | null {

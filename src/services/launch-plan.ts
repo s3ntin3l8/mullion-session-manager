@@ -127,7 +127,6 @@ export const SKIP_PERMISSION_FLAGS: Record<string, string> = {
   claude: "--dangerously-skip-permissions",
   codex: "--dangerously-bypass-approvals-and-sandbox",
   opencode: "--auto",
-  gemini: "--approval-mode yolo",
   // `--mode accept-edits` alongside the permission flag, not just the
   // permission flag alone (Task Master trial 220921 / PR #743's incident):
   // agy has a SEPARATE, sticky, global execution mode

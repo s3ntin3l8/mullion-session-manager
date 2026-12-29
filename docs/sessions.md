@@ -671,7 +671,7 @@ does not lose it.
   is for another session's messages). The limit is `MAX_PROMPT_BYTES` (32 KiB, `413`);
   text that is only control characters is `400`.
 - **Refusals.** `404` unknown session (or a prompt that is not that session's), `409`
-  a session that is gone, `501` an agent with no prompt framing (a shell, `gemini`),
+  a session that is gone, `501` an agent with no prompt framing (a shell, `pi`),
   `429` too many prompts already waiting for it.
 - **Who may call it.** The same credentials as the rest of `/api`: the deployment token
   or a dashboard login. A session's own hook token is not accepted, and no control

@@ -585,7 +585,7 @@ async function ingestReviewOutcome(
     : `${roundLabel}\n\n${noFindingsReason} — treat this review as inconclusive.`;
 
   // Hermes review, PR #576 — a non-seed-capable worker adapter (e.g.
-  // gemini/pi — every registered adapter, including OpenCode,
+  // pi — every registered adapter, including OpenCode,
   // has initialPromptArgs by now; see getAdapterInitialPromptArgs's
   // own doc comment for the current list) can't receive the findings
   // as an initial prompt at all (reseedTaskIfSessionExited delivers

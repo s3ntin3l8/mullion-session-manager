@@ -147,7 +147,7 @@ describe("TaskModelControls", () => {
   });
 
   it("renders nothing for an agent with no model concept", () => {
-    renderControls({ workerAgent: "gemini" });
+    renderControls({ workerAgent: "pi" });
     expect(screen.queryByLabelText("Worker model")).toBeNull();
   });
 

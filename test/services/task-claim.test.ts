@@ -209,22 +209,22 @@ describe("claimTask", () => {
     const app = await buildApp();
     const cwd = createGitRepo();
     const projectId = await createProject(app, cwd);
-    // gemini has no hook adapter at all (KNOWN_AGENTS with no adapter entry
-    // — currently gemini/pi), so it's genuinely seed-incapable — see
+    // pi has no hook adapter at all (KNOWN_AGENTS with no adapter entry
+    // — currently pi), so it's genuinely seed-incapable — see
     // task-agent-resolve.test.ts's commandSupportsSeed coverage. opencode
     // used to be this test's example too, but it gained `initialPromptArgs`
     // (`--prompt`) and is seed-capable now — see hook-adapters/opencode.ts.
     await app.inject({
       method: "PATCH",
       url: `/api/projects/${projectId}`,
-      payload: { defaultAgent: "gemini" },
+      payload: { defaultAgent: "pi" },
     });
     const task = insertReadyTask(app, projectId, 60);
 
     const outcome = await claimAndDispatch(app, task.id, { auto: true });
 
     expect(outcome).toMatchObject({ ok: false, reason: "no-seed-channel" });
-    if (!outcome.ok) expect(outcome.detail).toContain("gemini");
+    if (!outcome.ok) expect(outcome.detail).toMatch(/\bpi\b/);
 
     // No reservation ever made — enqueueTask's no-seed-channel refusal
     // returns before its own transaction runs at all, unlike a dispatch
@@ -245,7 +245,7 @@ describe("claimTask", () => {
     await app.inject({
       method: "PATCH",
       url: `/api/projects/${projectId}`,
-      payload: { defaultAgent: "gemini" },
+      payload: { defaultAgent: "pi" },
     });
     const task = insertReadyTask(app, projectId, 61);
 
@@ -254,7 +254,7 @@ describe("claimTask", () => {
     expect(outcome.ok).toBe(true);
     if (outcome.ok) expect(outcome.seedDelivered).toBe(false);
 
-    // gemini has no adapter at all, so no initial-prompt argv form (see
+    // pi has no adapter at all, so no initial-prompt argv form (see
     // hook-adapters/index.ts's getAdapterInitialPromptArgs) — the spawned
     // command must be untouched, not carrying the task's title/body
     // anywhere.
@@ -262,7 +262,7 @@ describe("claimTask", () => {
       .mocked(childProcessSpawn)
       .mock.calls.findLast(([command]) => command === "systemd-run");
     const args = call?.[1] as string[];
-    expect(args[args.length - 1]).toBe("gemini");
+    expect(args[args.length - 1]).toBe("pi");
 
     fs.rmSync(cwd, { recursive: true, force: true });
   });

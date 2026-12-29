@@ -1,14 +1,14 @@
 # CLI logo attribution
 
 The icons in this directory identify third-party CLI tools that this project can
-launch as sessions (Claude Code, Codex, opencode, Gemini CLI, Antigravity, Pi Coding
+launch as sessions (Claude Code, Codex, opencode, Antigravity, Pi Coding
 Agent, MiniMax Code, Grok Build). They are used solely to identify those tools in the
 session launcher UI and are not modified beyond format conversion, except
 `pi-coding-agent-light.svg`, `grok-light.svg` and `grok-dark.svg` (see below).
 
 ## homarr-labs/dashboard-icons — Apache License 2.0
 
-Files: `claude-ai.svg`, `opencode-light.svg`, `opencode-dark.svg`, `google-gemini.svg`,
+Files: `claude-ai.svg`, `opencode-light.svg`, `opencode-dark.svg`,
 `minimax.svg`, `pi-coding-agent-dark.svg`.
 
 Source: https://github.com/homarr-labs/dashboard-icons

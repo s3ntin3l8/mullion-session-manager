@@ -80,7 +80,7 @@ describe("getAdapterPromptFraming", () => {
     },
   );
 
-  it.each(["bash", "zsh", "gemini", ""])(
+  it.each(["bash", "zsh", "pi", ""])(
     "has no prompt delivery for %j (shell or unknown CLI)",
     (command) => {
       expect(getAdapterPromptFraming(command, "hi", PASTE)).toBeNull();

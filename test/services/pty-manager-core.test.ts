@@ -70,7 +70,6 @@ describe("getSkipPermissionFlag", () => {
     expect(getSkipPermissionFlag("claude")).toBe("--dangerously-skip-permissions");
     expect(getSkipPermissionFlag("codex")).toBe("--dangerously-bypass-approvals-and-sandbox");
     expect(getSkipPermissionFlag("opencode")).toBe("--auto");
-    expect(getSkipPermissionFlag("gemini")).toBe("--approval-mode yolo");
     expect(getSkipPermissionFlag("agy")).toBe("--dangerously-skip-permissions --mode accept-edits");
   });
 
@@ -81,7 +80,6 @@ describe("getSkipPermissionFlag", () => {
 
   it("returns the flag when followed by arguments", () => {
     expect(getSkipPermissionFlag("claude --resume")).toBe("--dangerously-skip-permissions");
-    expect(getSkipPermissionFlag("gemini -m gemini-3-pro-preview")).toBe("--approval-mode yolo");
   });
 
   it("returns null for a shell metacharacter chain", () => {
