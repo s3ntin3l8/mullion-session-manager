@@ -28,6 +28,7 @@ import { reconcileExitedSessions } from "../services/session-reconciler.js";
 import { retryOwedStops } from "../services/session-stop-owed.js";
 import { reconcileHandoffs } from "../services/session-handoff-recovery.js";
 import { prunePortPreviews } from "../services/browser-destinations.js";
+import { notServingBranchPreview } from "../services/preview-registry.js";
 import { adoptActiveTaskSessions } from "../services/session-adopt.js";
 import {
   adoptSurvivingHookTokens,
@@ -179,6 +180,7 @@ export function findEligibleDevServerSessions(app: FastifyInstance): Map<string,
         eq(sessions.status, "active"),
         sql`coalesce(${sessions.hostId}, ${projects.hostId}) = ${LOCAL_HOST_ID}`,
         isNull(projects.devServerUrl),
+        notServingBranchPreview,
       ),
     )
     .all();

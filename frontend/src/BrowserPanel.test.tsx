@@ -5,6 +5,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { DockviewPanelApi } from "dockview-react";
+import type { DockControl, Preview } from "./api/index.js";
+import { makeSession } from "./test/fixtures.js";
 import { BrowserPanel } from "./BrowserPanel.js";
 import { useDashboardStore } from "./store/index.js";
 import { api } from "./api/index.js";
@@ -51,31 +53,81 @@ describe("BrowserPanel", () => {
     useDashboardStore.setState({ projects: [], sessions: [] });
   });
 
-  it("shows a not-applicable message when the project has no devServerUrl, with only project-urls fetch", async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(200, [])));
-    vi.stubGlobal("fetch", fetchMock);
-    useDashboardStore.setState({ projects: [{ ...PROJECT, devServerUrl: null }] });
+  // #4840 — a project with no dev server address.
+  describe("with no dev server address", () => {
+    const BRANCH_PREVIEW = {
+      slug: "feat",
+      kind: "project",
+      projectId: 1,
+      sessionId: 7,
+      upstreamPort: 40663,
+      branch: "feat/a",
+    } as Preview;
 
-    render(<BrowserPanel params={{ projectId: 1 }} />);
+    function show({
+      detected = null as string | null,
+      previews = [] as Preview[],
+      controls = [] as DockControl[],
+    } = {}) {
+      vi.spyOn(api, "listProjectUrls").mockResolvedValue([]);
+      vi.spyOn(api, "listProjectDock").mockResolvedValue(controls);
+      vi.spyOn(api, "listDockSetups").mockResolvedValue([]);
+      useDashboardStore.setState({
+        projects: [
+          {
+            ...PROJECT,
+            devServerUrl: null,
+            detectedDevServerPort: detected,
+            currentBranch: "feat/b",
+          },
+        ],
+        sessions: [makeSession({ id: 7, projectId: 1, kind: "dock", status: "active" })],
+        previews,
+        refreshPreviews: vi.fn().mockResolvedValue(undefined),
+        openPreviewRequest: null,
+      });
+      render(<BrowserPanel params={{ projectId: 1 }} />);
+    }
 
-    expect(await screen.findByText(/no dev server URL configured/i)).toBeInTheDocument();
-    // A single fetch for project URLs fires on mount (issue #109)
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/urls", expect.anything());
-  });
+    const PREVIEW_CONTROL = { id: "demo", title: "Demo", command: "make demo", preview: true };
+    const HINT = /no dev server URL configured/i;
 
-  it("mentions a detected port in the not-applicable message when one was found (issue #28 phase 7)", async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(200, [])));
-    vi.stubGlobal("fetch", fetchMock);
-    useDashboardStore.setState({
-      projects: [{ ...PROJECT, devServerUrl: null, detectedDevServerPort: "5173" }],
+    it("shows only the settings hint when there is nothing to preview", async () => {
+      show();
+      expect(await screen.findByText(HINT)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /preview/i })).toBeNull();
     });
 
-    render(<BrowserPanel params={{ projectId: 1 }} />);
+    it("keeps the hint for a detected dev server, next to the preview offer", async () => {
+      show({ detected: "5173", controls: [PREVIEW_CONTROL] });
+      expect(await screen.findByText(/detected one running on port 5173/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Start preview of feat/b" })).toBeInTheDocument();
+    });
 
-    expect(await screen.findByText(/detected one running on port 5173/i)).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith("/api/projects/1/urls", expect.anything());
+    it("lists the running branch previews and opens one, without the hint", async () => {
+      show({ previews: [BRANCH_PREVIEW], controls: [PREVIEW_CONTROL] });
+      await userEvent.click(await screen.findByRole("button", { name: "Open preview of feat/a" }));
+      expect(useDashboardStore.getState().openPreviewRequest).toMatchObject({
+        slug: "feat",
+        branch: "feat/a",
+      });
+      expect(screen.queryByText(HINT)).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Start preview/ })).toBeNull();
+    });
+
+    it("starts the current branch's preview, saying when it installs", async () => {
+      const create = vi.spyOn(api, "createBranchPreview").mockReturnValue(new Promise(() => {}));
+      show({ controls: [PREVIEW_CONTROL] });
+      vi.spyOn(api, "listDockSetups").mockResolvedValue([
+        { projectId: 1, hostId: "local", dockControlId: null, branch: "feat/b", startedAt: 1 },
+      ]);
+      await userEvent.click(await screen.findByRole("button", { name: "Start preview of feat/b" }));
+      expect(create).toHaveBeenCalledWith(1, "feat/b");
+      expect(
+        await screen.findByRole("button", { name: "Installing dependencies…" }, { timeout: 4000 }),
+      ).toBeDisabled();
+      expect(screen.queryByText(HINT)).toBeNull();
+    });
   });
 
   it("embeds the dev server URL directly (no POST) when previews aren't enabled server-wide", async () => {

@@ -175,6 +175,13 @@ describe("Dock: waiting for the setup recipe (#3588)", () => {
     expect(screen.getByText("Cannot find module 'tsx'")).toBeInTheDocument();
     expect(screen.getByText(/This project has no setup recipe/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(useDashboardStore.getState().openPreviewRequest).toMatchObject({
+      projectId: 1,
+      slug: "a",
+      branch: "feat/a",
+    });
+    expect(onOpenSession).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Log" }));
     expect(onOpenSession).toHaveBeenCalledWith(running);
   });
 
@@ -188,9 +195,31 @@ describe("Dock: waiting for the setup recipe (#3588)", () => {
       cwd: "/home/x/aurora/.mullion-worktrees/dock-preview-feat-b-2",
       lastExitCode: 3,
     } as Partial<Session>);
-    useDashboardStore.setState({ sessions: [failed] });
+    const running = makeSession({
+      id: 7,
+      projectId: 1,
+      kind: "dock",
+      status: "active",
+      cwd: "/home/x/aurora/.mullion-worktrees/dock-preview-feat-a-1",
+    } as Partial<Session>);
+    // A run no preview row names yet: a log to read, no page to open.
+    const unbound = { ...running, id: 9 };
+    const requestOpenSession = vi.fn();
+    useDashboardStore.setState({
+      sessions: [failed, running, unbound],
+      previews: [
+        { slug: "a", kind: "project", projectId: 1, sessionId: 7, branch: "feat/a" },
+      ] as Preview[],
+      requestOpenSession,
+    });
     const actions = { onOpenDockConfig: vi.fn() } as unknown as RightSidebarActions;
     render(<DockSidebarView projectId={1} actions={actions} />);
     expect(await screen.findByText("Preview session 8 · exited (code 3)")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Log" })).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(useDashboardStore.getState().openPreviewRequest).toMatchObject({ slug: "a" });
+    // Newest first: the last "Log" is session 7's.
+    await userEvent.click(screen.getAllByRole("button", { name: "Log" })[1]);
+    expect(requestOpenSession).toHaveBeenCalledWith(7);
   });
 });

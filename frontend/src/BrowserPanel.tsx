@@ -7,6 +7,7 @@ import { useDashboardStore } from "./store/index.js";
 import { usePolling } from "./hooks/usePolling.js";
 import { ChevronDownIcon, RefreshIcon, StarIcon } from "./ui/icons.js";
 import { SavedUrlModal } from "./SavedUrlModal.js";
+import { BrowserPanelNoAddress } from "./BrowserPanelNoAddress.js";
 import { useCoarsePointer } from "./lib/layoutTier.js";
 import { describeError } from "./lib/describeError.js";
 import { TextInput } from "./ui/primitives.js";
@@ -26,7 +27,7 @@ type BrowserPanelState =
   // retryable defaults to true (see canRetry below) — only set false for an
   // error a reload can never fix, e.g. a dangerous devServerUrl scheme that
   // will just get rejected identically on every retry.
-  | { status: "unavailable"; message: string; retryable?: boolean }
+  | { status: "unavailable"; message: string; retryable?: boolean; noAddress?: boolean }
   | { status: "ready"; src: string };
 
 // The iframe-src scheme guard below (both call sites) is an anchored
@@ -568,6 +569,7 @@ export function BrowserPanel({
     !isExternal && activeSavedUrlId === null && !devServerUrl && !previewSlug
       ? {
           status: "unavailable",
+          noAddress: true,
           message: detectedDevServerPort
             ? `This project has no dev server URL configured. Detected one running on port ${detectedDevServerPort} — set it in the project's settings.`
             : "This project has no dev server URL configured. Set one in the project's settings.",
@@ -656,7 +658,15 @@ export function BrowserPanel({
         state.retryable !== false;
       return withToolbar(
         <div className="browser-panel-empty">
-          <div>{state.message}</div>
+          {state.noAddress ? (
+            <BrowserPanelNoAddress
+              projectId={projectId!}
+              detected={!!detectedDevServerPort}
+              message={state.message}
+            />
+          ) : (
+            <div>{state.message}</div>
+          )}
           {canRetry && (
             <button
               className="browser-panel-go"

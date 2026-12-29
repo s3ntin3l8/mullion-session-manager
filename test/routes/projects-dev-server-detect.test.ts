@@ -6,6 +6,8 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { buildTestApp } from "../helpers/app.js";
 import { waitUntil } from "../helpers/wait-until.js";
+import { previews } from "../../src/db/schema.js";
+import { findEligibleDevServerSessions } from "../../src/plugins/pty.js";
 
 // The positive path for GET /api/projects' detectedDevServerPort field
 // (issue #28 phase 7) — test/routes/projects.test.ts's own
@@ -80,7 +82,7 @@ describe("GET /api/projects — detectedDevServerPort, positive path (issue #28 
     delete process.env.DATABASE_URL;
   });
 
-  it("returns the port parsed from a real, tracked dock session's own scrollback", async () => {
+  it("detects a normal dock dev server, never a branch preview's (#4840)", async () => {
     const app = await buildTestApp();
 
     const created = await app.inject({
@@ -90,20 +92,39 @@ describe("GET /api/projects — detectedDevServerPort, positive path (issue #28 
     });
     const projectId = created.json().id as number;
 
-    const before = fakePtyChildren.length;
-    const spawned = await app.inject({
-      method: "POST",
-      url: "/api/sessions",
-      payload: { projectId, command: "npm run dev", kind: "dock" },
-    });
-    expect(spawned.statusCode).toBe(201);
-    await waitUntil(() => fakePtyChildren.length > before);
-
-    const pty = fakePtyChildren[fakePtyChildren.length - 1];
-    pty.emitData("  VITE v5.2.0  ready in 320 ms\n\n  ➜  Local:   http://localhost:5173/\n");
+    async function startDock(port: number) {
+      const before = fakePtyChildren.length;
+      const spawned = await app.inject({
+        method: "POST",
+        url: "/api/sessions",
+        payload: { projectId, command: "npm run dev", kind: "dock" },
+      });
+      expect(spawned.statusCode).toBe(201);
+      await waitUntil(() => fakePtyChildren.length > before);
+      fakePtyChildren.at(-1)!.emitData(`  ➜  Local:   http://localhost:${port}/\n`);
+      return spawned.json().id as number;
+    }
+    // The preview first, so it would win if it counted.
+    const previewSession = await startDock(40663);
+    app.db
+      .insert(previews)
+      .values({
+        slug: "branch-preview",
+        kind: "project",
+        projectId,
+        branch: "feat/a",
+        sessionId: previewSession,
+        upstreamPort: 40663,
+      })
+      .run();
+    const devSession = await startDock(5173);
 
     const listed = await app.inject({ method: "GET", url: "/api/projects" });
     const project = listed.json().find((p: { id: number }) => p.id === projectId);
     expect(project.detectedDevServerPort).toBe("5173");
+    // The sweep behind the dev_server_detected notification.
+    expect(app.pty.sweepDevServerDetection(findEligibleDevServerSessions(app))).toEqual([
+      { sessionId: String(devSession), port: "5173" },
+    ]);
   });
 });
