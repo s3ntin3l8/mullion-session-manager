@@ -420,7 +420,10 @@ describe("projects route", () => {
           }
           if (url.includes("/repos/acme/widgets/issues?")) {
             return Promise.resolve(
-              jsonResponse(200, [rawIssue(1), rawIssue(2, { pull_request: {} })]),
+              jsonResponse(200, [
+                rawIssue(1, { sub_issues_summary: { total: 3, completed: 1 } }),
+                rawIssue(2, { pull_request: {} }),
+              ]),
             );
           }
           return Promise.reject(new Error(`unexpected fetch in test: ${url}`));
@@ -442,6 +445,7 @@ describe("projects route", () => {
           commentCount: 2,
           milestone: "v1",
           taskStatus: null,
+          subIssuesSummary: { total: 3, completed: 1 },
         });
         expect(body.labels).toEqual([{ name: "bug", color: "d73a4a" }]);
         const url = String(

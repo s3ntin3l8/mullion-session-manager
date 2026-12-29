@@ -632,7 +632,8 @@
 }
 @media (pointer: coarse) {
   .task-action-bar button,
-  .task-select-btn {
+  .task-select-btn,
+  .gh-detail-actions--epic .sb-btn {
     min-height: 44px;
   }
   .task-card-check {
@@ -721,6 +722,19 @@
 .epic-donext-backlog {
   color: var(--muted);
   font-size: 0.6875rem;
+}
+
+/* #4815 — an epic's issue view: the buttons are items of its action row. */
+.epic-donext--row {
+  display: contents;
+}
+
+.gh-detail-actions--epic .sb-btn--primary {
+  order: -1;
+}
+
+.gh-detail-actions--epic .sb-btn[aria-pressed="true"] {
+  border-color: var(--accent-solid);
 }
 
 .project-priority-select {
