@@ -8,6 +8,8 @@ import opencodeDarkLogo from "./assets/cli-logos/opencode-dark.svg";
 import googleGeminiLogo from "./assets/cli-logos/google-gemini.svg";
 import antigravityLogo from "./assets/cli-logos/antigravity-color.svg";
 import minimaxLogo from "./assets/cli-logos/minimax.svg";
+import grokLightLogo from "./assets/cli-logos/grok-light.svg";
+import grokDarkLogo from "./assets/cli-logos/grok-dark.svg";
 import piCodingAgentLightLogo from "./assets/cli-logos/pi-coding-agent-light.svg";
 import piCodingAgentDarkLogo from "./assets/cli-logos/pi-coding-agent-dark.svg";
 
@@ -15,7 +17,7 @@ import piCodingAgentDarkLogo from "./assets/cli-logos/pi-coding-agent-dark.svg";
 // .claude/plans/in-our-session-launcher-virtual-cookie.md). Vendored locally
 // (not fetched from a CDN) — see frontend/src/assets/cli-logos/ATTRIBUTION.md
 // for sources and licenses (Apache-2.0 for the dashboard-icons set,
-// MIT for the LobeHub-sourced codex-color/antigravity-color logos).
+// MIT for the LobeHub-sourced codex-color/antigravity-color/grok logos).
 interface LogoEntry {
   base: string;
   /** Theme-specific override, only needed for logos with poor contrast against
@@ -31,6 +33,7 @@ const LOGO_REGISTRY: Record<string, LogoEntry> = {
   "google-gemini": { base: googleGeminiLogo },
   "antigravity-color": { base: antigravityLogo },
   minimax: { base: minimaxLogo },
+  grok: { base: grokLightLogo, light: grokLightLogo, dark: grokDarkLogo },
   "pi-coding-agent": {
     base: piCodingAgentLightLogo,
     light: piCodingAgentLightLogo,
@@ -49,6 +52,7 @@ const BINARY_TO_LOGO: Record<string, string> = {
   agy: "antigravity-color",
   pi: "pi-coding-agent",
   mcode: "minimax",
+  grok: "grok",
 };
 
 function resolveEntry(logoName: string, theme: ResolvedTheme): string | null {

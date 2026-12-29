@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { resolveAgentLogo, resolveLauncherLogo, commandToBinary } from "./cliLogos.js";
 import minimaxLogo from "./assets/cli-logos/minimax.svg";
+import grokLightLogo from "./assets/cli-logos/grok-light.svg";
+import grokDarkLogo from "./assets/cli-logos/grok-dark.svg";
 import type { Launcher } from "./api/index.js";
 
 const DARK = "dark" as const;
@@ -27,6 +29,11 @@ describe("resolveAgentLogo", () => {
 
   it("resolves the MiniMax logo for mcode", () => {
     expect(resolveAgentLogo("mcode", DARK)).toBe(minimaxLogo);
+  });
+
+  it("resolves the Grok logo matching the theme", () => {
+    expect(resolveAgentLogo("grok", DARK)).toBe(grokDarkLogo);
+    expect(resolveAgentLogo("grok", "light")).toBe(grokLightLogo);
   });
 
   it("returns null for an unknown binary", () => {
