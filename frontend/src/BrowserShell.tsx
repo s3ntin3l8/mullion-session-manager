@@ -9,6 +9,9 @@ import { BrowserPane } from "./BrowserPane.js";
 import { EmptyStateNote } from "./ui/EmptyState.js";
 import type { BrowserMode } from "./lib/browserTitles.js";
 import { HandoffButton } from "./BrowserHandoff.js";
+import { OpenExternalButton } from "./BrowserOpenExternal.js";
+import { agentExternalTarget, previewExternalTarget } from "./lib/browserOpenExternal.js";
+import { useServerInfo } from "./settings/useServerInfo.js";
 import { BrowserQuickPick } from "./BrowserQuickPick.js";
 import type { QuickPickContext, QuickPickEntry } from "./BrowserQuickPick.js";
 import { recordBrowserRecent } from "./lib/browserRecents.js";
@@ -435,11 +438,31 @@ export function BrowserShell({
     />
   ) : null;
 
+  // #4836 — the page of the current mode, in the user's own browser.
+  const serverInfo = useServerInfo();
+  const sourceProjectId = (previewOverride ?? previewParams).projectId;
+  const sourceDevServerUrl = useDashboardStore(
+    (s) => s.projects.find((p) => p.id === sourceProjectId)?.devServerUrl,
+  );
+  const openPreviewButton = (
+    <OpenExternalButton
+      target={previewExternalTarget(
+        previewSource,
+        { id: sourceProjectId, devServerUrl: sourceDevServerUrl },
+        serverInfo,
+      )}
+    />
+  );
+  const openAgentButton = (
+    <OpenExternalButton target={agentExternalTarget(attachedId != null ? agentPageUrl : null)} />
+  );
+
   const agentToolbar = (
     <div className="browser-panel-toolbar">
       {modeSwitch}
       <span className="browser-panel-url" />
       {quickPick}
+      {openAgentButton}
       {toPreviewButton}
       {toolbarEnd}
     </div>
@@ -486,6 +509,7 @@ export function BrowserShell({
             addressEnd={quickPick}
             toolbarEnd={
               <>
+                {openPreviewButton}
                 {toAgentButton}
                 {toolbarEnd}
               </>
@@ -502,6 +526,7 @@ export function BrowserShell({
             params={{ sessionId: attachedId }}
             toolbarStart={modeSwitch}
             addressEnd={quickPick}
+            reloadEnd={openAgentButton}
             toolbarEnd={
               <>
                 {toPreviewButton}

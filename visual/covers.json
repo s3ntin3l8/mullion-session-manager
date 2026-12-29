@@ -407,5 +407,10 @@
     "frontend/src/unified-board/TaskGroupHeading.tsx",
     "frontend/src/unified-board/taskGroups.ts",
     "frontend/src/unified-board/TaskColumn.tsx"
+  ],
+  "browser-pane": [
+    "frontend/src/BrowserShell.tsx",
+    "frontend/src/BrowserPanel.tsx",
+    "frontend/src/BrowserOpenExternal.tsx"
   ]
 }

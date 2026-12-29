@@ -1621,6 +1621,26 @@
       ]
     },
     {
+      "name": "browser-pane",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        { "click": "role=button[name=\"Add project\"] >> nth=-1" },
+        { "click": "text=\"aurora-web\" >> nth=-1" },
+        { "click": "role=button[name=\"Preview\"]" },
+        { "click": "role=menuitem[name=\"New preview tab\"]" },
+        { "click": "role=button[name=\"Collapse dock\"]" },
+        { "fill": ".browser-panel-address", "value": "http://127.0.0.1:3957/favicon.svg" },
+        { "click": ".browser-panel-go[title=\"Go\"]" },
+        { "waitFor": ".browser-panel-frame" },
+        { "waitFor": ".browser-open-external:not([aria-disabled])" },
+        { "wait": 600 }
+      ],
+      "settle": 500,
+      "emphasis": { "css": ".discover-block { display: none !important; }" }
+    },
+    {
       "name": "history",
       "path": "/",
       "tags": ["check", "audit"],

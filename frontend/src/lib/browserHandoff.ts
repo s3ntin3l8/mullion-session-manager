@@ -15,7 +15,10 @@ import type { BrowserPanelParams as PreviewTargetParams } from "./browserPanelPa
  * - `project`: one of the project's previews, by slug (none: the checkout's
  *   dev server); the server says which address the agent's browser loads.
  */
-export type PreviewSource = { kind: "address"; url: string } | { kind: "project"; slug?: string };
+export type PreviewSource =
+  | { kind: "address"; url: string }
+  /** `path` is the page below the preview's root it was opened at, if any. */
+  | { kind: "project"; slug?: string; path?: string };
 
 export function previewSourceKey(source: PreviewSource | null): string {
   if (!source) return "";

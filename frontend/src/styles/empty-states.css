@@ -2835,6 +2835,10 @@ button.github-panel-row.gh-issue-row {
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   color: var(--fg);
 }
+.browser-open-external[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
 /* External pane's editable address bar (BrowserPanel.tsx / issue #28's
    "general-purpose browser tile") — .browser-panel-url above is read-only
    display for a project's own dev server URL; this is its editable sibling. */
