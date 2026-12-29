@@ -133,7 +133,9 @@ export function BrowserPane(props: {
   onTitleChange?: (title: string) => void;
   /** Rendered first in the toolbar: the Browser pane's mode switch (#3371). */
   toolbarStart?: ReactNode;
-  /** Rendered last in the toolbar, after reload. */
+  /** Rendered right after reload. */
+  reloadEnd?: ReactNode;
+  /** Rendered last in the toolbar. */
   toolbarEnd?: ReactNode;
   /** #3003 — rendered right after the address: the Browser pane's quick pick. */
   addressEnd?: ReactNode;
@@ -778,6 +780,7 @@ export function BrowserPane(props: {
         >
           <RefreshIcon size={13} />
         </button>
+        {props.reloadEnd}
         {coarsePointer && (
           <button
             className="browser-panel-reload browser-pane-keyboard-toggle"

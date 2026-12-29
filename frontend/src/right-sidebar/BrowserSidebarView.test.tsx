@@ -238,7 +238,8 @@ describe("BrowserSidebarView", () => {
     const { fetchMock } = mockFetch({
       "GET /api/sessions/:id/browser": ({ params }) =>
         jsonResponse(200, bindings[Number(params.id)] ?? []),
-      "GET /api/server-info": () => late,
+      // A clone each: a Response body can be read only once.
+      "GET /api/server-info": () => late.then((r) => r.clone()),
     });
     vi.stubGlobal("fetch", fetchMock);
     useDashboardStore.setState({ activePanelId: "session-5" });

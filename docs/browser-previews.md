@@ -83,6 +83,15 @@ copy of the address field, because the two engines see addresses differently:
   target) puts back the pane's own target if ⇄ had opened something else in
   it.
 
+**Open in your browser.** The button next to Reload, in both modes, opens the
+current page in a new tab of your own browser (#4836). A project, branch or
+target preview gets a fresh sign-in token on each click; an external address
+opens as typed, not through the proxy; Agent's browser opens the page the agent
+is on, without its login. It opens the preview's start address, not the page you
+clicked to inside the frame. It is disabled, with the reason as its tooltip,
+when there is no page, when the address is not http(s), and for the agent's
+`localhost` page unless the dashboard itself was opened through `localhost`.
+
 **Quick pick (▾).** The "▾" right after the address, in both modes, lists
 where the pane's project can be opened (#3003). It is a popover with a mouse
 and a sheet with 48px rows on a touch screen. Three groups, in this order:

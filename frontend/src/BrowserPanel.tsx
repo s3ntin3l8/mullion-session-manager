@@ -594,8 +594,8 @@ export function BrowserPanel({
     if (activeSavedUrlId !== null) {
       return savedUrlAddress ? { kind: "address", url: normalizeUrl(savedUrlAddress) } : null;
     }
-    if (previewSlug) return { kind: "project", slug: previewSlug };
-    return devServerUrl ? { kind: "project" } : null;
+    if (previewSlug) return { kind: "project", slug: previewSlug, path: previewPath };
+    return devServerUrl ? { kind: "project", path: previewPath } : null;
   }, [
     isExternal,
     followAgent,
@@ -604,6 +604,7 @@ export function BrowserPanel({
     savedUrlAddress,
     previewSlug,
     devServerUrl,
+    previewPath,
   ]);
   const onSourceChangeRef = useRef(onSourceChange);
   useEffect(() => {

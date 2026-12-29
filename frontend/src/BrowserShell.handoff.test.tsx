@@ -37,6 +37,7 @@ type AgentProps = {
   toolbarStart?: ReactNode;
   toolbarEnd?: ReactNode;
   onUrlChange?: (url: string) => void;
+  reloadEnd?: ReactNode;
   navigateTo?: { url: string; rev: number };
 };
 let agentProps: AgentProps | null = null;
@@ -51,10 +52,15 @@ function sourceOf(params: BrowserPanelParams): PreviewSource | null {
 }
 
 // The engines' toolbar, holding the slots the shell hands them.
-function Toolbar(props: { toolbarStart?: ReactNode; toolbarEnd?: ReactNode }) {
+function Toolbar(props: {
+  toolbarStart?: ReactNode;
+  reloadEnd?: ReactNode;
+  toolbarEnd?: ReactNode;
+}) {
   return (
     <div className="browser-panel-toolbar">
       {props.toolbarStart}
+      {props.reloadEnd}
       {props.toolbarEnd}
     </div>
   );
@@ -370,6 +376,14 @@ describe("open in the other browser (#3373)", () => {
       await titled(toPreview, "localhost:6000 is not one of this project's dev servers, ...");
       await userEvent.click(toPreview());
       expect(modeOf()).toMatch(/Agent's browser/);
+    });
+
+    // #4836 — this dashboard is on localhost, so the agent's localhost is its own.
+    it("offers a localhost page to your browser on a localhost dashboard", async () => {
+      await openAgent("http://localhost:6000/");
+      expect(screen.getByRole("button", { name: "Open in your browser" })).not.toHaveAttribute(
+        "aria-disabled",
+      );
     });
 
     it("never asks about a page that is not http or https", async () => {
