@@ -1624,17 +1624,20 @@
       "name": "browser-pane",
       "path": "/",
       "tags": ["check", "audit"],
-      "viewports": ["desktop"],
+      "viewports": ["rail"],
       "steps": [
-        { "click": "role=button[name=\"Add project\"] >> nth=-1" },
-        { "click": "text=\"aurora-web\" >> nth=-1" },
-        { "click": "role=button[name=\"Preview\"]" },
+        { "click": "role=button[name=\"Add project\"] >> visible=true >> nth=-1" },
+        { "click": "text=\"aurora-web\" >> visible=true >> nth=-1" },
+        { "click": "role=button[name=\"Preview\"] >> visible=true" },
         { "click": "role=menuitem[name=\"New preview tab\"]" },
-        { "click": "role=button[name=\"Collapse dock\"]" },
-        { "fill": ".browser-panel-address", "value": "http://127.0.0.1:3957/favicon.svg" },
-        { "click": ".browser-panel-go[title=\"Go\"]" },
-        { "waitFor": ".browser-panel-frame" },
-        { "waitFor": ".browser-open-external:not([aria-disabled])" },
+        { "waitFor": ".browser-sidebar-view .browser-panel-address" },
+        {
+          "fill": ".browser-sidebar-view .browser-panel-address",
+          "value": "http://127.0.0.1:3957/theme-hint.js"
+        },
+        { "click": ".browser-sidebar-view .browser-panel-go[title=\"Go\"]" },
+        { "waitFor": ".browser-sidebar-view .browser-panel-frame" },
+        { "waitFor": ".browser-sidebar-view .browser-open-external:not([aria-disabled])" },
         { "wait": 600 }
       ],
       "settle": 500,
@@ -2797,6 +2800,12 @@
     }
   ],
   "viewports": {
+    "rail": {
+      "width": 900,
+      "height": 900,
+      "scale": 1,
+      "mobile": false
+    },
     "desktop-narrow": {
       "width": 1200,
       "height": 800,
