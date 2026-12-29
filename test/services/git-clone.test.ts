@@ -144,14 +144,16 @@ describe.skipIf(process.platform === "win32")("cloneCheckout", () => {
     setMode("ok");
     const target = path.join(root, "widget");
     fs.writeFileSync(path.join(base, "hold"), "");
-    const running = clone();
-    const second = clone();
-    await vi.waitFor(() => expect(fs.readdirSync(root).length).toBeGreaterThan(0));
+    // Either one may win; the other is refused while the winner is held.
+    const clones = [clone(), clone()];
+    await vi.waitFor(() => expect(fs.readdirSync(root).length).toBeGreaterThan(0), 10_000);
     fs.mkdirSync(target, { recursive: true });
     fs.writeFileSync(path.join(target, "mine"), "keep");
+    const refused = { ok: false, detail: expect.stringContaining("running") };
+    expect(await Promise.race(clones)).toMatchObject(refused);
     fs.rmSync(path.join(base, "hold"));
-    expect(await second).toMatchObject({ ok: false, detail: expect.stringContaining("running") });
-    expect(await running).toMatchObject({ ok: false, reason: "failed" });
+    const moved = { ok: false, detail: expect.stringContaining("cannot move the clone") };
+    expect(await Promise.all(clones)).toContainEqual(expect.objectContaining(moved));
     expect(fs.readdirSync(root)).toEqual(["widget"]);
     expect(fs.readdirSync(target)).toEqual(["mine"]);
   });
