@@ -41,6 +41,7 @@ const HAS_SESSION_FALLBACK: Record<BundleSyncCli, boolean> = {
   // bundle lands in its own <dataDir>/skills, which it scans at startup),
   // so "not-synced" for mcode genuinely means nothing is installed yet.
   mcode: false,
+  grok: false,
 };
 
 const CLI_META: Record<BundleSyncCli, { label: string; logoBinary: string }> = {
@@ -51,6 +52,7 @@ const CLI_META: Record<BundleSyncCli, { label: string; logoBinary: string }> = {
   // Issue: mcode support — the MiniMax mark is vendored (cliLogos.ts maps
   // the `mcode` binary to it).
   mcode: { label: "MiniMax Code", logoBinary: "mcode" },
+  grok: { label: "Grok Build", logoBinary: "grok" },
 };
 
 function fieldDotClass(status: BundleSyncStatus): "on" | "off" | "warn" | null {

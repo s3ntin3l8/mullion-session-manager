@@ -31,8 +31,9 @@ Files: `codex-color.svg`, `antigravity-color.svg`, `grok-light.svg`, `grok-dark.
 
 Source: https://github.com/lobehub/lobe-icons
 
-The two grok files are the source's `grok.svg` with its `currentColor` fill set to
-`#171717` (light theme) and `#ffffff` (dark theme): an `<img>` cannot inherit a color.
+The two grok files are the source's `cursor.svg` (Cursor is now Grok Build and keeps the
+cube mark) with its title changed and its `currentColor` fill set to `#171717` (light theme)
+and `#ffffff` (dark theme): an `<img>` cannot inherit a color.
 
 License: MIT License — full text in [`LICENSE-MIT`](./LICENSE-MIT).
 

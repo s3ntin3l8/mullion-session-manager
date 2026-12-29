@@ -56,6 +56,7 @@ export async function bundleSyncRoute(app: FastifyInstance) {
       // Issue: mcode support — mcode's agent id, as reported by
       // agent-detect.ts's probe.
       mcode: "agent:mcode",
+      grok: "agent:grok",
     };
     const result = new Set<BundleSyncCli>();
     for (const cli of Object.keys(byCli) as BundleSyncCli[]) {

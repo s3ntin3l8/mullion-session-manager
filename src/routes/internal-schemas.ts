@@ -1334,7 +1334,7 @@ export const toggleSkillBodySchema = {
     properties: {
       agent: {
         type: "string",
-        enum: ["claude-code", "codex", "opencode", "agy", "mcode"],
+        enum: ["claude-code", "codex", "opencode", "agy", "mcode", "grok"],
       },
       name: { type: "string", minLength: 1 },
       enabled: { type: "boolean" },

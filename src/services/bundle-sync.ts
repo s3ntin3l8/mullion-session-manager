@@ -1,6 +1,6 @@
 // Issue #941 (parent epic #939) — host-local, idempotent, manifest-driven
 // sync of Mullion's own shipped agent-facing bundle (src/bundle/, see
-// hook-adapters/mullion-bundle.ts) into all four CLIs' GLOBAL config roots,
+// hook-adapters/mullion-bundle.ts) into all five CLIs' GLOBAL config roots,
 // run ONCE at boot rather than per-session.
 //
 // Before this: codex and agy got a real host-level copy via
@@ -12,7 +12,7 @@
 // every single launch for content that only ever changes on a Mullion
 // upgrade.
 //
-// This module aligns all four CLIs on ONE mechanism — a real, global,
+// This module aligns all five CLIs on ONE mechanism — a real, global,
 // content-compare-then-skip install, synced once at boot — and replaces the
 // old ad-hoc `.mullion-managed`-marker-plus-destRoot-scan ownership
 // convention with a single manifest that's authoritative for what THIS
@@ -245,6 +245,13 @@ const SKILL_TARGETS: SkillTarget[] = [
   { cli: "mcode", root: () => resolveMcodeGlobalSkillsDir() },
 ];
 
+/** Where `cli` finds the bundle's skills. Grok reads the root codex's copy is
+ * installed into, so it has no target (and no second copy) of its own. */
+function skillRootFor(cli: BundleSyncCli): string {
+  const owner = cli === "grok" ? "codex" : cli;
+  return SKILL_TARGETS.find((target) => target.cli === owner)!.root();
+}
+
 interface AgentTarget {
   cli: BundleSyncCli;
   root(): string;
@@ -447,7 +454,7 @@ function pruneRemovedEntries(oldEntries: BundleSyncManifestEntry[], keepPaths: S
 // must be folded into the content BEFORE it's hashed for the manifest.
 
 /**
- * Boot-time, idempotent sync of the shipped bundle into all four CLIs'
+ * Boot-time, idempotent sync of the shipped bundle into all five CLIs'
  * global config roots. Returns `{ changed: false }` on every no-op path
  * (no bundle shipped, or the bundle's content hash and every manifest
  * entry already match) and `{ changed: true }` after actually
@@ -539,7 +546,7 @@ export function syncBundleContent(): { changed: boolean } {
     // per-launch, single-root, single-CLI call to this same function (where
     // a genuinely empty shipped bundle deliberately wipes that one root —
     // see that function's own "Hermes review, PR #1011" comment), this
-    // path runs against all four CLIs' roots at once, from a boot-time or
+    // path runs against all five CLIs' roots at once, from a boot-time or
     // HTTP-triggered resync, with no per-launch retry to self-correct a
     // transient miss. `listBundleSkillNames` returns `[]` both for a truly
     // empty/malformed bundle AND for a transient readdirSync failure (e.g.
@@ -706,9 +713,7 @@ export function removeBundleContent(): { removed: number } {
 export function isBundleSyncedFor(cli: BundleSyncCli): boolean {
   const manifest = readManifest();
   if (!manifest) return false;
-  const target = SKILL_TARGETS.find((entry) => entry.cli === cli);
-  if (!target) return false;
-  const root = target.root();
+  const root = skillRootFor(cli);
   const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
   return manifest.entries.some((entry) => entry.path.startsWith(prefix));
 }
@@ -987,6 +992,7 @@ const STATUS_CLI_ORDER: readonly BundleSyncCli[] = [
   "agy",
   "opencode",
   "mcode",
+  "grok",
 ];
 
 /** Every manifest entry under `root` (prefix-matched, same convention as
@@ -1040,12 +1046,11 @@ export function getBundleSyncStatus(params: {
       bundleHash: null,
       manifestPath,
       clis: STATUS_CLI_ORDER.map((cli) => {
-        const skillTarget = SKILL_TARGETS.find((target) => target.cli === cli)!;
         const agentTarget = AGENT_TARGETS.find((target) => target.cli === cli);
         return {
           cli,
           detected: params.detectedClis.has(cli),
-          skills: { status: "disabled", root: skillTarget.root(), count: 0 },
+          skills: { status: "disabled", root: skillRootFor(cli), count: 0 },
           agents: {
             status: "disabled",
             root: agentTarget ? agentTarget.root() : null,
@@ -1063,9 +1068,8 @@ export function getBundleSyncStatus(params: {
     bundleHash: manifest?.bundleHash ?? null,
     manifestPath,
     clis: STATUS_CLI_ORDER.map((cli) => {
-      const skillTarget = SKILL_TARGETS.find((target) => target.cli === cli)!;
       const agentTarget = AGENT_TARGETS.find((target) => target.cli === cli);
-      const skillRoot = skillTarget.root();
+      const skillRoot = skillRootFor(cli);
       const skills = statusForRoot(manifest, skillRoot, "dir");
       // Codex has no static per-agent file format at all (AGENT_TARGETS has
       // no entry for it — see that table's own comment), so its agents row

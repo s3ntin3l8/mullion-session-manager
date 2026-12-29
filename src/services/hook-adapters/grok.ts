@@ -23,8 +23,9 @@
 // - SessionStart and UserPromptSubmit hook output never reaches the model, so
 //   what the other CLIs get at SessionStart goes in `--rules`, which grok adds
 //   to the system prompt and keeps for a resumed conversation.
-// - Mullion's skills need nothing here: grok reads `~/.agents/skills` and
-//   `~/.claude/skills`, where bundle-sync.ts installs them, once per name.
+// - Mullion's skills need nothing here: besides its own and Cursor's folder, grok
+//   reads `~/.agents/skills` and `~/.claude/skills`, where bundle-sync.ts
+//   installs them, and loads each name once.
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import os from "node:os";
@@ -93,6 +94,7 @@ function grokHomePath(...segments: string[]): string {
   return path.join(process.env.GROK_HOME || path.join(os.homedir(), ".grok"), ...segments);
 }
 export const resolveGrokHooksPath = () => grokHomePath("hooks", "mullion.json");
+export const resolveGrokSkillsDir = () => grokHomePath("skills");
 export const resolveGrokConfigPath = () => grokHomePath("config.toml");
 
 /** One command handler. On Windows grok picks PowerShell or Git Bash for a

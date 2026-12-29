@@ -50,9 +50,9 @@ vi.mock("../../src/services/agent-detect.js", async (importOriginal) => {
   const actual = await importOriginal<typeof AgentDetectModule>();
   return {
     ...actual,
-    // claude, codex and agy are installed; opencode is not.
+    // claude, codex, agy and grok are installed; opencode is not.
     getCachedAgents: vi.fn(async () =>
-      ["claude", "codex", "agy", "opencode"].map((name) => ({
+      ["claude", "codex", "agy", "grok", "opencode"].map((name) => ({
         id: `agent:${name}`,
         title: name,
         command: name,
@@ -175,7 +175,7 @@ describe("GET /api/bundle-sync/status", () => {
     const body = res.json();
     expect(body.enabled).toBe(false);
     expect(body.bundleHash).toBeNull();
-    expect(body.clis).toHaveLength(5);
+    expect(body.clis).toHaveLength(6);
     for (const cli of body.clis) {
       expect(cli.skills.status).toBe("disabled");
       expect(cli.agents.status).toBe("disabled");
@@ -232,6 +232,7 @@ describe("GET /api/bundle-sync/status", () => {
     expect(byCli["claude-code"]).toBe(true);
     expect(byCli.codex).toBe(true);
     expect(byCli.agy).toBe(true);
+    expect(byCli.grok).toBe(true);
     expect(byCli.opencode).toBe(false);
   });
 });

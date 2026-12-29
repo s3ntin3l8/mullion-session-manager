@@ -134,7 +134,7 @@ describe("skills service", () => {
       expect(found).toBeDefined();
       expect(found?.scope).toBe("project");
       expect(found?.description).toBe("does a thing");
-      expect(found?.agents).toEqual(["claude-code", "opencode"]);
+      expect(found?.agents).toEqual(["claude-code", "opencode", "grok"]);
       expect(found?.sourceDir).toBe(path.join(projectCwd, ".claude", "skills", "my-skill"));
     });
 
@@ -206,7 +206,7 @@ describe("skills service", () => {
       expect(found?.agents).toContain("agy");
     });
 
-    it("merges .agents/skills into one row across codex/opencode/agy rather than three (issue #467)", async () => {
+    it("merges .agents/skills into one row across codex/opencode/agy/grok rather than four (issue #467)", async () => {
       writeSkill(
         path.join(projectCwd, ".agents", "skills", "shared-skill"),
         "shared-skill",
@@ -215,7 +215,24 @@ describe("skills service", () => {
       const skills = await listProjectSkills(projectCwd);
       const matches = skills.filter((s) => s.name === "shared-skill");
       expect(matches).toHaveLength(1);
-      expect(matches[0].agents.sort()).toEqual(["agy", "codex", "opencode"]);
+      expect(matches[0].agents.sort()).toEqual(["agy", "codex", "grok", "opencode"]);
+    });
+
+    it("lists grok for its own and Cursor's skills, project and global, but not Codex's", async () => {
+      for (const root of [projectCwd, fakeHome]) {
+        for (const dir of [".grok", ".cursor", ".codex"]) {
+          const name = `${path.basename(root)}${dir}`;
+          writeSkill(path.join(root, dir, "skills", name), name, "a skill");
+        }
+      }
+      const names = (await listProjectSkills(projectCwd))
+        .filter((skill) => skill.agents.includes("grok"))
+        .map((skill) => skill.name);
+      expect(names.sort()).toEqual(
+        [projectCwd, fakeHome]
+          .flatMap((root) => [".cursor", ".grok"].map((dir) => `${path.basename(root)}${dir}`))
+          .sort(),
+      );
     });
 
     it("discovers agy's documented global skills dir, ~/.gemini/config/skills (issue #888)", async () => {

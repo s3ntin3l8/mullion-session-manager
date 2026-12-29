@@ -953,7 +953,7 @@ describe("getBundleSyncStatus", () => {
     const status = getBundleSyncStatus({ enabled: false, detectedClis: NO_DETECTED });
     expect(status.enabled).toBe(false);
     expect(status.bundleHash).toBeNull();
-    expect(status.clis).toHaveLength(5);
+    expect(status.clis).toHaveLength(6);
     for (const cli of status.clis) {
       expect(cli.skills.status).toBe("disabled");
       expect(cli.skills.count).toBe(0);
@@ -972,7 +972,7 @@ describe("getBundleSyncStatus", () => {
       // codex (no agent concept) and mcode (its agent files use a
       // different shape, so the bundle's Claude Code subagent format
       // isn't translatable — see AGENT_TARGETS).
-      if (cli.cli === "codex" || cli.cli === "mcode") {
+      if (["codex", "mcode", "grok"].includes(cli.cli)) {
         expect(cli.agents.status).toBe("n-a");
       } else {
         expect(cli.agents.status).toBe("not-synced");
@@ -990,7 +990,7 @@ describe("getBundleSyncStatus", () => {
     const status = getBundleSyncStatus({ enabled: true, detectedClis: NO_DETECTED });
     for (const cli of status.clis) {
       expect(cli.skills.status).toBe("synced");
-      if (cli.cli === "codex" || cli.cli === "mcode") {
+      if (["codex", "mcode", "grok"].includes(cli.cli)) {
         expect(cli.agents.status).toBe("n-a");
       } else {
         expect(cli.agents.status).toBe("not-synced");
@@ -1027,6 +1027,8 @@ describe("getBundleSyncStatus", () => {
     expect(codex.agents).toEqual({ status: "n-a", root: null, count: 0 });
     // codex DOES get skills synced, unlike agents.
     expect(codex.skills.status).toBe("synced");
+    // grok reads codex's root, so it reports that one.
+    expect(status.clis.find((c) => c.cli === "grok")!.skills).toEqual(codex.skills);
   });
 
   it("is 'stale' when an installed skill was hand-deleted after a sync", () => {

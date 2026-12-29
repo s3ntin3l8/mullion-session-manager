@@ -394,7 +394,7 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   keeping its machine credential renewed. `bundle-sync` is the
   one plugin that runs on both roles (issue #941 — a boot-time `onReady`
   hook, registered on both the primary and an `agent`-role host, that syncs
-  the shipped `src/bundle/skills/` bundle into **all five CLIs'** (Claude
+  the shipped `src/bundle/skills/` bundle into **the five skill-installing CLIs'** (Claude
   Code, codex, agy, opencode, mcode) own global skill/agent directory once per
   process start, tracked by a manifest at `~/.mullion/bundle-sync.json`; see
   `src/services/bundle-sync.ts` and

@@ -1756,9 +1756,12 @@ grok 2.0.31 in an isolated home directory.
   resumed conversation. The text is part of the command line, so other users of
   the host can see it in the process list. A command with its own `--rules`, or with a `--`, gets
   none.
-- **Skills.** Grok reads `~/.agents/skills` and `~/.claude/skills`, where Mullion
-  installs its skills for Codex and Claude Code, and loads each name once. There
-  is no separate copy, and no grok row under Settings → Agent context & skills.
+- **Skills.** Grok reads `skills/` in `~/.grok`, `~/.agents`, `~/.claude` and
+  `~/.cursor`, and in the same folders of the project, and loads each name once.
+  Mullion already installs its skills into `~/.agents/skills` (for Codex) and
+  `~/.claude/skills`. There
+  is no separate copy: grok's row under Settings → Agent context & skills shows
+  the state of the `~/.agents/skills` one.
 - **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
   This follows grok's documentation and has not been run on Windows. A long
   `--rules` text also counts towards the command-line limit there.
@@ -2046,12 +2049,13 @@ release.
   no-op, never a failed tool call. It's also self-healing — the next agy/
   Codex session launch reinstalls it automatically.
 - **The Mullion tooling bundle's skills** — as of issue #941, `bundle-sync.ts`
-  writes a real, boot-time-synced copy into **all four CLIs'** own global
+  writes a real, boot-time-synced copy into **every skill-installing CLI's** own global
   skill root, not just codex/agy: delete any `mullion-`-prefixed directory
   under `~/.agents/skills` (codex), `~/.gemini/config/skills` (agy),
   `resolveClaudeConfigDir()/skills` (Claude Code — typically
-  `~/.claude/skills`), or `resolveOpenCodeConfigHome()/skills` (opencode —
-  typically `~/.config/opencode/skills`). Claude Code and opencode
+  `~/.claude/skills`), `resolveOpenCodeConfigHome()/skills` (opencode —
+  typically `~/.config/opencode/skills`), or `~/.minimax/skills` (MiniMax
+  Code). Claude Code and opencode
   additionally get a _per-session_ pointer on top of that global copy
   (`--plugin-dir` / `skills.paths`, composed fresh at spawn time and never
   itself written to disk) for a project-specific skill/reviewer override, or
