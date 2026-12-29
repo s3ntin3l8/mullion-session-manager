@@ -1758,7 +1758,8 @@ grok 2.0.31 in an isolated home directory.
   none.
 - **Skills.** Grok reads `~/.agents/skills` and `~/.claude/skills`, where Mullion
   installs its skills for Codex and Claude Code, and loads each name once. There
-  is no separate copy, and no grok row under Settings → Agent context & skills.
+  is no separate copy: grok's row under Settings → Agent context & skills shows
+  the state of the `~/.agents/skills` one.
 - **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
   This follows grok's documentation and has not been run on Windows. A long
   `--rules` text also counts towards the command-line limit there.

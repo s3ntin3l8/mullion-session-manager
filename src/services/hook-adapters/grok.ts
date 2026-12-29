@@ -93,6 +93,7 @@ function grokHomePath(...segments: string[]): string {
   return path.join(process.env.GROK_HOME || path.join(os.homedir(), ".grok"), ...segments);
 }
 export const resolveGrokHooksPath = () => grokHomePath("hooks", "mullion.json");
+export const resolveGrokSkillsDir = () => grokHomePath("skills");
 export const resolveGrokConfigPath = () => grokHomePath("config.toml");
 
 /** One command handler. On Windows grok picks PowerShell or Git Bash for a

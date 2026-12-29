@@ -245,6 +245,13 @@ const SKILL_TARGETS: SkillTarget[] = [
   { cli: "mcode", root: () => resolveMcodeGlobalSkillsDir() },
 ];
 
+/** Where `cli` finds the bundle's skills. Grok reads the root codex's copy is
+ * installed into, so it has no target (and no second copy) of its own. */
+function skillRootFor(cli: BundleSyncCli): string {
+  const owner = cli === "grok" ? "codex" : cli;
+  return SKILL_TARGETS.find((target) => target.cli === owner)!.root();
+}
+
 interface AgentTarget {
   cli: BundleSyncCli;
   root(): string;
@@ -706,9 +713,7 @@ export function removeBundleContent(): { removed: number } {
 export function isBundleSyncedFor(cli: BundleSyncCli): boolean {
   const manifest = readManifest();
   if (!manifest) return false;
-  const target = SKILL_TARGETS.find((entry) => entry.cli === cli);
-  if (!target) return false;
-  const root = target.root();
+  const root = skillRootFor(cli);
   const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
   return manifest.entries.some((entry) => entry.path.startsWith(prefix));
 }
@@ -987,6 +992,7 @@ const STATUS_CLI_ORDER: readonly BundleSyncCli[] = [
   "agy",
   "opencode",
   "mcode",
+  "grok",
 ];
 
 /** Every manifest entry under `root` (prefix-matched, same convention as
@@ -1040,12 +1046,11 @@ export function getBundleSyncStatus(params: {
       bundleHash: null,
       manifestPath,
       clis: STATUS_CLI_ORDER.map((cli) => {
-        const skillTarget = SKILL_TARGETS.find((target) => target.cli === cli)!;
         const agentTarget = AGENT_TARGETS.find((target) => target.cli === cli);
         return {
           cli,
           detected: params.detectedClis.has(cli),
-          skills: { status: "disabled", root: skillTarget.root(), count: 0 },
+          skills: { status: "disabled", root: skillRootFor(cli), count: 0 },
           agents: {
             status: "disabled",
             root: agentTarget ? agentTarget.root() : null,
@@ -1063,9 +1068,8 @@ export function getBundleSyncStatus(params: {
     bundleHash: manifest?.bundleHash ?? null,
     manifestPath,
     clis: STATUS_CLI_ORDER.map((cli) => {
-      const skillTarget = SKILL_TARGETS.find((target) => target.cli === cli)!;
       const agentTarget = AGENT_TARGETS.find((target) => target.cli === cli);
-      const skillRoot = skillTarget.root();
+      const skillRoot = skillRootFor(cli);
       const skills = statusForRoot(manifest, skillRoot, "dir");
       // Codex has no static per-agent file format at all (AGENT_TARGETS has
       // no entry for it — see that table's own comment), so its agents row

@@ -52,6 +52,12 @@ function makeStatus(overrides: Partial<BundleSyncStatusReport> = {}): BundleSync
         skills: { status: "synced", root: "/home/user/.minimax/skills", count: 3 },
         agents: { status: "n-a", root: null, count: 0 },
       },
+      {
+        cli: "grok",
+        detected: true,
+        skills: { status: "synced", root: "/home/user/.agents/skills", count: 3 },
+        agents: { status: "n-a", root: null, count: 0 },
+      },
     ],
     ...overrides,
   };
@@ -103,6 +109,10 @@ describe("Settings -> Sessions -> Bundle sync panel", () => {
     // mcode has no agent-rule concept either — same "n-a" treatment.
     const mcodeRow = screen.getByTestId("bundle-sync-row-mcode");
     expect(mcodeRow.textContent).toContain("—");
+
+    const grokRow = screen.getByTestId("bundle-sync-row-grok");
+    expect(grokRow.textContent).toContain("Grok Build");
+    expect(grokRow.textContent).toContain("/home/user/.agents/skills");
   });
 
   it("renders one clear top-level 'off' state instead of four per-CLI rows when disabled", async () => {

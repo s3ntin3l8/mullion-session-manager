@@ -37,6 +37,7 @@ const AGENT_LABEL: Record<string, string> = {
   codex: "Codex",
   opencode: "opencode",
   agy: "agy",
+  grok: "Grok Build",
 };
 
 // A dockview panel (opened from the CommandPalette's Integrations section,

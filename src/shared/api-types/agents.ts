@@ -71,7 +71,7 @@ export interface AgentRuleTarget {
   isSymlink: boolean;
 }
 
-export type BundleSyncCli = "claude-code" | "codex" | "agy" | "opencode" | "mcode";
+export type BundleSyncCli = "claude-code" | "codex" | "agy" | "opencode" | "mcode" | "grok";
 
 export type BundleSyncStatus = "synced" | "not-synced" | "stale" | "n-a" | "disabled";
 

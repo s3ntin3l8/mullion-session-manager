@@ -127,6 +127,7 @@ import {
 } from "./hook-adapters/opencode-skills.js";
 import { resolveAgyGlobalSkillsDir, resolveAgyGlobalAgentsDir } from "./hook-adapters/agy.js";
 import { resolveMcodeGlobalSkillsDir } from "./hook-adapters/mcode.js";
+import { resolveGrokSkillsDir } from "./hook-adapters/grok.js";
 import {
   readClaudeCodeSkillEnabledMap,
   writeClaudeCodeSkillEnabled,
@@ -398,6 +399,9 @@ function projectSkillDirs(cwd: string): SkillSourceDir[] {
     { dir: path.join(cwd, ".claude", "skills"), agent: "opencode", scope: "project" },
     { dir: path.join(cwd, ".agents", "skills"), agent: "opencode", scope: "project" },
     { dir: path.join(cwd, ".agents", "skills"), agent: "agy", scope: "project" },
+    ...[".grok", ".agents", ".claude"].map((dir): SkillSourceDir => {
+      return { dir: path.join(cwd, dir, "skills"), agent: "grok", scope: "project" };
+    }),
   ];
 }
 
@@ -458,6 +462,10 @@ function globalSkillDirs(): SkillSourceDir[] {
       agent: "mcode",
       scope: "global",
     },
+    // Unlike mcode, grok scans the shared roots by default.
+    ...[resolveGrokSkillsDir(), agentsSkills, claudeSkills].map((dir): SkillSourceDir => {
+      return { dir, agent: "grok", scope: "global" };
+    }),
   ];
 }
 
