@@ -7,6 +7,7 @@ import { isFeatureHeld } from "../featureBuild.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 import { newUndoToken, offerUndo } from "../undoAction.js";
+import { Button } from "../ui/sidebar/Button.js";
 import { FeatureBuildControl } from "./FeatureBuildControl.js";
 
 const OPEN = new Set(["backlog", "ready", "claimed", "in_progress", "reviewing"]);
@@ -32,11 +33,14 @@ export function EpicDoNext({
   repo,
   number,
   openSubIssues,
+  size = "sm",
 }: {
   repo: string;
   number: number;
   /** The epic's open sub-issues, when the caller knows them from GitHub. */
   openSubIssues?: number;
+  /** "md": full-size buttons that sit directly in the caller's action row. */
+  size?: "sm" | "md";
 }) {
   const { marked, inBacklog, shown } = useDashboardStore(
     useShallow((s) => epicDoNextState(s.tasks, repo, number)),
@@ -67,12 +71,18 @@ export function EpicDoNext({
       pushToast({ kind: "error", message: describeError(err) });
     }
   };
+  const Btn = size === "md" ? Button : "button";
+  const btnClass = size === "md" ? undefined : "epic-donext-btn";
+  const build = (
+    <FeatureBuildControl repo={repo} number={number} openSubIssues={openSubIssues} size={size} />
+  );
   return (
-    <span className="epic-donext">
+    <span className={size === "md" ? "epic-donext epic-donext--row" : "epic-donext"}>
+      {size === "md" && build}
       {doNext && (
-        <button
+        <Btn
           type="button"
-          className="epic-donext-btn"
+          className={btnClass}
           aria-pressed={marked}
           title={
             marked ? `Remove Do next from epic #${number}` : `Start epic #${number}'s tasks first`
@@ -80,9 +90,9 @@ export function EpicDoNext({
           onClick={() => void toggle()}
         >
           {marked ? "Remove Do next" : "Do next"}
-        </button>
+        </Btn>
       )}
-      <FeatureBuildControl repo={repo} number={number} openSubIssues={openSubIssues} />
+      {size === "sm" && build}
       {marked && inBacklog > 0 && (
         <span className="epic-donext-backlog">{inBacklog} left in Backlog</span>
       )}

@@ -723,6 +723,19 @@
   font-size: 0.6875rem;
 }
 
+/* #4815 — an epic's issue view: the buttons are items of its action row. */
+.epic-donext--row {
+  display: contents;
+}
+
+.gh-detail-actions--epic .sb-btn--primary {
+  order: -1;
+}
+
+.gh-detail-actions--epic .sb-btn[aria-pressed="true"] {
+  border-color: var(--accent-solid);
+}
+
 .project-priority-select {
   padding: 4px 8px;
   border: 1px solid var(--border);
@@ -823,6 +836,10 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    min-height: 44px;
+  }
+
+  .gh-detail-actions--epic .sb-btn {
     min-height: 44px;
   }
 

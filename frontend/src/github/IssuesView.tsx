@@ -1,4 +1,4 @@
-import { isFeatureHeld } from "../featureBuild.js";
+import { featureControlState, isFeatureHeld } from "../featureBuild.js";
 import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api/index.js";
@@ -118,6 +118,15 @@ function IssueRefRow({
     </button>
   );
 }
+
+/** An open issue's open sub-issues; above zero it is an epic. */
+const openSubIssueCount = (i: {
+  state?: string;
+  subIssuesSummary?: { total: number; completed: number } | null;
+}) =>
+  i.state === "closed" || !i.subIssuesSummary
+    ? 0
+    : i.subIssuesSummary.total - i.subIssuesSummary.completed;
 
 function LabelChip({ label, active, onClick }: LabelChipProps) {
   const style = { "--label-c": `#${label.color}` } as CSSProperties;
@@ -427,7 +436,7 @@ function IssueRow({
 }) {
   const openTask = useOpenTask();
   const done = issue.taskStatus === "done";
-  const showQueue = canQueue && !issue.taskStatus && !queued;
+  const showQueue = canQueue && !issue.taskStatus && !queued && !openSubIssueCount(issue);
   const action = decideIssueSessionAction(link);
   const task = link?.task;
   const pills = splitTaskSessions(link?.sessions ?? [], task).rest;
@@ -557,6 +566,22 @@ export function IssueDetailView({
     s.tasks.some((t) => t.id === link?.task?.id && isFeatureHeld(t)),
   );
   const claimTask = useDashboardStore((s) => s.claimTask);
+  // An epic's actions are one row, and a build it can be offered takes the primary style.
+  const openSubIssues = issue ? openSubIssueCount(issue) : 0;
+  const repo = issue ? repoOfIssueUrl(issue.htmlUrl) : "";
+  const canBuild = useDashboardStore(
+    (s) =>
+      openSubIssues > 0 &&
+      s.taskMasterEnabled &&
+      featureControlState(s.tasks, repo, number, openSubIssues).canStart,
+  );
+  // A feature build's task is offered even once it has a session.
+  const openTaskId =
+    action.kind === "task"
+      ? action.taskId
+      : openSubIssues && link?.task?.featureMode
+        ? link.task.id
+        : null;
   const claim = async () => {
     if (action.kind !== "task") return;
     setBusy("claim");
@@ -657,35 +682,39 @@ export function IssueDetailView({
             </SidebarSection>
           )}
           {/* #4490 — shown only when this issue is an epic with tasks here. */}
-          <EpicDoNext
-            repo={repoOfIssueUrl(issue.htmlUrl)}
-            number={issue.number}
-            openSubIssues={
-              issue.state === "closed" || !issue.subIssuesSummary
-                ? 0
-                : issue.subIssuesSummary.total - issue.subIssuesSummary.completed
-            }
-          />
-          <div className="gh-detail-actions">
+          {!openSubIssues && <EpicDoNext repo={repo} number={issue.number} />}
+          <div className={`gh-detail-actions${openSubIssues ? " gh-detail-actions--epic" : ""}`}>
+            {openSubIssues > 0 && (
+              <EpicDoNext
+                repo={repo}
+                number={issue.number}
+                openSubIssues={openSubIssues}
+                size="md"
+              />
+            )}
+            {openTaskId !== null && (
+              <Button
+                variant={canBuild ? "secondary" : "primary"}
+                disabled={busy !== null}
+                onClick={() => openTask(openTaskId, { kind: "issue", projectId, number })}
+              >
+                Open task
+              </Button>
+            )}
             {action.kind === "task" ? (
-              <>
-                <Button
-                  variant="primary"
-                  disabled={busy !== null}
-                  onClick={() => openTask(action.taskId, { kind: "issue", projectId, number })}
-                >
-                  Open task
+              taskMaster?.enabled &&
+              !held &&
+              (action.status === "ready" || action.status === "backlog") && (
+                <Button disabled={busy !== null} onClick={claim}>
+                  {busy === "claim" ? "Claiming…" : "Claim"}
                 </Button>
-                {taskMaster?.enabled &&
-                  !held &&
-                  (action.status === "ready" || action.status === "backlog") && (
-                    <Button disabled={busy !== null} onClick={claim}>
-                      {busy === "claim" ? "Claiming…" : "Claim"}
-                    </Button>
-                  )}
-              </>
+              )
             ) : (
-              <Button variant="primary" disabled={busy !== null} onClick={startSession}>
+              <Button
+                variant={canBuild || openTaskId !== null ? "secondary" : "primary"}
+                disabled={busy !== null}
+                onClick={startSession}
+              >
                 {busy === "session"
                   ? "Starting…"
                   : action.kind === "open-existing"
@@ -693,7 +722,7 @@ export function IssueDetailView({
                     : "Start session"}
               </Button>
             )}
-            {taskMaster?.enabled && (
+            {taskMaster?.enabled && !openSubIssues && (
               <Button disabled={busy !== null || isQueued} onClick={queue}>
                 {busy === "queue" ? "Queueing…" : isQueued ? "Queued" : "Queue for Task Master"}
               </Button>

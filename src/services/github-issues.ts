@@ -56,6 +56,8 @@ export interface IssueListItem {
   milestone: string | null;
   createdAt: string;
   updatedAt: string;
+  /** GitHub's cumulative `sub_issues_summary` (total children, completed ones). */
+  subIssuesSummary: { total: number; completed: number } | null;
 }
 
 export interface IssueListResult {
@@ -86,8 +88,6 @@ export interface IssueDetail extends IssueListItem {
   comments: IssueComment[];
   /** Direct children (first 100); empty when the issue has none. */
   subIssues: IssueRef[];
-  /** GitHub's cumulative `sub_issues_summary` (total children, completed ones). */
-  subIssuesSummary: { total: number; completed: number } | null;
   /** The parent issue when this one is a sub-issue. */
   parent: IssueRef | null;
 }
@@ -163,6 +163,12 @@ function toItem(raw: RawIssue): IssueListItem {
     milestone: raw.milestone?.title ?? null,
     createdAt: raw.created_at,
     updatedAt: raw.updated_at,
+    subIssuesSummary: raw.sub_issues_summary
+      ? {
+          total: raw.sub_issues_summary.total ?? 0,
+          completed: raw.sub_issues_summary.completed ?? 0,
+        }
+      : null,
   };
 }
 
@@ -201,7 +207,7 @@ async function getRelations(
   token: string,
   base: string,
   issue: RawIssue,
-): Promise<Pick<IssueDetail, "subIssues" | "subIssuesSummary" | "parent">> {
+): Promise<Pick<IssueDetail, "subIssues" | "parent">> {
   const total = issue.sub_issues_summary?.total ?? 0;
   const currentRepo = repoOfUrl(base) ?? "";
   // The parent may live in another repo of the same owner: fetch it from the
@@ -219,9 +225,6 @@ async function getRelations(
   ]);
   return {
     subIssues: children.map((c) => toRef(c, currentRepo)),
-    subIssuesSummary: issue.sub_issues_summary
-      ? { total, completed: issue.sub_issues_summary.completed ?? 0 }
-      : null,
     parent: parent && parentRef ? toRef(parent, currentRepo, parentRef.repo) : null,
   };
 }

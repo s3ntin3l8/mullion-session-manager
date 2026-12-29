@@ -6,6 +6,7 @@ import { api } from "../api/index.js";
 import { featureControlState } from "../featureBuild.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
+import { Button } from "../ui/sidebar/Button.js";
 import { ErrorText } from "../ui/ErrorText.js";
 import { Modal } from "../ui/Modal.js";
 import { ThemedPortal } from "../ui/ThemedPortal.js";
@@ -14,11 +15,13 @@ export function FeatureBuildControl({
   repo,
   number,
   openSubIssues,
+  size = "sm",
 }: {
   repo: string;
   number: number;
   /** The epic's open sub-issues, when the caller knows them from GitHub. */
   openSubIssues?: number;
+  size?: "sm" | "md";
 }) {
   const state = useDashboardStore(
     useShallow((s) => featureControlState(s.tasks, repo, number, openSubIssues)),
@@ -56,17 +59,20 @@ export function FeatureBuildControl({
     }
   };
 
+  const Btn = size === "md" ? Button : "button";
   return (
     <>
-      <button
+      <Btn
         type="button"
-        className="epic-donext-btn"
+        {...(size === "md"
+          ? { variant: action === "start" ? ("primary" as const) : ("secondary" as const) }
+          : { className: "epic-donext-btn" })}
         aria-haspopup="dialog"
         title={`${label}: epic #${number}`}
         onClick={open}
       >
         {label}
-      </button>
+      </Btn>
       {confirming && (
         <ThemedPortal>
           <Modal

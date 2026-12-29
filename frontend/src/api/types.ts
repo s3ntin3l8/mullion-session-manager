@@ -1092,6 +1092,7 @@ export interface GitHubIssueListItem {
   milestone: string | null;
   createdAt: string;
   updatedAt: string;
+  subIssuesSummary?: { total: number; completed: number } | null;
   /** Task Master task status for this issue, when one exists. */
   taskStatus: string | null;
   /** The triage run Mullion dispatched for this issue, or null when none is known. */
@@ -1132,7 +1133,6 @@ export interface GitHubIssueDetail extends GitHubIssueListItem {
   comments: IssueComment[];
   /** Direct children (first 100); empty when none. */
   subIssues: GitHubIssueRef[];
-  subIssuesSummary: { total: number; completed: number } | null;
   parent: GitHubIssueRef | null;
 }
 
