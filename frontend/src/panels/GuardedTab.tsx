@@ -69,26 +69,31 @@ export function GuardedTab(props: IDockviewPanelHeaderProps) {
   useTabOverlay(portalHost, anchorRef, api, props.containerApi, position);
   const close = () => requestClosePanel(api);
   return (
-    <div ref={anchorRef} className="guarded-tab">
+    // The handlers sit on the wrapper, not on dockview's tab, so that they
+    // cover the close button's slot too.
+    <div
+      ref={anchorRef}
+      className="guarded-tab"
+      // hideClose also turns off dockview's middle-click close.
+      onPointerDown={(e) => {
+        middleDown.current = e.button === 1;
+      }}
+      onPointerUp={(e) => {
+        if (portalHost && middleDown.current && e.button === 1) close();
+        middleDown.current = false;
+      }}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => {
+        middleDown.current = false;
+        setHovered(false);
+      }}
+    >
       <DockviewDefaultTab
         {...props}
         title={title}
         data-guarded-tab={api.id}
         hideClose={portalHost !== null}
         closeActionOverride={close}
-        // hideClose also turns off dockview's middle-click close.
-        onPointerDown={(e) => {
-          middleDown.current = e.button === 1;
-        }}
-        onPointerUp={(e) => {
-          if (portalHost && middleDown.current && e.button === 1) close();
-          middleDown.current = false;
-        }}
-        onPointerEnter={() => setHovered(true)}
-        onPointerLeave={() => {
-          middleDown.current = false;
-          setHovered(false);
-        }}
       />
       {portalHost && (
         <>

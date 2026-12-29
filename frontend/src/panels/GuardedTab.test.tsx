@@ -53,6 +53,8 @@ async function openEditor() {
 
 const closeButton = () => screen.getByRole("button", { name: "Close tab" });
 const tab = () => screen.getByRole("tab", { name: /Files: demo/ });
+// The space under the close button, beside dockview's own tab element.
+const closeSlot = () => document.querySelector(".guarded-tab-slot")!;
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -63,9 +65,8 @@ describe("a file editor's tab", () => {
   const routes = {
     "close button": async (user: ReturnType<typeof userEvent.setup>) => user.click(closeButton()),
     "middle click": async () => {
-      const inner = screen.getByTestId("dockview-dv-default-tab");
-      fireEvent.pointerDown(inner, { button: 1 });
-      fireEvent.pointerUp(inner, { button: 1 });
+      fireEvent.pointerDown(closeSlot(), { button: 1 });
+      fireEvent.pointerUp(closeSlot(), { button: 1 });
     },
     "Delete key": async () => fireEvent.keyDown(tab(), { key: "Delete" }),
   };
@@ -95,6 +96,19 @@ describe("a file editor's tab", () => {
     const button = closeButton();
     expect(button.closest('[role="tab"], [role="tablist"]')).toBeNull();
     expect(button.closest(".dv-tabs-and-actions-container")).not.toBeNull();
+  });
+
+  it("counts the close button's slot, and the button over it, as hovering the tab", async () => {
+    const user = userEvent.setup();
+    await openEditor();
+    const overlay = closeButton().parentElement!;
+
+    await user.hover(closeSlot());
+    expect(overlay).toHaveAttribute("data-hover");
+    await user.hover(closeButton());
+    expect(overlay).toHaveAttribute("data-hover");
+    await user.unhover(closeButton());
+    expect(overlay).not.toHaveAttribute("data-hover");
   });
 
   it("moves the close button with the pane to another group", async () => {
