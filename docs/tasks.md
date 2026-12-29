@@ -695,8 +695,12 @@ The epic's card reads "Feature build" with its progress ("6 of 9 parts") and,
 while it waits, "Waiting for parts", "Plan ready", "Preview ready" or "Question
 for you"; the last three count as needing you. The task's detail lists the parts
 (state, sub-issue, pull request, child session). At a stop it also shows the
-orchestrator's note, a feedback field and **Continue** (with or without text),
-so no terminal is needed. A held sub-issue reads "Part of the feature build of
+orchestrator's note (as markdown), a feedback field and **Continue** (with or
+without text), so no terminal is needed. At a preview stop it also has **Open
+preview**: the same branch preview as "Preview this PR", of the feature pull
+request, or of the feature branch while there is none. It opens in the browser
+pane and needs a dock control that serves previews; without one, the card says so
+and links to the project's Dock settings. A held sub-issue reads "Part of the feature build of
 #N" and offers neither Claim nor "Do next".
 
 ### Plan, parts and preview
@@ -714,9 +718,10 @@ so no terminal is needed. A held sub-issue reads "Part of the feature build of
    the open parts what changed. It merges the default branch in between parts
    and never rebases the feature branch.
 4. **Preview.** It stops once with kind `preview`, when every part is merged and
-   the checks have passed, with the project's dev server switched to the feature
-   branch. An earlier preview happens only if the approved plan names it. The
-   note says what is new since the person's last look.
+   the checks have passed; the person opens the preview from the card. An earlier
+   preview happens only if the approved plan names it. The note is short: what is
+   new, what to look at, what is not final, and the question, with no commands or
+   local addresses.
 5. **End.** It checks the feature against the epic and every sub-issue and calls
    `mullion task done`. The task then goes to review like any other. The review
    is told the parts and their pull requests, and that each was reviewed

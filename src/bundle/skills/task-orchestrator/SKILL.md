@@ -115,15 +115,16 @@ part is never a reason to stop, and neither is a changed preview note. After
 Continue, work on until the next stop the plan names, or the end. Before that,
 stop only when you need a decision (`--kind question`), and ask just that.
 
-The note starts with "New since your last look" (at the first preview:
-everything), with one or two lines for each part: what to open, as which user,
-and what should happen. Changes to parts the person has already seen follow,
-briefly. What is not built yet comes last, if anything.
+The note is short, in this order, with `-` bullets where there is a list:
 
-Before the stop, if the project has a dev server (`list_dock_controls`), switch
-it to the feature branch: `switch_dock_branch` with `worktreePath` set to your
-own worktree. Then
-`mullion task stop --kind preview --note "<the note>"`.
+1. **What is new** since the person's last look (at the first preview:
+   everything), one or two lines for each part.
+2. **What to look at**: what to open, as which user, and what should happen.
+3. **What is not final**, if anything, including what is not built yet.
+4. **The question** you want answered.
+
+No commands and no local addresses: the person opens the preview from the task's
+card. Then `mullion task stop --kind preview --note "<the note>"`.
 
 ## 5. End
 

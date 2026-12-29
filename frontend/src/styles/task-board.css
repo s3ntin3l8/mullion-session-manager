@@ -763,8 +763,24 @@
 }
 
 .feature-stop-note {
-  white-space: pre-wrap;
+  color: var(--fg);
   overflow-wrap: anywhere;
+}
+
+.feature-stop-note > * {
+  margin: 0 0 6px;
+}
+
+.feature-stop-note > :last-child {
+  margin-bottom: 0;
+}
+
+.feature-stop-note ul {
+  padding-left: 18px;
+}
+
+.feature-stop-note pre {
+  white-space: pre-wrap;
 }
 
 .feature-stop-label {
