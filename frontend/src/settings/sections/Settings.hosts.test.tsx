@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SERVER_INFO_FIXTURE } from "../../test/serverInfoFixture.js";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import type { Host, HostUpdateStatus, HostUpdateRun } from "../../api/index.js";
@@ -245,7 +245,8 @@ describe("Settings -> Hosts", () => {
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
       const row = await screen.findByTestId("host-row-remote-1");
-      pickDropdownOption(within(row).getByRole("combobox", { name: /^Role of/ }), "burst");
+      fireEvent.click(within(row).getByRole("button", { name: "Settings" }));
+      pickDropdownOption(screen.getByRole("combobox", { name: "Role" }), "Burst");
 
       await waitFor(() => expect(hostsDb[0].role).toBe("burst"));
     });
@@ -270,12 +271,17 @@ describe("Settings -> Hosts", () => {
     });
 
     it("offers the switch on the primary's own row — parking it is how you drain it", async () => {
+      const user = userEvent.setup();
+      hostsDb.push({ ...hostsDb[0], id: "local", name: "local", isLocal: true });
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      await screen.findByTestId("host-row-remote-1");
-      // The remote row's switch lives in its kebab menu (closed), so the
-      // only "Park" button on screen is the primary's own.
-      expect(screen.getByRole("button", { name: "Park" })).toBeInTheDocument();
+      const row = await screen.findByTestId("host-row-local");
+      expect(within(row).getByText("This machine")).toBeInTheDocument();
+      await user.click(within(row).getByTitle("More…"));
+      expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+      await user.click(screen.getByText("Park host (take no new work)"));
+
+      await waitFor(() => expect(hostsDb[1].drained).toBe(true));
     });
   });
 
@@ -390,7 +396,7 @@ describe("Settings -> Hosts", () => {
       await user.click(await screen.findByRole("checkbox", { name: "home-server" }));
       await user.click(screen.getByRole("checkbox", { name: "other-server" }));
       await user.click(screen.getByRole("button", { name: "Remove selected hosts" }));
-      expect(await screen.findByText("Could not remove host")).toBeInTheDocument();
+      expect(await screen.findByText("home-server: Could not remove host")).toBeInTheDocument();
       expect(hostsDb).toHaveLength(2);
       expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
       expect(
@@ -415,36 +421,20 @@ describe("Settings -> Hosts", () => {
   });
 
   // Issue #247 / roadmap 7.4.
-  it("shows this machine's own config when its Config button is clicked", async () => {
+  it.each([
+    ["local", "This machine settings", "primary", "/home/me/projects"],
+    ["remote-1", "home-server settings", "agent", "/remote/projects"],
+  ])("opens the settings of %s with its own config", async (id, title, role, root) => {
     const user = userEvent.setup();
+    hostsDb.push({ ...hostsDb[0], id: "local", name: "local", isLocal: true });
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-    await user.click(await screen.findByText("Config"));
+    const row = await screen.findByTestId(`host-row-${id}`);
+    await user.click(within(row).getByRole("button", { name: "Settings" }));
 
-    expect(await screen.findByText("This machine — config")).toBeInTheDocument();
-    expect(await screen.findByText("primary")).toBeInTheDocument();
-    expect(await screen.findByText("/home/me/projects")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/hosts/local/config",
-      expect.objectContaining({ credentials: "same-origin" }),
-    );
-  });
-
-  it("shows a remote host's config via its kebab menu's View config item", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-
-    const row = await screen.findByTestId("host-row-remote-1");
-    await user.click(within(row).getByTitle("More…"));
-    await user.click(await screen.findByText("View config"));
-
-    expect(await screen.findByText("home-server — config")).toBeInTheDocument();
-    expect(await screen.findByText("agent")).toBeInTheDocument();
-    expect(await screen.findByText("/remote/projects")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/hosts/remote-1/config",
-      expect.objectContaining({ credentials: "same-origin" }),
-    );
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(await screen.findByText(role)).toBeInTheDocument();
+    expect(await screen.findByText(root)).toBeInTheDocument();
   });
 
   // Issue #647 / roadmap 7.8.
@@ -453,16 +443,6 @@ describe("Settings -> Hosts", () => {
     // own ticks. A new row's first tick is immediate, so the status lands
     // with the row; the waits below are only a margin, not a cadence.
     const UPDATE_STATUS_TIMEOUT = 5000;
-
-    it("shows 'up to date' with no Update button when the agent matches the primary's version", async () => {
-      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-
-      const row = await screen.findByTestId("host-row-remote-1");
-      expect(
-        await within(row).findByText(/up to date/, undefined, { timeout: UPDATE_STATUS_TIMEOUT }),
-      ).toBeInTheDocument();
-      expect(within(row).queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
-    });
 
     it("shows the version skew and lets the user trigger an update, reflecting the in-flight phase", async () => {
       updateInfoDb["remote-1"] = {

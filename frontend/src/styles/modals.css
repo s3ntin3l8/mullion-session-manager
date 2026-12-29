@@ -906,6 +906,9 @@
 .settings-list-row.stacked .settings-list-row-trailing {
   margin-left: auto;
 }
+.settings-list-row.stacked .settings-list-row-footer {
+  order: 4;
+}
 .settings-list-row.stacked .settings-list-row-subtitle {
   order: 3;
   flex-basis: 100%;

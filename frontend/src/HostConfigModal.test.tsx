@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HostConfigModal } from "./HostConfigModal.js";
 import { api } from "./api/index.js";
-import type { HostConfig } from "./api/index.js";
+import type { Host, HostConfig } from "./api/index.js";
+import { makeHost } from "./test/fixtures.js";
 import type * as ApiModule from "./api/index.js";
 
 vi.mock("./api/index.js", async (importOriginal) => {
@@ -28,6 +29,19 @@ function makeConfig(overrides: Partial<HostConfig> = {}): HostConfig {
   };
 }
 
+const onSave = vi.fn();
+const onTest = vi.fn();
+const onClose = vi.fn();
+const Dialog = (host: Partial<Host>) => (
+  <HostConfigModal
+    host={makeHost(host)}
+    status={{ dot: "on", label: "online", color: "" }}
+    onSave={onSave}
+    onTest={onTest}
+    onClose={onClose}
+  />
+);
+
 beforeEach(() => {
   vi.mocked(api.getHostConfig).mockReset();
   vi.mocked(api.setHostProjectsRoots).mockReset();
@@ -42,7 +56,7 @@ beforeEach(() => {
 describe("HostConfigModal — sshAuthSock diagnostics", () => {
   it("renders 'not configured' when sshAuthSock is null", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig({ sshAuthSock: null }));
-    render(<HostConfigModal hostId="mgmt-id" hostName="mgmt" onClose={vi.fn()} />);
+    render(<Dialog id="mgmt-id" name="mgmt" />);
 
     expect(await screen.findByText("not configured")).toBeInTheDocument();
   });
@@ -56,7 +70,7 @@ describe("HostConfigModal — sshAuthSock diagnostics", () => {
         },
       }),
     );
-    render(<HostConfigModal hostId="mgmt-id" hostName="mgmt" onClose={vi.fn()} />);
+    render(<Dialog id="mgmt-id" name="mgmt" />);
 
     expect(
       await screen.findByText(
@@ -74,7 +88,7 @@ describe("HostConfigModal — sshAuthSock diagnostics", () => {
         },
       }),
     );
-    render(<HostConfigModal hostId="mgmt-id" hostName="mgmt" onClose={vi.fn()} />);
+    render(<Dialog id="mgmt-id" name="mgmt" />);
 
     expect(
       await screen.findByText("/home/bjoern/.local/state/mullion-ssh-agent/agent.sock (present)"),
@@ -85,7 +99,7 @@ describe("HostConfigModal — sshAuthSock diagnostics", () => {
     const staleConfig = makeConfig();
     delete (staleConfig as Partial<HostConfig>).sshAuthSock;
     vi.mocked(api.getHostConfig).mockResolvedValue(staleConfig);
-    render(<HostConfigModal hostId="mgmt-id" hostName="mgmt" onClose={vi.fn()} />);
+    render(<Dialog id="mgmt-id" name="mgmt" />);
 
     expect(await screen.findByText("unknown (agent predates this field)")).toBeInTheDocument();
   });
@@ -104,7 +118,7 @@ describe("HostConfigModal — sshAuthSock source label", () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       makeConfig({ sshAuthSock: { path, present: true, source: "configured" } }),
     );
-    render(<HostConfigModal hostId="mgmt-id" hostName="mgmt" onClose={vi.fn()} />);
+    render(<Dialog id="mgmt-id" name="mgmt" />);
 
     expect(
       await screen.findByText(`${path} (present) — configured via MULLION_SSH_AUTH_SOCK`),
@@ -115,7 +129,7 @@ describe("HostConfigModal — sshAuthSock source label", () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       makeConfig({ sshAuthSock: { path, present: true, source: "ambient" } }),
     );
-    render(<HostConfigModal hostId="mgmt-id" hostName="mgmt" onClose={vi.fn()} />);
+    render(<Dialog id="mgmt-id" name="mgmt" />);
 
     expect(
       await screen.findByText(
@@ -128,7 +142,7 @@ describe("HostConfigModal — sshAuthSock source label", () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       makeConfig({ sshAuthSock: { path, present: true, source: "bridge" } }),
     );
-    render(<HostConfigModal hostId="mgmt-id" hostName="mgmt" onClose={vi.fn()} />);
+    render(<Dialog id="mgmt-id" name="mgmt" />);
 
     expect(
       await screen.findByText(`${path} (present) — SSH agent bridge (Settings > Hosts)`),
@@ -139,7 +153,7 @@ describe("HostConfigModal — sshAuthSock source label", () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       makeConfig({ sshAuthSock: { path, present: true } }),
     );
-    render(<HostConfigModal hostId="mgmt-id" hostName="mgmt" onClose={vi.fn()} />);
+    render(<Dialog id="mgmt-id" name="mgmt" />);
 
     expect(await screen.findByText(`${path} (present)`)).toBeInTheDocument();
   });
@@ -157,8 +171,7 @@ describe("HostConfigModal — editable projects roots", () => {
       projectsRootsLocked: false,
       ...over,
     });
-  const renderRemote = (hostId = "mac-1") =>
-    render(<HostConfigModal hostId={hostId} hostName="macbook" onClose={vi.fn()} />);
+  const renderRemote = (hostId = "mac-1") => render(<Dialog id={hostId} name="macbook" />);
 
   it("offers Edit roots on a remote host that reports it is not pinned", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(editable());
@@ -287,5 +300,210 @@ describe("HostConfigModal — editable projects roots", () => {
     await user.click(screen.getByRole("button", { name: "Reset to default" }));
     await waitFor(() => expect(api.setHostProjectsRoots).toHaveBeenCalledWith("mac-1", null));
     expect(await screen.findByText(/From the host's own PROJECTS_ROOTS/)).toBeInTheDocument();
+  });
+});
+
+describe("HostConfigModal — settings that save as they are made", () => {
+  const capacity = (platform: string, over: object = {}): Partial<Host> => ({
+    id: "h1",
+    name: "box",
+    platform,
+    capacity: {
+      platform,
+      logicalCores: 28,
+      loadAverage1m: 0,
+      memory: { totalBytes: 1, freeBytes: 1 },
+      sessions: { tracked: 0, alive: 0 },
+      sampledAt: "2026-01-01T00:00:00.000Z",
+      ...over,
+    },
+  });
+  const show = (host: Partial<Host> = {}) =>
+    render(<Dialog {...capacity("linux")} maxConcurrentTasks={2} {...host} />);
+  const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+
+  beforeEach(() => {
+    onSave.mockReset().mockResolvedValue(undefined);
+    onClose.mockReset();
+    vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig());
+  });
+
+  it("shows stored values, defaults as placeholders, and the resulting cores", () => {
+    show();
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("box settings");
+    expect(field("Name")).toHaveValue("box");
+    expect(field("Max task workers")).toHaveValue(2);
+    expect(field("Guaranteed CPU").placeholder).toBe("70");
+    expect(field("CPU when idle").placeholder).toBe("90");
+    expect(field("Background memory").placeholder).toBe("70");
+    expect(screen.getByText(/^19 of 28 cores,/)).toBeInTheDocument();
+    expect(screen.getByText(/Up to 25 cores while the rest is idle/)).toBeInTheDocument();
+  });
+
+  it("says when nothing may be borrowed, and gives no core count it does not know", () => {
+    const { unmount } = show({ backgroundCpuPercent: 95 });
+    expect(screen.getByText(/No borrowing/)).toBeInTheDocument();
+    unmount();
+    show({ capacity: null });
+    expect(screen.queryByText(/\d+ cores/)).toBeNull();
+  });
+
+  it.each([
+    ["Name", "  attic {Enter}", { name: "attic" }],
+    ["Max task workers", "4{Enter}", { maxConcurrentTasks: 4 }],
+    ["Max task workers", "{Tab}", { maxConcurrentTasks: null }],
+    ["Guaranteed CPU", "40{Tab}", { backgroundCpuPercent: 40 }],
+    ["CPU when idle", "80{Enter}", { backgroundCpuBorrowPercent: 80 }],
+    ["Background memory", "90{Enter}", { backgroundMemoryPercent: 90 }],
+  ])("saves %s typed as '%s' on its own, once", async (label, keys, patch) => {
+    const user = userEvent.setup();
+    show();
+    await user.clear(field(label));
+    await user.type(field(label), keys.replace("{Tab}", "") || "{Shift}");
+    if (keys.endsWith("{Tab}")) await user.tab();
+    expect(onSave.mock.calls).toEqual([[patch]]);
+  });
+
+  it.each([
+    ["Name", " ", /name is required/],
+    ["Max task workers", "0", /whole number of 1 or more/],
+    ["Guaranteed CPU", "5", /from 10 to 100/],
+  ])("refuses a bad %s without saving", async (label, text, message) => {
+    const user = userEvent.setup();
+    show();
+    await user.clear(field(label));
+    await user.type(field(label), `${text}{Enter}`);
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("drops a draft on the first Escape and closes on the second, saving nothing", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.type(field("Name"), "-hal{Escape}");
+    expect(field("Name")).toHaveValue("box");
+    expect(onClose).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("stays open on a refused entry", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.clear(field("Max task workers"));
+    await user.type(field("Max task workers"), "0");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(field("Max task workers")).toHaveFocus();
+  });
+
+  it("sends a running save once, and what was typed meanwhile after it", async () => {
+    let finish = () => {};
+    onSave.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
+    const user = userEvent.setup();
+    show();
+    await user.type(field("Name"), "A{Enter}{Enter}BC");
+    await act(async () => finish());
+    expect(onSave.mock.calls).toEqual([[{ name: "boxA" }]]);
+    expect(field("Name")).toHaveValue("boxABC");
+    await user.type(field("Name"), "{Enter}");
+    await user.type(field("Name"), "D{Enter}");
+    expect(onSave).toHaveBeenCalledTimes(2);
+    await act(async () => finish());
+    expect(onSave.mock.calls.at(-1)).toEqual([{ name: "boxABCD" }]);
+  });
+
+  it("does not save an unchanged value", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.clear(field("Max task workers"));
+    await user.type(field("Max task workers"), "2{Enter}");
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft and shows the server's error when a save fails", async () => {
+    onSave.mockRejectedValue(new Error("nope"));
+    const user = userEvent.setup();
+    show();
+    await user.type(field("Background memory"), "50{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("nope");
+    expect(field("Background memory")).toHaveValue(50);
+  });
+
+  it.each(["darwin", "win32"])("offers only the guaranteed value on %s", (platform) => {
+    show(capacity(platform));
+    expect(screen.getByText(/only sets the number of test workers/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("CPU when idle")).toBeNull();
+    expect(screen.queryByLabelText("Background memory")).toBeNull();
+  });
+
+  it("offers borrowing but no memory on a Windows host that limits background sessions", () => {
+    show(capacity("win32", { backgroundCpuLimit: true }));
+    expect(field("CPU when idle")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Background memory")).toBeNull();
+  });
+
+  it("offers this machine its limits only: no name, role or connection test", () => {
+    show({ id: "local", name: "local" });
+    expect(screen.getByRole("dialog")).toHaveAccessibleName("This machine settings");
+    expect(field("Max task workers")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Role" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
+  });
+
+  it("tests the connection, except while the identity is revoked", async () => {
+    const user = userEvent.setup();
+    const { unmount } = show();
+    expect(screen.getByRole("status")).toHaveTextContent("online");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(onTest).toHaveBeenCalledTimes(1);
+    unmount();
+    show({ machineIdentityRevoked: true });
+    expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
+  });
+});
+
+describe("HostConfigModal — what the host reported", () => {
+  beforeEach(() => vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig()));
+
+  it("lists versions, capabilities, protocol and the session environment", () => {
+    render(
+      <Dialog
+        id="h1"
+        agents={["claude", "codex"]}
+        agentVersions={{ claude: "2.1.331" }}
+        // A newer agent may report an id this build has no label for.
+        capabilities={["xcode", "future-cap"] as unknown as Host["capabilities"]}
+        protocol={{
+          protocolVersion: 1,
+          incompatible: false,
+          missingOperations: [],
+          missingLaunchOptions: [],
+          legacy: false,
+        }}
+        sessionEnv={{
+          shell: null,
+          interactiveResolve: "not-applicable",
+          reason: null,
+          path: ["C:\\Windows\\system32"],
+          recoveredKeys: ["ANDROID_HOME"],
+        }}
+      />,
+    );
+    expect(screen.getByText("claude 2.1.331, codex version unknown")).toBeInTheDocument();
+    expect(screen.getByText("Xcode, future-cap")).toBeInTheDocument();
+    expect(screen.getByText("v1")).toBeInTheDocument();
+    expect(screen.getByText(/Interactive resolve: not applicable \(Windows\)/)).toHaveTextContent(
+      "Recovered: ANDROID_HOME",
+    );
+    expect(screen.getByText("C:\\Windows\\system32")).toBeInTheDocument();
+  });
+
+  it("reads missing reports as unknown, not as none", () => {
+    render(<Dialog id="h1" agents={undefined} capabilities={null} sessionEnv={null} />);
+    expect(screen.getAllByText("unknown")).toHaveLength(3);
+    expect(screen.getByText("not reported")).toBeInTheDocument();
   });
 });

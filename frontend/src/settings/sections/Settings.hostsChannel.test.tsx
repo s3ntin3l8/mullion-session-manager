@@ -84,22 +84,18 @@ describe("Settings -> Hosts outbound channel status & unbind", () => {
       await within(row).findByText("bound to the outbound channel, not connected"),
     ).toBeInTheDocument();
 
-    const unbindButton = within(row).getByRole("button", { name: "Unbind" });
-    expect(unbindButton).toBeInTheDocument();
-
-    await user.click(unbindButton);
+    await user.click(within(row).getByTitle("More…"));
+    await user.click(screen.getByText("Unbind channel"));
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/hosts/remote-1/unbind",
       expect.objectContaining({ method: "POST" }),
     );
 
-    // After unbinding, the warning text and button are no longer shown
     await waitFor(() => {
       expect(
         within(row).queryByText("bound to the outbound channel, not connected"),
       ).not.toBeInTheDocument();
-      expect(within(row).queryByRole("button", { name: "Unbind" })).not.toBeInTheDocument();
     });
   });
 });

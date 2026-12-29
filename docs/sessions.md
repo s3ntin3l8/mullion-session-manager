@@ -436,9 +436,9 @@ they run in the slice `app-mullionbg<instanceId>.slice`, set to:
 
 - `CPUQuota`: the current
   [cores for all background sessions](#cores-and-shares). That is at least
-  "Guaranteed for tasks" percent (default 70) of the host's cores, rounded down
+  "Guaranteed CPU" percent (default 70) of the host's cores, rounded down
   to whole cores (at least one): 19 of 28 cores, or 11 of 16. While the rest of
-  the host is idle it rises up to "May borrow up to" percent (default 90): 25 of
+  the host is idle it rises up to "CPU when idle" percent (default 90): 25 of
   28\. Equal weights divide it between the sessions, so one session alone can
   use all of it.
 - `MemoryHigh`: "Background memory" percent (default 70) of the host's memory,
@@ -462,7 +462,7 @@ Afterwards the limit follows the resource manager:
   reading has arrived for 15 s while cores are borrowed.
 - With both percentages at the same value it never changes.
 
-The three percentages are per-host settings (Settings → Hosts;
+The three percentages are per-host settings (Settings → Hosts → the host's **Settings**;
 `backgroundCpuPercent`, `backgroundMemoryPercent` and
 `backgroundCpuBorrowPercent` on `PATCH /api/hosts/:id`, a whole number from 10
 to 100, or null for the default of 70, 70 and 90). A borrowing value below the
@@ -520,7 +520,7 @@ session can also fail to join any parent job (its outer job forbids nesting, or
 all eight have processes and nest under other ones). That is logged once, those sessions
 run without the limit, and the host stops reporting it. The host reports whether the
 limit is in place (`backgroundCpuLimit` in its capacity); until it does, for
-example on an agent that predates the limit, Settings → Hosts says that the
+example on an agent that predates the limit, the host's settings say that the
 value only sets the number of test workers. Sessions that were already running
 when the agent was updated are not limited until they are relaunched.
 
@@ -535,8 +535,8 @@ applied to the limit above. The worker numbers reach each session's next command
 capacity report carries both as `resources`, absent while no background session
 runs, unless the host is [overloaded](multi-host.md#overloaded-hosts).
 
-With N the logical cores, G the guaranteed cores (the "Guaranteed for tasks" percent
-above), B the most that may be borrowed ("May borrow up to" percent of N rounded
+With N the logical cores, G the guaranteed cores (the "Guaranteed CPU" percent
+above), B the most that may be borrowed ("CPU when idle" percent of N rounded
 down, never below G) and F the busy cores of everything else:
 
 **Cores for all background sessions.** The target is `floor(N - F - 0.1 * N)`,

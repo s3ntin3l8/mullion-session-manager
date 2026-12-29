@@ -197,6 +197,27 @@ const STUBBED_GETS = {
       },
     },
   },
+  // The demo's "mac-mini" never connects, so both would answer 503.
+  "settings-host-dialog": {
+    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/config`]: {
+      role: "agent",
+      version: "0.4.0",
+      projectsRoots: ["/Users/demo/projects"],
+      projectsRootsSource: "env",
+      projectsRootsLocked: false,
+      sessionsDir: "/Users/demo/mullion/data/sessions",
+      crsConfigDir: "",
+      browserEnabled: false,
+      sshAuthSock: null,
+    },
+    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/update`]: {
+      ...hostUpdateStub(),
+      hostVersion: "0.4.0",
+      upToDate: true,
+      updatable: false,
+      run: undefined,
+    },
+  },
   "session-handoff": { "/api/agents": HANDOFF_AGENTS },
   "session-handoff-host": { "/api/agents": HANDOFF_AGENTS },
   // A host with no devices. The demo seeds three device rows

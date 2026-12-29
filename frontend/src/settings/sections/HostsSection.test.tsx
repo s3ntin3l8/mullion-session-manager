@@ -10,7 +10,6 @@ import type { HostUpdateStatus } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { makeHost, makeServerInfo } from "../../test/fixtures.js";
 import { HOST_UPDATE_POLL_MAX_MS, HOST_UPDATE_POLL_MS } from "../useHostUpdateStatusPoll.js";
-import type { PlacementCapability } from "../../../../src/shared/constants.js";
 
 // Token rotation and the "waiting for the agent" row state. The rest of the
 // section is exercised through its own components' tests.
@@ -90,7 +89,7 @@ describe("HostsSection", () => {
     expect(screen.queryByText(/http:\/\//)).toBeNull();
   });
 
-  it("shows an online host as connected over the outbound channel (issue #2572)", () => {
+  it("says nothing about the connection of an online host (issue #2572)", () => {
     stubFetch({});
     useDashboardStore.setState({
       hosts: [
@@ -103,7 +102,7 @@ describe("HostsSection", () => {
       ],
     });
     render(<HostsSection />);
-    expect(screen.getByText(/connected over the outbound channel/)).toBeInTheDocument();
+    expect(screen.getByText("online")).toBeInTheDocument();
     expect(screen.queryByText(/waiting for the agent/)).not.toBeInTheDocument();
   });
 
@@ -143,16 +142,13 @@ describe("HostsSection", () => {
     expect(screen.getByText("3 stopped sessions still running")).toBeInTheDocument();
   });
 
-  it("shows each host's Mullion and agent CLI versions, and flags one older than the primary's (issue #3812)", () => {
+  it("names the agent CLIs older than this machine's (issue #3812)", () => {
     stubFetch({});
     useDashboardStore.setState({
       hosts: [
         makeHost({
           id: "h",
           name: "mac",
-          health: "online",
-          agents: ["claude", "codex"],
-          agentVersions: { claude: "2.1.331", codex: "0.170.0" },
           agentVersionWarnings: [
             {
               agent: "codex",
@@ -161,54 +157,14 @@ describe("HostsSection", () => {
               message: "codex 0.170.0 on this host is older than the primary's 0.174.0",
             },
           ],
-          mullionVersion: "0.3.75",
         }),
       ],
     });
     render(<HostsSection />);
-    const line = screen.getByTestId("host-agent-versions-h");
-    expect(line).toHaveTextContent("Mullion 0.3.75");
-    expect(line).toHaveTextContent("claude 2.1.331");
-    const stale = screen.getByText(/codex 0\.170\.0 \(older than this machine's 0\.174\.0\)/);
-    expect(stale).toHaveAttribute("title", expect.stringMatching(/older than the primary's/));
-  });
-
-  it("reads a missing or unparseable agent version as unknown, never older (issue #3812)", () => {
-    stubFetch({});
-    useDashboardStore.setState({
-      hosts: [
-        makeHost({
-          id: "h",
-          name: "mac",
-          health: "online",
-          agents: ["claude", "codex"],
-          agentVersions: { claude: "2.1.331" },
-          agentVersionWarnings: [],
-          mullionVersion: "0.3.75",
-        }),
-      ],
-    });
-    render(<HostsSection />);
-    expect(screen.getByText("codex version unknown")).toBeInTheDocument();
-    expect(screen.queryByText(/older than this machine/)).toBeNull();
-  });
-
-  it("still renders a host that predates the agent-version field (issue #3812)", () => {
-    stubFetch({});
-    useDashboardStore.setState({
-      hosts: [
-        makeHost({
-          id: "h",
-          name: "old",
-          health: "online",
-          agents: ["claude"],
-          // No agentVersions/agentVersionWarnings/mullionVersion at all.
-        }),
-      ],
-    });
-    render(<HostsSection />);
-    expect(screen.getByText("old")).toBeInTheDocument();
-    expect(screen.queryByTestId("host-agent-versions-h")).toBeNull();
+    expect(screen.getByText("older than this machine: codex")).toHaveAttribute(
+      "title",
+      expect.stringMatching(/older than the primary's 0\.174\.0/),
+    );
   });
 
   // Issue #3573 / #3578 / #3619 — the row shows the same chip as the places
@@ -228,7 +184,6 @@ describe("HostsSection", () => {
     expect(chip).toHaveAttribute("title", expect.stringMatching(/no machine identity/));
     expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair in the host row menu/));
     expect(screen.getAllByText("needs re-pair")).toHaveLength(1);
-    expect(screen.getByText(/no machine identity ·/)).toBeInTheDocument();
   });
 
   it("shows no chip for a paired host or a revoked one (issue #3619)", () => {
@@ -269,43 +224,6 @@ describe("HostsSection", () => {
 
     expect(labelChip.textContent).toBe(rowChip.textContent);
     expect(labelChip.getAttribute("title")).toBe(rowChip.getAttribute("title"));
-  });
-
-  it("edits the name only: the dialog has no address field (issue #3619)", async () => {
-    const patches: unknown[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (init?.method === "PATCH") {
-          patches.push(JSON.parse(String(init.body)));
-          return Promise.resolve(jsonResponse(200, useDashboardStore.getState().hosts[0]));
-        }
-        if (url === "/api/hosts") {
-          return Promise.resolve(jsonResponse(200, useDashboardStore.getState().hosts));
-        }
-        return Promise.reject(new Error(`unhandled fetch in test: ${url}`));
-      }),
-    );
-    useDashboardStore.setState({
-      hosts: [
-        makeHost({
-          id: "mac",
-          name: "macbook",
-          hasMachineIdentity: true,
-          hasLiveMachineIdentity: true,
-        }),
-      ],
-    });
-    const user = userEvent.setup();
-    render(<HostsSection />);
-    await user.click(screen.getByRole("button", { name: "More…" }));
-    await user.click(screen.getByText("Edit"));
-    expect(screen.queryByLabelText(/Base URL|Address/)).toBeNull();
-    await user.clear(screen.getByLabelText("Name"));
-    await user.type(screen.getByLabelText("Name"), "mac-studio");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await vi.waitFor(() => expect(patches).toEqual([{ name: "mac-studio" }]));
   });
 
   it("flags a possible duplicate and offers Remove stale host on the older row only (issue #2582)", async () => {
@@ -374,29 +292,7 @@ describe("HostsSection", () => {
     expect(adopt).not.toHaveBeenCalled();
   });
 
-  it("shows capability chips, or says capabilities are unknown", () => {
-    stubFetch({});
-    useDashboardStore.setState({
-      hosts: [
-        makeHost({ id: "h1", name: "mac", capabilities: ["xcode", "android-emulator"] }),
-        makeHost({ id: "h2", name: "old", capabilities: null }),
-        makeHost({ id: "h3", name: "bare", capabilities: [] }),
-        // A newer agent may report an id this build has no label for.
-        makeHost({
-          id: "h4",
-          name: "newer",
-          capabilities: ["xcode", "future-cap"] as unknown as PlacementCapability[],
-        }),
-      ],
-    });
-    render(<HostsSection />);
-    expect(screen.getByText("Xcode · future-cap")).toBeInTheDocument();
-    expect(screen.getByText("Xcode · Android emulator")).toBeInTheDocument();
-    expect(screen.getByText("capabilities unknown")).toBeInTheDocument();
-    expect(screen.getByText("no extra capabilities")).toBeInTheDocument();
-  });
-
-  it("shows the session environment, a fallback warning, and 'not reported' (#3156)", () => {
+  it("warns when a host's PATH recovery fell back (#3156)", () => {
     stubFetch({});
     useDashboardStore.setState({
       hosts: [
@@ -412,47 +308,15 @@ describe("HostsSection", () => {
             recoveredKeys: [],
           },
         }),
-        makeHost({ id: "h2", name: "old", sessionEnv: null }),
-        makeHost({
-          id: "h3",
-          name: "fine",
-          sessionEnv: {
-            shell: "/bin/bash",
-            interactiveResolve: "ok",
-            reason: null,
-            path: ["/opt/bin"],
-            recoveredKeys: ["ANDROID_HOME"],
-          },
-        }),
-        makeHost({
-          id: "h4",
-          name: "desktop",
-          sessionEnv: {
-            shell: null,
-            interactiveResolve: "not-applicable",
-            reason: null,
-            path: ["C:\\Windows\\system32"],
-            recoveredKeys: [],
-          },
-        }),
       ],
     });
     render(<HostsSection />);
-    const warning = screen.getByTestId("host-session-env-warning-h1");
-    expect(warning).toHaveTextContent("PATH recovery fell back: timeout — will retry in 4m");
-    expect(screen.getByTestId("host-session-env-h1")).not.toHaveAttribute("open");
-    expect(screen.getByText("/usr/bin")).toBeInTheDocument();
-    expect(screen.getByTestId("host-session-env-h2")).toHaveTextContent("not reported");
-    expect(screen.queryByTestId("host-session-env-warning-h3")).not.toBeInTheDocument();
-    // Windows never resolves, by design: no warning, and it says so.
-    expect(screen.queryByTestId("host-session-env-warning-h4")).not.toBeInTheDocument();
-    expect(screen.getByTestId("host-session-env-h4")).toHaveTextContent(
-      "Interactive resolve: not applicable (Windows)",
-    );
-    expect(screen.getByText("Recovered: ANDROID_HOME")).toBeInTheDocument();
+    expect(
+      screen.getByText("PATH recovery fell back: timeout — will retry in 4m"),
+    ).toBeInTheDocument();
   });
 
-  it("shows the protocol version, legacy hosts, incompatibility and missing operations", () => {
+  it("warns about an incompatible protocol, missing operations and launch options", () => {
     stubFetch({});
     useDashboardStore.setState({
       hosts: [
@@ -493,14 +357,12 @@ describe("HostsSection", () => {
       ],
     });
     render(<HostsSection />);
-    expect(screen.getByTestId("host-protocol-ok")).toHaveTextContent("protocol v1");
-    expect(screen.getByTestId("host-protocol-old")).toHaveTextContent(
-      "protocol: legacy · missing: updates — update this host · launch options: model unavailable",
+    const row = (id: string) => screen.getByTestId(`host-row-${id}`);
+    expect(row("ok")).not.toHaveTextContent(/update this host/);
+    expect(row("old")).toHaveTextContent(
+      "missing: updates — update this host · launch options: model unavailable",
     );
-    expect(screen.getByTestId("host-protocol-bad")).toHaveTextContent(
-      "protocol v9 · incompatible — update this host",
-    );
-    expect(screen.queryByTestId("host-protocol-unk")).not.toBeInTheDocument();
+    expect(row("bad")).toHaveTextContent("incompatible — update this host");
   });
 
   it.each([
@@ -518,18 +380,10 @@ describe("HostsSection", () => {
 
     await user.click(screen.getByRole("button", { name: "More…" }));
     const menu = within(screen.getByRole("menu"));
-    for (const action of [
-      "View config",
-      "Edit",
-      "Park host",
-      "Re-pair",
-      "Revoke identity",
-      "Delete host",
-    ]) {
+    for (const action of ["Park host", "Re-pair", "Revoke identity", "Delete host"]) {
       expect(menu.getByText(action, { exact: action !== "Park host" })).toBeInTheDocument();
     }
     expect(screen.queryByText("Identity revoked")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Test" })).toBeEnabled();
     expect(menu.queryByText(/rotate token and discard/i)).not.toBeInTheDocument();
     expect(menu.queryByText(/rotate token/i)).not.toBeInTheDocument();
   });
@@ -559,10 +413,9 @@ describe("HostsSection", () => {
         expect.stringMatching(/agent can no longer connect.*Re-pair/),
       );
       expect(row.queryByText(/paired — waiting for the agent to connect/)).not.toBeInTheDocument();
-      expect(row.getByRole("button", { name: "Test" })).toBeDisabled();
       await user.click(row.getByRole("button", { name: "More…" }));
       const menu = within(screen.getByRole("menu"));
-      for (const action of ["View config", "Edit", "Park host", "Re-pair", "Delete host"]) {
+      for (const action of ["Park host", "Re-pair", "Delete host"]) {
         expect(menu.getByText(action, { exact: action !== "Park host" })).toBeInTheDocument();
       }
       expect(menu.queryByText("Revoke identity")).not.toBeInTheDocument();
@@ -611,19 +464,14 @@ describe("HostsSection", () => {
 
     render(<HostsSection />);
 
-    expect(screen.getByTestId("host-row-h1")).toHaveClass("stacked");
-    expect(screen.getByTestId("host-row-h2")).not.toHaveClass("stacked");
     expect(screen.getByTestId("host-identity-replaced-h1")).toHaveTextContent(
       /Identity replaced 5 min ago/,
     );
-    expect(screen.getByTestId("host-identity-replaced-h1")).toHaveAttribute(
+    expect(screen.getByText(/Identity replaced/)).toHaveAttribute(
       "title",
       expect.stringContaining("Re-pairing is the operator's way to replace an agent"),
     );
-    expect(screen.getByTestId("host-identity-replaced-h1").getAttribute("title")).not.toContain(
-      "rotate the per-host token",
-    );
-    expect(screen.getByTestId("host-identity-replaced-detail-h1")).toHaveTextContent("10.0.0.42");
+    expect(screen.getByTestId("host-identity-replaced-h1")).toHaveTextContent("10.0.0.42");
     expect(screen.queryByTestId("host-identity-replaced-h2")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Acknowledge" }));
@@ -634,7 +482,6 @@ describe("HostsSection", () => {
     await vi.waitFor(() =>
       expect(screen.queryByTestId("host-identity-replaced-h1")).not.toBeInTheDocument(),
     );
-    expect(screen.getByTestId("host-row-h1")).not.toHaveClass("stacked");
   });
 
   it("shows Awaiting approval with peer address, Approve, and Reject on pending hosts (issue #3441)", async () => {
@@ -673,136 +520,20 @@ describe("HostsSection", () => {
     expect(screen.getByTestId("host-approval-pending-h-pending")).toHaveTextContent(
       "Awaiting approval",
     );
-    expect(screen.getByTestId("host-approval-detail-h-pending")).toHaveTextContent("10.0.0.55");
+    expect(screen.getByTestId("host-approval-pending-h-pending")).toHaveTextContent("10.0.0.55");
 
-    const pendingDetail = screen.getByTestId("host-approval-detail-h-pending");
+    const pendingDetail = screen.getByTestId("host-approval-pending-h-pending");
     await user.click(within(pendingDetail).getByRole("button", { name: "Approve" }));
     await vi.waitFor(() => expect(calls).toContain("POST /api/hosts/h-pending/approve"));
     await vi.waitFor(() =>
       expect(screen.queryByTestId("host-approval-pending-h-pending")).not.toBeInTheDocument(),
     );
 
-    const rejectDetail = screen.getByTestId("host-approval-detail-h-reject");
+    const rejectDetail = screen.getByTestId("host-approval-pending-h-reject");
     await user.click(within(rejectDetail).getByRole("button", { name: "Reject" }));
     expect(calls).not.toContain("DELETE /api/hosts/h-reject");
-    await user.click(within(rejectDetail).getByRole("button", { name: "Click again to reject" }));
+    await user.click(within(rejectDetail).getByRole("button", { name: "Confirm reject" }));
     await vi.waitFor(() => expect(calls).toContain("DELETE /api/hosts/h-reject"));
-  });
-
-  it("arms Reject for 3s, disarms on timeout or blur, uses touch wording, and keeps Approve single-click", async () => {
-    vi.useFakeTimers();
-    try {
-      useDashboardStore.setState({
-        hosts: [
-          makeHost({
-            id: "h-pending",
-            name: "new-worker",
-            health: "online",
-            approvalPending: true,
-            enrollmentPeer: "10.0.0.55",
-          }),
-          makeHost({
-            id: "h-reject",
-            name: "bad-worker",
-            health: "online",
-            approvalPending: true,
-            enrollmentPeer: "10.0.0.99",
-          }),
-        ],
-      });
-      const calls = stubFetch({
-        approve: () => {
-          useDashboardStore.setState((state) => ({
-            hosts: state.hosts.map((h) =>
-              h.id === "h-pending" ? { ...h, approvalPending: false, enrollmentPeer: null } : h,
-            ),
-          }));
-          return jsonResponse(200, { ok: true });
-        },
-        deleteHost: () => jsonResponse(204, null),
-      });
-
-      const { unmount } = render(<HostsSection />);
-
-      const rejectDetail = screen.getByTestId("host-approval-detail-h-reject");
-      const rejectBtn = within(rejectDetail).getByRole("button", { name: "Reject" });
-
-      // First click arms Reject without deleting.
-      fireEvent.click(rejectBtn);
-      expect(rejectBtn).toHaveTextContent("Click again to reject");
-      expect(calls.filter((c) => c === "DELETE /api/hosts/h-reject")).toHaveLength(0);
-
-      // After 3s without a second click, label returns to "Reject" and nothing was deleted.
-      act(() => {
-        vi.advanceTimersByTime(3000);
-      });
-      expect(rejectBtn).toHaveTextContent("Reject");
-      expect(calls.filter((c) => c === "DELETE /api/hosts/h-reject")).toHaveLength(0);
-
-      // Focus leaving also disarms without deleting.
-      fireEvent.click(rejectBtn);
-      expect(rejectBtn).toHaveTextContent("Click again to reject");
-      fireEvent.blur(rejectBtn);
-      expect(rejectBtn).toHaveTextContent("Reject");
-      expect(calls.filter((c) => c === "DELETE /api/hosts/h-reject")).toHaveLength(0);
-
-      // Second click of a native double-click (detail: 2) must not delete; a
-      // real follow-up click (detail: 1) within 3s calls DELETE once.
-      fireEvent.click(rejectBtn, { detail: 1 });
-      expect(rejectBtn).toHaveTextContent("Click again to reject");
-      act(() => {
-        vi.advanceTimersByTime(2000);
-      });
-      expect(rejectBtn).toHaveTextContent("Click again to reject");
-      fireEvent.click(rejectBtn, { detail: 2 });
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(rejectBtn).toHaveTextContent("Click again to reject");
-      expect(calls.filter((c) => c === "DELETE /api/hosts/h-reject")).toHaveLength(0);
-      fireEvent.click(rejectBtn, { detail: 1 });
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(calls.filter((c) => c === "DELETE /api/hosts/h-reject")).toHaveLength(1);
-
-      // Approve still acts on a single click.
-      const pendingDetail = screen.getByTestId("host-approval-detail-h-pending");
-      fireEvent.click(within(pendingDetail).getByRole("button", { name: "Approve" }));
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(calls.filter((c) => c === "POST /api/hosts/h-pending/approve")).toHaveLength(1);
-
-      unmount();
-
-      // Coarse pointer uses "Tap again to reject".
-      const origMatchMedia = window.matchMedia;
-      vi.stubGlobal(
-        "matchMedia",
-        vi.fn((query: string) => ({
-          matches: query === "(pointer: coarse)",
-          media: query,
-          onchange: null,
-          addListener: vi.fn(),
-          removeListener: vi.fn(),
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          dispatchEvent: vi.fn(),
-        })),
-      );
-      try {
-        render(<HostsSection />);
-        const touchRejectDetail = screen.getByTestId("host-approval-detail-h-reject");
-        const touchRejectBtn = within(touchRejectDetail).getByRole("button", { name: "Reject" });
-        fireEvent.click(touchRejectBtn);
-        expect(touchRejectBtn).toHaveTextContent("Tap again to reject");
-      } finally {
-        window.matchMedia = origMatchMedia;
-      }
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   const code = "a".repeat(64);

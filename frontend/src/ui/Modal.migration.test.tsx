@@ -3,7 +3,6 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateGroupModal } from "../CreateGroupModal.js";
-import { CreateHostModal } from "../CreateHostModal.js";
 
 // The seven hand-rolled dialogs.
 //
@@ -20,7 +19,6 @@ import { CreateHostModal } from "../CreateHostModal.js";
 /** The files that used to hand-roll a dialog shell. */
 const MIGRATED_MODAL_FILES = [
   "../CreateProjectModal.tsx",
-  "../CreateHostModal.tsx",
   "../CreateGroupModal.tsx",
   "../HostConfigModal.tsx",
   "../PairBridgeModal.tsx",
@@ -38,13 +36,6 @@ describe("migrated dialogs — dialog semantics", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveAttribute("aria-modal", "true");
     expect(dialog).toHaveAccessibleName("New workspace group");
-  });
-
-  it("CreateHostModal is a labelled modal dialog", () => {
-    render(<CreateHostModal onClose={vi.fn()} onSave={vi.fn()} />);
-    const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveAttribute("aria-modal", "true");
-    expect(dialog).toHaveAccessibleName("Edit host");
   });
 
   it("gives the close button an accessible name", () => {
