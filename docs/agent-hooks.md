@@ -1704,6 +1704,40 @@ skill. Every skill-vs-skill ambiguity/collision check
 basename with an unrelated skill can never make that skill spuriously
 non-toggleable.
 
+### Grok Build
+
+**grok** (Grok Build, xAI's CLI) also reuses the shared forwarder, through the
+same host-stable shim. Its hooks are Claude Code's format with grok's own tool
+names, which `mapGrokEvent` in `forwarder-core.mjs` translates. Checked against
+grok 2.0.31 in an isolated home directory.
+
+- **Hook file.** Grok reads every file in `~/.grok/hooks/`. Mullion writes one
+  of its own there, `mullion.json`, before each launch, and touches no other.
+  A grok you start outside Mullion runs these hooks too; the shim then does
+  nothing.
+- **Folder trust.** In a folder you have not trusted, grok asks first, and runs
+  no hooks until you accept, even with `--always-approve`. A skip-permissions
+  session therefore gets `--always-approve` and `--trust`; grok remembers that
+  trust in `~/.grok/trusted_folders.toml`. Any other session shows grok's
+  question, and its status is estimated from the terminal until you answer.
+- **One process per session.** When grok shares a daemon between windows, hooks
+  run with the first window's environment, so a second session's events would
+  be credited to the first. Mullion sets `GROK_SHARED_DAEMON=0`. A `--leader`
+  typed into the launch command overrides it, so do not use that in Mullion.
+- **Permission prompts are shown, not answered.** Grok has no
+  `PermissionRequest` hook. Its `permission_prompt` notification sets "Needs
+  permission" without naming the tool, and the end of any tool call clears it.
+- **Subagents.** A subagent runs in a child session that fires its own prompt,
+  stop and end events. Those carry `subagentType` and are dropped; its edits
+  and commands are credited to the subagent.
+- **Prompts and resume.** The first prompt is a positional argument after `--`,
+  a later one is pasted, and a restore uses `--resume <id>`.
+- **Not wired yet:** the `mullion` MCP server, the bundled skills, the agent
+  guide and project briefing (grok ignores `SessionStart` context), and a model
+  chosen in Mullion. A `-m <model>` in the launch command works.
+- **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
+  This follows grok's documentation and has not been run on Windows.
+
 ## Worktree placement (issue #1979)
 
 When a session's workflow conventions put worktrees under `.wt/<branch>`
@@ -1975,6 +2009,8 @@ release.
   directly instead — the same rule applies, delete it.
 - **agy** — open `~/.gemini/config/hooks.json` and delete the top-level
   `"mullion-hook-forwarder"` key.
+- **grok** — delete `~/.grok/hooks/mullion.json` (or
+  `$GROK_HOME/hooks/mullion.json`). The file is Mullion's alone.
 - **The shim itself** — `rm -rf ~/.mullion/hooks` removes
   `mullion-forwarder-shim.sh`. Safe at any time: every hook command that
   invokes it carries its own fail-open guard (see "How a hook command finds

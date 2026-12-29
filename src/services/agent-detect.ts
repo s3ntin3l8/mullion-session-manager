@@ -12,6 +12,7 @@ import { codexAdapter } from "./hook-adapters/codex.js";
 import { openCodeAdapter, opencodeVersionWarning } from "./hook-adapters/opencode.js";
 import { agyAdapter } from "./hook-adapters/agy.js";
 import { mcodeAdapter } from "./hook-adapters/mcode.js";
+import { grokAdapter } from "./hook-adapters/grok.js";
 import { getAdapterVersionProbe } from "./hook-adapters/index.js";
 import { parseLastDottedVersion } from "./hook-adapters/shared.js";
 import type { AgentVersionProbe } from "./hook-adapters/types.js";
@@ -59,7 +60,7 @@ export interface DetectedAgent {
    * this agent's launch can ever produce (see the matching HookAgentAdapter's
    * own `emits` doc comment), so the frontend can hide status legend
    * entries/filters this agent can never reach. Empty for shells and for any
-   * KNOWN_AGENTS binary with no hook adapter at all (gemini, pi, grok) —
+   * KNOWN_AGENTS binary with no hook adapter at all (gemini, pi) —
    * those reach only the byte-heuristic working/idle/needs_input/exited
    * states derived from PTY output, never a hook-confirmed one. */
   emits: readonly HookMessageKind[];
@@ -73,14 +74,6 @@ export interface DetectedAgent {
 const DEFAULT_VERSION_PROBE: AgentVersionProbe = {
   args: "--version",
   parse: parseLastDottedVersion,
-};
-
-// grok has no adapter yet, and its `--version` names two versions — observed:
-// `grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]`. The default parser
-// would report the trailing public one, so read the number after the name.
-const GROK_VERSION_PROBE: AgentVersionProbe = {
-  args: "--version",
-  parse: (output) => [...output.matchAll(/^grok (\d+\.\d+\.\d+)/gm)].at(-1)?.[1] ?? null,
 };
 
 const KNOWN_SHELLS = ["bash", "zsh"];
@@ -99,7 +92,7 @@ export const KNOWN_AGENTS = [
   // hook adapter (see hook-adapters/mcode.ts), so it reaches hook-confirmed
   // status states rather than only the byte heuristics.
   "mcode",
-  // Grok Build (xAI). Detection only so far: no hook adapter.
+  // Grok Build (xAI).
   "grok",
 ];
 
@@ -109,13 +102,14 @@ export const KNOWN_AGENTS = [
 // which pattern-match the full launch COMMAND rather than this bare binary
 // name — this is a separate, narrower lookup for capability reporting only,
 // not a second source of truth for which adapter handles a given launch).
-// Binaries with no entry (gemini, pi, grok) have no hook adapter at all.
+// Binaries with no entry (gemini, pi) have no hook adapter at all.
 const HOOK_ADAPTER_EMITS_BY_BIN: Partial<Record<string, readonly HookMessageKind[]>> = {
   claude: claudeCodeAdapter.emits,
   codex: codexAdapter.emits,
   opencode: openCodeAdapter.emits,
   agy: agyAdapter.emits,
   mcode: mcodeAdapter.emits,
+  grok: grokAdapter.emits,
 };
 
 const KNOWN_BINS = [...KNOWN_SHELLS, ...KNOWN_AGENTS];
@@ -147,8 +141,7 @@ export function parseAgentPaths(stdout: string): Map<string, string> {
  * KNOWN_AGENTS binary — never a server start or a session. An empty or
  * unparseable output is `null` (unknown), not an error. */
 async function probeVersion(bin: string): Promise<string | null> {
-  const spec =
-    bin === "grok" ? GROK_VERSION_PROBE : (getAdapterVersionProbe(bin) ?? DEFAULT_VERSION_PROBE);
+  const spec = getAdapterVersionProbe(bin) ?? DEFAULT_VERSION_PROBE;
   const output = await runLoginShell(`${bin} ${spec.args}`);
   return output === null ? null : spec.parse(output);
 }

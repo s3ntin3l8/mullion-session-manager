@@ -191,7 +191,7 @@ describe("detectAgents", () => {
     // list, regardless of whether the binary is actually installed.
     expect(byId["agent:gemini"].emits).toEqual([]);
     expect(byId["agent:pi"].emits).toEqual([]);
-    expect(byId["agent:grok"].emits).toEqual([]);
+    expect(byId["agent:grok"].emits).toContain("turn_start");
   });
 
   it("includes both shell and agent kinds across the full known set", async () => {
@@ -319,6 +319,15 @@ describe("agent version detection (issue #3812)", () => {
     versionOutputs = { claude: "nvm v0.39.7\ndirenv 2.32.1\n2.1.331 (Claude Code)\n" };
     const results = await detectAgents();
     expect(results.find((r) => r.id === "agent:claude")?.version).toBe("2.1.331");
+  });
+
+  it("reads grok's own version through noise before and after its line", async () => {
+    available = { grok: "/usr/local/bin/grok" };
+    versionOutputs = {
+      grok: "nvm v0.39.7\ngrok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]\ndirenv 2.32.1\n",
+    };
+    const results = await detectAgents();
+    expect(results.find((r) => r.id === "agent:grok")?.version).toBe("2.0.31");
   });
 
   it("omits an unparseable version (unknown), and never warns about it", async () => {
