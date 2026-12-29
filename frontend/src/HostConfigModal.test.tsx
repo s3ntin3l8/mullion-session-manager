@@ -398,15 +398,20 @@ describe("HostConfigModal — settings that save as they are made", () => {
     expect(field("Max task workers")).toHaveFocus();
   });
 
-  it("sends a running save once and keeps what was typed meanwhile", async () => {
+  it("sends a running save once, and what was typed meanwhile after it", async () => {
     let finish = () => {};
-    onSave.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    onSave.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
     const user = userEvent.setup();
     show();
     await user.type(field("Name"), "A{Enter}{Enter}BC");
     await act(async () => finish());
     expect(onSave.mock.calls).toEqual([[{ name: "boxA" }]]);
     expect(field("Name")).toHaveValue("boxABC");
+    await user.type(field("Name"), "{Enter}");
+    await user.type(field("Name"), "D{Enter}");
+    expect(onSave).toHaveBeenCalledTimes(2);
+    await act(async () => finish());
+    expect(onSave.mock.calls.at(-1)).toEqual([{ name: "boxABCD" }]);
   });
 
   it("does not save an unchanged value", async () => {

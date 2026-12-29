@@ -55,8 +55,10 @@ function DraftRow<T extends string | number | null>({
   // null = untouched, so the input follows what the server has stored.
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The value being saved: Enter and then Tab must not send it twice.
+  // The value being saved: Enter and then Tab must not send it twice. A newer
+  // value waits for it, so the last one typed is the one that stays.
   const saving = useRef<T | undefined>(undefined);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   const commit = () => {
     if (text === null) return;
@@ -66,19 +68,23 @@ function DraftRow<T extends string | number | null>({
       return;
     }
     setError(null);
-    if (value === stored) {
+    if (value === stored && saving.current === undefined) {
       setText(null);
       return;
     }
     if (value === saving.current) return;
     saving.current = value;
-    onSave(value)
+    queue.current = queue.current
+      .then(() => onSave(value))
       .then(
         // Keeps what was typed while the save was running.
         () => setText((now) => (now === text ? null : now)),
-        (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+        (err: unknown) =>
+          saving.current === value && setError(err instanceof Error ? err.message : String(err)),
       )
-      .finally(() => (saving.current = undefined));
+      .finally(() => {
+        if (saving.current === value) saving.current = undefined;
+      });
   };
 
   return (
