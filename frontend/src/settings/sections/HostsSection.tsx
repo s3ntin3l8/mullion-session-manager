@@ -33,7 +33,7 @@ const HOST_UPDATE_IN_FLIGHT_PHASES = new Set([
 ]);
 
 export function HostsSection() {
-  const { hosts, refreshHosts, deleteHost, pingHost } = useDashboardStore();
+  const { hosts, refreshHosts, updateHost, deleteHost, pingHost } = useDashboardStore();
 
   const staleHosts = hosts.filter((host) => host.id !== LOCAL_HOST_ID && host.stale);
   const [now, setNow] = useState(Date.now);
@@ -48,17 +48,21 @@ export function HostsSection() {
   // retry inline instead of a second confirm dialog, since the backend's
   // own error message already names the project count.
   const [cascadePrompt, setCascadePrompt] = useState<{ id: string; message: string } | null>(null);
-  // The last failed action, and the hosts with one in flight.
-  const [error, setError] = useState<string | null>(null);
+  // Each host's last failed action, and the hosts with one in flight.
+  const [errors, setErrors] = useState<Record<string, string | null>>({});
   const [busyIds, setBusyIds] = useState<string[]>([]);
   const fail = (host: Host, err: unknown) =>
-    setError(`${host.name}: ${err instanceof Error ? err.message : String(err)}`);
+    setErrors((prev) => ({
+      ...prev,
+      [host.id]: `${host.name}: ${err instanceof Error ? err.message : String(err)}`,
+    }));
+  const clearError = (host: Host) => setErrors((prev) => ({ ...prev, [host.id]: null }));
   const run = (host: Host, action: Promise<unknown>) => {
-    setError(null);
+    clearError(host);
     setBusyIds((ids) => [...ids, host.id]);
     void action
       .catch((err: unknown) => fail(host, err))
-      .finally(() => setBusyIds((ids) => ids.filter((id) => id !== host.id)));
+      .finally(() => setBusyIds((ids) => ids.filter((_, i) => i !== ids.indexOf(host.id))));
   };
 
   // Issue #647 / roadmap 7.8 — per-host update state, keyed like pingStatus.
@@ -125,7 +129,7 @@ export function HostsSection() {
     );
 
   const applyHostUpdate = (host: Host, force = false) => {
-    setError(null);
+    clearError(host);
     setApplyingUpdate((prev) => ({ ...prev, [host.id]: true }));
     api
       .applyHostUpdate(host.id, force ? { force: true } : undefined)
@@ -176,7 +180,7 @@ export function HostsSection() {
   };
 
   const handleDelete = async (host: Host): Promise<"deleted" | "conflict" | "error"> => {
-    setError(null);
+    clearError(host);
     try {
       await deleteHost(host.id);
       return "deleted";
@@ -222,7 +226,8 @@ export function HostsSection() {
         return removeStaleHosts(remainingStale);
       })
       .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : String(err));
+        const host = hosts.find((h) => h.id === id);
+        if (host) fail(host, err);
         setRemainingStale([]);
         setRemovingStale(false);
       });
@@ -316,7 +321,14 @@ export function HostsSection() {
           </div>
         </div>
       )}
-      {error && <ErrorText style={{ marginTop: 8 }}>{error}</ErrorText>}
+      {Object.entries(errors).map(
+        ([id, message]) =>
+          message && (
+            <ErrorText key={id} style={{ marginTop: 8 }}>
+              {message}
+            </ErrorText>
+          ),
+      )}
 
       <div style={{ marginTop: 10 }}>
         <button className="settings-add-btn" onClick={() => setPairing({})}>
@@ -341,6 +353,14 @@ export function HostsSection() {
           <HostConfigModal
             host={settingsHost}
             status={deriveHostStatus(settingsHost, pingStatus[settingsHost.id] ?? NOT_TESTED)}
+            onSave={(patch) => {
+              clearError(settingsHost);
+              // Also under the list, for a save that fails after the dialog closed.
+              return updateHost(settingsHost.id, patch).catch((err: unknown) => {
+                fail(settingsHost, err);
+                throw err;
+              });
+            }}
             onTest={() => testConnection(settingsHost)}
             onClose={() => setSettingsId(null)}
           />

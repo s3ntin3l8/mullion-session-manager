@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HostConfigModal } from "./HostConfigModal.js";
 import { api } from "./api/index.js";
 import type { Host, HostConfig } from "./api/index.js";
-import { useDashboardStore } from "./store/index.js";
 import { makeHost } from "./test/fixtures.js";
 import type * as ApiModule from "./api/index.js";
 
@@ -30,13 +29,16 @@ function makeConfig(overrides: Partial<HostConfig> = {}): HostConfig {
   };
 }
 
+const onSave = vi.fn();
 const onTest = vi.fn();
+const onClose = vi.fn();
 const Dialog = (host: Partial<Host>) => (
   <HostConfigModal
     host={makeHost(host)}
     status={{ dot: "on", label: "online", color: "" }}
+    onSave={onSave}
     onTest={onTest}
-    onClose={vi.fn()}
+    onClose={onClose}
   />
 );
 
@@ -302,7 +304,6 @@ describe("HostConfigModal — editable projects roots", () => {
 });
 
 describe("HostConfigModal — settings that save as they are made", () => {
-  const updateHost = vi.fn();
   const capacity = (platform: string, over: object = {}): Partial<Host> => ({
     id: "h1",
     name: "box",
@@ -322,8 +323,8 @@ describe("HostConfigModal — settings that save as they are made", () => {
   const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 
   beforeEach(() => {
-    updateHost.mockReset().mockResolvedValue(undefined);
-    useDashboardStore.setState({ updateHost });
+    onSave.mockReset().mockResolvedValue(undefined);
+    onClose.mockReset();
     vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig());
   });
 
@@ -360,7 +361,7 @@ describe("HostConfigModal — settings that save as they are made", () => {
     await user.clear(field(label));
     await user.type(field(label), keys.replace("{Tab}", "") || "{Shift}");
     if (keys.endsWith("{Tab}")) await user.tab();
-    expect(updateHost.mock.calls).toEqual([["h1", patch]]);
+    expect(onSave.mock.calls).toEqual([[patch]]);
   });
 
   it.each([
@@ -373,7 +374,39 @@ describe("HostConfigModal — settings that save as they are made", () => {
     await user.clear(field(label));
     await user.type(field(label), `${text}{Enter}`);
     expect(screen.getByRole("alert")).toHaveTextContent(message);
-    expect(updateHost).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("drops a draft on the first Escape and closes on the second, saving nothing", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.type(field("Name"), "-hal{Escape}");
+    expect(field("Name")).toHaveValue("box");
+    expect(onClose).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("stays open on a refused entry", async () => {
+    const user = userEvent.setup();
+    show();
+    await user.clear(field("Max task workers"));
+    await user.type(field("Max task workers"), "0");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(field("Max task workers")).toHaveFocus();
+  });
+
+  it("sends a running save once and keeps what was typed meanwhile", async () => {
+    let finish = () => {};
+    onSave.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+    const user = userEvent.setup();
+    show();
+    await user.type(field("Name"), "A{Enter}{Enter}BC");
+    await act(async () => finish());
+    expect(onSave.mock.calls).toEqual([[{ name: "boxA" }]]);
+    expect(field("Name")).toHaveValue("boxABC");
   });
 
   it("does not save an unchanged value", async () => {
@@ -381,11 +414,11 @@ describe("HostConfigModal — settings that save as they are made", () => {
     show();
     await user.clear(field("Max task workers"));
     await user.type(field("Max task workers"), "2{Enter}");
-    expect(updateHost).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("keeps the draft and shows the server's error when a save fails", async () => {
-    updateHost.mockRejectedValue(new Error("nope"));
+    onSave.mockRejectedValue(new Error("nope"));
     const user = userEvent.setup();
     show();
     await user.type(field("Background memory"), "50{Enter}");
@@ -465,7 +498,7 @@ describe("HostConfigModal — what the host reported", () => {
 
   it("reads missing reports as unknown, not as none", () => {
     render(<Dialog id="h1" agents={undefined} capabilities={null} sessionEnv={null} />);
-    expect(screen.getAllByText("unknown")).toHaveLength(2);
+    expect(screen.getAllByText("unknown")).toHaveLength(3);
     expect(screen.getByText("not reported")).toBeInTheDocument();
   });
 });

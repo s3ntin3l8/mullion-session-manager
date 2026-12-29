@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import type { HostEditableRole, PlacementCapability } from "../../src/shared/constants.js";
 import {
@@ -15,17 +15,20 @@ import { CloseIcon, HostsIcon, PlusIcon } from "./ui/icons.js";
 import { api, LOCAL_HOST_ID } from "./api/index.js";
 import type { Host, HostConfig } from "./api/index.js";
 import type { HostStatusDisplay } from "./hostStatus.js";
-import { useDashboardStore } from "./store/index.js";
+import type { DashboardState } from "./store/types.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
 import { parseMaxTaskWorkers } from "./settings/sections/maxTaskWorkers.js";
 import { ErrorText } from "./ui/ErrorText.js";
 import { Modal } from "./ui/Modal.js";
 import { Dropdown, GroupHeading, Row } from "./ui/primitives.js";
 
+export type HostPatch = Parameters<DashboardState["updateHost"]>[1];
+
 interface HostConfigModalProps {
   host: Host;
   /** The host's health, or the answer of the last Test. */
   status: HostStatusDisplay;
+  onSave: (patch: HostPatch) => Promise<unknown>;
   onTest: () => void;
   onClose: () => void;
 }
@@ -52,6 +55,8 @@ function DraftRow<T extends string | number | null>({
   // null = untouched, so the input follows what the server has stored.
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The value being saved: Enter and then Tab must not send it twice.
+  const saving = useRef<T | undefined>(undefined);
 
   const commit = () => {
     if (text === null) return;
@@ -65,10 +70,15 @@ function DraftRow<T extends string | number | null>({
       setText(null);
       return;
     }
-    onSave(value).then(
-      () => setText(null),
-      (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
-    );
+    if (value === saving.current) return;
+    saving.current = value;
+    onSave(value)
+      .then(
+        // Keeps what was typed while the save was running.
+        () => setText((now) => (now === text ? null : now)),
+        (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      )
+      .finally(() => (saving.current = undefined));
   };
 
   return (
@@ -87,6 +97,12 @@ function DraftRow<T extends string | number | null>({
           onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === "Enter") commit();
+            // The first Escape drops the draft; closing would blur, and so save, it.
+            if (e.key === "Escape" && text !== null) {
+              e.stopPropagation();
+              setText(null);
+              setError(null);
+            }
           }}
         />
         {suffix && <span className="settings-numberfield-suffix">{suffix}</span>}
@@ -102,8 +118,7 @@ function parsePercent(text: string): number | null | undefined {
 }
 
 /** Issue #4016, #4205 — what tasks and child sessions may use of this host. */
-function TaskLimits({ host }: { host: Host }) {
-  const updateHost = useDashboardStore((s) => s.updateHost);
+function TaskLimits({ host, onSave }: Pick<HostConfigModalProps, "host" | "onSave">) {
   // macOS cannot enforce the limit; a Windows host says whether it does, and
   // limits CPU only.
   const platform = host.platform ?? host.capacity?.platform;
@@ -128,7 +143,7 @@ function TaskLimits({ host }: { host: Host }) {
       stored={host[key] ?? null}
       parse={parsePercent}
       invalid={`Enter a whole number from ${MIN_BACKGROUND_PERCENT} to ${MAX_BACKGROUND_PERCENT}, or leave it empty for ${fallback}%.`}
-      onSave={(percent) => updateHost(host.id, { [key]: percent })}
+      onSave={(percent) => onSave({ [key]: percent })}
       type="number"
       min={MIN_BACKGROUND_PERCENT}
       max={MAX_BACKGROUND_PERCENT}
@@ -145,7 +160,7 @@ function TaskLimits({ host }: { host: Host }) {
         stored={host.maxConcurrentTasks ?? null}
         parse={parseMaxTaskWorkers}
         invalid="Enter a whole number of 1 or more, or leave it empty for no limit."
-        onSave={(limit) => updateHost(host.id, { maxConcurrentTasks: limit })}
+        onSave={(limit) => onSave({ maxConcurrentTasks: limit })}
         type="number"
         min={1}
         placeholder="no limit"
@@ -276,11 +291,24 @@ function renderSshAuthSock(sshAuthSock: HostConfig["sshAuthSock"]): string {
 // Everything about one host that is set or looked up: its name, role and task
 // limits, and its own effective configuration (GET /api/hosts/:id/config,
 // issue #247), read live on open.
-export function HostConfigModal({ host, status, onTest, onClose }: HostConfigModalProps) {
+export function HostConfigModal({
+  host,
+  status,
+  onSave,
+  onTest,
+  onClose: close,
+}: HostConfigModalProps) {
   const hostId = host.id;
   const isLocal = hostId === LOCAL_HOST_ID;
   const hostName = isLocal ? "This machine" : host.name;
-  const updateHost = useDashboardStore((s) => s.updateHost);
+  const fieldsRef = useRef<HTMLDivElement>(null);
+  const testing = status.label === "testing…";
+  // A refused entry keeps the dialog open: closing would hide that it was not saved.
+  const onClose = () => {
+    const refused = fieldsRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (refused) refused.focus();
+    else close();
+  };
   const [roleError, setRoleError] = useState<string | null>(null);
   const [config, setConfig] = useState<HostConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -338,8 +366,10 @@ export function HostConfigModal({ host, status, onTest, onClose }: HostConfigMod
           {!isLocal && (
             <button
               className="create-modal-cancel"
-              onClick={onTest}
-              disabled={host.machineIdentityRevoked === true || status.label === "testing…"}
+              onClick={() => !testing && onTest()}
+              // Not disabled: that would drop focus out of the dialog.
+              aria-disabled={testing}
+              disabled={host.machineIdentityRevoked === true}
             >
               Test connection
             </button>
@@ -350,44 +380,46 @@ export function HostConfigModal({ host, status, onTest, onClose }: HostConfigMod
         </>
       }
     >
-      {!isLocal && (
-        <div>
-          <DraftRow
-            label="Name"
-            stored={host.name}
-            parse={(text) => text || undefined}
-            invalid="A name is required."
-            onSave={(name) => updateHost(hostId, { name })}
-          />
-          {/* Issue #2239 — a burst host (a laptop that sleeps) stays out of
-              automatic placement; an explicit target still reaches it. */}
-          <Row
-            label="Role"
-            desc={
-              roleError ? (
-                <ErrorText>{roleError}</ErrorText>
-              ) : (
-                "A worker takes tasks automatically. A burst host only when a session or task names it."
-              )
-            }
-          >
-            <Dropdown<HostEditableRole>
-              value={host.role as HostEditableRole}
-              onChange={(role) => {
-                setRoleError(null);
-                updateHost(hostId, { role }).catch((err: unknown) =>
-                  setRoleError(err instanceof Error ? err.message : String(err)),
-                );
-              }}
-              options={[
-                { value: "worker", label: "Worker" },
-                { value: "burst", label: "Burst" },
-              ]}
+      <div ref={fieldsRef}>
+        {!isLocal && (
+          <div>
+            <DraftRow
+              label="Name"
+              stored={host.name}
+              parse={(text) => text || undefined}
+              invalid="A name is required."
+              onSave={(name) => onSave({ name })}
             />
-          </Row>
-        </div>
-      )}
-      <TaskLimits host={host} />
+            {/* Issue #2239 — a burst host (a laptop that sleeps) stays out of
+              automatic placement; an explicit target still reaches it. */}
+            <Row
+              label="Role"
+              desc={
+                roleError ? (
+                  <ErrorText>{roleError}</ErrorText>
+                ) : (
+                  "A worker takes tasks automatically. A burst host only when a session or task names it."
+                )
+              }
+            >
+              <Dropdown<HostEditableRole>
+                value={host.role as HostEditableRole}
+                onChange={(role) => {
+                  setRoleError(null);
+                  onSave({ role }).catch((err: unknown) =>
+                    setRoleError(err instanceof Error ? err.message : String(err)),
+                  );
+                }}
+                options={[
+                  { value: "worker", label: "Worker" },
+                  { value: "burst", label: "Burst" },
+                ]}
+              />
+            </Row>
+          </div>
+        )}
+        <TaskLimits host={host} onSave={onSave} />
+      </div>
       <details className="storage-details">
         <summary>Details: folders, versions, session environment</summary>
         <div className="create-modal-body" style={{ padding: "14px 0 0" }}>
@@ -411,7 +443,6 @@ export function HostConfigModal({ host, status, onTest, onClose }: HostConfigMod
           {config && (
             <>
               <ReadOnlyField label="Runs as">{config.role}</ReadOnlyField>
-              <ReadOnlyField label="Version">{config.version}</ReadOnlyField>
               <div className="create-modal-field" role="group" aria-label="Projects roots">
                 <span className="create-modal-field-label">Projects roots</span>
                 {rootsDraft === null ? (
@@ -563,6 +594,9 @@ export function HostConfigModal({ host, status, onTest, onClose }: HostConfigMod
               </ReadOnlyField>
             </>
           )}
+          <ReadOnlyField label="Version">
+            {config?.version ?? host.mullionVersion ?? "unknown"}
+          </ReadOnlyField>
           <HostReport host={host} />
         </div>
       </details>

@@ -425,7 +425,7 @@ It must be a bare http(s) origin (`scheme://host[:port]`): no path, query,
 fragment or credentials, or the primary refuses to boot. Unset keeps the
 request-derived behavior.
 
-**The UI setting overrides `MULLION_PUBLIC_URL`.** Settings → Hosts → Addresses
+**The UI setting overrides `MULLION_PUBLIC_URL`.** Settings → Hosts → Advanced → Addresses
 holds two optional values, saved without a restart (same origin rule; clearing a
 field removes it):
 
@@ -1146,8 +1146,8 @@ task's time budget runs out. If a Mac lacks `xcode`, the agent logs the failing
 step once per state change at `info` in
 `<install root>/logs/com.mullion.<role>.log` (`tail -f` it)
 (`[host-capabilities] xcode unavailable: simctl missing` /
-`first launch incomplete` / `no simulator runtime`); **Settings → Hosts** shows
-the `Xcode` capability chip once present (and **Session environment** shows the
+`first launch incomplete` / `no simulator runtime`); the host's **Settings → Details**
+in Settings → Hosts list `Xcode` once present (and **Session environment** shows the
 resolved `PATH`, any fallback reason, and `recoveredKeys`). Work through this
 list once per Mac, in this order, as the user the agent runs as.
 
@@ -1619,7 +1619,7 @@ token):
 ```
 
 **Automation-token Ansible role (recommended for fleets without a shared enrollment secret, issue #3440):**
-Create a scoped automation token (`mat_...`) in Settings → Hosts → _Automation tokens_ (or `POST /api/automation-tokens`), store it in `ansible-vault` as `mullion_automation_token`, and mint a one-off pairing code from the controller (`delegate_to: localhost`) before running `install.sh` on the target host:
+Create a scoped automation token (`mat_...`) in Settings → Hosts → Advanced → _Automation tokens_ (or `POST /api/automation-tokens`), store it in `ansible-vault` as `mullion_automation_token`, and mint a one-off pairing code from the controller (`delegate_to: localhost`) before running `install.sh` on the target host:
 
 ```yaml
 # roles/mullion_agent/tasks/main.yml (automation token -> one-off pairing code)
