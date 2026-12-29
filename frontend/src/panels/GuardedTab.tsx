@@ -1,13 +1,24 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { DockviewDefaultTab, type IDockviewPanelHeaderProps } from "dockview-react";
 import { panelHoldsDraft, requestClosePanel } from "../lib/fileDrafts.js";
 
 // dockview's default tab, with its close routes sent through
 // requestClosePanel: the ✕ and middle-click (closeActionOverride), and
 // Delete/Backspace on a focused tab, which dockview handles itself by calling
-// api.close() with no hook to replace it.
+// api.close() with no hook to replace it. The tooltip keeps a title readable
+// once the tab is too narrow for it and cuts it to an ellipsis (xterm.css).
 export function GuardedTab(props: IDockviewPanelHeaderProps) {
   const { api } = props;
+  const title = useSyncExternalStore(
+    useCallback(
+      (onChange: () => void) => {
+        const disposable = api.onDidTitleChange(onChange);
+        return () => disposable.dispose();
+      },
+      [api],
+    ),
+    () => api.title,
+  );
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Delete" && event.key !== "Backspace") return;
@@ -40,6 +51,7 @@ export function GuardedTab(props: IDockviewPanelHeaderProps) {
   return (
     <DockviewDefaultTab
       {...props}
+      title={title}
       data-guarded-tab={api.id}
       closeActionOverride={() => requestClosePanel(api)}
     />

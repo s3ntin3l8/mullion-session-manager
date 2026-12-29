@@ -70,6 +70,8 @@ export default defineConfig({
     // gutter is user-select: none, session-row/FileChanges.test.tsx).
     // task-filter-bar.css: the words the short worker slots button keeps,
     // unified-board/TaskSlotsControl.test.tsx.
+    // xterm.css: the default tab's title and close button,
+    // styles/xterm.defaultTab.test.ts.
     css: {
       include: [
         /styles\/tokens\.css/,
@@ -89,6 +91,7 @@ export default defineConfig({
         /styles\/empty-states\.css/,
         /styles\/diff-view\.css/,
         /styles\/task-filter-bar\.css/,
+        /styles\/xterm\.css/,
       ],
     },
     maxWorkers,

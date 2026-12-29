@@ -86,6 +86,14 @@ describe("a file editor's tab", () => {
     expect(getDraft(1, undefined, ".env")).toBeUndefined();
   });
 
+  it("shows the current title as the tab's tooltip", async () => {
+    const api = await openEditor();
+    const inner = screen.getByTestId("dockview-dv-default-tab");
+    expect(inner).toHaveAttribute("title", "Files: demo");
+    act(() => api.getPanel(PANEL)!.api.setTitle("Files: renamed"));
+    expect(inner).toHaveAttribute("title", "Files: renamed");
+  });
+
   it("focuses the neighbouring tab after a keyboard Discard", async () => {
     const user = userEvent.setup();
     const api = await openEditor();

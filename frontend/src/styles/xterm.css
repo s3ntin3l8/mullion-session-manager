@@ -75,7 +75,8 @@
    kebab buttons before dockview's flex-shrink ever needed to stop. Applies
    to every panel's tab, not just terminal ones — non-terminal panels use
    dockview's own .dv-default-tab (title + close, no dot/kebab/badge),
-   whose narrower content easily clears the same floor. */
+   whose title shrinks to an ellipsis (below) so a long one can't widen
+   the tab past what the strip leaves it and push the close button out. */
 .cmux-root .dv-tab {
   flex-shrink: 1 !important;
   min-width: 140px;
@@ -83,6 +84,12 @@
 }
 .cmux-root .dv-default-tab-content {
   padding-left: 11px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmux-root .dv-default-tab-action {
+  flex-shrink: 0;
 }
 
 /* Touch panning of the tab strip — with more than ~2 tabs open the strip
