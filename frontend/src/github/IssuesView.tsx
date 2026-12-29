@@ -682,7 +682,9 @@ export function IssueDetailView({
             </SidebarSection>
           )}
           {/* #4490 — shown only when this issue is an epic with tasks here. */}
-          {!openSubIssues && <EpicDoNext repo={repo} number={issue.number} />}
+          {!openSubIssues && (
+            <EpicDoNext repo={repo} number={issue.number} openSubIssues={openSubIssues} />
+          )}
           <div className={`gh-detail-actions${openSubIssues ? " gh-detail-actions--epic" : ""}`}>
             {openSubIssues > 0 && (
               <EpicDoNext

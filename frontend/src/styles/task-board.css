@@ -632,7 +632,8 @@
 }
 @media (pointer: coarse) {
   .task-action-bar button,
-  .task-select-btn {
+  .task-select-btn,
+  .gh-detail-actions--epic .sb-btn {
     min-height: 44px;
   }
   .task-card-check {
@@ -836,10 +837,6 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 44px;
-  }
-
-  .gh-detail-actions--epic .sb-btn {
     min-height: 44px;
   }
 

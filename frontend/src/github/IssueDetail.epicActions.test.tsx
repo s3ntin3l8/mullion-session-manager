@@ -119,6 +119,11 @@ describe("an epic's actions in the issue view", () => {
     ]);
   });
 
+  it("offers no build on a closed epic with a backlog task left", async () => {
+    await actions({ detail: { ...DETAIL, state: "closed" } });
+    expect(screen.queryByRole("button", { name: "Build as one feature" })).toBeNull();
+  });
+
   it("offers no Queue icon on the epic's row in the list", async () => {
     const list = {
       issues: [ITEM, { ...ITEM, number: 9, title: "Plain", subIssuesSummary: null }],
