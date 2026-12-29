@@ -224,8 +224,7 @@ export function ModelsSection() {
     return models.map((value) => ({ value }));
   };
 
-  // Each CLI's own two roles, keyed by the agent-option value the
-  // install-wide agent settings use ("claude", "codex", "agy", "opencode").
+  // Each CLI's own two roles, keyed by the binary name the agent settings store.
   const cliPairs = buildCliModelPairs(settings);
 
   // The models the two roles ACTUALLY run — the worker agent and the

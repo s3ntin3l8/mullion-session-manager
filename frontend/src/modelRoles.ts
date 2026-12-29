@@ -111,10 +111,9 @@ export type CliModelSettings = Partial<
 };
 
 /**
- * Each model-capable CLI's two roles, keyed by the agent-option value the
- * install-wide agent settings use — "claude", "codex", "agy", "opencode".
- * opencode splits the two roles into settings of their own; the others share
- * one shape.
+ * Each model-capable CLI's two roles, keyed by the binary name the install-wide
+ * agent settings store (AGENT_CLIS' `bin`). opencode splits the two roles into
+ * settings of their own; the others share one shape.
  */
 export function buildCliModelPairs(
   settings: CliModelSettings,
