@@ -2378,7 +2378,8 @@ update would defeat. Once named, a task session is still hidden from the
 sidebar by default (a new `settings.sessions.showTaskSessions` setting, off
 by default, same persistence mechanism as `hideEndedSessions`). A session
 counts as a task session if a task started it (`Session.taskId`) or a task
-links to it, so a worker the task has since replaced stays hidden too
+links to it, so a worker the task has since replaced stays hidden too.
+A child session of a task session (a feature build's part) counts as well
 (`collectTaskSessionIds`, `frontend/src/boardLanes.ts`). The phone's session
 picker and the launcher's "Open existing" apply the same setting; the board's
 ad-hoc lane never lists a task session. This is a toggle, not a hard

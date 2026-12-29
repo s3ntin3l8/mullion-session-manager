@@ -163,19 +163,27 @@ describe("adhocSummary", () => {
 describe("collectTaskSessionIds (#4402)", () => {
   it("includes a session with a taskId that its task no longer links", () => {
     const tasks = [makeTask({ id: 7, sessionId: 2 })];
-    const sessions = [makeSession({ id: 1, taskId: 7 }), makeSession({ id: 2, taskId: 7 })];
-    expect(collectTaskSessionIds(tasks, sessions)).toEqual(new Set([1, 2]));
+    // Session 3 is a child of the replaced worker, listed before its parent.
+    const sessions = [
+      makeSession({ id: 3, parentSessionId: 1 }),
+      makeSession({ id: 1, taskId: 7 }),
+      makeSession({ id: 2, taskId: 7 }),
+    ];
+    expect(collectTaskSessionIds(tasks, sessions)).toEqual(new Set([1, 2, 3]));
   });
 
   it("includes a linked session without a taskId", () => {
     const tasks = [makeTask({ id: 7, sessionId: 1 })];
-    expect(collectTaskSessionIds(tasks, [makeSession({ id: 1, taskId: null })])).toEqual(
-      new Set([1]),
-    );
+    const sessions = [
+      makeSession({ id: 1, taskId: null }),
+      makeSession({ id: 2, parentSessionId: 1 }),
+    ];
+    expect(collectTaskSessionIds(tasks, sessions)).toEqual(new Set([1, 2]));
   });
 
   it("leaves out a session with neither", () => {
-    expect(collectTaskSessionIds([], [makeSession({ id: 1 })])).toEqual(new Set());
+    const sessions = [makeSession({ id: 1 }), makeSession({ id: 2, parentSessionId: 1 })];
+    expect(collectTaskSessionIds([], sessions)).toEqual(new Set());
   });
 
   it("includes a session whose task no longer exists", () => {

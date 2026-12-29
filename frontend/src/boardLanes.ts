@@ -23,11 +23,15 @@ export function taskLinkedSessionIds(tasks: Task[]): Set<number> {
 // Every session that counts as a task's, for the views that hide or set them
 // apart (#4402): one Task Master spawned (`taskId`, which stays when the task
 // moves on to a new worker) or one a task links to (sessions created before
-// that column existed).
+// that column existed), plus the child sessions of those (a feature build's
+// parts), one level being all there is: a child cannot start children.
 export function collectTaskSessionIds(tasks: Task[], sessions: Session[]): Set<number> {
   const ids = taskLinkedSessionIds(tasks);
   for (const session of sessions) {
     if (session.taskId != null) ids.add(session.id);
+  }
+  for (const s of sessions) {
+    if (s.parentSessionId != null && ids.has(s.parentSessionId)) ids.add(s.id);
   }
   return ids;
 }
