@@ -36,8 +36,8 @@ vi.mock("../../src/services/github-integration.js", async (io) => ({
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { projects, tasks, taskParts } = await import("../../src/db/schema.js");
-const { planFeatureFinish, processFeatureFinishes } =
-  await import("../../src/services/task-feature-finish.js");
+const { processFeatureFinishes } = await import("../../src/services/task-feature-finish.js");
+const { planFeatureFinish } = await import("../../src/services/task-feature-sub-issues.js");
 const { featureBuildHold } = await import("../../src/services/task-feature-hold.js");
 const { closeIssueOnMerge } = await import("../../src/services/task-github-sync.js");
 

@@ -13,6 +13,7 @@ import { resolveRepoRef } from "./host-git.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
 import { isIssueUrl } from "./task-feature-hold.js";
+import { noteFeatureBuildStopped } from "./task-feature-sub-issues.js";
 import { upsertIssueTask } from "./task-watcher.js";
 import { enqueueTask } from "./task-claim.js";
 import { unclaimTask } from "./task-unclaim.js";
@@ -275,5 +276,6 @@ export function stopFeatureBuild(
     if (!unclaimed.ok) return refused(`The feature build of #${number} has just started`);
   }
   release(app, epic.id);
+  noteFeatureBuildStopped(app, epic);
   return { ok: true, taskId: epic.id };
 }

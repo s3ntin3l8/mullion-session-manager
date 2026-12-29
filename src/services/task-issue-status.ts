@@ -24,11 +24,12 @@
 // statuses (the preview is off, or a GHES without it) is remembered for an
 // hour so it costs one GraphQL call per hour, not one per transition.
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { githubGraphQL } from "./github-write.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { resolveRepoRef } from "./host-git.js";
+import { isIssueUrl } from "./task-feature-hold.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import {
   recordTaskTransition,
@@ -333,6 +334,48 @@ async function olderProjectTracksIssue(
     if (ref && `${ref.owner}/${ref.repo}`.toLowerCase() === mine) return true;
   }
   return false;
+}
+
+/**
+ * #4854 — a feature build's write to a sub-issue, which need not have a task.
+ * A null `key` takes it out of review: to the status of its own task, else to
+ * Backlog. Its task, if any, records the write, so that the poll does not read
+ * it as a person's move; the task itself is not changed.
+ */
+export function queueSubIssueStatus(
+  app: FastifyInstance,
+  issue: { token: string; repo: string; number: number; projectId: number },
+  key: IssueStatusKey | null,
+): Promise<void> {
+  const own = app.db
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.issueNumber, issue.number), isNull(tasks.supersededAt)))
+    .all()
+    .filter((t) => isIssueUrl(t.htmlUrl, issue.repo, issue.number));
+  const lead = own.find((t) => t.projectId === issue.projectId) ?? own[0];
+  const write = async () => {
+    if (closedApps.has(app)) return;
+    const status = lead && app.db.select().from(tasks).where(eq(tasks.id, lead.id)).get()?.status;
+    const theirs = status ? desiredIssueStatusKey(status as TaskStatus) : null;
+    const wanted = key ?? theirs ?? "backlog";
+    const [owner, repo] = issue.repo.split("/") as [string, string];
+    const shown = await setIssueStatus(issue.token, owner, repo, issue.number, wanted);
+    if (shown === null || !lead || closedApps.has(app)) return;
+    const ids = own.map((t) => t.id);
+    app.db.update(tasks).set({ githubStatusSeen: shown }).where(inArray(tasks.id, ids)).run();
+    for (const id of ids) lastWriteAt.set(id, Date.now());
+  };
+  if (!lead) return write();
+  // In the task's own chain, behind a write one of its transitions queued.
+  const next = (chains.get(lead.id) ?? Promise.resolve()).then(write);
+  const settled = next
+    .catch(() => {})
+    .finally(() => {
+      if (chains.get(lead.id) === settled) chains.delete(lead.id);
+    });
+  chains.set(lead.id, settled);
+  return next;
 }
 
 registerTaskTransitionListener((app, { taskId, to }) => {
