@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.103](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.102...v0.3.103) (2026-12-29)
+
+
+### Features
+
+* **hooks:** point agents at show_html when a session starts ([#4853](https://github.com/s3ntin3l8/mullion-session-manager/issues/4853)) ([15c762a](https://github.com/s3ntin3l8/mullion-session-manager/commit/15c762ac3c49aa910f661a38ba54e3963f5ced40))
+* **settings:** pass the extra MCP servers to Grok Build ([#4855](https://github.com/s3ntin3l8/mullion-session-manager/issues/4855)) ([9df35b5](https://github.com/s3ntin3l8/mullion-session-manager/commit/9df35b5ed0192aecde2342ce2d2a02eeeb839886))
+* **skills:** show Grok Build under Agent context and use its cube logo ([#4852](https://github.com/s3ntin3l8/mullion-session-manager/issues/4852)) ([ee67145](https://github.com/s3ntin3l8/mullion-session-manager/commit/ee671451b4061003ee03de30b0bf323e20a71e0e))
+
+
+### Bug Fixes
+
+* **files:** refuse a scaffold entry that would replace the checkout itself ([#4858](https://github.com/s3ntin3l8/mullion-session-manager/issues/4858)) ([7f0caaf](https://github.com/s3ntin3l8/mullion-session-manager/commit/7f0caaf4ab88b87bbdb6b03ce7a8c9fa4931c148))
+* **skills:** keep the user's own mullion-named files and drop Gemini CLI ([#4862](https://github.com/s3ntin3l8/mullion-session-manager/issues/4862)) ([d5f3593](https://github.com/s3ntin3l8/mullion-session-manager/commit/d5f3593fe85a5395f8cedb6941fc48b5be490e9f))
+* **uiux:** default pane tab nests its close button inside role=tab ([a9c048e](https://github.com/s3ntin3l8/mullion-session-manager/commit/a9c048eff8a71fa574ff26e65072d9014bddf10f))
+* **uiux:** hide the child sessions of a task when task sessions are hidden ([90b29da](https://github.com/s3ntin3l8/mullion-session-manager/commit/90b29da8becefa252db4d29bc6045539d9d9ac23))
+
 ## [0.3.102](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.101...v0.3.102) (2026-12-29)
 
 
