@@ -136,39 +136,6 @@ describe("Settings -> Models", () => {
     expect(useDashboardStore.getState().settings.claudeCode.delegateModel).toBeNull();
   });
 
-  it("saves a delegate model for every CLI", async () => {
-    render(<ModelsSection />);
-
-    pickDropdownOption(
-      await screen.findByRole("combobox", { name: "Codex delegate model" }),
-      "gpt-5.6-sol",
-    );
-    expect(useDashboardStore.getState().settings.codex.delegateModel).toBe("gpt-5.6-sol");
-
-    const opencodeSelect = screen.getByRole("combobox", { name: "opencode delegate model" });
-    await waitFor(() => expect(dropdownOptions(opencodeSelect).length).toBeGreaterThan(1));
-    pickDropdownOption(opencodeSelect, "openrouter/minimax-m3");
-    expect(useDashboardStore.getState().settings.opencode.delegateModel).toBe(
-      "openrouter/minimax-m3",
-    );
-
-    pickDropdownOption(
-      await screen.findByRole("combobox", {
-        name: /agy delegate model|Antigravity delegate model/i,
-      }),
-      "claude-sonnet-4-6",
-    );
-    expect(useDashboardStore.getState().settings.agy.delegateModel).toBe("claude-sonnet-4-6");
-
-    pickDropdownOption(
-      await screen.findByRole("combobox", {
-        name: /mcode delegate model|MiniMax Code delegate model/i,
-      }),
-      "minimax/MiniMax-M3",
-    );
-    expect(useDashboardStore.getState().settings.mcode.delegateModel).toBe("minimax/MiniMax-M3");
-  });
-
   it("saves a Claude Code small model (a full id)", async () => {
     render(<ModelsSection />);
 
@@ -334,53 +301,65 @@ describe("Settings -> Models", () => {
     ).toHaveValue("claude-opus-4-5");
   });
 
-  it("populates the agy select from /api/agy/models and PATCHes the choice", async () => {
-    render(<ModelsSection />);
-
-    const select = screen.getByRole("combobox", { name: "Antigravity implementer model" });
-    await waitFor(() =>
-      expect(dropdownOptions(select).map((o) => o.label)).toContain("gemini-3.1-pro-high"),
-    );
-    pickDropdownOption(select, "gemini-3.1-pro-high");
-
-    await expectPatch({ agy: { defaultModel: "gemini-3.1-pro-high" } });
-  });
-
-  // Issue #1784 — the MiniMax Code group reads mcode's own catalog.
-  it("populates the MiniMax Code select from /api/mcode/models and PATCHes the choice", async () => {
-    render(<ModelsSection />);
-
-    const select = screen.getByRole("combobox", { name: "MiniMax Code implementer model" });
-    await waitFor(() =>
-      expect(dropdownOptions(select).map((o) => o.label)).toContain("minimax/MiniMax-M3.1-Flash"),
-    );
-    pickDropdownOption(select, "minimax/MiniMax-M3.1-Flash");
-
-    await expectPatch({ mcode: { defaultModel: "minimax/MiniMax-M3.1-Flash" } });
-  });
-
-  it("offers grok's own models for Grok Build and PATCHes the choice", async () => {
-    render(<ModelsSection />);
-    const select = screen.getByRole("combobox", { name: "Grok Build reviewer model" });
-    await waitFor(() => expect(dropdownOptions(select).map((o) => o.label)).toContain("grok-4.6"));
-    pickDropdownOption(select, "grok-4.6");
-    await expectPatch({ grok: { reviewerModel: "grok-4.6" } });
-  });
-
-  it("selecting an opencode model PATCHes settings.opencode with the chosen key only", async () => {
-    render(<ModelsSection />);
-
-    const select = screen.getByRole("combobox", { name: "opencode implementer model" });
-    await waitFor(() =>
-      expect(dropdownOptions(select).map((o) => o.label)).toContain("anthropic/claude-sonnet-4-5"),
-    );
-    pickDropdownOption(select, "anthropic/claude-sonnet-4-5");
-
-    expect(useDashboardStore.getState().settings.opencode?.implementerModel).toBe(
+  // Each CLI's select offers that CLI's own catalog and saves only the field it
+  // stands for, under that CLI's own settings key.
+  it.each([
+    ["Codex", "delegate", "gpt-5.6-sol", { codex: { delegateModel: "gpt-5.6-sol" } }],
+    [
+      "Antigravity",
+      "implementer",
+      "gemini-3.1-pro-high",
+      { agy: { defaultModel: "gemini-3.1-pro-high" } },
+    ],
+    [
+      "Antigravity",
+      "delegate",
+      "claude-sonnet-4-6",
+      { agy: { delegateModel: "claude-sonnet-4-6" } },
+    ],
+    [
+      "MiniMax Code",
+      "implementer",
+      "minimax/MiniMax-M3.1-Flash",
+      { mcode: { defaultModel: "minimax/MiniMax-M3.1-Flash" } },
+    ],
+    [
+      "MiniMax Code",
+      "delegate",
+      "minimax/MiniMax-M3",
+      { mcode: { delegateModel: "minimax/MiniMax-M3" } },
+    ],
+    ["Grok Build", "reviewer", "grok-4.6", { grok: { reviewerModel: "grok-4.6" } }],
+    [
+      "opencode",
+      "implementer",
       "anthropic/claude-sonnet-4-5",
-    );
-    await expectPatch({ opencode: { implementerModel: "anthropic/claude-sonnet-4-5" } });
-  });
+      { opencode: { implementerModel: "anthropic/claude-sonnet-4-5" } },
+    ],
+    [
+      "opencode",
+      "small",
+      "openrouter/minimax-m3",
+      { opencode: { defaultSmallModel: "openrouter/minimax-m3" } },
+    ],
+    [
+      "opencode",
+      "delegate",
+      "openrouter/minimax-m3",
+      { opencode: { delegateModel: "openrouter/minimax-m3" } },
+    ],
+  ])(
+    "offers %s's own models as its %s model and saves the choice",
+    async (cli, role, model, patch) => {
+      render(<ModelsSection />);
+      const select = screen.getByRole("combobox", { name: `${cli} ${role} model` });
+      await waitFor(() => expect(dropdownOptions(select).map((o) => o.value)).toContain(model));
+      pickDropdownOption(select, model);
+
+      expect(useDashboardStore.getState().settings).toMatchObject(patch);
+      expectPatch(patch);
+    },
+  );
 
   it("shows a hint when the opencode catalog fails to load, without blanking agy", async () => {
     routeFetch({ "/api/opencode/models": () => jsonResponse(500, { message: "boom" }) });
