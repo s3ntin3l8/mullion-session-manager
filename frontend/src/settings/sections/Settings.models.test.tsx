@@ -509,8 +509,8 @@ describe("Settings -> Models", () => {
   describe("reviewer/implementer model collapse", () => {
     // The note compares the models the two roles ACTUALLY run — the
     // worker's and the reviewer's — and those come from two independent
-    // agent settings, so they can be different CLIs. It stands above the
-    // tabs: under one it would be missed while another is open.
+    // agent settings, so they can be different CLIs. It belongs to no
+    // tab: inside one it would be missed while another is open.
     //
     // Only fires when both models are explicitly configured: with nothing
     // configured there is no deliberate choice being silently inherited, so
@@ -546,7 +546,7 @@ describe("Settings -> Models", () => {
       render(<ModelsSection />);
       expect(screen.getByText(warning)).toBeInTheDocument();
       openCli("Codex");
-      expect(screen.getByText(warning)).toBeInTheDocument();
+      expect(screen.getByText(warning)).toHaveTextContent("(opusplan, set under Claude Code)");
     });
 
     it("names both per-task directives in the note", () => {

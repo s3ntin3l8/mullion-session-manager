@@ -247,20 +247,23 @@
   color: var(--dim);
 }
 
-/* Settings → Models: the line and warnings above the CLI tabs. */
-.settings-models-intro {
-  padding-top: 14px;
-}
-.settings-models-intro p {
+/* Settings → Models: the introduction and the warnings around the CLI tabs. */
+.settings-models-intro,
+.settings-models-status p {
   margin: 0;
   font-size: 0.75rem;
   color: var(--muted);
   line-height: 1.45;
 }
-.settings-models-intro .settings-models-warning {
-  margin-top: 6px;
-  /* Amber, not the error red: advisory, as elsewhere in Settings. */
+.settings-models-intro {
+  padding-top: 14px;
+}
+/* Amber, not the error red: advisory, as elsewhere in Settings. */
+.settings-models-status p {
   color: var(--y);
+}
+.settings-models-status:empty {
+  margin-top: -20px; /* no second flex gap */
 }
 .settings-form > .settings-segmented {
   align-self: flex-start;

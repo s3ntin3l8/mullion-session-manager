@@ -36,9 +36,7 @@ export function ModelSelect({
   // The command palette's options strip is far narrower than a Settings Row —
   // maps to Dropdown's own `small` class.
   small?: boolean;
-  // Settings → Models puts one select per grid cell. The cell is the width
-  // constraint; the control fills it instead of shrinking to the longest
-  // option (which blows the row out). Not the palette's `small`.
+  // Fills its container instead of shrinking to the longest option.
   stretch?: boolean;
 }) {
   const inList = value === null || options.some((o) => o.value === value);
@@ -110,7 +108,7 @@ export function ModelSelect({
 
   return (
     <div
-      className={stretch ? "model-select model-select-stretch" : "model-select"}
+      className="model-select"
       title={titleText}
       style={{
         display: "flex",
@@ -118,8 +116,8 @@ export function ModelSelect({
         gap: 6,
         // A Settings Row right-aligns its control column against the label;
         // the palette's compact strip is left-aligned instead, with its own
-        // "Model" caption above (CommandPalette.tsx). A Models grid cell
-        // stretches so the select and the custom field share the column.
+        // "Model" caption above (CommandPalette.tsx). A stretched
+        // select and its custom field share the full width.
         alignItems: stretch ? "stretch" : small ? "flex-start" : "flex-end",
         width: stretch ? "100%" : undefined,
         minWidth: stretch ? 0 : undefined,

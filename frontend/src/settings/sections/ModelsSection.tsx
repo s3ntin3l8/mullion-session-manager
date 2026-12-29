@@ -130,10 +130,11 @@ function useDetectedAgents(): ReadonlySet<string> | null {
 function reviewerModelWarning(roles: InstalledRoleModels): ReactNode {
   if (!roles.shared) return null;
   return (
-    <p className="settings-models-warning">
-      Install-wide, your reviewer runs on the same model as your worker ({roles.reviewer}) — no
-      second opinion. A task's own <code>Model:</code> / <code>Reviewer-Model:</code> line overrides
-      this — and <code>Model:</code> applies to both roles, so it can also make them the same.
+    <p>
+      Install-wide, your reviewer runs on the same model as your worker ({roles.reviewer}, set under{" "}
+      {AGENT_CLIS.find(({ bin }) => bin === roles.reviewCli)?.label}) — no second opinion. A task's
+      own <code>Model:</code> / <code>Reviewer-Model:</code> line overrides this — and{" "}
+      <code>Model:</code> applies to both roles, so it can also make them the same.
     </p>
   );
 }
@@ -147,9 +148,10 @@ function reviewerModelWarning(roles: InstalledRoleModels): ReactNode {
 function smallModelAliasWarning(value: string | null): ReactNode {
   if (value === null || !isClaudeModelAlias(value)) return null;
   return (
-    <p className="settings-models-warning">
-      <code>{value}</code> is a model alias, not a full model id, so Mullion ignores it and Claude
-      Code uses its own default. Pick a full id (or Claude Code default) to clear this.
+    <p>
+      Claude Code's Small model <code>{value}</code> is a model alias, not a full model id, so
+      Mullion ignores it and Claude Code uses its own default. Pick a full id (or Claude Code
+      default) to clear this.
     </p>
   );
 }
@@ -189,7 +191,7 @@ export function ModelsSection() {
     workerCli: settings.taskMaster?.defaultAgent,
     // "hermes" is an HTTP reviewer, not a model CLI: it has no per-CLI model
     // here (its model is Review relay → Review policy → Model), so it must not
-    // be matched against any CLI card.
+    // be matched against any CLI here.
     reviewCli:
       settings.taskMaster?.defaultReviewAgent === "hermes"
         ? null
@@ -231,25 +233,23 @@ export function ModelsSection() {
 
   return (
     <SettingsForm>
-      <div className="settings-models-intro">
-        <p>
-          Defaults for new sessions and Task Master workers. A task's <code>Model:</code> (both
-          roles) or <code>Reviewer-Model:</code> line wins, and so does a launcher that passes{" "}
-          <code>--model</code>. Hermes reviews use Review relay → Review policy → Model.
-        </p>
-        {/* Above the tabs, so a warning shows whichever CLI is open, and always
-            mounted, so its arrival is announced. */}
-        <div role="status">
-          {reviewerModelWarning(installedRoles)}
-          {smallModelAliasWarning(settings.claudeCode.smallModel)}
-        </div>
-      </div>
+      <p className="settings-models-intro">
+        Defaults for new sessions and Task Master workers. A task's <code>Model:</code> (both roles)
+        or <code>Reviewer-Model:</code> line wins, and so does a launcher that passes{" "}
+        <code>--model</code>. Hermes reviews use Review relay → Review policy → Model.
+      </p>
       <Segmented
         ariaLabel="Agent CLI"
         value={cli.bin}
         onChange={setPicked}
         options={AGENT_CLIS.map(({ bin, label }) => ({ value: bin, label }))}
       />
+      {/* Shown whichever CLI is open. Below the tabs, or its arrival would move
+          them under a click; always mounted, so its arrival is announced. */}
+      <div role="status" className="settings-models-status">
+        {reviewerModelWarning(installedRoles)}
+        {smallModelAliasWarning(settings.claudeCode.smallModel)}
+      </div>
       {/* Keyed by CLI: an open Custom… field must not carry over to the next one. */}
       <Fragment key={cli.bin}>
         <SettingsGroup
