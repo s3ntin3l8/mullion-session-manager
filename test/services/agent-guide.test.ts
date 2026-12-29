@@ -50,6 +50,7 @@ describe("buildAgentGuideBlock (issue #949 tier-0 push)", () => {
     const block = buildAgentGuideBlock("/tmp/1.agent-guide.md", false);
     expect(block).toContain("Mullion-hosted session");
     expect(block).toContain(buildAgentGuidePointer("/tmp/1.agent-guide.md", false));
+    expect(block).toContain("`show_html` MCP tool / `mullion show-html`");
     expect(block).toContain("Mullion host skill");
   });
 
