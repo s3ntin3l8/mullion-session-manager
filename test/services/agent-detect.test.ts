@@ -187,10 +187,11 @@ describe("detectAgents", () => {
     expect(byId["agent:codex"].emits).toContain("turn_start");
     expect(byId["agent:opencode"].emits).toContain("permission_request");
     expect(byId["agent:agy"].emits).toContain("file_change");
-    // No hook adapter at all for these two — always an empty capability
+    // No hook adapter at all for these three — always an empty capability
     // list, regardless of whether the binary is actually installed.
     expect(byId["agent:gemini"].emits).toEqual([]);
     expect(byId["agent:pi"].emits).toEqual([]);
+    expect(byId["agent:grok"].emits).toEqual([]);
   });
 
   it("includes both shell and agent kinds across the full known set", async () => {
@@ -270,6 +271,8 @@ describe("agent version detection (issue #3812)", () => {
       agy: "1.5.25\n",
       pi: "1.6.0\n",
       mcode: "0.7.6\n",
+      // Two versions on one line; the CLI's own is the first.
+      grok: "grok 2.0.31 (6601fc1d2a9d, public 1.0.122) [unified]\n",
     };
     const results = await detectAgents();
     const versions = Object.fromEntries(
@@ -283,6 +286,7 @@ describe("agent version detection (issue #3812)", () => {
       agy: "1.5.25",
       pi: "1.6.0",
       mcode: "0.7.6",
+      grok: "2.0.31",
     });
     // Every version probe is the CLI's own pure `--version` query — never a
     // server start or a session.

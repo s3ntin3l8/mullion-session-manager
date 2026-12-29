@@ -54,9 +54,10 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
-const { clearAgentsCacheForTests } = await import("../../src/services/agent-detect.js");
+const { clearAgentsCacheForTests, KNOWN_AGENTS } =
+  await import("../../src/services/agent-detect.js");
 
-const KNOWN_BINARY_COUNT = 9; // 2 shells + 7 agents, see agent-detect.ts
+const KNOWN_BINARY_COUNT = 2 + KNOWN_AGENTS.length; // 2 shells + the agents
 
 describe("agents route", () => {
   beforeEach(() => {

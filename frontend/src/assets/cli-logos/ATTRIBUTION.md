@@ -2,9 +2,9 @@
 
 The icons in this directory identify third-party CLI tools that this project can
 launch as sessions (Claude Code, Codex, opencode, Gemini CLI, Antigravity, Pi Coding
-Agent, MiniMax Code). They are used solely to identify those tools in the session
-launcher UI and are not modified beyond format conversion, except
-`pi-coding-agent-light.svg` (see below).
+Agent, MiniMax Code, Grok Build). They are used solely to identify those tools in the
+session launcher UI and are not modified beyond format conversion, except
+`pi-coding-agent-light.svg`, `grok-light.svg` and `grok-dark.svg` (see below).
 
 ## homarr-labs/dashboard-icons — Apache License 2.0
 
@@ -27,9 +27,12 @@ way opencode's native light/dark pair is used elsewhere in this directory.
 
 ## lobehub/lobe-icons (`@lobehub/icons-static-svg`) — MIT License
 
-Files: `codex-color.svg`, `antigravity-color.svg`.
+Files: `codex-color.svg`, `antigravity-color.svg`, `grok-light.svg`, `grok-dark.svg`.
 
 Source: https://github.com/lobehub/lobe-icons
+
+The two grok files are the source's `grok.svg` with its `currentColor` fill set to
+`#171717` (light theme) and `#ffffff` (dark theme): an `<img>` cannot inherit a color.
 
 License: MIT License — full text in [`LICENSE-MIT`](./LICENSE-MIT).
 
@@ -41,6 +44,6 @@ Copyright (c) 2023 LobeHub
 
 All product names, logos, and brand marks referenced here are trademarks of their
 respective owners (Anthropic, OpenAI, the opencode project, Google, Google DeepMind,
-MiniMax, earendil-works/the Pi Coding Agent project). Their use here is nominative — to
+MiniMax, xAI, earendil-works/the Pi Coding Agent project). Their use here is nominative — to
 identify the actual CLI a launcher entry starts — and does not imply sponsorship or
 endorsement of this project.
