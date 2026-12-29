@@ -115,6 +115,8 @@ export function useBranchPreview(projectId: number) {
           `Could not preview ${target.kind === "pr" ? `#${target.number}` : target.branch}`,
           previewErrorMessage(err),
         );
+        // For a caller that says more about one refusal than the message does.
+        return err instanceof ApiError ? err.code : undefined;
       } finally {
         done = true;
         clearInterval(poll);

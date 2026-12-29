@@ -66,9 +66,15 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
     featureMode: true,
     featureWorkerIdle: true,
     featureStopKind: "preview",
-    featureStopNote:
-      "The schedule form and the runner are in the feature branch. Open the preview and " +
-      "try a daily export. Continue when the times read right.",
+    featureStopNote: [
+      "**New:** the schedule form and the runner.",
+      "",
+      "- Open the export page and create a daily export.",
+      "- The next run time should read right.",
+      "",
+      "**Not final:** the email is still in review. Do the times read right?",
+    ].join("\n"),
+    branchName: "mullion/task-904-scheduled-exports",
     needsHumanReason: "feature-stop",
     featureParts: [
       part("model", "Store the schedules", "merged", 41, 51),

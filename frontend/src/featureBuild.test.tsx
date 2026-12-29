@@ -205,6 +205,77 @@ describe("a stop in the task detail", () => {
   });
 });
 
+describe("a preview stop", () => {
+  const atPreview = (over: Partial<Task> = {}) =>
+    build({
+      featureStopKind: "preview",
+      projectId: 3,
+      branchName: "mullion/task-70",
+      prNumber: 12,
+      ...over,
+    });
+  const preview = { slug: "s" } as Awaited<ReturnType<typeof api.createPrPreview>>;
+  const prPreview = vi.spyOn(api, "createPrPreview");
+  const branchPreview = vi.spyOn(api, "createBranchPreview");
+  const openPreview = vi.fn();
+  const openSettings = vi.fn();
+
+  beforeEach(() => {
+    prPreview.mockReset().mockResolvedValue(preview);
+    branchPreview.mockReset().mockResolvedValue(preview);
+    openPreview.mockClear();
+    seed([]);
+    useDashboardStore.setState({
+      requestOpenPreview: openPreview,
+      openProjectSettings: openSettings,
+      refreshPreviews: vi.fn(async () => {}),
+      reportError: vi.fn(),
+    });
+  });
+
+  const click = () => userEvent.click(screen.getByRole("button", { name: "Open preview" }));
+
+  it("opens the preview of the feature pull request", async () => {
+    render(<FeatureStopReply task={atPreview()} />);
+    await click();
+    expect(prPreview).toHaveBeenCalledWith(3, 12);
+    expect(openPreview).toHaveBeenCalledWith({
+      projectId: 3,
+      slug: "s",
+      branch: "mullion/task-70",
+    });
+  });
+
+  it("uses the task's branch while there is no pull request", async () => {
+    render(<FeatureStopReply task={atPreview({ prNumber: null })} />);
+    await click();
+    expect(branchPreview).toHaveBeenCalledWith(3, "mullion/task-70");
+    expect(prPreview).not.toHaveBeenCalled();
+  });
+
+  it.each(["plan", "question"] as const)("has no button at a %s stop", (featureStopKind) => {
+    render(<FeatureStopReply task={atPreview({ featureStopKind })} />);
+    expect(screen.queryByRole("button", { name: "Open preview" })).toBeNull();
+  });
+
+  it("links to the Dock settings without a preview control", async () => {
+    prPreview.mockRejectedValue(new ApiError("none", 409, "no_preview_control"));
+    render(<FeatureStopReply task={atPreview()} />);
+    await click();
+    expect((await screen.findByRole("alert")).textContent).toContain("no dock control");
+    await userEvent.click(screen.getByRole("button", { name: "Dock settings" }));
+    expect(openSettings).toHaveBeenCalledWith(3, "dock");
+  });
+
+  it("renders the note as markdown, with HTML as text", () => {
+    const note = "**New**\n\n- one <img src=x>";
+    const { container } = render(<FeatureStopReply task={atPreview({ featureStopNote: note })} />);
+    expect(container.querySelector(".feature-stop-note strong")?.textContent).toBe("New");
+    expect(screen.getByRole("listitem").textContent).toBe("one <img src=x>");
+    expect(container.querySelector("img")).toBeNull();
+  });
+});
+
 describe("the parts in the task detail", () => {
   it("lists title, state, sub-issue, pull request and child session", async () => {
     const open = vi.fn();

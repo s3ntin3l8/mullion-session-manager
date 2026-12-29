@@ -5,15 +5,68 @@ import { useState } from "react";
 import { api } from "../api/index.js";
 import type { Session, Task } from "../api/index.js";
 import { featureProgress, featureStopText, PART_STATE_TEXT } from "../featureBuild.js";
+import { INSTALLING_LABEL, targetKey, useBranchPreview } from "../hooks/useBranchPreview.js";
+import type { BranchPreviewTarget } from "../hooks/useBranchPreview.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 import { ErrorText } from "../ui/ErrorText.js";
 import { ExternalLinkIcon } from "../ui/icons.js";
+import { Markdown } from "../ui/Markdown.js";
 import { SidebarSection, StatusChip } from "../ui/sidebar/index.js";
 import { FeatureBuildControl } from "../unified-board/FeatureBuildControl.js";
 import { safeGithubUrl } from "../needsHuman.js";
 
 const MAX_REPLY = 4_000;
+
+/** "Open preview" at a preview stop: the feature pull request, or its branch before there is one. */
+function FeaturePreview({ task }: { task: Task }) {
+  const { open, starting, installing } = useBranchPreview(task.projectId);
+  const [noControl, setNoControl] = useState(false);
+  const branch = task.branchName;
+  if (!branch) return null;
+  const target: BranchPreviewTarget =
+    task.prNumber === null
+      ? { kind: "branch", branch }
+      : { kind: "pr", number: task.prNumber, branch };
+  const busy = starting.has(targetKey(target));
+
+  const start = async () => {
+    if (busy) return;
+    setNoControl(false);
+    // No existing preview is passed, so the server brings the branch up to date.
+    setNoControl((await open(target, null)) === "no_preview_control");
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="notif-gate-btn"
+        aria-disabled={busy}
+        onClick={() => void start()}
+      >
+        {installing.has(targetKey(target))
+          ? INSTALLING_LABEL
+          : busy
+            ? "Starting preview…"
+            : "Open preview"}
+      </button>
+      {noControl && (
+        <div role="alert">
+          This project has no dock control that serves previews. Set one up in its{" "}
+          <button
+            type="button"
+            className="sb-link"
+            onClick={() => useDashboardStore.getState().openProjectSettings(task.projectId, "dock")}
+          >
+            Dock settings
+          </button>
+          .
+        </div>
+      )}
+    </>
+  );
+}
 
 /** The orchestrator's note at a stop, a field for feedback, and "Continue". */
 export function FeatureStopReply({ task }: { task: Task }) {
@@ -41,7 +94,10 @@ export function FeatureStopReply({ task }: { task: Task }) {
   return (
     <div className="sc-callout sc-callout--warn feature-stop" data-testid="feature-stop">
       <strong role="status">{stop}</strong>
-      {task.featureStopNote && <div className="feature-stop-note">{task.featureStopNote}</div>}
+      {task.featureStopNote && (
+        <Markdown text={task.featureStopNote} className="feature-stop-note" />
+      )}
+      {task.featureStopKind === "preview" && <FeaturePreview task={task} />}
       <label className="feature-stop-label" htmlFor={`feature-reply-${task.id}`}>
         Feedback (optional)
       </label>

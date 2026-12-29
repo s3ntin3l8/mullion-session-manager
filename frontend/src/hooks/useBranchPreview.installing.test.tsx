@@ -40,7 +40,7 @@ describe("useBranchPreview: installing (#3588)", () => {
       { projectId: 1, hostId: "local", dockControlId: null, branch: "feat/x", startedAt: 1 },
     ];
     const { result } = renderHook(() => useBranchPreview(1));
-    let opened!: Promise<void>;
+    let opened!: Promise<unknown>;
     act(() => {
       opened = result.current.open({ kind: "branch", branch: "feat/x" }, undefined);
     });
@@ -58,7 +58,7 @@ describe("useBranchPreview: installing (#3588)", () => {
 
   it("reports a failed recipe's reason", async () => {
     const { result } = renderHook(() => useBranchPreview(1));
-    let opened!: Promise<void>;
+    let opened!: Promise<unknown>;
     act(() => {
       opened = result.current.open({ kind: "branch", branch: "feat/x" }, undefined);
     });
