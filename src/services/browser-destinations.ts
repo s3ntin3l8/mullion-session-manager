@@ -12,6 +12,7 @@ import {
   getOrCreateProjectPreview,
   getOrCreatePortPreview,
   isPortPreviewBranch,
+  notServingBranchPreview,
   readProjectPreviewTargets,
 } from "./preview-registry.js";
 import { resolvePreviewTarget } from "./preview-upstream.js";
@@ -82,30 +83,12 @@ function runningDockCommands(app: FastifyInstance, projectId: number): RunningDo
         eq(sessions.projectId, projectId),
         eq(sessions.kind, "dock"),
         eq(sessions.status, "active"),
+        notServingBranchPreview,
       ),
     )
     .all();
-  if (rows.length === 0) return [];
-  const branchBound = new Set(
-    app.db
-      .select({ sessionId: previews.sessionId, branch: previews.branch })
-      .from(previews)
-      .where(
-        and(
-          eq(previews.projectId, projectId),
-          inArray(
-            previews.sessionId,
-            rows.map((r) => r.id),
-          ),
-        ),
-      )
-      .all()
-      .filter((p) => p.branch !== CHECKOUT_BRANCH && !isPortPreviewBranch(p.branch))
-      .map((p) => p.sessionId),
-  );
   const out: RunningDock[] = [];
   for (const row of rows.sort((a, b) => a.id - b.id)) {
-    if (branchBound.has(row.id)) continue;
     // A Compose service's log stream is listed as the service itself.
     if (row.dockControlId?.startsWith("docker:")) continue;
     if (row.name?.startsWith(DOCKER_STACK_SESSION_NAME_PREFIX)) continue;

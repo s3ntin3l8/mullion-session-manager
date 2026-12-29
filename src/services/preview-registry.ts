@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import crypto from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { previews, projectPreviewTargets, projects, sessions } from "../db/schema.js";
 import { resolveSessionHostId } from "./session-live-info.js";
 
@@ -38,6 +38,17 @@ type PreviewRow = typeof previews.$inferSelect;
 
 /** The `previews.branch` sentinel for the project-checkout preview (schema.ts). */
 export const CHECKOUT_BRANCH = "";
+
+/**
+ * Holds for a `sessions` row that is not bound to a branch preview. Such a
+ * session listens on a port Mullion picked for that one start, so it is never
+ * the project's dev server (#4840). `port:` rows are port previews, not branches.
+ */
+export const notServingBranchPreview = sql`not exists (
+  select 1 from ${previews}
+  where ${previews.sessionId} = ${sessions.id} and ${previews.kind} = 'project'
+    and ${previews.branch} <> ${CHECKOUT_BRANCH} and ${previews.branch} not like 'port:%'
+)`;
 
 /**
  * #3003 — the `previews.branch` key of a running service's port preview,
