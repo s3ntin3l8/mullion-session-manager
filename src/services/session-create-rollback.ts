@@ -16,6 +16,8 @@ import { clearRunningSetup } from "./setup-recipe.js";
 
 // What createSessionRecordInner has created so far and so must unwind.
 export interface CreateRollback {
+  /** Ends the create's hold on a preview control's port. */
+  releasePort?: () => void;
   /** The host the session's SCOPE was created on — the placement host. */
   hostId?: string;
   /**

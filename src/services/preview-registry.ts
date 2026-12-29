@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import crypto from "node:crypto";
+import { PICKED_PORT_ENV_KEY } from "./session-env-keys.js";
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { previews, projectPreviewTargets, projects, sessions } from "../db/schema.js";
 import { resolveSessionHostId } from "./session-live-info.js";
@@ -49,6 +50,18 @@ export const notServingBranchPreview = sql`not exists (
   where ${previews.sessionId} = ${sessions.id} and ${previews.kind} = 'project'
     and ${previews.branch} <> ${CHECKOUT_BRANCH} and ${previews.branch} not like 'port:%'
 )`;
+
+/** One value of a session's `env` column, null when the column is not JSON: a
+ * corrupt row must not fail the whole query (`parseEnvColumn` tolerates it). */
+export function sessionEnvValue(key: string) {
+  return sql<
+    string | null
+  >`case when json_valid(${sessions.env}) then json_extract(${sessions.env}, ${`$.${key}`}) end`;
+}
+
+/** As `notServingBranchPreview`, for a direct dock start on a port Mullion
+ * picked (`MULLION_PICKED_PORT`, session-env-keys.ts). */
+export const notOnPickedPort = sql`${sessionEnvValue(PICKED_PORT_ENV_KEY)} is null`;
 
 /**
  * #3003 — the `previews.branch` key of a running service's port preview,

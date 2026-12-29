@@ -185,10 +185,11 @@ fatal: invalid reference: x` —
 
 ### Port conflicts
 
-Mullion never picks a dev-server port, so two sessions for one control (two
+Mullion picks a port only for a preview control (see "Branch previews and
+`PORT`" below), so two sessions for one control with a fixed port (two
 worktrees, a second tab, `mullion dock start`, MCP `start_dock_session`) can
-race for it. When a control sets `port` — or, for the project's preview-flagged
-(or only) control, when the project's `devServerUrl` is a bare port — Mullion
+race for it. When a control sets `port` — or, for the project's only control
+when it is not preview-flagged, when `devServerUrl` is a bare port — Mullion
 probes `127.0.0.1:<port>` before spawning a dock session. If it is taken, the
 start is refused with `409 { "code": "port_in_use", "port", "holderSessionId"? }`
 and nothing is spawned. `holderSessionId` is a live Mullion session whose
@@ -275,9 +276,16 @@ than a fixed port, on IPv4 loopback (a bare `localhost` can bind `::1` only):
 }
 ```
 
+A control marked `"preview": true` also gets `PORT` when it is started
+directly: Start in the Dock or the right sidebar, `start_dock_session`, and
+switching its branch or restarting it. It is the control's own `port` if it has
+one, otherwise a free port on the host it runs on, picked with the same
+allocation as branch previews, so the two never share one. The run's row offers
+**Open in browser** once its output names the port. A port Mullion picked is
+never offered as the project's dev server.
+
 The control's own `env` is kept, with `PORT` set on top. A control can't set
-`PORT` itself (it is a reserved session env key); only the branch preview
-supplies it. See
+`PORT` itself (it is a reserved session env key); only Mullion supplies it. See
 [`browser-previews.md`](browser-previews.md)'s "Branch previews" for the full
 behavior.
 

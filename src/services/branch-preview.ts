@@ -13,7 +13,6 @@ import {
 import { clearStalePreviewCheckout } from "./checkout-removal.js";
 import { listActiveSessionsWithProject } from "./project-records.js";
 import {
-  allocateHostPreviewPort,
   ensureHostBranch,
   fetchHostForkPreviewBranch,
   isHostRejection,
@@ -24,7 +23,6 @@ import {
   bindBranchPreview,
   findBranchPreview,
   isPortPreviewBranch,
-  listUpstreamPorts,
   upsertBranchPreview,
   type PreviewSummary,
 } from "./preview-registry.js";
@@ -34,6 +32,7 @@ import { resolveSessionHostId } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
 import { MAX_SESSION_ENV_ENTRIES } from "./session-limits.js";
 import { hasRoomForPreviewPort } from "./session-env-keys.js";
+import { reservePreviewPort } from "./preview-port-reservation.js";
 
 /*
  * Branch-scoped previews (issues #2016/#2018).
@@ -296,10 +295,6 @@ async function ensureBranch(
   return result.value;
 }
 
-// Ports handed out to a create that hasn't bound its row yet, per host: the
-// same port number on two hosts is not a conflict.
-const reservedPorts = new Map<string, Set<number>>();
-
 // Concurrent requests for the same (project, branch) share one create: the
 // row upsert alone would keep the table consistent, but both callers would
 // still each allocate a port and spawn a dev server.
@@ -407,51 +402,18 @@ async function createBranchPreview(
   );
 
   // Held from allocation until the row is bound: concurrent creates for
-  // different branches don't share the inflight entry, and would otherwise
-  // only see each other's ports once bound.
-  // The port is picked on the host the dev server runs on, outside every
-  // port already bound or reserved there; the inventory itself is the
-  // primary's (the agent's allocator is stateless).
-  // The set is never dropped from the map (one per host): deleting it once
-  // empty would orphan the reference a concurrent create still holds.
-  let held = reservedPorts.get(hostId);
-  if (!held) reservedPorts.set(hostId, (held = new Set<number>()));
-  const reserved = held;
-  // Allocate-and-reserve is serialized per host: two creates asking at once
-  // would otherwise each send a `taken` without the other's port (a full
-  // round trip apart on an agent) and be handed the same one.
-  const port = await serializedPerHost(hostId, async () => {
-    const allocated = await allocateHostPreviewPort(
-      app,
-      hostId,
-      new Set([...listUpstreamPorts(app, hostId), ...reserved]),
-    );
-    if (!allocated.ok) throw hostFailure(allocated, "pick a port for the preview");
-    if (allocated.value === null || reserved.has(allocated.value)) {
-      throw new BranchPreviewError("start_failed", "No free port for the preview on its host");
-    }
-    reserved.add(allocated.value);
-    return allocated.value;
-  });
+  // different branches don't share the inflight entry.
+  const reserved = await reservePreviewPort(app, hostId);
+  if (!reserved.ok) throw hostFailure(reserved, "pick a port for the preview");
+  if (!reserved.value) {
+    throw new BranchPreviewError("start_failed", "No free port for the preview on its host");
+  }
+  const { port, release } = reserved.value;
   try {
     return await startOnPort(app, projectId, hostId, branch, control, port);
   } finally {
-    reserved.delete(port);
+    release();
   }
-}
-
-// One allocation in flight per host (see above). Like `reservedPorts`, an
-// entry per host, never dropped; a failed allocation does not block the next.
-const allocationQueues = new Map<string, Promise<unknown>>();
-
-function serializedPerHost<T>(hostId: string, fn: () => Promise<T>): Promise<T> {
-  const previous = allocationQueues.get(hostId) ?? Promise.resolve();
-  const run = previous.then(fn, fn);
-  allocationQueues.set(
-    hostId,
-    run.catch(() => undefined),
-  );
-  return run;
 }
 
 async function startOnPort(

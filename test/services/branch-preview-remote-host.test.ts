@@ -4,6 +4,7 @@ import type * as RemoteHostClientModule from "../../src/services/remote-host-cli
 import { previews, projects, sessions } from "../../src/db/schema.js";
 import { eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { POST } from "../helpers/inject.js";
 
 // Issue #3428 — a REMOTE project's branch preview, through POST /api/previews:
 // the dock controls, the branch, the stale worktree and the port all go to the
@@ -49,6 +50,7 @@ const lifecycle = await import("../../src/services/session-lifecycle.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
 const sessionBrowsers = await import("../../src/services/session-browsers.js");
 const { HostRequestError } = await import("../../src/services/remote-host-client.js");
+const { getOrCreateBranchPreview } = await import("../../src/services/branch-preview.js");
 const { dockPreviewWorktreePath } = await import("../../src/services/git-worktree.js");
 const { bindBranchPreview, upsertBranchPreview } =
   await import("../../src/services/preview-registry.js");
@@ -478,5 +480,42 @@ describe("branch previews on a remote host (#3428)", () => {
     expect(row.upstreamPort).toBe(42000);
     const [bound] = app.db.select().from(sessions).where(eq(sessions.id, row.sessionId!)).all();
     expect(bound.hostId).toBe(hostId);
+  });
+
+  it("gives a preview control started directly a port beside the running branch preview", async () => {
+    const { projectId, hostId } = await remoteProject();
+    const row = upsertBranchPreview(app, projectId, "feat/x");
+    const owner = app.db
+      .insert(sessions)
+      .values({ projectId, command: "vite", kind: "dock", hostId, status: "active" })
+      .returning()
+      .get();
+    bindBranchPreview(app, row.slug, { sessionId: owner.id, upstreamPort: 41111 });
+    scriptAgent(41222);
+    agent.scripted["config.dock"] = () => [
+      { id: "web", title: "Web", command: "vite", preview: true },
+    ];
+    agent.scripted["sessions.spawn"] = () => ({});
+    const start = () =>
+      POST(app, "/api/sessions", {
+        projectId,
+        command: "vite",
+        kind: "dock",
+        dockControlId: "web",
+      });
+
+    const first = await start();
+    expect(first.statusCode).toBe(201);
+    // Allocated on the project's host, outside the branch preview's port.
+    const takenBy = () =>
+      agent.calls.filter((c) => c.method === "config.allocatePreviewPort").at(-1)!.args[0];
+    expect([...(takenBy() as Iterable<number>)]).toContain(41111);
+    const stored = app.db.select().from(sessions).where(eq(sessions.id, first.json().id)).get()!;
+    expect(JSON.parse(stored.env!)).toMatchObject({ PORT: "41222" });
+
+    // The next allocation also avoids the port that direct start holds.
+    scriptAgent(41333);
+    await getOrCreateBranchPreview(app, projectId, "feat/y").catch(() => undefined);
+    expect([...(takenBy() as Iterable<number>)]).toContain(41222);
   });
 });

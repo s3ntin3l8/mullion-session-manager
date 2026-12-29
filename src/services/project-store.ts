@@ -9,7 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { projects, sessions, webhookRegistrations } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
-import { notServingBranchPreview } from "./preview-registry.js";
+import { notOnPickedPort, notServingBranchPreview } from "./preview-registry.js";
 
 export type ProjectRow = typeof projects.$inferSelect;
 export type ProjectInsert = typeof projects.$inferInsert;
@@ -116,7 +116,7 @@ export function listSessionsForProject(app: FastifyInstance, projectId: number):
 }
 
 /**
- * The active dock sessions (branch previews left out), grouped project id ->
+ * The active dock sessions (branch previews and picked ports left out), by project id ->
  * host id -> session ids (as strings). The host is the SESSION's own (its recorded host, else its
  * project's), not the project's: a project can run a dock session on another
  * host than the one it lives on, and the session's output is only readable on
@@ -131,7 +131,14 @@ export function dockSessionIdsByProject(app: FastifyInstance): Map<number, Map<s
     })
     .from(sessions)
     .leftJoin(projects, eq(sessions.projectId, projects.id))
-    .where(and(eq(sessions.kind, "dock"), eq(sessions.status, "active"), notServingBranchPreview))
+    .where(
+      and(
+        eq(sessions.kind, "dock"),
+        eq(sessions.status, "active"),
+        notServingBranchPreview,
+        notOnPickedPort,
+      ),
+    )
     .all();
   const byProject = new Map<number, Map<string, string[]>>();
   for (const session of active) {

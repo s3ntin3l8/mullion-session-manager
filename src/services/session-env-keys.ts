@@ -80,9 +80,16 @@ export function isReservedSessionEnvKey(key: string): boolean {
  * cap: an agent host refuses more entries at spawn and on every reattach, so a
  * `previewPort` caller checks this first to refuse with a readable message.
  */
-export function hasRoomForPreviewPort(env: Record<string, string> | undefined): boolean {
-  return Object.keys(env ?? {}).length < MAX_SESSION_ENV_ENTRIES;
+export function hasRoomForPreviewPort(
+  env: Record<string, string> | undefined,
+  entries = 1,
+): boolean {
+  return Object.keys(env ?? {}).length + entries <= MAX_SESSION_ENV_ENTRIES;
 }
+
+/** Set beside `PORT` when Mullion picked it for a direct dock start
+ * (dock-preview-port.ts); `MULLION_` keys are reserved, so no caller can. */
+export const PICKED_PORT_ENV_KEY = "MULLION_PICKED_PORT";
 
 /**
  * The env a session create launches with (issue #3555): the caller's `env`,

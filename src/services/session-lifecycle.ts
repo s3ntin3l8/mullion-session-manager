@@ -1,3 +1,4 @@
+import { withDockPreviewPort } from "./dock-preview-port.js";
 import { announcePartsOf, linkPart } from "./task-parts.js";
 import { launchingSessionIds } from "./session-attach.js";
 import { partSlotRefusal, placeSession, refuseForSlot } from "./session-part-slot.js";
@@ -218,6 +219,8 @@ async function createOrRollBack(
     throw err;
   } finally {
     if (rb.sessionId !== undefined) launchingSessionIds(app).delete(rb.sessionId);
+    // The row's env holds the port from the insert on.
+    rb.releasePort?.();
     // From here an unsettled handoff is the recovery pass's (issue #4152).
     if (rb.handoffId !== undefined) releaseHandoff(rb.handoffId);
   }
@@ -354,6 +357,16 @@ async function createSessionRecordInner(
     return hostUpdating(app, placementHost);
   }
   rb.hostId = placementHost;
+
+  // A preview control started from the Dock gets its `PORT` here, before the
+  // host check below so that the check covers the env.
+  const port = await withDockPreviewPort(app, params, placementHost, placement.cwd);
+  if (!port.ok) return { ok: false, reason: "spawn-failed", detail: port.detail };
+  rb.releasePort = port.release;
+  if (port.env !== params.env) {
+    params.env = port.env;
+    needs.requiredLaunchOptions = [...new Set([...launchOptions, "env" as const])];
+  }
 
   // Issue #2569 — whichever way the host was chosen, it must negotiate what
   // this launch needs BEFORE the worktree is cut or the row inserted: an
