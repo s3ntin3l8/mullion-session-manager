@@ -749,8 +749,8 @@ ends without a merge (**Stop feature build**, or the epic's task is cancelled),
 those sub-issues get a second comment and leave In review, for the status of
 their own task, else Backlog. Both are best effort.
 
-A person approves the pull request: auto-approve never does, also in a project
-that has it on. Its description only refers to the epic (`Refs #N`), so the
+A person approves the feature's pull request: auto-approve never does, also in a
+project that has it on. Its description only refers to the epic (`Refs #N`), so the
 merge closes nothing by itself. After the merge Mullion:
 
 - closes every sub-issue whose part merged, with a comment that links the pull

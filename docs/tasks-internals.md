@@ -2335,6 +2335,8 @@ above, which are unchanged.
 A feature build also writes to the epic's direct sub-issues, which need not
 have a task (`task-feature-sub-issues.ts`, #4854). The write is recorded in
 `githubStatusSeen` of a sub-issue's own task, which keeps its status.
+Which sub-issues are marked is read from the newer of the two comments on each,
+not from the parts, which a later plan edit changes.
 
 | Feature build                           | Sub-issue status                     |
 | --------------------------------------- | ------------------------------------ |

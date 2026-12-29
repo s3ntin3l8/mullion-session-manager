@@ -5,8 +5,9 @@
 
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { projects, type tasks } from "../db/schema.js";
+import { projects, tasks } from "../db/schema.js";
 import { createComment } from "./github-write.js";
+import { listIssueComments } from "./github.js";
 import { fetchEpicSubIssues } from "./task-feature-context.js";
 import { isIssueUrl } from "./task-feature-hold.js";
 import { queueSubIssueStatus } from "./task-issue-status.js";
@@ -58,6 +59,24 @@ function builtIssues(parts: TaskPart[]): number[] {
 // One write at a time per feature build, so a stop cannot overtake a merge.
 const lanes = new Map<number, Promise<void>>();
 
+const mergedNote = (epic: number | null) => `Merged into the feature branch of #${epic} in `;
+const stoppedNote = (epic: number | null) =>
+  `The feature build of #${epic} was stopped. This part is not on the default branch.`;
+
+/** Whether the sub-issue is marked as built: the newer of the two comments says
+ * so. GitHub keeps this, because a later plan edit changes what the parts say. */
+async function isMarked(
+  { token, ref }: Awaited<ReturnType<typeof fetchEpicSubIssues>>,
+  epic: number | null,
+  number: number,
+): Promise<boolean> {
+  const comments = await listIssueComments(token, ref.owner, ref.repo, number, 100);
+  const last = comments.findLast(
+    (c) => c.body.startsWith(mergedNote(epic)) || c.body === stoppedNote(epic),
+  );
+  return last !== undefined && last.body !== stoppedNote(epic);
+}
+
 /** Runs `write` for those of `numbers` that are direct sub-issues of the epic,
  * in its own repository: a part's issue number is what an agent wrote. */
 function forSubIssues(
@@ -90,11 +109,15 @@ function forSubIssues(
  * feature has merged, when the sub-issue is about to be closed.
  */
 export function noteBuiltSubIssues(app: FastifyInstance, task: TaskRow, before: TaskPart[]): void {
-  if (task.mergedAt !== null) return;
+  // Read again: the caller's row can be older than a stop.
+  const now = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
+  if (!now?.featureMode || now.mergedAt !== null) return;
   const parts = listTaskParts(app.db, task.id);
   const old = builtIssues(before);
   const fresh = builtIssues(parts).filter((number) => !old.includes(number));
-  forSubIssues(app, task, fresh, async ({ repo, token, ref }, number) => {
+  forSubIssues(app, task, fresh, async (at, number) => {
+    if (await isMarked(at, task.issueNumber, number)) return;
+    const { repo, token, ref } = at;
     const links = parts
       .filter((p) => p.issueNumber === number && p.state === "merged")
       .flatMap((p) => p.prUrl ?? []);
@@ -106,7 +129,7 @@ export function noteBuiltSubIssues(app: FastifyInstance, task: TaskRow, before: 
         ref.owner,
         ref.repo,
         number,
-        `Merged into the feature branch of #${task.issueNumber} in ${links.join(" and ")}. This issue closes when the feature is merged.`,
+        `${mergedNote(task.issueNumber)}${links.join(" and ")}. This issue closes when the feature is merged.`,
       ),
     ]);
   });
@@ -115,17 +138,13 @@ export function noteBuiltSubIssues(app: FastifyInstance, task: TaskRow, before: 
 /** The build ends without a merge: says so on the sub-issues marked above. */
 export function noteFeatureBuildStopped(app: FastifyInstance, task: TaskRow): void {
   if (task.mergedAt !== null) return;
-  const built = builtIssues(listTaskParts(app.db, task.id));
-  forSubIssues(app, task, built, async ({ repo, token, ref }, number) => {
+  const named = listTaskParts(app.db, task.id).flatMap((p) => p.issueNumber ?? []);
+  forSubIssues(app, task, named, async (at, number) => {
+    if (!(await isMarked(at, task.issueNumber, number))) return;
+    const { repo, token, ref } = at;
     await Promise.all([
       queueSubIssueStatus(app, { token, repo, number, projectId: task.projectId }, null),
-      createComment(
-        token,
-        ref.owner,
-        ref.repo,
-        number,
-        `The feature build of #${task.issueNumber} was stopped. This part is not on the default branch.`,
-      ),
+      createComment(token, ref.owner, ref.repo, number, stoppedNote(task.issueNumber)),
     ]);
   });
 }

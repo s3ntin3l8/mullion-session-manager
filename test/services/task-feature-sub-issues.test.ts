@@ -1,7 +1,8 @@
 // #4854 — what a feature build shows on its sub-issues before it ends: through
 // the `pull_request` webhook, the sweep and the issue poll. GitHub stubbed.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
+import type * as Github from "../../src/services/github.js";
 import type * as GithubIntegration from "../../src/services/github-integration.js";
 import type * as GithubWrite from "../../src/services/github-write.js";
 
@@ -9,6 +10,11 @@ const github = vi.hoisted(() => ({
   request: vi.fn(),
   graphql: vi.fn(),
   createComment: vi.fn(),
+  listIssueComments: vi.fn(),
+}));
+vi.mock("../../src/services/github.js", async (io) => ({
+  ...(await io<typeof Github>()),
+  listIssueComments: github.listIssueComments,
 }));
 vi.mock("../../src/services/github-request.js", () => ({ githubRequest: github.request }));
 vi.mock("../../src/services/github-integration.js", async (io) => ({
@@ -23,9 +29,10 @@ vi.mock("../../src/services/github-write.js", async (io) => ({
 }));
 
 const { buildTestApp } = await import("../helpers/app.js");
-const { projects, tasks, taskParts } = await import("../../src/db/schema.js");
+const { projects, sessions, tasks, taskParts } = await import("../../src/db/schema.js");
 const { createMatchingGitRepo, deliver, useWebhooksDb } =
   await import("../helpers/webhooks-routes.js");
+const { setTaskParts, listTaskParts } = await import("../../src/services/task-parts.js");
 const { settleMergedParts } = await import("../../src/services/task-part-push.js");
 const { stopFeatureBuild } = await import("../../src/services/task-feature-mode.js");
 const { syncUnlabeledIssueToLocal, FAILURE_REASON_LABEL_LOST } =
@@ -41,18 +48,30 @@ const STATUSES = [
 
 describe("sub-issues of a feature build", () => {
   useWebhooksDb();
+  // The plan update route refuses a host with Task Master off.
+  beforeAll(() => void vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true"));
+  afterAll(() => vi.unstubAllEnvs());
 
   /** Status id of each issue on the fake GitHub. */
   let shown: Map<number, string>;
   let comments: [number, string][];
+  /** Every comment ever written; `comments` is emptied between steps. */
+  let thread: [number, string][];
 
   beforeEach(() => {
     resetIssueStatusStateForTests();
     shown = new Map();
     comments = [];
+    thread = [];
     github.createComment.mockReset().mockImplementation(async (_t, _o, _r, n, body) => {
       comments.push([n, body]);
+      thread.push([n, body]);
     });
+    github.listIssueComments
+      .mockReset()
+      .mockImplementation(async (_t, _o, _r, n) =>
+        thread.filter(([on]) => on === n).map(([, body]) => ({ body })),
+      );
     github.graphql.mockReset().mockImplementation(async (_t, query: string, vars) => {
       if (query.startsWith("mutation")) return shown.set(Number(vars.issueId), vars.statusId);
       const status = { id: shown.get(vars.number) ?? "backlog" };
@@ -107,7 +126,32 @@ describe("sub-issues of a feature build", () => {
       reconcileIssueStatus(app, project.id, ref, 8, seen, true, Date.now() + 10 * 60_000);
       return app.db.select().from(tasks).where(eq(tasks.id, sub.id)).get()!;
     };
-    return { app, epic, merge, poll, repo: `acme/${repo}`, projectId: project.id };
+    /** The plan update, as the build's orchestrator session sends it. */
+    const plan = (parts: [key: string, issue: number, dropped?: boolean][]) => {
+      const session = app.db
+        .insert(sessions)
+        .values({ projectId: project.id, command: "claude" })
+        .returning()
+        .get();
+      app.db
+        .update(tasks)
+        .set({ status: "in_progress", sessionId: session.id })
+        .where(eq(tasks.id, epic.id))
+        .run();
+      return app.inject({
+        method: "PUT",
+        url: `/api/sessions/${session.id}/task-parts`,
+        payload: {
+          parts: parts.map(([key, issueNumber, dropped]) => ({
+            key,
+            title: key,
+            issueNumber,
+            dropped,
+          })),
+        },
+      });
+    };
+    return { app, epic, merge, plan, poll, repo: `acme/${repo}`, projectId: project.id };
   }
 
   const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
@@ -165,5 +209,55 @@ describe("sub-issues of a feature build", () => {
     await settled();
     // The withdrawal also comments on the epic itself.
     expect(comments.map(([n]) => n).filter((n) => n !== 7)).toEqual([9]);
+  });
+
+  it("still takes back a mark after the plan gained a part, and marks nothing after a stop", async () => {
+    const t = await setup("feature-replan", [
+      ["a", 8],
+      ["c", 9],
+    ]);
+    await t.merge(41);
+    await vi.waitFor(() => expect(shown.get(8)).toBe("started"));
+    await settled();
+    const added = setTaskParts(t.app, t.epic.id, [
+      { key: "a", title: "a", issueNumber: 8 },
+      { key: "b", title: "b", issueNumber: 8 },
+      { key: "c", title: "c", issueNumber: 9 },
+    ]);
+    expect(added.ok).toBe(true);
+
+    comments.length = 0;
+    expect(stopFeatureBuild(t.app, t.repo, 7).ok).toBe(true);
+    await vi.waitFor(() => expect(shown.get(8)).toBe("planned"));
+    await settled();
+    expect(comments.map(([n]) => n)).toEqual([8]);
+
+    comments.length = 0;
+    await t.merge(42);
+    await settled();
+    expect(listTaskParts(t.app.db, t.epic.id).find((p) => p.key === "c")?.state).toBe("merged");
+    expect(comments).toEqual([]);
+    expect(shown.has(9)).toBe(false);
+  });
+
+  it("marks on a plan update that drops the last open part, also without issue statuses", async () => {
+    const t = await setup("feature-drop", [
+      ["a", 9],
+      ["b", 9],
+    ]);
+    github.graphql.mockReset().mockResolvedValue({
+      repository: { planningStatuses: { nodes: [] }, issue: null },
+    });
+    await t.merge(42);
+    await settled();
+    expect(comments).toEqual([]);
+
+    // `b` stays the last planned part.
+    const res = await t.plan([
+      ["a", 9, true],
+      ["b", 9],
+    ]);
+    expect(res.statusCode).toBe(200);
+    await vi.waitFor(() => expect(comments.map(([n]) => n)).toEqual([9]));
   });
 });
