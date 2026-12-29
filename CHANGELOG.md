@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.101](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.100...v0.3.101) (2026-12-28)
+
+
+### Bug Fixes
+
+* **hosts:** let a person start a session on a host the placement flags exclude ([#4816](https://github.com/s3ntin3l8/mullion-session-manager/issues/4816)) ([e6a498b](https://github.com/s3ntin3l8/mullion-session-manager/commit/e6a498bf5b6f4340bbc09cee5ca8bd14c393a501))
+* **tasks:** collect every suggestion of an approving review instead of starting a suggestions round ([97deecc](https://github.com/s3ntin3l8/mullion-session-manager/commit/97deecc4fe9609617b54f8000d8d150420fae1ac)), refs [#4801](https://github.com/s3ntin3l8/mullion-session-manager/issues/4801)
+* **tasks:** do not stop a feature build for a person without need ([35f46e7](https://github.com/s3ntin3l8/mullion-session-manager/commit/35f46e761f27001fe752bb03de8d1a0680620c6d))
+* **tasks:** keep the reason for a refreshed branch when merge is clicked while its checks run ([2eaed6e](https://github.com/s3ntin3l8/mullion-session-manager/commit/2eaed6ee47a70eec40a92f78498359d13017b86d))
+* **tasks:** keep the task list from scanning every task once per row ([#4800](https://github.com/s3ntin3l8/mullion-session-manager/issues/4800)) ([de2303c](https://github.com/s3ntin3l8/mullion-session-manager/commit/de2303ccc70e2796bdcef59d75745fdbe86c7365))
+* **terminal:** let the terminal size follow the screen in use when two show a session ([2f761c7](https://github.com/s3ntin3l8/mullion-session-manager/commit/2f761c79d2f9a73cc0ce584c7601a281ce74a668))
+* **uiux:** let the feature-build demo screens render without GitHub access ([#4831](https://github.com/s3ntin3l8/mullion-session-manager/issues/4831)) ([fb51c35](https://github.com/s3ntin3l8/mullion-session-manager/commit/fb51c353ff4d22f7fb65c3a9895794feddfe2411))
+* **uiux:** save a workspace layout as ratios and only when it really changed ([0406fed](https://github.com/s3ntin3l8/mullion-session-manager/commit/0406fedbf954fefea2f5b387206742d40b49b846))
+
+
+### Performance Improvements
+
+* **sessions:** stop reloading ended sessions and archived tasks on every refresh ([#4808](https://github.com/s3ntin3l8/mullion-session-manager/issues/4808)) ([87cd370](https://github.com/s3ntin3l8/mullion-session-manager/commit/87cd370c86b563a486210661c1a9dbe8f54a01bb))
+
 ## [0.3.100](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.99...v0.3.100) (2026-12-28)
 
 
