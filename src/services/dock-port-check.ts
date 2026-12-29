@@ -10,8 +10,8 @@ import { getRemoteHostClient } from "./remote-host-client.js";
 import { HostRequestError } from "./remote-host-errors.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 
-// Issue #2069 — Mullion never picks a dev-server port, so two dock sessions
-// for one control (two worktrees, a second tab, MCP, the CLI) silently race
+// Issue #2069 — a control with a fixed port gets no other one, so two dock
+// sessions for one control (two worktrees, a second tab, MCP, the CLI) silently race
 // for it and the loser only shows a bind error inside its PTY. This is the
 // look-before-you-spawn half; the after-the-fact half is dev-server-detect's
 // parsePortInUse.
@@ -42,8 +42,9 @@ function portInUseMessage(port: number, holderSessionId?: number): string {
  * UI, `mullion dock start`, MCP — sends unchanged from the control). The
  * port is the control's own `port`; failing that, the project's bare-port
  * `devServerUrl`, but only for a control that plausibly IS the dev server (the
- * preview-flagged one, or the project's only control) so a git-status or logs
- * control is not refused because the dev server is up. The probe is a
+ * project's only control) so a git-status or logs control is not refused
+ * because the dev server is up. A preview control is started on `$PORT`
+ * (dock-preview-port.ts), so the dev server's port is not its own. The probe is a
  * loopback bind on THIS machine, so the caller is the host that will run the
  * session: the primary for a local launch, the agent (via
  * `POST /internal/dock-port-check`) for a remote one.
@@ -66,7 +67,8 @@ export async function findDockPortConflict(
     port === undefined &&
     opts.devServerUrl &&
     BARE_PORT.test(opts.devServerUrl) &&
-    (control.preview === true || controls.length === 1)
+    control.preview !== true &&
+    controls.length === 1
   ) {
     port = Number(opts.devServerUrl);
   }
