@@ -187,9 +187,8 @@ describe("detectAgents", () => {
     expect(byId["agent:codex"].emits).toContain("turn_start");
     expect(byId["agent:opencode"].emits).toContain("permission_request");
     expect(byId["agent:agy"].emits).toContain("file_change");
-    // No hook adapter at all for these three — always an empty capability
-    // list, regardless of whether the binary is actually installed.
-    expect(byId["agent:gemini"].emits).toEqual([]);
+    // No hook adapter at all: always an empty capability list, whether or not
+    // the binary is installed.
     expect(byId["agent:pi"].emits).toEqual([]);
     expect(byId["agent:grok"].emits).toContain("turn_start");
   });
@@ -267,7 +266,6 @@ describe("agent version detection (issue #3812)", () => {
     versionOutputs = {
       claude: "2.1.331 (Claude Code)\n",
       codex: "codex-cli 0.174.0\n",
-      gemini: "0.21.0\n",
       agy: "1.5.25\n",
       pi: "1.6.0\n",
       mcode: "0.7.6\n",
@@ -282,7 +280,6 @@ describe("agent version detection (issue #3812)", () => {
       claude: "2.1.331",
       codex: "0.174.0",
       opencode: "2.4.4",
-      gemini: "0.21.0",
       agy: "1.5.25",
       pi: "1.6.0",
       mcode: "0.7.6",

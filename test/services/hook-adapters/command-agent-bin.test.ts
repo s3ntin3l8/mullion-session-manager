@@ -27,7 +27,7 @@ describe("command lookups", () => {
     ["bash", null, null, undefined],
     ["npm run dev", null, null, undefined],
     ["ssh user@host", null, null, undefined],
-    ["gemini", null, null, undefined],
+    ["pi", null, null, undefined],
     ["", null, null, undefined],
   ])("resolves %j", (command, bin, modelCli, shortFlag) => {
     expect(commandAgentBin(command)).toBe(bin);

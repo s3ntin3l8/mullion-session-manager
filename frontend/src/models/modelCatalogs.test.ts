@@ -14,7 +14,7 @@ describe("commandModelCli", () => {
     ["grok", "grok"],
     ["bash", null],
     ["npm run build", null],
-    ["gemini", null],
+    ["pi", null],
   ])("resolves %j to %s", (command, cli) => {
     expect(commandModelCli(command)).toBe(cli);
   });

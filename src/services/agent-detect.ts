@@ -7,6 +7,7 @@ import {
 } from "./user-shell-env.js";
 import { getCodexHookTrust, type CodexHookTrust } from "./hook-adapters/codex-trust.js";
 import type { HookMessageKind } from "./hook-protocol.js";
+import { AGENT_CLIS } from "../shared/agent-clis.js";
 import { opencodeVersionWarning } from "./hook-adapters/opencode.js";
 import { getAdapterEmits, getAdapterVersionProbe } from "./hook-adapters/index.js";
 import { parseLastDottedVersion } from "./hook-adapters/shared.js";
@@ -54,18 +55,17 @@ export interface DetectedAgent {
   /** Issue: extend surfaced session statuses — the hook-protocol `kind`s
    * this agent's launch can ever produce (see the matching HookAgentAdapter's
    * own `emits` doc comment), so the frontend can hide status legend
-   * entries/filters this agent can never reach. Empty for shells and for any
-   * KNOWN_AGENTS binary with no hook adapter at all (gemini, pi) —
-   * those reach only the byte-heuristic working/idle/needs_input/exited
+   * entries/filters this agent can never reach. Empty for shells and for a
+   * KNOWN_AGENTS binary with no hook adapter at all (pi), which
+   * reaches only the byte-heuristic working/idle/needs_input/exited
    * states derived from PTY output, never a hook-confirmed one. */
   emits: readonly HookMessageKind[];
 }
 
-// A binary with no adapter (gemini, pi) still reports a version through the
-// same login-shell probe; only the invocation/parser is adapter-specific.
-// `--version` is a pure query for both (never a server start or a session):
-// `pi --version` prints its bare version (observed: `1.6.0`), and so does
-// gemini-cli's (observed: `0.38.2`).
+// A binary with no adapter (pi) still reports a version through the same
+// login-shell probe; only the invocation/parser is adapter-specific.
+// `pi --version` is a pure query (never a server start or a session) that
+// prints its bare version (observed: `1.6.0`).
 const DEFAULT_VERSION_PROBE: AgentVersionProbe = {
   args: "--version",
   parse: parseLastDottedVersion,
@@ -76,20 +76,8 @@ const KNOWN_SHELLS = ["bash", "zsh"];
 // targets; project-level .crs/actions.json covers anything else. Exported
 // (Phase 6, 6.2/#215) so task-agent-resolve.ts's issue-body `Agent:` line
 // validates against the same list rather than a second, driftable copy.
-export const KNOWN_AGENTS = [
-  "claude",
-  "codex",
-  "opencode",
-  "gemini",
-  "agy",
-  "pi",
-  // Issue: mcode support — MiniMax Code's CLI binary is `mcode`. It HAS a
-  // hook adapter (see hook-adapters/mcode.ts), so it reaches hook-confirmed
-  // status states rather than only the byte heuristics.
-  "mcode",
-  // Grok Build (xAI).
-  "grok",
-];
+// `pi` is the one entry with no hook adapter.
+export const KNOWN_AGENTS: string[] = [...AGENT_CLIS.map((cli) => cli.bin), "pi"];
 
 const KNOWN_BINS = [...KNOWN_SHELLS, ...KNOWN_AGENTS];
 // Each builtin writes its result in the current shell. Start on a fresh line

@@ -569,7 +569,7 @@ describe("POST /api/sessions/:id/handoff", () => {
     const res = await openApp.inject({
       method: "POST",
       url: `/api/sessions/${source.id}/handoff`,
-      payload: { command: "gemini", mode: "continue" },
+      payload: { command: "pi", mode: "continue" },
     });
     expect(res.statusCode).toBe(201);
     expect(stashSeed).toHaveBeenCalledTimes(1);

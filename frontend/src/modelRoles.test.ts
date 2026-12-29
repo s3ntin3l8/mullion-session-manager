@@ -183,7 +183,7 @@ describe("resolveInstalledRoleModels", () => {
     // rather than guessed.
     const roles = resolveInstalledRoleModels({
       workerCli: "claude",
-      reviewCli: "gemini",
+      reviewCli: "pi",
       pairs,
     });
     expect(roles.reviewer).toBeNull();

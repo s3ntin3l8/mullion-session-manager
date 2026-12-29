@@ -5,7 +5,6 @@ import claudeAiLogo from "./assets/cli-logos/claude-ai.svg";
 import codexColorLogo from "./assets/cli-logos/codex-color.svg";
 import opencodeLightLogo from "./assets/cli-logos/opencode-light.svg";
 import opencodeDarkLogo from "./assets/cli-logos/opencode-dark.svg";
-import googleGeminiLogo from "./assets/cli-logos/google-gemini.svg";
 import antigravityLogo from "./assets/cli-logos/antigravity-color.svg";
 import minimaxLogo from "./assets/cli-logos/minimax.svg";
 import grokLightLogo from "./assets/cli-logos/grok-light.svg";
@@ -30,7 +29,6 @@ const LOGO_REGISTRY: Record<string, LogoEntry> = {
   "claude-ai": { base: claudeAiLogo },
   "codex-color": { base: codexColorLogo },
   opencode: { base: opencodeLightLogo, light: opencodeLightLogo, dark: opencodeDarkLogo },
-  "google-gemini": { base: googleGeminiLogo },
   "antigravity-color": { base: antigravityLogo },
   minimax: { base: minimaxLogo },
   grok: { base: grokLightLogo, light: grokLightLogo, dark: grokDarkLogo },
@@ -48,7 +46,6 @@ const BINARY_TO_LOGO: Record<string, string> = {
   claude: "claude-ai",
   codex: "codex-color",
   opencode: "opencode",
-  gemini: "google-gemini",
   agy: "antigravity-color",
   pi: "pi-coding-agent",
   mcode: "minimax",

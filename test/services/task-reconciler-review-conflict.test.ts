@@ -396,7 +396,7 @@ describe.each([
     const { app, taskId } = await dirtyTask(
       agent,
       {
-        task: { rebaseAttempts: 0, agentCommand: "gemini" },
+        task: { rebaseAttempts: 0, agentCommand: "pi" },
       },
       "declined",
     );

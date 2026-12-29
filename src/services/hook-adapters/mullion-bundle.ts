@@ -142,7 +142,7 @@ export function syncSkillDir(sourceDir: string, destDir: string): void {
 // nested ones, e.g. taskmaster-issues/references/*) is still copied via
 // plain syncSkillDir, unaffected — only the skill's own top-level
 // SKILL.md gets this treatment.
-export function installSkillDirWithNameRewrite(
+function installSkillDirWithNameRewrite(
   sourceDir: string,
   destDir: string,
   installedName: string,
@@ -359,6 +359,37 @@ export function pruneOrphanManagedFiles(
   return removed;
 }
 
+/** Whether an existing `destDir` is the user's own content: no marker, not ours,
+ * the same rule uninstall applies. `tracked` says the caller has its own record
+ * of having installed it, so only the marker was deleted by hand. */
+export function isUsersOwnSkillDir(destDir: string, tracked = false): boolean {
+  return !tracked && existsSync(destDir) && !isCurrentMullionManagedDir(destDir);
+}
+
+/**
+ * Installs one shipped skill and marks it as Mullion's, the single install step
+ * of both `installBundleSkills` and bundle-sync.ts's `syncBundleContent`.
+ *
+ * Leaves the user's own directory untouched and returns `false`: writing into it
+ * and then marking it would also make it deletable. The marker goes in first, so
+ * an install that is cut short is still recognised as ours. Everything is
+ * compared before it is written, so an unchanged skill keeps its mtimes.
+ */
+export function installManagedSkill(
+  sourceDir: string,
+  destDir: string,
+  installedName: string,
+  tracked = false,
+): boolean {
+  if (isUsersOwnSkillDir(destDir, tracked)) return false;
+  if (!isCurrentMullionManagedDir(destDir)) {
+    mkdirSync(destDir, { recursive: true });
+    writeFileSync(path.join(destDir, INSTALLED_MARKER_NAME), INSTALLED_MARKER_CONTENT);
+  }
+  installSkillDirWithNameRewrite(sourceDir, destDir, installedName);
+  return true;
+}
+
 /**
  * Installs every skill in the shipped bundle (src/bundle/skills/<name>/)
  * into `destRoot/mullion-<name>/` — the zero-repo-change delivery vehicle
@@ -400,29 +431,7 @@ export function installBundleSkills(destRoot: string): void {
   for (const name of skillNames) {
     const installedName = `${INSTALLED_SKILL_PREFIX}${name}`;
     const destDir = path.join(destRoot, installedName);
-    // Hermes review, PR #891 round 2 — install was asymmetric with
-    // uninstall: uninstall correctly refuses to touch an unmarked
-    // `mullion-`-prefixed dir, but install would happily sync files INTO
-    // one and then claim it by writing the marker, silently absorbing
-    // whatever a user had put there under a colliding name. Skip entirely
-    // rather than overwrite when destDir already exists without the
-    // marker — the same "no marker, not ours" rule uninstall already
-    // applies, just checked one step earlier.
-    if (existsSync(destDir) && !isCurrentMullionManagedDir(destDir)) continue;
-    // Issue #941 — rewrites SKILL.md's frontmatter name: to the installed
-    // (prefixed) name as part of the SAME compare-then-write pass as the
-    // rest of the copy (installSkillDirWithNameRewrite's own doc comment
-    // has the full "why," including the thrash this avoids against
-    // bundle-sync.ts's boot-time sync targeting this same destRoot for
-    // codex/agy).
-    installSkillDirWithNameRewrite(path.join(skillsDir, name), destDir, installedName);
-    // Same content-compare-then-skip posture as syncSkillDir's own files —
-    // checked (not written unconditionally) so an already-marked directory
-    // doesn't get its mtime touched on every matching launch. Self-heals a
-    // marker a user deleted by hand while leaving the skill files in place.
-    if (!isCurrentMullionManagedDir(destDir)) {
-      writeFileSync(path.join(destDir, INSTALLED_MARKER_NAME), INSTALLED_MARKER_CONTENT);
-    }
+    installManagedSkill(path.join(skillsDir, name), destDir, installedName);
   }
 
   // Hermes review, PR #1011 — if `skillsDir` ever resolves to a directory

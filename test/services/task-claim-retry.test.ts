@@ -543,12 +543,12 @@ describe("retryTask (#483)", () => {
     const app = await buildApp();
     const cwd = createGitRepo();
     const projectId = await createProject(app, cwd);
-    // gemini, not opencode — opencode is seed-capable now (`--prompt`), see
+    // pi, not opencode — opencode is seed-capable now (`--prompt`), see
     // hook-adapters/opencode.ts's initialPromptArgs.
     await app.inject({
       method: "PATCH",
       url: `/api/projects/${projectId}`,
-      payload: { defaultAgent: "gemini" },
+      payload: { defaultAgent: "pi" },
     });
     const task = await insertFailedTaskWithPreservedBranch(app, projectId, cwd, 73);
 

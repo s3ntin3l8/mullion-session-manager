@@ -92,7 +92,7 @@ describe("reconcileTasks — review agent", () => {
     });
 
     it("spawns the review agent even when its adapter can't receive a seed (#487), recording reviewSeedDelivered: false and logging a warning", async () => {
-      const { app, taskId, sessionId: workerSessionId } = await finishedWorker("gemini");
+      const { app, taskId, sessionId: workerSessionId } = await finishedWorker("pi");
       const warnSpy = vi.spyOn(app.log, "warn");
 
       const row = await tick(app, taskId);
@@ -104,7 +104,7 @@ describe("reconcileTasks — review agent", () => {
         expect.objectContaining({ taskId }),
         expect.stringContaining("can't receive an initial prompt"),
       );
-      expect(lastSpawnArg()).toBe("gemini");
+      expect(lastSpawnArg()).toBe("pi");
     });
 
     it("records reviewSeedDelivered: true for a seed-capable review agent, delivering the review prompt as argv (not stashSeed — additionalContext never starts a turn)", async () => {

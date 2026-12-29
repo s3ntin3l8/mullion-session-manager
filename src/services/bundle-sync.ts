@@ -28,9 +28,9 @@
 // marker into every skill directory it installs, for ONE transition
 // release, so a rollback (or a not-yet-migrated tool) that only knows the
 // old marker convention still recognizes the directory as Mullion-owned.
-// But this module's OWN sync logic never reads that marker to decide what
-// it owns — the manifest below is authoritative for that. The marker stays
-// legacy-only (issue #945's job to use it that way for uninstall).
+// The manifest below is authoritative for what this sync owns. The marker is
+// read for paths the manifest doesn't record: without it, an existing
+// directory is the user's own and is left alone (isUsersOwnSkillDir).
 
 import { createHash } from "node:crypto";
 import {
@@ -62,7 +62,9 @@ import { resolveMcodeGlobalSkillsDir, removeMcodePlugin } from "./hook-adapters/
 import {
   resolveMullionBundleDir,
   collectBundleFiles,
-  installSkillDirWithNameRewrite,
+  installManagedSkill,
+  isUsersOwnSkillDir,
+  isCurrentMullionManagedFile,
   deriveOpenCodeReviewerAgentFile,
   deriveAgyAgentFile,
   uninstallBundleSkills,
@@ -70,8 +72,6 @@ import {
   pruneOrphanManagedFiles,
   withInstalledAgentMarker,
   INSTALLED_SKILL_PREFIX,
-  INSTALLED_MARKER_NAME,
-  INSTALLED_MARKER_CONTENT,
 } from "./hook-adapters/mullion-bundle.js";
 import type { BundleSyncCli, BundleSyncStatus, BundleSyncStatusReport } from "../shared/types.js";
 export type {
@@ -355,6 +355,19 @@ function manifestEntriesStillValid(manifest: BundleSyncManifest): boolean {
   return manifest.entries.every(manifestEntryStillValid);
 }
 
+/** Whether `destPath` is an agent file the user wrote under a name Mullion also
+ * uses: it has no marker, no manifest records it, and it isn't the unmarked
+ * copy an older Mullion installed. The file counterpart of the check in
+ * `isUsersOwnSkillDir`. */
+function isUsersOwnAgentFile(
+  destPath: string,
+  shipped: string,
+  tracked: ReadonlySet<string>,
+): boolean {
+  if (tracked.has(destPath) || !existsSync(destPath)) return false;
+  return !isCurrentMullionManagedFile(destPath) && readFileSync(destPath, "utf8") !== shipped;
+}
+
 /**
  * Every path a full sync of `bundleDir` would install: each shipped skill
  * under every SKILL_TARGETS root, and each shipped agent under every
@@ -362,14 +375,16 @@ function manifestEntriesStillValid(manifest: BundleSyncManifest): boolean {
  * short-circuit in syncBundleContent compares the manifest against this, so
  * a CLI whose rows are missing entirely (a per-CLI removal, a hand-edited
  * manifest) is reinstalled instead of looking "synced" because the entries
- * that remain are all valid.
+ * that remain are all valid. A path holding the user's own content is never
+ * installed, so it isn't expected either.
  */
-function expectedManifestPaths(bundleDir: string): Set<string> {
+function expectedManifestPaths(bundleDir: string, tracked: ReadonlySet<string>): Set<string> {
   const expected = new Set<string>();
   const skillNames = listBundleSkillNames(bundleDir);
   for (const target of SKILL_TARGETS) {
     for (const name of skillNames) {
-      expected.add(path.join(target.root(), `${INSTALLED_SKILL_PREFIX}${name}`));
+      const dest = path.join(target.root(), `${INSTALLED_SKILL_PREFIX}${name}`);
+      if (!isUsersOwnSkillDir(dest, tracked.has(dest))) expected.add(dest);
     }
   }
   const agentNames = listBundleAgentNames(bundleDir);
@@ -381,8 +396,10 @@ function expectedManifestPaths(bundleDir: string): Set<string> {
       } catch {
         continue;
       }
-      if (target.transform(raw) === null) continue;
-      expected.add(path.join(target.root(), `${INSTALLED_SKILL_PREFIX}${name}.md`));
+      const shipped = target.transform(raw);
+      if (shipped === null) continue;
+      const dest = path.join(target.root(), `${INSTALLED_SKILL_PREFIX}${name}.md`);
+      if (!isUsersOwnAgentFile(dest, shipped, tracked)) expected.add(dest);
     }
   }
   return expected;
@@ -471,12 +488,13 @@ export function syncBundleContent(): { changed: boolean } {
 
   const bundleHash = computeBundleContentHash(bundleDir);
   const existingManifest = readManifest();
+  const tracked = new Set(existingManifest?.entries.map((entry) => entry.path));
 
   if (
     existingManifest &&
     existingManifest.bundleHash === bundleHash &&
     manifestEntriesStillValid(existingManifest) &&
-    manifestCoversExpected(existingManifest, expectedManifestPaths(bundleDir))
+    manifestCoversExpected(existingManifest, expectedManifestPaths(bundleDir, tracked))
   ) {
     return { changed: false };
   }
@@ -494,45 +512,11 @@ export function syncBundleContent(): { changed: boolean } {
     for (const name of skillNames) {
       const installedName = `${INSTALLED_SKILL_PREFIX}${name}`;
       const destDir = path.join(root, installedName);
-      // Issue #941 — reuses the SAME compare-then-write helper
-      // installBundleSkills itself now uses (mullion-bundle.ts's own doc
-      // comment on installSkillDirWithNameRewrite explains why this has to
-      // be shared rather than each mechanism doing its own separate
-      // "copy, then rewrite" pass): codex's and agy's skill roots are
-      // targets of BOTH this boot-time sync and installBundleSkills' own
-      // per-launch call, so the two must converge on byte-identical
-      // installed content or they'll fight over SKILL.md's frontmatter
-      // forever.
-      installSkillDirWithNameRewrite(path.join(skillsDir, name), destDir, installedName);
-      // Legacy marker, written for one transition release (see this
-      // module's own header comment) — not this sync's own ownership
-      // source of truth, which is the manifest written below. Existence-
-      // checked, not written unconditionally, so an already-marked
-      // directory doesn't get its mtime touched on every re-sync (same
-      // posture as installBundleSkills' own marker write).
-      //
-      // CodeQL js/file-system-race flags the existsSync+writeFileSync
-      // shape here. Safe to ignore: `syncBundleContent` is no longer only
-      // ever a boot-time singleton (issue #944 added an HTTP re-sync
-      // route) — what makes this still safe is that every PRODUCTION
-      // caller now goes through this module's own runSerialized() queue
-      // (see its doc comment on runBundleSyncExclusive), which guarantees
-      // two such calls can never interleave their filesystem work.
-      // (`syncBundleContent` stays a public export that this file's own
-      // test suite also calls directly, dozens of times — those calls are
-      // sequential by construction, one `it()` body at a time, so the
-      // property still holds; it just isn't the queue enforcing it there.)
-      // Belt-and-suspenders on top of that: the write target was just
-      // populated by installSkillDirWithNameRewrite in this same
-      // sequential loop iteration, and INSTALLED_MARKER_CONTENT is a
-      // process-lifetime constant, so even two back-to-back serialized
-      // runs would produce byte-identical content either way. This is the
-      // same shape as the pre-existing, reviewed-and-merged marker write at
-      // hook-adapters/mullion-bundle.ts:256-257.
-      const markerPath = path.join(destDir, INSTALLED_MARKER_NAME);
-      if (!existsSync(markerPath)) {
-        writeFileSync(markerPath, INSTALLED_MARKER_CONTENT);
-      }
+      // Shared with installBundleSkills, codex's and agy's per-launch install
+      // into these same roots, so the two always agree on the content and on
+      // which directories are the user's own.
+      const source = path.join(skillsDir, name);
+      if (!installManagedSkill(source, destDir, installedName, tracked.has(destDir))) continue;
       newEntries.push({ path: destDir, kind: "dir", hash: hashInstalledDir(destDir) });
     }
     // Issue #947 — orphan-scan this root for any OTHER marker-carrying
@@ -601,7 +585,8 @@ export function syncBundleContent(): { changed: boolean } {
       } catch {
         existingContents = null;
       }
-      if (existingContents === null || existingContents !== contents) {
+      if (existingContents !== contents) {
+        if (isUsersOwnAgentFile(destPath, transformed, tracked)) continue;
         writeFileSync(destPath, contents);
       }
       newEntries.push({ path: destPath, kind: "file", hash: hashInstalledFile(contents) });

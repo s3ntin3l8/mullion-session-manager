@@ -97,7 +97,7 @@ export async function sessionQueuedPromptsRoute(app: FastifyInstance) {
       const row = getSessionRow(app.db, sessionId);
       if (!row) return reply.notFound("Session not found");
       if (row.status !== "active") return reply.conflict("The session is gone");
-      // The same lookup the typing uses: an agent with no prompt framing (a shell, gemini)
+      // The same lookup the typing uses: an agent with no prompt framing (a shell, pi)
       // can never receive this, so say so now rather than let the message expire.
       if (getAdapterPromptFraming(row.command, "x", { bracketedPaste: false }) === null) {
         return reply
