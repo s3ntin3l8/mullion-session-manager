@@ -38,6 +38,8 @@ describe("grok's config.toml", () => {
       MULLION_MCP_HOST: "grok",
       MULLION_HOOK_TOKEN: "${MULLION_HOOK_TOKEN:-}",
       MULLION_SESSION_ID: "${MULLION_SESSION_ID:-}",
+      MULLION_BROWSER_ENABLED: "${MULLION_BROWSER_ENABLED:-}",
+      MULLION_MCP_CONFIRM: "${MULLION_MCP_CONFIRM:-}",
     });
     const first = read();
     mergeGrokMcpServer(file);

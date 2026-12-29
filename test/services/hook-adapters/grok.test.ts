@@ -62,6 +62,9 @@ describe("grokAdapter", () => {
       MULLION_BROWSER_ENABLED: "1",
       MULLION_MCP_CONFIRM: "1",
     });
+    expect(
+      grokAdapter.prepareLaunch({ ...withFlags, skipPermissions: true }).envAdditions,
+    ).not.toHaveProperty("MULLION_MCP_CONFIRM");
   });
 
   it("still launches when the hook file cannot be written", () => {

@@ -64,7 +64,7 @@ connection, which ends the server-side wait.
 
 `MULLION_MCP_CONFIRM=1` rides in the same per-session MCP config (Claude Code's
 `<id>.mcp.json`, Codex's `-c mcp_servers.mullion.env.*`, opencode's
-`OPENCODE_CONFIG_CONTENT`), never in the session env, when the primary resolved
+`OPENCODE_CONFIG_CONTENT`), not in the session env, when the primary resolved
 `HookAdapterContext.mcpConfirm` on: the `sessions.confirmDestructiveMcpTools`
 setting is on and the session is neither a Task Master session nor an
 agent-spawned child. Then `src/mcp/confirm.mjs` asks the human through MCP
@@ -84,7 +84,9 @@ every confirm would read as a decline. This follows Mullion's skip-permissions
 spawn option, fixed at launch: bypass mode typed into the command by hand, or
 switched on mid-session, still asks. agy is left out (its MCP config is one host-wide file, which carries no
 per-session setting) and so is mcode (no per-session MCP
-env). In Claude Code the dashboard already shows a session waiting on the
+env). grok is the exception to the first sentence: its flag is set in the session
+env, and the shared `config.toml` entry expands `${MULLION_MCP_CONFIRM:-}` from
+it. In Claude Code the dashboard already shows a session waiting on the
 dialog as blocked on a human, through the `Elicitation` hook; no other adapter
 registers an elicitation hook, so a Codex or opencode session waiting on it
 still reads as running. It is a guardrail, not a security
