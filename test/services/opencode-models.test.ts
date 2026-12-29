@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   listAgyModels,
+  listGrokModels,
+  resetGrokModelsCache,
   listCodexModels,
   resetCodexModelsCache,
   listOpenCodeModels,
@@ -189,6 +191,26 @@ describe("listAgyModels (format drift)", () => {
     expect(await listAgyModels({ exec })).toEqual([]);
     expect(await listAgyModels({ exec })).toEqual(["gemini-3.1-pro-high", "claude-sonnet-4-6"]);
     expect(exec).toHaveBeenCalledTimes(2);
+  });
+});
+
+// Verbatim from grok 2.0.31, in an isolated home.
+const GROK_OUTPUT =
+  "Model 'fake' is using its own API key.\n\nDefault model: fake\n\nAvailable models:\n  * fake (default)\n  - second\n";
+const GROK_SIGNED_OUT =
+  "You are not authenticated.\n\nDefault model: default\n\nAvailable models:\n  * default (default)\n";
+
+describe("listGrokModels", () => {
+  beforeEach(() => resetGrokModelsCache());
+
+  it("reads the rows, and offers nothing (uncached) while signed out", async () => {
+    const exec = vi
+      .fn()
+      .mockResolvedValueOnce({ stdout: GROK_SIGNED_OUT, stderr: "" })
+      .mockResolvedValueOnce({ stdout: GROK_OUTPUT, stderr: "" });
+    expect(await listGrokModels({ exec })).toEqual([]);
+    expect(await listGrokModels({ exec })).toEqual(["fake", "second"]);
+    expect(exec).toHaveBeenCalledWith("grok", ["models"], expect.anything());
   });
 });
 

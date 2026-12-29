@@ -793,6 +793,11 @@ export interface AppSettings {
     reviewerModel: string | null;
     delegateModel: string | null;
   };
+  grok: {
+    defaultModel: string | null;
+    reviewerModel: string | null;
+    delegateModel: string | null;
+  };
   // Extra MCP servers for every session (Claude Code, Codex, opencode, agy, mcode), by name (`[a-z0-9_-]`,
   // `mullion` reserved). The whole map is replaced by a PATCH that carries it.
   mcpServers: Record<string, McpServerEntry>;

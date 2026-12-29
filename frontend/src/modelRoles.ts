@@ -111,6 +111,7 @@ export interface CliModelSettings {
   // Issue: mcode support — mcode takes `-m <provider/model>`, same shape as
   // the other CLI-model agents.
   mcode?: { defaultModel?: string | null; reviewerModel?: string | null } | null;
+  grok?: { defaultModel?: string | null; reviewerModel?: string | null } | null;
   opencode?: { implementerModel?: string | null; reviewerModel?: string | null } | null;
 }
 
@@ -143,6 +144,7 @@ export const CLI_MODEL_ROLE_RESOLVERS: Record<
   // Issue: mcode support — mcode takes `-m <provider/model>`, the same shape
   // the other CLI-model agents take, so it uses the same two-role resolver.
   mcode: (s) => resolveCliModelRoles(s.mcode?.defaultModel, s.mcode?.reviewerModel),
+  grok: (s) => resolveCliModelRoles(s.grok?.defaultModel, s.grok?.reviewerModel),
 };
 
 /**

@@ -80,6 +80,7 @@ beforeEach(() => {
     "GET /api/agy/models": empty,
     "GET /api/opencode/models": empty,
     "GET /api/mcode/models": empty,
+    "GET /api/grok/models": empty,
     "GET /api/sessions": empty,
     "GET /api/server-info": () => jsonResponse(200, { features: { browser: true } }),
     "POST /api/sessions": ({ init }) => {

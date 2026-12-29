@@ -267,7 +267,7 @@ export function commandIsMcode(command: string): boolean {
   return adapter === mcodeAdapter;
 }
 
-export type ModelInjectingCli = "claude-code" | "codex" | "agy" | "mcode";
+export type ModelInjectingCli = "claude-code" | "codex" | "agy" | "mcode" | "grok";
 
 /**
  * Which non-opencode CLI (if any) `command` resolves to, for the CLIs whose
@@ -281,18 +281,19 @@ export function commandModelCli(command: string): ModelInjectingCli | null {
   if (adapter === agyAdapter) return "agy";
   // Issue: mcode support — mcode takes `-m <provider/model>` too.
   if (adapter === mcodeAdapter) return "mcode";
+  if (adapter === grokAdapter) return "grok";
   return null;
 }
 
 /**
  * The short alias (`-m`) a model-injecting CLI accepts for `--model`, or
- * `undefined` for one with only the long flag. Codex and mcode take `-m`; this
+ * `undefined` for one with only the long flag. Codex, mcode and grok take `-m`; this
  * is the single place that says so for code that reads a command's own model
- * flag (the same `shortFlag` codex.ts and mcode.ts hand to `buildModelFlag`).
+ * flag (the same `shortFlag` their adapters hand to `buildModelFlag`).
  */
 export function commandModelShortFlag(command: string): string | undefined {
   const cli = commandModelCli(command);
-  return cli === "codex" || cli === "mcode" ? "-m" : undefined;
+  return cli === "codex" || cli === "mcode" || cli === "grok" ? "-m" : undefined;
 }
 
 /**

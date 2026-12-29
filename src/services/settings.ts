@@ -214,6 +214,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   codex: { defaultModel: null, reviewerModel: null, delegateModel: null },
   agy: { defaultModel: null, reviewerModel: null, delegateModel: null },
   mcode: { defaultModel: null, reviewerModel: null, delegateModel: null },
+  grok: { defaultModel: null, reviewerModel: null, delegateModel: null },
   notifications: {
     channels: {
       browser: true,

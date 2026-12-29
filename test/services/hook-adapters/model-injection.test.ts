@@ -102,6 +102,7 @@ describe("commandModelCli", () => {
     expect(commandModelCli("claude")).toBe("claude-code");
     expect(commandModelCli("codex")).toBe("codex");
     expect(commandModelCli("agy")).toBe("agy");
+    expect(commandModelCli("grok")).toBe("grok");
     expect(commandModelCli("opencode")).toBeNull();
     expect(commandModelCli("bash")).toBeNull();
   });

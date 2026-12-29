@@ -38,6 +38,7 @@ function cliLayout(key: string): { hasSmall: boolean; allowCustom: boolean } | n
     case "agy":
       return { hasSmall: false, allowCustom: true };
     case "mcode":
+    case "grok":
       return { hasSmall: false, allowCustom: true };
     default:
       return null;
@@ -139,16 +140,12 @@ function hasStoredModel(settings: AppSettings, key: string): boolean {
         present(settings.codex.delegateModel)
       );
     case "agy":
-      return (
-        present(settings.agy.defaultModel) ||
-        present(settings.agy.reviewerModel) ||
-        present(settings.agy.delegateModel)
-      );
     case "mcode":
+    case "grok":
       return (
-        present(settings.mcode.defaultModel) ||
-        present(settings.mcode.reviewerModel) ||
-        present(settings.mcode.delegateModel)
+        present(settings[key].defaultModel) ||
+        present(settings[key].reviewerModel) ||
+        present(settings[key].delegateModel)
       );
     case "opencode":
       return (
@@ -246,6 +243,7 @@ export function ModelsSection() {
   // Issue #1784 — mcode's catalog, read from mcode's own config.yaml by the
   // backend (GET /api/mcode/models).
   const mcode = useCatalog(api.listMcodeModels);
+  const grok = useCatalog(api.listGrokModels);
   const probe = useDetectedAgents();
   const [showRest, setShowRest] = useState(false);
 
@@ -257,8 +255,6 @@ export function ModelsSection() {
   const opencodeOptions = opencode.models.map((value) => ({ value }));
   const codexOptions =
     codex.models.length > 0 ? codex.models.map((value) => ({ value })) : CODEX_FALLBACK_MODELS;
-  const agyOptions = agy.models.map((value) => ({ value }));
-  const mcodeOptions = mcode.models.map((value) => ({ value }));
 
   // Each CLI's own two roles, keyed by the agent-option value the
   // install-wide agent settings use ("claude", "codex", "agy", "opencode").
@@ -306,12 +302,13 @@ export function ModelsSection() {
       }
       return "Pick from opencode's list — no custom id. A task can also set SmallModel:.";
     }
-    if (key === "mcode") {
-      if (mcode.status === "error") {
-        return "Couldn't load the MiniMax Code model list. Try reopening Settings, or use Custom….";
+    if (key === "mcode" || key === "grok") {
+      const [catalog, label] = key === "mcode" ? [mcode, "MiniMax Code"] : [grok, "Grok Build"];
+      if (catalog.status === "error") {
+        return `Couldn't load the ${label} model list. Try reopening Settings, or use Custom….`;
       }
-      if (mcode.status === "ready" && mcode.models.length === 0) {
-        return "No models found. Check that mcode is installed and signed in, or use Custom….";
+      if (catalog.status === "ready" && catalog.models.length === 0) {
+        return `No models found. Check that ${key} is installed and signed in, or use Custom….`;
       }
       return null;
     }
@@ -391,48 +388,27 @@ export function ModelsSection() {
           ),
       };
     }
-    if (key === "agy") {
+    if (key === "agy" || key === "mcode" || key === "grok") {
+      const options = { agy, mcode, grok }[key].models.map((value) => ({ value }));
       if (role === "delegate") {
         return {
-          value: settings.agy.delegateModel ?? null,
-          options: agyOptions,
+          value: settings[key].delegateModel ?? null,
+          options,
           defaultLabel: "No delegation",
           allowCustom,
-          onChange: (v) => updateSettings({ agy: { delegateModel: v } }),
+          onChange: (v) => updateSettings({ [key]: { delegateModel: v } }),
         };
       }
+      const field = role === "implementer" ? "defaultModel" : "reviewerModel";
       return {
-        value: role === "implementer" ? settings.agy.defaultModel : settings.agy.reviewerModel,
-        options: agyOptions,
-        defaultLabel: role === "implementer" ? `${label} default` : "Same as implementer",
+        value: settings[key][field],
+        options,
+        defaultLabel:
+          role === "reviewer"
+            ? "Same as implementer"
+            : `${key === "mcode" ? "mcode" : label} default`,
         allowCustom,
-        onChange: (v) =>
-          updateSettings(
-            role === "implementer" ? { agy: { defaultModel: v } } : { agy: { reviewerModel: v } },
-          ),
-      };
-    }
-    if (key === "mcode") {
-      if (role === "delegate") {
-        return {
-          value: settings.mcode.delegateModel ?? null,
-          options: mcodeOptions,
-          defaultLabel: "No delegation",
-          allowCustom,
-          onChange: (v) => updateSettings({ mcode: { delegateModel: v } }),
-        };
-      }
-      return {
-        value: role === "implementer" ? settings.mcode.defaultModel : settings.mcode.reviewerModel,
-        options: mcodeOptions,
-        defaultLabel: role === "implementer" ? "mcode default" : "Same as implementer",
-        allowCustom,
-        onChange: (v) =>
-          updateSettings(
-            role === "implementer"
-              ? { mcode: { defaultModel: v } }
-              : { mcode: { reviewerModel: v } },
-          ),
+        onChange: (v) => updateSettings({ [key]: { [field]: v } }),
       };
     }
     if (key === "opencode") {
@@ -460,8 +436,8 @@ export function ModelsSection() {
       <p className="settings-models-legend">
         Install-wide defaults for new sessions and Task Master workers. A task's <code>Model:</code>{" "}
         or <code>Reviewer-Model:</code> line overrides them, and <code>Model:</code> applies to both
-        roles. A launcher that already passes <code>--model</code> (or <code>-m</code> for MiniMax
-        Code) is left alone. These are model settings for local CLIs; when the review agent is
+        roles. A launcher that already passes <code>--model</code> (or <code>-m</code>, where the
+        CLI has it) is left alone. These are model settings for local CLIs; when the review agent is
         Hermes, its model is set under Review relay → Review policy → Model instead. Task Master
         rounds apply only to Task Master workers, and a task's own model or <code>Model:</code> line
         wins over them.

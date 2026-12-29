@@ -177,7 +177,7 @@ export function resolveOpenCodeSmallModel(
   return null;
 }
 
-export type CliModelAgent = "claude-code" | "codex" | "agy" | "mcode";
+export type CliModelAgent = "claude-code" | "codex" | "agy" | "mcode" | "grok";
 
 export { validateCliModel };
 
@@ -189,6 +189,7 @@ const SETTINGS_KEY = {
   // (verified against mcode 0.6.12's own `--help`), the same shape the
   // other CLI-model agents use, so it takes the same resolver chain.
   mcode: "mcode",
+  grok: "grok",
 } as const;
 
 /**

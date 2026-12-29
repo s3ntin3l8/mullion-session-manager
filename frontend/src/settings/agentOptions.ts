@@ -17,6 +17,7 @@ export const AGENT_OPTIONS = [
   // its own hook adapter (hook-adapters/mcode.ts), so it reaches the same
   // hook-confirmed statuses the other instrumented agents do.
   { value: "mcode", label: "MiniMax Code" },
+  { value: "grok", label: "Grok Build" },
 ];
 
 // Review-agent pickers additionally offer "none" — the explicit "no review

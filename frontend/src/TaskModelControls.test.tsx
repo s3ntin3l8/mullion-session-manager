@@ -9,6 +9,7 @@ const fetchers = vi.hoisted(() => ({
   codex: vi.fn(),
   agy: vi.fn(),
   mcode: vi.fn(),
+  grok: vi.fn(),
 }));
 vi.mock("./api/index.js", async (orig) => {
   const actual = await orig<typeof ApiModule>();
@@ -20,6 +21,7 @@ vi.mock("./api/index.js", async (orig) => {
       listCodexModels: (...a: unknown[]) => fetchers.codex(...a),
       listAgyModels: (...a: unknown[]) => fetchers.agy(...a),
       listMcodeModels: (...a: unknown[]) => fetchers.mcode(...a),
+      listGrokModels: (...a: unknown[]) => fetchers.grok(...a),
     },
   };
 });
@@ -39,6 +41,7 @@ const settings = {
   codex: { defaultModel: "gpt-5", reviewerModel: null },
   agy: { defaultModel: null, reviewerModel: null },
   mcode: { defaultModel: null, reviewerModel: null },
+  grok: { defaultModel: null, reviewerModel: null },
   opencode: {
     implementerModel: "openrouter/foo",
     reviewerModel: null,
@@ -72,6 +75,7 @@ beforeEach(() => {
   fetchers.codex.mockResolvedValue(["gpt-5", "gpt-5-mini"]);
   fetchers.agy.mockResolvedValue(["gemini-3"]);
   fetchers.mcode.mockResolvedValue(["minimax/m3"]);
+  fetchers.grok.mockResolvedValue(["grok-4.6"]);
 });
 afterEach(cleanup);
 
@@ -112,6 +116,7 @@ describe("TaskModelControls", () => {
     ["codex", "gpt-5-mini", "Default (gpt-5)"],
     ["agy", "gemini-3", "Default"],
     ["mcode", "minimax/m3", "Default"],
+    ["grok", "grok-4.6", "Default"],
   ])("%s has no provider step, only a model dropdown", async (agent, model, label) => {
     const onUpdate = renderControls({ workerAgent: agent });
     const select = await screen.findByLabelText("Worker model");

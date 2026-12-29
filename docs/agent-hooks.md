@@ -1733,9 +1733,13 @@ grok 2.0.31 in an isolated home directory.
   and commands are credited to the subagent.
 - **Prompts and resume.** The first prompt is a positional argument after `--`,
   a later one is pasted, and a restore uses `--resume <id>`.
-- **Not wired yet:** the `mullion` MCP server, the bundled skills, the agent
-  guide and project briefing (grok ignores `SessionStart` context), and a model
-  chosen in Mullion. A `-m <model>` in the launch command works.
+- **Models.** A model chosen in Mullion is passed as `--model`, unless the
+  command already names one (`-m` or `--model`) or contains a `--`. The list
+  offered in Mullion (`GET /api/grok/models`) comes from `grok models`, so it is
+  what the signed-in account may use, plus the models in `~/.grok/config.toml`.
+  Signed out, grok lists a placeholder called `default`; Mullion then shows none.
+- **Not wired yet:** the `mullion` MCP server, the bundled skills, and the agent
+  guide and project briefing (grok ignores `SessionStart` context).
 - **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
   This follows grok's documentation and has not been run on Windows.
 

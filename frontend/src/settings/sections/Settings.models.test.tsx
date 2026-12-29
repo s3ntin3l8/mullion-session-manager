@@ -22,7 +22,7 @@ const MCODE_MODELS = ["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"];
 
 // Every model CLI detected, so the grid stays fully open. A test that cares
 // about the "Show N more" collapse overrides `/api/agents`.
-const DETECTED_AGENTS = ["claude", "codex", "opencode", "agy", "mcode"].map((id) => ({
+const DETECTED_AGENTS = ["claude", "codex", "opencode", "agy", "mcode", "grok"].map((id) => ({
   id: `agent:${id}`,
   title: id,
   command: id,
@@ -51,6 +51,9 @@ describe("Settings -> Models", () => {
       }
       if (url === "/api/mcode/models" && method === "GET") {
         return Promise.resolve(jsonResponse(200, MCODE_MODELS));
+      }
+      if (url === "/api/grok/models" && method === "GET") {
+        return Promise.resolve(jsonResponse(200, ["grok-4.6"]));
       }
       if (url === "/api/agents" && method === "GET") {
         return Promise.resolve(jsonResponse(200, DETECTED_AGENTS));
@@ -354,6 +357,14 @@ describe("Settings -> Models", () => {
     pickDropdownOption(select, "minimax/MiniMax-M3.1-Flash");
 
     await expectPatch({ mcode: { defaultModel: "minimax/MiniMax-M3.1-Flash" } });
+  });
+
+  it("offers grok's own models for Grok Build and PATCHes the choice", async () => {
+    render(<ModelsSection />);
+    const select = screen.getByRole("combobox", { name: "Grok Build reviewer model" });
+    await waitFor(() => expect(dropdownOptions(select).map((o) => o.label)).toContain("grok-4.6"));
+    pickDropdownOption(select, "grok-4.6");
+    await expectPatch({ grok: { reviewerModel: "grok-4.6" } });
   });
 
   it("selecting an opencode model PATCHes settings.opencode with the chosen key only", async () => {
@@ -771,7 +782,7 @@ describe("Settings -> Models", () => {
 
   describe("CLI rows that are not on this host", () => {
     const agents = (available: Record<string, boolean>) =>
-      ["claude", "codex", "opencode", "agy", "mcode"].map((id) => ({
+      ["claude", "codex", "opencode", "agy", "mcode", "grok"].map((id) => ({
         id: `agent:${id}`,
         title: id,
         command: id,
@@ -792,7 +803,7 @@ describe("Settings -> Models", () => {
       });
       render(<ModelsSection />);
 
-      expect(await screen.findByRole("button", { name: "Show 4 more CLIs" })).toHaveAttribute(
+      expect(await screen.findByRole("button", { name: "Show 5 more CLIs" })).toHaveAttribute(
         "aria-expanded",
         "false",
       );
@@ -802,9 +813,9 @@ describe("Settings -> Models", () => {
         within(screen.getByTestId("models-row-claude")).queryByText("not detected"),
       ).toBeNull();
 
-      await user.click(screen.getByRole("button", { name: "Show 4 more CLIs" }));
+      await user.click(screen.getByRole("button", { name: "Show 5 more CLIs" }));
       expect(screen.getByRole("combobox", { name: "Codex implementer model" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Hide 4 CLIs" })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: "Hide 5 CLIs" })).toHaveAttribute(
         "aria-expanded",
         "true",
       );
@@ -824,7 +835,7 @@ describe("Settings -> Models", () => {
       });
       render(<ModelsSection />);
 
-      expect(await screen.findByRole("button", { name: "Show 3 more CLIs" })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Show 4 more CLIs" })).toBeInTheDocument();
       const row = screen.getByTestId("models-row-codex");
       expect(
         dropdownValue(within(row).getByRole("combobox", { name: "Codex implementer model" })),
@@ -849,7 +860,7 @@ describe("Settings -> Models", () => {
       });
       render(<ModelsSection />);
 
-      expect(await screen.findByRole("button", { name: "Show 3 more CLIs" })).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Show 4 more CLIs" })).toBeInTheDocument();
       expect(
         screen.getByRole("combobox", { name: "opencode implementer model" }),
       ).toBeInTheDocument();
@@ -871,7 +882,7 @@ describe("Settings -> Models", () => {
       });
       render(<ModelsSection />);
 
-      expect(await screen.findAllByText("not detected")).toHaveLength(5);
+      expect(await screen.findAllByText("not detected")).toHaveLength(6);
       expect(screen.queryByRole("button", { name: /more CLIs|Hide \d/ })).toBeNull();
       expect(
         screen.getByRole("combobox", { name: "MiniMax Code implementer model" }),

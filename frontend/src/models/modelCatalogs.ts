@@ -14,7 +14,7 @@ export { CLAUDE_MODELS, CLAUDE_SMALL_MODELS };
 // Claude has no `models` command. These are the shared alias lists
 // (src/shared/claude-models.ts); a full model id goes through Custom….
 
-export type ModelCli = "claude-code" | "codex" | "agy" | "opencode" | "mcode";
+export type ModelCli = "claude-code" | "codex" | "agy" | "opencode" | "mcode" | "grok";
 
 export type CatalogStatus = "loading" | "ready" | "error";
 
@@ -91,13 +91,15 @@ export function commandModelCli(command: string): ModelCli | null {
       // `-m, --model <provider/model>`, so it has its own model catalog
       // (GET /api/mcode/models).
       return "mcode";
+    case "grok":
+      return "grok";
     default:
       return null;
   }
 }
 
-// True if `command` already has an explicit --model (or, for codex and mcode,
-// -m) flag, mirroring buildModelFlag's own skip-if-present check
+// True if `command` already has an explicit --model (or, for codex, mcode and
+// grok, -m) flag, mirroring buildModelFlag's own skip-if-present check
 // (hook-adapters/shared.ts) so the picker doesn't offer to set a flag the
 // backend would silently ignore. Meaningless for opencode, which never reads
 // --model out of the command line — its model always comes from
@@ -108,7 +110,7 @@ export function commandHasModelFlag(command: string, cli: ModelCli): boolean {
   // flag, exactly like codex's, so a hand-typed `-m` also suppresses the
   // backend's own flag.
   const re =
-    cli === "codex" || cli === "mcode"
+    cli === "codex" || cli === "mcode" || cli === "grok"
       ? /(?:^|\s)(?:--model|-m)(?:[\s=]|$)/
       : /(?:^|\s)--model(?:[\s=]|$)/;
   return re.test(command);
@@ -129,6 +131,7 @@ export const MODEL_CATALOG_FETCHERS: Record<FetchedModelCli, () => Promise<strin
   agy: api.listAgyModels,
   opencode: api.listOpenCodeModels,
   mcode: api.listMcodeModels,
+  grok: api.listGrokModels,
 };
 
 // Per-CLI options for the command palette's picker, where the target CLI can

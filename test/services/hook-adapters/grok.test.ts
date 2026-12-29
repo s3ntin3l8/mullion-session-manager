@@ -91,12 +91,15 @@ describe("grokAdapter", () => {
   });
 
   it("trusts the folder only for a skip-permissions launch", () => {
-    const launch = (command: string, skipPermissions: boolean) =>
-      grokAdapter.prepareLaunch({ ...ctx, skipPermissions }).commandTransform?.(command);
+    const launch = (command: string, skipPermissions: boolean, model?: string) =>
+      grokAdapter.prepareLaunch({ ...ctx, skipPermissions, model }).commandTransform?.(command);
     expect(launch("grok", true)).toBe("grok --trust");
     expect(launch("grok --trust", true)).toBe("grok --trust");
     expect(launch("grok -- 'fix it'", true)).toBe("grok -- 'fix it'");
     expect(launch("grok", false)).toBe("grok");
+    expect(launch("grok", true, "grok-4.6")).toBe("grok --model 'grok-4.6' --trust");
+    expect(launch("grok -m other", false, "grok-4.6")).toBe("grok -m other");
+    expect(launch("grok -- 'fix it'", false, "grok-4.6")).toBe("grok -- 'fix it'");
   });
 
   it("passes the first prompt after `--`, so a leading dash is no option", () => {

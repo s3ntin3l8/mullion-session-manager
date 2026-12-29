@@ -22,6 +22,7 @@ const settings = (over: Record<string, unknown> = {}) => ({
   codex: { defaultModel: null, reviewerModel: null, delegateModel: null },
   agy: { defaultModel: null, reviewerModel: null, delegateModel: null },
   mcode: { defaultModel: null, reviewerModel: null, delegateModel: null },
+  grok: { defaultModel: null, reviewerModel: null, delegateModel: null },
   ...over,
 });
 
