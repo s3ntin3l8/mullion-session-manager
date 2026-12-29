@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import path from "node:path";
-import { readdirSync, openSync, readSync, closeSync, statSync } from "node:fs";
+import { readdirSync, openSync, readSync, closeSync, fstatSync, constants } from "node:fs";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { viaRemote } from "./host-git.js";
 import {
@@ -110,32 +110,19 @@ const SCAFFOLD_REVIEWER_SUFFIX = "-reviewer.md";
 const STAMP_SCAN_HEAD_BYTES = 16 * 1024;
 
 function readFileHeadSync(filePath: string, maxBytes: number): string | undefined {
-  // Hermes review round 2, PR #1150 — `statSync` follows symlinks and
-  // reports the REAL target's type without opening it, so a committed
-  // SKILL.md/reviewer path that's actually a symlink to a FIFO (or a
-  // socket, char/block device) is skipped here instead of ever reaching
-  // `openSync` below — verified empirically that `openSync` on a FIFO with
-  // no writer BLOCKS FOREVER, which would hang every future session
-  // create for that project, not just slow this one read down. `isFile()`
-  // rejects every non-regular-file type at once. A statSync-then-openSync
-  // TOCTOU race (something swaps the path for a FIFO between the two
-  // calls) is a real but far narrower threat than the unconditional hang
-  // this guards against — it would require an actively malicious,
-  // concurrently-writing process with access to this exact path.
-  let stat;
-  try {
-    stat = statSync(filePath);
-  } catch {
-    return undefined;
-  }
-  if (!stat.isFile()) return undefined;
+  // Opened once, then checked and read through that handle, so the file cannot
+  // change in between. O_NONBLOCK (absent on Windows): a committed path that
+  // leads to a FIFO with no writer would otherwise block the open, and with it
+  // every session create for that project, forever.
   let fd: number;
   try {
-    fd = openSync(filePath, "r");
+    const { O_RDONLY, O_NONBLOCK = 0 } = constants;
+    fd = openSync(filePath, O_RDONLY | O_NONBLOCK);
   } catch {
     return undefined;
   }
   try {
+    if (!fstatSync(fd).isFile()) return undefined;
     const buffer = Buffer.alloc(maxBytes);
     const bytesRead = readSync(fd, buffer, 0, maxBytes, 0);
     return buffer.subarray(0, bytesRead).toString("utf8");

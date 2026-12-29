@@ -159,6 +159,16 @@ describe("host-files.ts", () => {
       ).toBe(undefined);
     });
 
+    it.each([".", "a/.."])("refuses an entry for cwd itself (%s), leaving it in place", (p) => {
+      writeFileSync(path.join(cwd, "keep.txt"), "kept");
+      const target = path.join(path.basename(cwd), "x");
+
+      expect(() => writeEntriesLocally(cwd, [{ path: p, kind: "symlink", target }])).toThrow(
+        PathEscapeError,
+      );
+      expect(readFileSync(path.join(cwd, "keep.txt"), "utf8")).toBe("kept");
+    });
+
     it("replaces a stale symlink pointing at a different target", () => {
       mkdirSync(path.join(cwd, ".agents", "skills"), { recursive: true });
       symlinkSync("old-target", path.join(cwd, ".agents", "skills", "demo"));

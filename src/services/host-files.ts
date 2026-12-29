@@ -23,7 +23,12 @@ import { GIT_NO_AUTO_GC, gitEnv } from "./git-env.js";
 import { recordPreviewTree } from "./git-setup-worktree.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { viaRemote, type HostGitResult } from "./host-git.js";
-import { assertNewSymlinkWithin, resolveLinksWithin, resolveWithin } from "./safe-path.js";
+import {
+  assertNewSymlinkWithin,
+  PathEscapeError,
+  resolveLinksWithin,
+  resolveWithin,
+} from "./safe-path.js";
 import type { ScaffoldEntry } from "./mullion-scaffold.js";
 
 export type HostFileMap = Record<string, string | undefined>;
@@ -157,12 +162,15 @@ export interface WriteEntriesResult {
   ignored: IgnoredPath[];
 }
 
-/** Refuses an entry whose write would land outside `cwd`. A "file" entry is
+/** Refuses an entry whose write would land outside `cwd`, or on `cwd` itself:
+ * a "symlink" entry there would delete the whole checkout. A "file" entry is
  * written through every link on its path. A "symlink" entry replaces whatever
  * is at its leaf, so its parent directories are followed, and then its target
  * from the directory they really lead to. */
 function assertEntryStaysInside(cwd: string, entry: ScaffoldEntry): void {
-  resolveWithin(cwd, entry.path);
+  if (resolveWithin(cwd, entry.path) === path.resolve(cwd)) {
+    throw new PathEscapeError(cwd, entry.path);
+  }
   // `entry.target` itself is never rewritten, only checked.
   if (entry.kind === "symlink") assertNewSymlinkWithin(cwd, entry.path, entry.target);
   else resolveLinksWithin(cwd, entry.path);

@@ -546,18 +546,15 @@ describe("discoverCommittedScaffold — stamp-based identity (issue #1123, pass-
     }
   });
 
-  // Hermes review round 2, PR #1150 — verified empirically that opening a
-  // FIFO with no writer via `openSync` blocks forever. Pass 1's own
-  // `statSync().isFile()` guard keeps that FIFO out of `openSync`
-  // entirely. With the shape fallback retired (#1143), the FIFO is simply
-  // not detected — it doesn't carry a stamp, so it's treated as unstamped.
+  // Opening a FIFO with no writer blocks forever without O_NONBLOCK. The FIFO
+  // is opened without blocking, seen not to be a regular file, and skipped.
   // `mkfifo` has no Windows equivalent, so this is gated the same
   // "not win32" way as symlink-dependent tests elsewhere in this
   // codebase. A real hang here (if the fix regressed) would show up as
   // this test timing out, not a normal assertion failure.
   const describeIfMkfifo = process.platform !== "win32" ? describe : describe.skip;
   describeIfMkfifo("a candidate path that is a FIFO, not a regular file", () => {
-    it("pass 1 skips it without blocking on openSync — unstamped, so not confirmed (#1143)", () => {
+    it("skips it without blocking on openSync, so it is not confirmed (#1143)", () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scaffold-gate-stamp-fifo-"));
       try {
         const slug = "acme-widgets";
@@ -565,10 +562,7 @@ describe("discoverCommittedScaffold — stamp-based identity (issue #1123, pass-
         fs.mkdirSync(path.dirname(skillPath), { recursive: true });
         execFileSync("mkfifo", [skillPath]);
 
-        // No writer ever opens the other end — if readFileHeadSync's
-        // openSync guard regressed, this call hangs until the test's own
-        // timeout kills it instead of returning. With the shape fallback
-        // retired, the FIFO is unstamped and not detected.
+        // No writer ever opens the other end: a blocking open would hang here.
         expect(discoverCommittedScaffold(dir)).toEqual({
           skillCommitted: false,
           reviewerCommitted: false,
