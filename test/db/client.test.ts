@@ -90,12 +90,7 @@ describe("sessions.project_id index (finding A3)", () => {
 // #2252 — the approval-push migration backfills `approval_notified_verdict_at`
 // for tasks already waiting, so a deploy does not announce them.
 describe("approval_notified_verdict_at backfill migration (#2252)", () => {
-  const tmpDb = path.join(os.tmpdir(), `db-client-2252-test-${process.pid}.db`);
   const drizzleDir = path.resolve(__dirname, "../../drizzle");
-
-  afterEach(() => {
-    for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(`${tmpDb}${suffix}`, { force: true });
-  });
 
   it("marks existing reviewing tasks as already announced and leaves others alone", () => {
     const files = fs
@@ -109,7 +104,8 @@ describe("approval_notified_verdict_at backfill migration (#2252)", () => {
       const sqlText = fs.readFileSync(path.join(drizzleDir, file), "utf8");
       for (const stmt of sqlText.split("--> statement-breakpoint")) db.exec(stmt);
     };
-    const db = new Database(tmpDb);
+    // In memory: on disk, every replayed statement waits for its own fsync.
+    const db = new Database(":memory:");
     for (const f of files.slice(0, files.indexOf(target))) apply(db, f);
 
     db.exec(
@@ -149,12 +145,7 @@ describe("approval_notified_verdict_at backfill migration (#2252)", () => {
 //   12   a superseded copy that was claimed, failed, and was then UNARCHIVED:
 //        nothing but the marker keeps its Retry refused
 describe("superseded_at backfill + archived-queued normalization migration (#2292)", () => {
-  const tmpDb = path.join(os.tmpdir(), `db-client-2292-test-${process.pid}.db`);
   const drizzleDir = path.resolve(__dirname, "../../drizzle");
-
-  afterEach(() => {
-    for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(`${tmpDb}${suffix}`, { force: true });
-  });
 
   it("marks the superseded copies, normalizes the queued ones, and leaves the rest alone", () => {
     const files = fs
@@ -168,7 +159,8 @@ describe("superseded_at backfill + archived-queued normalization migration (#229
       const sqlText = fs.readFileSync(path.join(drizzleDir, file), "utf8");
       for (const stmt of sqlText.split("--> statement-breakpoint")) db.exec(stmt);
     };
-    const db = new Database(tmpDb);
+    // In memory: on disk, every replayed statement waits for its own fsync.
+    const db = new Database(":memory:");
     for (const f of files.slice(0, files.indexOf(target))) apply(db, f);
 
     const ARCHIVED = 1700000000;
