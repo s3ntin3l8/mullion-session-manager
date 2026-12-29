@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ModelsSection } from "./ModelsSection.js";
 import { useDashboardStore } from "../../store/index.js";
@@ -20,8 +20,6 @@ const CODEX_MODELS = ["gpt-6-astra", "gpt-5.6-sol"];
 // Issue #1784 — mcode's catalog is `provider/model` ids.
 const MCODE_MODELS = ["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"];
 
-// Every model CLI detected, so the grid stays fully open. A test that cares
-// about the "Show N more" collapse overrides `/api/agents`.
 const DETECTED_AGENTS = ["claude", "codex", "opencode", "agy", "mcode", "grok"].map((id) => ({
   id: `agent:${id}`,
   title: id,
@@ -31,6 +29,9 @@ const DETECTED_AGENTS = ["claude", "codex", "opencode", "agy", "mcode", "grok"].
   path: `/usr/bin/${id}`,
   emits: [] as string[],
 }));
+
+/** The page shows one CLI at a time. */
+const openCli = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
 
 describe("Settings -> Models", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -95,6 +96,7 @@ describe("Settings -> Models", () => {
 
   it("populates the opencode selects from the catalog", async () => {
     render(<ModelsSection />);
+    openCli("opencode");
 
     for (const name of [
       "opencode implementer model",
@@ -192,6 +194,7 @@ describe("Settings -> Models", () => {
       settingsLoaded: true,
     });
     render(<ModelsSection />);
+    openCli("Codex");
 
     const select = screen.getByRole("combobox", { name: "Codex implementer model" });
     expect(dropdownValue(select)).toBe("gpt-5.6-sol");
@@ -222,6 +225,7 @@ describe("Settings -> Models", () => {
   it("saves a custom model ID on Enter", async () => {
     const user = userEvent.setup();
     render(<ModelsSection />);
+    openCli("Codex");
 
     pickDropdownOption(
       screen.getByRole("combobox", { name: "Codex implementer model" }),
@@ -352,6 +356,7 @@ describe("Settings -> Models", () => {
     "offers %s's own models as its %s model and saves the choice",
     async (cli, role, model, patch) => {
       render(<ModelsSection />);
+      openCli(cli);
       const select = screen.getByRole("combobox", { name: `${cli} ${role} model` });
       await waitFor(() => expect(dropdownOptions(select).map((o) => o.value)).toContain(model));
       pickDropdownOption(select, model);
@@ -364,8 +369,10 @@ describe("Settings -> Models", () => {
   it("shows a hint when the opencode catalog fails to load, without blanking agy", async () => {
     routeFetch({ "/api/opencode/models": () => jsonResponse(500, { message: "boom" }) });
     render(<ModelsSection />);
+    openCli("opencode");
 
     expect(await screen.findByText(/couldn't load the model list/i)).toBeInTheDocument();
+    openCli("Antigravity");
     const agySelect = screen.getByRole("combobox", { name: "Antigravity implementer model" });
     await waitFor(() =>
       expect(dropdownOptions(agySelect).map((o) => o.label)).toContain("gemini-3.1-pro-high"),
@@ -378,6 +385,7 @@ describe("Settings -> Models", () => {
   it("shows a hint when the opencode catalog is empty (e.g. opencode not installed)", async () => {
     routeFetch({ "/api/opencode/models": () => jsonResponse(200, []) });
     render(<ModelsSection />);
+    openCli("opencode");
 
     expect(
       await screen.findByText(/No models found.*opencode is installed.*provider configured/i),
@@ -387,17 +395,20 @@ describe("Settings -> Models", () => {
   it("shows hints when the agy catalog fails or is empty", async () => {
     routeFetch({ "/api/agy/models": () => jsonResponse(500, { message: "boom" }) });
     const first = render(<ModelsSection />);
+    openCli("Antigravity");
     expect(await screen.findByText(/couldn't load the agy model list/i)).toBeInTheDocument();
     first.unmount();
 
     routeFetch({ "/api/agy/models": () => jsonResponse(200, []) });
     render(<ModelsSection />);
+    openCli("Antigravity");
     expect(await screen.findByText(/agy is installed and signed in/i)).toBeInTheDocument();
   });
 
   it("tolerates a malformed (non-array) catalog response", async () => {
     routeFetch({ "/api/agy/models": () => jsonResponse(200, { models: AGY_MODELS }) });
     render(<ModelsSection />);
+    openCli("Antigravity");
 
     expect(await screen.findByText(/agy is installed and signed in/i)).toBeInTheDocument();
   });
@@ -468,6 +479,7 @@ describe("Settings -> Models", () => {
 
   it("lists Codex models from the live catalog, falling back to a snapshot when it's empty", async () => {
     const first = render(<ModelsSection />);
+    openCli("Codex");
     const select = screen.getByRole("combobox", { name: "Codex implementer model" });
     await waitFor(() =>
       expect(dropdownOptions(select).map((o) => o.value)).toEqual([
@@ -480,6 +492,7 @@ describe("Settings -> Models", () => {
 
     routeFetch({ "/api/codex/models": () => jsonResponse(200, []) });
     render(<ModelsSection />);
+    openCli("Codex");
     const fallback = screen.getByRole("combobox", { name: "Codex implementer model" });
     await waitFor(() =>
       expect(dropdownOptions(fallback).map((o) => o.label)).toContain("gpt-6-astra"),
@@ -496,9 +509,8 @@ describe("Settings -> Models", () => {
   describe("reviewer/implementer model collapse", () => {
     // The note compares the models the two roles ACTUALLY run — the
     // worker's and the reviewer's — and those come from two independent
-    // agent settings, so they can be different CLIs. It is shown only
-    // under the REVIEW agent's CLI, because under any other CLI the
-    // reviewer-model setting is inert.
+    // agent settings, so they can be different CLIs. It belongs to no
+    // tab: inside one it would be missed while another is open.
     //
     // Only fires when both models are explicitly configured: with nothing
     // configured there is no deliberate choice being silently inherited, so
@@ -519,7 +531,7 @@ describe("Settings -> Models", () => {
       ...extra,
     });
 
-    it("warns when the worker and the reviewer land on the same model", () => {
+    it("warns once, whichever CLI is open, when both roles land on the same model", () => {
       useDashboardStore.setState({
         settings: withAgents("claude", "claude", {
           claudeCode: {
@@ -533,6 +545,8 @@ describe("Settings -> Models", () => {
       });
       render(<ModelsSection />);
       expect(screen.getByText(warning)).toBeInTheDocument();
+      openCli("Codex");
+      expect(screen.getByText(warning)).toHaveTextContent("(opusplan, set under Claude Code)");
     });
 
     it("names both per-task directives in the note", () => {
@@ -613,26 +627,6 @@ describe("Settings -> Models", () => {
       });
       render(<ModelsSection />);
       expect(screen.queryByText(warning)).not.toBeInTheDocument();
-    });
-
-    it("shows the note only under the review agent's CLI", () => {
-      useDashboardStore.setState({
-        settings: withAgents("claude", "claude", {
-          claudeCode: {
-            defaultModel: "opusplan",
-            reviewerModel: null,
-            delegateModel: null,
-            smallModel: null,
-          },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      // Exactly one note, and it is in Claude Code's block — the reviewer
-      // model row of every other CLI is inert for this install.
-      expect(screen.getAllByText(warning)).toHaveLength(1);
-      const claudeRow = screen.getByTestId("models-row-claude");
-      expect(within(claudeRow).getByText(warning)).toBeInTheDocument();
     });
 
     it("does not warn when the reviewer names a different model", () => {
@@ -731,8 +725,7 @@ describe("Settings -> Models", () => {
       });
       render(<ModelsSection />);
 
-      const claudeRow = screen.getByTestId("models-row-claude");
-      const region = within(claudeRow).getByRole("status");
+      const region = screen.getAllByRole("status")[0]!;
       // Mounted, and empty — the reviewer is on haiku and the worker on
       // opusplan, so there is nothing to say yet.
       expect(region.textContent ?? "").toBe("");
@@ -754,154 +747,44 @@ describe("Settings -> Models", () => {
 
       // The SAME node, still mounted, now carrying the text. A region
       // re-created on the change would have a different identity.
-      expect(within(claudeRow).getByRole("status")).toBe(region);
+      expect(screen.getAllByRole("status")[0]).toBe(region);
       expect(region.textContent ?? "").toMatch(/no second opinion/i);
     });
   });
 
-  describe("CLI rows that are not on this host", () => {
-    const agents = (available: Record<string, boolean>) =>
-      ["claude", "codex", "opencode", "agy", "mcode", "grok"].map((id) => ({
-        id: `agent:${id}`,
-        title: id,
-        command: id,
-        kind: "agent" as const,
-        available: available[id] ?? false,
-        path: null,
-        emits: [] as string[],
-      }));
-
-    it("collapses CLIs that are not detected, not selected, and have no saved model", async () => {
-      const user = userEvent.setup();
-      routeFetch({
-        "/api/agents": () =>
-          jsonResponse(
-            200,
-            agents({ claude: true, codex: false, opencode: false, agy: false, mcode: false }),
-          ),
-      });
-      render(<ModelsSection />);
-
-      expect(await screen.findByRole("button", { name: "Show 5 more CLIs" })).toHaveAttribute(
-        "aria-expanded",
-        "false",
-      );
-      expect(screen.queryByRole("combobox", { name: "Codex implementer model" })).toBeNull();
-      expect(screen.getByRole("combobox", { name: "Claude Code implementer model" })).toBeTruthy();
-      expect(
-        within(screen.getByTestId("models-row-claude")).queryByText("not detected"),
-      ).toBeNull();
-
-      await user.click(screen.getByRole("button", { name: "Show 5 more CLIs" }));
-      expect(screen.getByRole("combobox", { name: "Codex implementer model" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Hide 5 CLIs" })).toHaveAttribute(
-        "aria-expanded",
-        "true",
-      );
-      expect(within(screen.getByTestId("models-row-codex")).getByText("not detected")).toBeTruthy();
+  it("opens on the worker's CLI and says when a CLI is not on this host", async () => {
+    routeFetch({ "/api/agents": () => jsonResponse(200, DETECTED_AGENTS.slice(0, 1)) });
+    useDashboardStore.setState({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, defaultAgent: "codex" },
+      },
     });
-
-    it("keeps a CLI with a saved model visible, and marks it not detected", async () => {
-      routeFetch({
-        "/api/agents": () => jsonResponse(200, agents({ claude: true })),
-      });
-      useDashboardStore.setState({
-        settings: {
-          ...DEFAULT_SETTINGS,
-          codex: { defaultModel: "gpt-5.6-sol", reviewerModel: null, delegateModel: null },
-        },
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-
-      expect(await screen.findByRole("button", { name: "Show 4 more CLIs" })).toBeInTheDocument();
-      const row = screen.getByTestId("models-row-codex");
-      expect(
-        dropdownValue(within(row).getByRole("combobox", { name: "Codex implementer model" })),
-      ).toBe("gpt-5.6-sol");
-      expect(within(row).getByText("not detected")).toBeInTheDocument();
-    });
-
-    it("keeps the review agent visible even when that CLI was not detected", async () => {
-      routeFetch({
-        "/api/agents": () => jsonResponse(200, agents({ claude: true })),
-      });
-      useDashboardStore.setState({
-        settings: {
-          ...DEFAULT_SETTINGS,
-          taskMaster: {
-            ...DEFAULT_SETTINGS.taskMaster,
-            defaultAgent: "claude",
-            defaultReviewAgent: "opencode",
-          },
-        },
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-
-      expect(await screen.findByRole("button", { name: "Show 4 more CLIs" })).toBeInTheDocument();
-      expect(
-        screen.getByRole("combobox", { name: "opencode implementer model" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("combobox", { name: "Codex implementer model" })).toBeNull();
-    });
-
-    it("shows every CLI when none would otherwise remain", async () => {
-      routeFetch({ "/api/agents": () => jsonResponse(200, agents({})) });
-      useDashboardStore.setState({
-        settings: {
-          ...DEFAULT_SETTINGS,
-          taskMaster: {
-            ...DEFAULT_SETTINGS.taskMaster,
-            defaultAgent: "nope",
-            defaultReviewAgent: "none",
-          },
-        },
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-
-      expect(await screen.findAllByText("not detected")).toHaveLength(6);
-      expect(screen.queryByRole("button", { name: /more CLIs|Hide \d/ })).toBeNull();
-      expect(
-        screen.getByRole("combobox", { name: "MiniMax Code implementer model" }),
-      ).toBeInTheDocument();
-    });
-
-    it("shows every CLI, with no not-detected mark, when detection fails", async () => {
-      let settle: (response: Response) => void = () => {};
-      const pending = new Promise<Response>((resolve) => {
-        settle = resolve;
-      });
-      routeFetch({ "/api/agents": () => pending });
-      render(<ModelsSection />);
-
-      expect(screen.getByRole("combobox", { name: "Codex implementer model" })).toBeInTheDocument();
-      await act(async () => {
-        settle(jsonResponse(500, { message: "boom" }));
-      });
-      expect(screen.queryByText("not detected")).toBeNull();
-      expect(screen.getByRole("combobox", { name: "Codex implementer model" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /more CLIs|Hide \d/ })).toBeNull();
-    });
-  });
-
-  it("keeps the card explanations on the row, and the column sentences in the header only", () => {
     render(<ModelsSection />);
 
-    expect(screen.getAllByText("New sessions and workers.")).toHaveLength(1);
-    expect(
-      screen.getAllByText("Review sessions. Empty follows the implementer, except opencode."),
-    ).toHaveLength(1);
-    expect(screen.getAllByText("Background work. Only Claude Code and opencode.")).toHaveLength(1);
+    expect(screen.getByRole("radio", { name: "Codex" })).toBeChecked();
+    expect(await screen.findByText("Not detected on this host.")).toBeInTheDocument();
+    // Only Claude Code and opencode have a small model.
+    expect(screen.queryByRole("combobox", { name: "Codex small model" })).toBeNull();
 
-    const claude = within(screen.getByTestId("models-row-claude"));
-    expect(claude.getByText("Empty follows the implementer.")).toBeInTheDocument();
-    expect(claude.getByText("Background work.")).toBeInTheDocument();
-    expect(claude.queryByText("New sessions and workers.")).toBeNull();
+    openCli("Claude Code");
+    expect(screen.queryByText("Not detected on this host.")).toBeNull();
+  });
 
-    const opencode = within(screen.getByTestId("models-row-opencode"));
-    expect(opencode.getByText("Empty stays on opencode's own default.")).toBeInTheDocument();
-    expect(opencode.queryByText(/except opencode/)).toBeNull();
+  it("does not call a CLI missing when detection fails", async () => {
+    routeFetch({ "/api/agents": () => jsonResponse(500, { message: "boom" }) });
+    render(<ModelsSection />);
+    await act(async () => {});
+    expect(screen.queryByText("Not detected on this host.")).toBeNull();
+  });
+
+  it("does not carry an open Custom… field over to the next CLI", () => {
+    render(<ModelsSection />);
+    pickDropdownOption(
+      screen.getByRole("combobox", { name: "Claude Code implementer model" }),
+      "__custom__",
+    );
+    openCli("Codex");
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });

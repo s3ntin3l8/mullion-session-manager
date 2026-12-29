@@ -2496,12 +2496,6 @@
         },
         {
           "click": ".settings-nav-item:has-text(\"Models\")"
-        },
-        {
-          "click": "[data-testid=\"models-rounds-claude\"] summary"
-        },
-        {
-          "hover": "[data-testid=\"models-rounds-claude\"] .settings-models-cell >> nth=-1"
         }
       ],
       "settle": 500

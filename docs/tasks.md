@@ -1937,7 +1937,7 @@ each spawn site checks to pick the right resolver.
    unset.
 
 **Models per round.** `taskMaster.roundModels` (Settings → Models, each agent's
-"Task Master rounds" part) gives a follow-up round its own worker model per
+"Task Master rounds" group) gives a follow-up round its own worker model per
 agent, for the `ci`, `conflict`, `rebase` and `pr-comment` rounds, for example
 `{ "ci": { "claude": "sonnet" } }`. An empty value reads
 "Same as implementer", for opencode too. It sits below the task's

@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { useDashboardStore } from "../../store/index.js";
 import { api, normalizeAgentId } from "../../api/index.js";
 import type { AppSettings } from "../../api/index.js";
-import { ModelSelect } from "../ModelPicker.js";
+import { ModelPicker } from "../ModelPicker.js";
 import type { ModelOption } from "../ModelPicker.js";
+import { SettingsForm, SettingsGroup } from "../SettingsForm.js";
+import { Segmented } from "../../ui/primitives.js";
 import {
   CLAUDE_DELEGATE_MODELS,
   CLAUDE_MODELS,
@@ -18,31 +20,31 @@ import {
   resolveInstalledRoleModels,
   type InstalledRoleModels,
 } from "../../modelRoles.js";
-import { RoundModelFields } from "./RoundModelFields.js";
 import { AGENT_CLIS, modelSettingsKey } from "../../../../src/shared/agent-clis.js";
-import { countRoundModels } from "../../../../src/shared/round-models.js";
+import {
+  ROUND_MODEL_REASONS,
+  sanitizeRoundModels,
+  type RoundModelReason,
+} from "../../../../src/shared/round-models.js";
 
-// Issue #2073 — one row per CLI, columns for the roles (a fourth, Delegate, tells a
-// Task Master worker which cheaper model to hand sizeable parts to). Rows and
-// names come from AGENT_CLIS, as on the Agents page (Antigravity, not "agy").
+// One CLI at a time. Names come from AGENT_CLIS, as on the Agents page
+// (Antigravity, not "agy").
 type Cli = (typeof AGENT_CLIS)[number];
 
-// Column header copy. The phone card hides that header, but it does not
-// repeat these sentences: the legend already covers new sessions, and an
-// empty Small cell is simply absent. The card only keeps the bit the empty
-// control does not say itself.
 const ROLE_COPY = {
   implementer: { label: "Implementer", desc: "New sessions and workers." },
-  reviewer: {
-    label: "Reviewer",
-    desc: "Review sessions. Empty follows the implementer, except opencode.",
-  },
-  small: { label: "Small", desc: "Background work. Only Claude Code and opencode." },
-  delegate: {
-    label: "Delegate",
-    desc: "Cheaper model Task Master workers hand parts to. Empty: none.",
-  },
+  reviewer: { label: "Reviewer", desc: "Review sessions." },
+  small: { label: "Small", desc: "Background work." },
+  delegate: { label: "Delegate", desc: "Cheaper model Task Master workers hand parts to." },
 } as const;
+
+const ROUND_LABELS: Record<RoundModelReason, string> = {
+  feature: "Feature build",
+  ci: "CI fix round",
+  conflict: "Merge conflict round",
+  rebase: "Rebase round",
+  "pr-comment": "PR comment round",
+};
 
 type ModelRole = keyof typeof ROLE_COPY;
 const ROLES = ["implementer", "reviewer", "small", "delegate"] as const;
@@ -64,27 +66,11 @@ const settingsKey = (cli: Cli) => (cli.id === "opencode" ? cli.id : modelSetting
 const storedModels = (settings: AppSettings, cli: Cli): Record<string, string | null | undefined> =>
   settings[settingsKey(cli)];
 
-function cardDesc(cli: Cli, role: ModelRole): string | null {
-  if (role === "reviewer") {
-    // opencode's empty reviewer is its own default, not the implementer, so
-    // the shared "except opencode" clause would be talking about this row.
-    return cli.id === "opencode"
-      ? "Empty stays on opencode's own default."
-      : "Empty follows the implementer.";
-  }
-  if (role === "small") return "Background work.";
-  if (role === "delegate") return "Task Master workers hand parts to it. Empty: no delegation.";
-  return null;
-}
-
 function defaultLabel(cli: Cli, role: ModelRole): string {
   if (role === "delegate") return "No delegation";
   if (role === "reviewer" && cli.id !== "opencode") return "Same as implementer";
   return `${cli.id === "mcode" ? "mcode" : cli.label} default`;
 }
-
-type AgentProbe =
-  { status: "loading" } | { status: "error" } | { status: "ready"; available: ReadonlySet<string> };
 
 /**
  * Which model CLIs are actually on this host.
@@ -95,59 +81,30 @@ type AgentProbe =
  * on-disk signal is the same `available` flag Settings → Agents already
  * renders, from GET /api/agents.
  *
- * `loading` and `error` are not "nothing is installed" — collapsing on
- * either would flash every row shut, and a failed probe would hide CLIs
- * the user can still configure.
+ * Null while loading or after a failed probe: neither means "not installed".
  */
-function useDetectedAgents(): AgentProbe {
-  const [probe, setProbe] = useState<AgentProbe>({ status: "loading" });
+function useDetectedAgents(): ReadonlySet<string> | null {
+  const [detected, setDetected] = useState<ReadonlySet<string> | null>(null);
   useEffect(() => {
     let cancelled = false;
     api
       .listAgents()
       .then((agents) => {
         if (cancelled) return;
-        const available = new Set<string>();
-        for (const agent of agents) {
-          if (agent.kind === "agent" && agent.available) available.add(normalizeAgentId(agent.id));
-        }
-        setProbe({ status: "ready", available });
+        const available = agents.filter((agent) => agent.kind === "agent" && agent.available);
+        setDetected(new Set(available.map((agent) => normalizeAgentId(agent.id))));
       })
-      .catch(() => {
-        if (!cancelled) setProbe({ status: "error" });
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
-  return probe;
-}
-
-function hasStoredModel(settings: AppSettings, cli: Cli): boolean {
-  return (
-    countRoundModels(settings.taskMaster.roundModels, cli.bin) > 0 ||
-    Object.values(storedModels(settings, cli)).some(Boolean)
-  );
-}
-
-/** In the main list, not behind "Show N more". */
-function isPrimary(settings: AppSettings, cli: Cli, probe: AgentProbe): boolean {
-  if (probe.status !== "ready") return true;
-  if (probe.available.has(cli.bin)) return true;
-  const { defaultAgent, defaultReviewAgent } = settings.taskMaster;
-  return (
-    defaultAgent === cli.bin || defaultReviewAgent === cli.bin || hasStoredModel(settings, cli)
-  );
-}
-
-function moreLabel(count: number, open: boolean): string {
-  const noun = count === 1 ? "CLI" : "CLIs";
-  return open ? `Hide ${count} ${noun}` : `Show ${count} more ${noun}`;
+  return detected;
 }
 
 /**
- * The advisory note under a reviewer-model picker when the reviewer and the
- * worker run on the SAME model — so the reviewer offers no second opinion.
+ * The advisory note when the reviewer and the worker run on the SAME model —
+ * so the reviewer offers no second opinion.
  *
  * The comparison is between the models the two roles ACTUALLY run, which
  * come from two independent agent settings: the worker agent (an issue's
@@ -160,10 +117,6 @@ function moreLabel(count: number, open: boolean): string {
  * models that never met, and a reviewer on a different CLI is the
  * cheapest way to get a genuinely different model.
  *
- * It is therefore shown only under the REVIEW agent's CLI — under any
- * other CLI the reviewer-model setting is inert, because that CLI is not
- * the one the reviewer runs on.
- *
  * Only fires when both models are explicitly configured. With nothing
  * configured there is no deliberate choice being silently inherited, and
  * warning about it on a fresh install would be noise about nothing.
@@ -174,14 +127,14 @@ function moreLabel(count: number, open: boolean): string {
  * never sees (and can make the model named here the wrong one). The note
  * points at the levers rather than claiming nothing can change it.
  */
-function reviewerModelWarning(cliKey: string, roles: InstalledRoleModels): ReactNode {
+function reviewerModelWarning(roles: InstalledRoleModels): ReactNode {
   if (!roles.shared) return null;
-  if (roles.reviewCli !== cliKey) return null;
   return (
-    <p className="settings-models-warning">
-      Install-wide, your reviewer runs on the same model as your worker ({roles.reviewer}) — no
-      second opinion. A task's own <code>Model:</code> / <code>Reviewer-Model:</code> line overrides
-      this — and <code>Model:</code> applies to both roles, so it can also make them the same.
+    <p>
+      Install-wide, your reviewer runs on the same model as your worker ({roles.reviewer}, set under{" "}
+      {AGENT_CLIS.find(({ bin }) => bin === roles.reviewCli)?.label}) — no second opinion. A task's
+      own <code>Model:</code> / <code>Reviewer-Model:</code> line overrides this — and{" "}
+      <code>Model:</code> applies to both roles, so it can also make them the same.
     </p>
   );
 }
@@ -195,9 +148,10 @@ function reviewerModelWarning(cliKey: string, roles: InstalledRoleModels): React
 function smallModelAliasWarning(value: string | null): ReactNode {
   if (value === null || !isClaudeModelAlias(value)) return null;
   return (
-    <p className="settings-models-warning">
-      <code>{value}</code> is a model alias, not a full model id, so Mullion ignores it and Claude
-      Code uses its own default. Pick a full id (or Claude Code default) to clear this.
+    <p>
+      Claude Code's Small model <code>{value}</code> is a model alias, not a full model id, so
+      Mullion ignores it and Claude Code uses its own default. Pick a full id (or Claude Code
+      default) to clear this.
     </p>
   );
 }
@@ -211,10 +165,13 @@ export function ModelsSection() {
     mcode: useCatalog(api.listMcodeModels),
     grok: useCatalog(api.listGrokModels),
   };
-  const probe = useDetectedAgents();
-  const [showRest, setShowRest] = useState(false);
+  const detected = useDetectedAgents();
+  const [picked, setPicked] = useState<string | null>(null);
+  // Opens on the CLI Task Master's workers run on.
+  const shown = picked ?? settings.taskMaster.defaultAgent;
+  const cli = AGENT_CLIS.find(({ bin }) => bin === shown) ?? AGENT_CLIS[0];
 
-  const optionsFor = (cli: Cli, role: ModelRole): ModelOption[] => {
+  const optionsFor = (role: ModelRole): ModelOption[] => {
     if (cli.id === "claude-code") {
       if (role === "small") return CLAUDE_SMALL_MODELS;
       return role === "delegate" ? CLAUDE_DELEGATE_MODELS : CLAUDE_MODELS;
@@ -234,7 +191,7 @@ export function ModelsSection() {
     workerCli: settings.taskMaster?.defaultAgent,
     // "hermes" is an HTTP reviewer, not a model CLI: it has no per-CLI model
     // here (its model is Review relay → Review policy → Model), so it must not
-    // be matched against any CLI card.
+    // be matched against any CLI here.
     reviewCli:
       settings.taskMaster?.defaultReviewAgent === "hermes"
         ? null
@@ -242,11 +199,7 @@ export function ModelsSection() {
     pairs: cliPairs,
   });
 
-  const primaryCount = AGENT_CLIS.filter((cli) => isPrimary(settings, cli, probe)).length;
-  const showAll = primaryCount === 0 || primaryCount === AGENT_CLIS.length;
-  const hiddenCount = showAll ? 0 : AGENT_CLIS.length - primaryCount;
-
-  const catalogNote = (cli: Cli): string | null => {
+  const catalogNote = (): string | null => {
     // Claude Code's list is static, and an empty Codex one has a fallback.
     if (cli.id === "claude-code" || cli.id === "codex") return null;
     const { status, models } = catalogs[cli.id];
@@ -270,148 +223,81 @@ export function ModelsSection() {
     return null;
   };
 
-  return (
-    <div className="settings-models">
-      <p className="settings-models-legend">
-        Install-wide defaults for new sessions and Task Master workers. A task's <code>Model:</code>{" "}
-        or <code>Reviewer-Model:</code> line overrides them, and <code>Model:</code> applies to both
-        roles. A launcher that already passes <code>--model</code> (or <code>-m</code>, where the
-        CLI has it) is left alone. These are model settings for local CLIs; when the review agent is
-        Hermes, its model is set under Review relay → Review policy → Model instead. Task Master
-        rounds apply only to Task Master workers, and a task's own model or <code>Model:</code> line
-        wins over them.
-      </p>
-      <div className="settings-models-grid">
-        <div className="settings-models-head">
-          <span />
-          {ROLES.map((role) => (
-            <span key={role}>
-              <span className="settings-models-col">{ROLE_COPY[role].label}</span>
-              <span className="settings-models-col-desc">{ROLE_COPY[role].desc}</span>
-            </span>
-          ))}
-        </div>
-        {AGENT_CLIS.filter((cli) => showAll || showRest || isPrimary(settings, cli, probe)).map(
-          (cli) => {
-            const note = catalogNote(cli);
-            const notDetected = probe.status === "ready" && !probe.available.has(cli.bin);
-            const fields: Record<ModelRole, string> =
-              cli.id === "opencode" ? OPENCODE_FIELD : SETTING_FIELD;
-            const allowCustom = cli.id !== "opencode";
-            return (
-              <div
-                key={cli.bin}
-                className="settings-models-row"
-                data-testid={`models-row-${cli.bin}`}
-              >
-                <div className="settings-models-name">
-                  {cli.label}
-                  {notDetected && <span className="settings-models-missing">not detected</span>}
-                </div>
-                {ROLES.map((role) =>
-                  role === "small" && cli.id !== "claude-code" && cli.id !== "opencode" ? (
-                    <div key={role} className="settings-models-cell settings-models-cell-empty">
-                      <span className="settings-models-role" aria-hidden="true">
-                        Small
-                      </span>
-                      <span className="settings-models-empty">
-                        <span aria-hidden="true">—</span>
-                        <span className="visually-hidden">
-                          {cli.label} has no small-model setting
-                        </span>
-                      </span>
-                    </div>
-                  ) : (
-                    <RoleCell
-                      key={role}
-                      label={ROLE_COPY[role].label}
-                      desc={cardDesc(cli, role)}
-                      ariaLabel={`${cli.label} ${role} model`}
-                      value={storedModels(settings, cli)[fields[role]] ?? null}
-                      options={optionsFor(cli, role)}
-                      defaultLabel={defaultLabel(cli, role)}
-                      // The Task tool takes only the aliases listed for it.
-                      allowCustom={
-                        allowCustom && !(cli.id === "claude-code" && role === "delegate")
-                      }
-                      onChange={(value) =>
-                        updateSettings({ [settingsKey(cli)]: { [fields[role]]: value } })
-                      }
-                    />
-                  ),
-                )}
-                <div className="settings-models-wide">
-                  {note && <p className="settings-models-note">{note}</p>}
-                  {/* Always mounted so a warning's arrival is announced. Empty
-                    when there is nothing to say. Catalog notes stay outside
-                    this region: they appear because a fetch finished, not
-                    because the user changed a dropdown. */}
-                  <div className="settings-models-status" role="status">
-                    {reviewerModelWarning(cli.bin, installedRoles)}
-                    {cli.id === "claude-code"
-                      ? smallModelAliasWarning(settings.claudeCode.smallModel)
-                      : null}
-                  </div>
-                </div>
-                <RoundModelFields
-                  agent={cli.bin}
-                  agentLabel={cli.label}
-                  options={optionsFor(cli, "implementer")}
-                  allowCustom={allowCustom}
-                />
-              </div>
-            );
-          },
-        )}
-      </div>
-      {hiddenCount > 0 && (
-        <button
-          type="button"
-          className="settings-add-btn"
-          aria-expanded={showRest}
-          onClick={() => setShowRest((open) => !open)}
-        >
-          {moreLabel(hiddenCount, showRest)}
-        </button>
-      )}
-    </div>
+  const fields: Record<ModelRole, string> = cli.id === "opencode" ? OPENCODE_FIELD : SETTING_FIELD;
+  const allowCustom = cli.id !== "opencode";
+  const roles = ROLES.filter(
+    (role) => role !== "small" || cli.id === "claude-code" || cli.id === "opencode",
   );
-}
+  const { roundModels } = settings.taskMaster;
+  const missing = detected !== null && !detected.has(cli.bin);
 
-function RoleCell({
-  label,
-  desc,
-  ariaLabel,
-  value,
-  options,
-  defaultLabel,
-  allowCustom,
-  onChange,
-}: {
-  label: string;
-  desc: string | null;
-  ariaLabel: string;
-  value: string | null;
-  options: ModelOption[];
-  defaultLabel: string;
-  allowCustom: boolean;
-  onChange: (value: string | null) => void;
-}) {
   return (
-    <div className="settings-models-cell">
-      <span className="settings-models-role" aria-hidden="true">
-        {label}
-      </span>
-      {desc && <span className="settings-models-role-desc">{desc}</span>}
-      <ModelSelect
-        stretch
-        ariaLabel={ariaLabel}
-        value={value}
-        options={options}
-        defaultLabel={defaultLabel}
-        allowCustom={allowCustom}
-        onChange={onChange}
+    <SettingsForm>
+      <p className="settings-models-intro">
+        Defaults for new sessions and Task Master workers. A task's <code>Model:</code> (both roles)
+        or <code>Reviewer-Model:</code> line wins, and so does a launcher that passes{" "}
+        <code>--model</code>. Hermes reviews use Review relay → Review policy → Model.
+      </p>
+      <Segmented
+        ariaLabel="Agent CLI"
+        value={cli.bin}
+        onChange={setPicked}
+        options={AGENT_CLIS.map(({ bin, label }) => ({ value: bin, label }))}
       />
-    </div>
+      {/* Shown whichever CLI is open. Below the tabs, or its arrival would move
+          them under a click; always mounted, so its arrival is announced. */}
+      <div role="status" className="settings-models-status">
+        {reviewerModelWarning(installedRoles)}
+        {smallModelAliasWarning(settings.claudeCode.smallModel)}
+      </div>
+      {/* Keyed by CLI: an open Custom… field must not carry over to the next one. */}
+      <Fragment key={cli.bin}>
+        <SettingsGroup
+          title={cli.label}
+          desc={[missing && "Not detected on this host.", catalogNote()].filter(Boolean).join(" ")}
+        >
+          {roles.map((role) => (
+            <ModelPicker
+              key={role}
+              label={ROLE_COPY[role].label}
+              desc={ROLE_COPY[role].desc}
+              ariaLabel={`${cli.label} ${role} model`}
+              value={storedModels(settings, cli)[fields[role]] ?? null}
+              options={optionsFor(role)}
+              defaultLabel={defaultLabel(cli, role)}
+              // The Task tool takes only the aliases listed for it.
+              allowCustom={allowCustom && !(cli.id === "claude-code" && role === "delegate")}
+              onChange={(value) =>
+                updateSettings({ [settingsKey(cli)]: { [fields[role]]: value } })
+              }
+            />
+          ))}
+        </SettingsGroup>
+        <SettingsGroup title="Task Master rounds" desc="Only for Task Master workers.">
+          {ROUND_MODEL_REASONS.map((reason) => (
+            <ModelPicker
+              key={reason}
+              label={ROUND_LABELS[reason]}
+              ariaLabel={`${cli.label} ${ROUND_LABELS[reason]} model`}
+              value={roundModels[reason]?.[cli.bin] ?? null}
+              options={optionsFor("implementer")}
+              defaultLabel="Same as implementer"
+              allowCustom={allowCustom}
+              onChange={(model) =>
+                updateSettings({
+                  taskMaster: {
+                    // The whole map is sent; a blank value is how an entry is removed.
+                    roundModels: sanitizeRoundModels({
+                      ...roundModels,
+                      [reason]: { ...roundModels[reason], [cli.bin]: model ?? "" },
+                    }),
+                  },
+                })
+              }
+            />
+          ))}
+        </SettingsGroup>
+      </Fragment>
+    </SettingsForm>
   );
 }

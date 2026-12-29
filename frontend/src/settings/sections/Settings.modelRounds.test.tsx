@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useDashboardStore } from "../../store/index.js";
 import { __discardPendingSettingsPatchForTests } from "../../store/slices/ui.js";
@@ -14,7 +14,6 @@ import { TaskMasterSection } from "./TaskMasterSection.js";
 describe("Task Master round models", () => {
   beforeEach(() => {
     __discardPendingSettingsPatchForTests();
-    // No CLI detected, so only agents with something configured are listed.
     vi.stubGlobal(
       "fetch",
       vi.fn(() => Promise.resolve(jsonResponse(200, []))),
@@ -38,24 +37,19 @@ describe("Task Master round models", () => {
   });
 
   const roundModels = () => useDashboardStore.getState().settings.taskMaster.roundModels;
-  const field = (name: string) => screen.getByRole("combobox", { name, hidden: true });
+  const field = (name: string) => screen.getByRole("combobox", { name });
 
-  it("lists an agent with only a round model and shows its stored values collapsed", async () => {
+  it("shows each CLI's own stored rounds", async () => {
     render(<ModelsSection />);
+    expect(dropdownValue(field("Claude Code CI fix round model"))).toBe("sonnet");
 
-    const codex = await screen.findByTestId("models-rounds-codex");
-    await screen.findByRole("button", { name: /Show 4 more/ });
-    expect(codex.hasAttribute("open")).toBe(false);
-    expect(within(codex).getByText("Task Master rounds · 2 set")).toBeTruthy();
+    await userEvent.click(screen.getByRole("radio", { name: "Codex" }));
     expect(dropdownValue(field("Codex CI fix round model"))).toBe("gpt-6-sol");
     expect(dropdownValue(field("Codex Merge conflict round model"))).toBe("");
   });
 
-  it("changes one agent's round and keeps the other entries; clearing removes it", async () => {
-    const user = userEvent.setup();
+  it("changes one agent's round and keeps the other entries; clearing removes it", () => {
     render(<ModelsSection />);
-    const claude = screen.getByTestId("models-rounds-claude");
-    await user.click(claude.querySelector("summary")!);
 
     pickDropdownOption(field("Claude Code Merge conflict round model"), "opus");
     expect(roundModels()).toEqual({
@@ -67,7 +61,6 @@ describe("Task Master round models", () => {
     pickDropdownOption(field("Claude Code Merge conflict round model"), "");
     pickDropdownOption(field("Claude Code CI fix round model"), "");
     expect(roundModels()).toEqual({ ci: { codex: "gpt-6-sol" }, rebase: { codex: "x-1" } });
-    expect(within(claude).getByText("Task Master rounds · all same as implementer")).toBeTruthy();
   });
 
   it("leaves a link and no round rows on the Task Master page", async () => {
