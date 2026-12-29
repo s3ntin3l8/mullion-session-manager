@@ -713,9 +713,10 @@ so no terminal is needed. A held sub-issue reads "Part of the feature build of
    resolves conflicts, runs the checks, pushes (`mullion task push`) and tells
    the open parts what changed. It merges the default branch in between parts
    and never rebases the feature branch.
-4. **Preview.** For an epic with visible changes it stops with kind `preview`
-   after the first visible part and again when all are merged, else once at the
-   end, with the project's dev server switched to the feature branch.
+4. **Preview.** It stops once with kind `preview`, when every part is merged and
+   the checks have passed, with the project's dev server switched to the feature
+   branch. An earlier preview happens only if the approved plan names it. The
+   note says what is new since the person's last look.
 5. **End.** It checks the feature against the epic and every sub-issue and calls
    `mullion task done`. The task then goes to review like any other. The review
    is told the parts and their pull requests, and that each was reviewed

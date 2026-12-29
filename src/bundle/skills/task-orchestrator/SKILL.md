@@ -52,6 +52,8 @@ is called.
    Mullion closes the sub-issues whose parts merged.
 5. `mullion task stop --kind plan --note "<the parts, their order, open
 questions>"` and end your turn. Start no child before the plan is answered.
+   The note names an earlier preview (section 4) if there is one, and otherwise
+   says that the only preview is at the end.
 
 ## 2. Parts
 
@@ -105,14 +107,23 @@ open and the epic is not closed.
 
 ## 4. Preview
 
-For an epic with visible changes, stop for a preview after the first visible
-part is merged, and again when everything is merged. Otherwise stop once, at the
-end.
+There is one preview, when every part is merged and the checks have passed:
+after steps 1-3 of section 5, also for an epic without visible changes. An
+earlier one happens only if the approved plan names it: after which part, and
+why it is needed, such as a design that the following parts build on. A merged
+part is never a reason to stop, and neither is a changed preview note. After
+Continue, work on until the next stop the plan names, or the end. Before that,
+stop only when you need a decision (`--kind question`), and ask just that.
+
+The note starts with "New since your last look" (at the first preview:
+everything), with one or two lines for each part: what to open, as which user,
+and what should happen. Changes to parts the person has already seen follow,
+briefly. What is not built yet comes last, if anything.
 
 Before the stop, if the project has a dev server (`list_dock_controls`), switch
 it to the feature branch: `switch_dock_branch` with `worktreePath` set to your
 own worktree. Then
-`mullion task stop --kind preview --note "<what to look at, and where>"`.
+`mullion task stop --kind preview --note "<the note>"`.
 
 ## 5. End
 
@@ -122,8 +133,8 @@ own worktree. Then
    follow-up issue.
 3. Run the repo's full gate, commit, push with `mullion task push`, and leave
    the worktree clean.
-4. `mullion task done`, then end your turn. It is refused while a child is in a
-   turn.
+4. After the preview is answered: `mullion task done`, then end your turn. It
+   is refused while a child is in a turn.
 
 A later round (review findings, red CI, a conflict) is finished the same way:
 call `mullion task done` again.
