@@ -129,9 +129,9 @@ or moves when a switch is flipped or a menu opened, so the rows below stay put.
      branch list says so and offers Retry. Either way the switch stays off. Switching project picks the new project's default
      branch.
 2. **Agent** — the project's detected agents as tiles, minus the ones hidden
-   in Settings → Launchers & agents; the default agent starts selected. A small
+   in Settings → Agents; the default agent starts selected. A small
    ⚠ on a tile marks an agent that skips permission prompts by configuration
-   (Settings → Launchers & agents, or the launcher's own `skipPermissions` in
+   (Settings → Agents, or the launcher's own `skipPermissions` in
    `.crs/actions.json`).
 3. **Options** — the selected agent's:
    - **Model** — this session's model; "Default (…)" leaves it to Settings →

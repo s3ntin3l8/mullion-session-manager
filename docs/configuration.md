@@ -40,9 +40,9 @@ interactive shell's `PATH` once (a throwaway `$SHELL -ilc`, bash and zsh only, 1
 timeout by default, `SESSION_ENV_RESOLVE_TIMEOUT_MS`; a timeout or other transient
 failure is retried on later agent-detection refreshes, after 1 min and then a doubling
 backoff of at most 15 min) and merges the entries your service environment lacks, added **in front** of the existing `PATH` — so a directory your rc file _appended_ (`export PATH="$PATH:/opt/tools/bin"`) takes precedence over `/usr/bin` in sessions, unlike in your terminal. A rescan
-(`GET /api/agents?refresh=1` on the host whose rc file you edited; the
-primary's **Settings → Agents → Refresh** only re-resolves the primary's own
-shell) re-resolves it after you edit your rc file. If an rc file misbehaves without a TTY, set `MULLION_RESOLVE_INTERACTIVE_ENV=0`
+(**Settings → Agents → Check** on that host's line, or **Check all hosts**;
+`GET /api/agents?refresh=1` on the host itself does the same)
+re-resolves it after you edit your rc file. If an rc file misbehaves without a TTY, set `MULLION_RESOLVE_INTERACTIVE_ENV=0`
 in the service environment to skip this; anything on `PATH` via `~/.zshenv` or
 `~/.profile` is always picked up regardless.
 

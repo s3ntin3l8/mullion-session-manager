@@ -1,236 +1,190 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 import { Settings } from "../../Settings.js";
-import type { Agent } from "../../api/index.js";
+import { DEFAULT_SETTINGS } from "../../api/index.js";
+import type { Agent, Host } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { useDashboardStore } from "../../store/index.js";
 
-// Guards against the misalignment fixed here: shell rows (no icon, no
-// toggles) and agent rows (icon, conditional skip-perms toggle) used to
-// render through variable-width flex, so "available" landed at a different
-// x position depending on which cells a given row happened to populate.
-// Every row now emits all seven grid cells unconditionally.
+function cli(bin: string, over: Partial<Agent> = {}): Agent {
+  const kind = over.kind ?? "agent";
+  return {
+    id: `${kind}:${bin}`,
+    title: bin,
+    command: bin,
+    kind,
+    available: true,
+    path: `/usr/bin/${bin}`,
+    emits: [],
+    ...over,
+  };
+}
 
-// The sections are offered only once the settings are loaded (#4424).
-beforeEach(() => useDashboardStore.setState({ settingsLoaded: true }));
+const missing = (bin: string) => cli(bin, { available: false, path: null });
 
-describe("Settings -> Launchers", () => {
-  let agentsDb: Agent[];
-  let skipFlags: Record<string, string>;
-  let fetchMock: ReturnType<typeof vi.fn>;
-  let unexpectedCalls: string[];
+function host(id: string, clis: Agent[] | null, over: Partial<Host> = {}): Host {
+  return {
+    id,
+    name: id,
+    isLocal: id === "local",
+    health: "online",
+    clis,
+    agentsCheckedAt: clis ? new Date(Date.now() - 120_000).toISOString() : null,
+    latestCliVersions: { claude: "2.0.0" },
+    ...over,
+  } as Host;
+}
+
+describe("Settings -> Agents (detected CLIs)", () => {
+  let hosts: Host[];
+  let refused: Record<string, string>;
+  let posts: string[];
 
   beforeEach(() => {
-    agentsDb = [
-      {
-        id: "zsh",
-        title: "zsh",
-        command: "/usr/bin/zsh",
-        kind: "shell",
-        available: true,
-        path: "/usr/bin/zsh",
-        emits: [],
-      },
-      {
-        id: "claude",
-        title: "claude",
-        command: "claude",
-        kind: "agent",
-        available: true,
-        path: "/home/bjoern/.local/bin/claude",
-        emits: [],
-      },
-      {
-        id: "pi",
-        title: "pi",
-        command: "pi",
-        kind: "agent",
-        available: true,
-        path: "/usr/local/bin/pi",
-        emits: [],
-      },
-      // Issue #882 — codex's hookTrust field is only ever set for the
-      // codex binary (agent-detect.ts:174); undefined for every other
-      // agent/shell above, which the "renders no badge" tests rely on.
-      {
-        id: "codex",
-        title: "codex",
-        command: "codex",
-        kind: "agent",
-        available: true,
-        path: "/usr/local/bin/codex",
-        emits: [],
-        hookTrust: "pending",
-      },
-      {
-        id: "opencode",
-        title: "opencode",
-        command: "opencode",
-        kind: "agent",
-        available: true,
-        path: "/usr/local/bin/opencode",
-        emits: [],
-      },
+    useDashboardStore.setState({
+      settingsLoaded: true,
+      settings: DEFAULT_SETTINGS,
+      hosts: [],
+      hostsLoaded: false,
+    });
+    refused = {};
+    posts = [];
+    hosts = [
+      host("local", [
+        cli("zsh", { kind: "shell" }),
+        cli("claude", { version: "2.0.0" }),
+        missing("pi"),
+      ]),
     ];
-    skipFlags = { claude: "--dangerously-skip-permissions" };
-    unexpectedCalls = [];
-
-    fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-
-      if (url.startsWith("/api/agents/skip-permissions-flags")) {
-        return Promise.resolve(jsonResponse(200, skipFlags));
-      }
-      if (url.startsWith("/api/agents")) {
-        return Promise.resolve(jsonResponse(200, agentsDb));
-      }
-      if (url === "/api/server-info") {
-        return Promise.resolve(jsonResponse(200, { crsConfigDir: "/home/bjoern/.config/crs" }));
-      }
-
-      unexpectedCalls.push(`${method} ${url}`);
-      return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        if (method === "POST") posts.push(url);
+        const refresh = /^\/api\/hosts\/([^/]+)\/agents\/refresh$/.exec(url);
+        if (refresh) {
+          const why = refused[refresh[1]!];
+          return Promise.resolve(why ? jsonResponse(503, { message: why }) : jsonResponse(200, {}));
+        }
+        if (url === "/api/agents/latest/refresh") return Promise.resolve(jsonResponse(200, {}));
+        if (url === "/api/hosts") return Promise.resolve(jsonResponse(200, hosts));
+        if (url === "/api/agents/skip-permissions-flags") {
+          return Promise.resolve(jsonResponse(200, { claude: "--dangerously-skip-permissions" }));
+        }
+        return Promise.resolve(jsonResponse(200, {}));
+      }),
+    );
   });
 
-  afterEach(() => {
-    expect(unexpectedCalls).toEqual([]);
-    vi.unstubAllGlobals();
-  });
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("renders shell rows under 'Shells' with empty skip-perms/show cells", async () => {
+  const show = async () => {
     render(<Settings onClose={vi.fn()} initialSection="launchers" />);
+    return screen.findByTestId("cli-row-claude");
+  };
+  const open = (row: HTMLElement) =>
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+  const lineIds = (row: HTMLElement) =>
+    within(row)
+      .queryAllByTestId(/^cli-host-/)
+      .map((line) => line.dataset.testid!.replace(/^cli-host-[a-z]+-/, ""));
 
-    const row = await screen.findByTestId("launcher-row-zsh");
-    expect(within(row.parentElement!).getByText("Shells")).toBeInTheDocument();
-    expect(within(row).queryAllByRole("button")).toHaveLength(0);
+  it("works with only the primary: rows closed, shells without toggles", async () => {
+    const claude = await show();
+    expect(within(claude).getByText("Up to date")).toBeInTheDocument();
+    expect(lineIds(claude)).toEqual([]);
+
+    const shell = screen.getByTestId("cli-row-shell:zsh");
+    expect(within(shell).getByText("Installed")).toBeInTheDocument();
+    expect(within(shell).queryByRole("button", { name: /skip|show/i })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("cli-row-pi")).getByText("Not installed")).toBeInTheDocument();
+
+    open(claude);
+    const line = within(claude).getByTestId("cli-host-claude-local");
+    expect(line).toHaveTextContent(/This machine.*2\.0\.0.*Up to date.*\/usr\/bin\/claude/);
+    expect(line).toHaveTextContent("checked 2m ago");
   });
 
-  it("aligns the status cell for an agent without a skip-perms flag the same as one with it", async () => {
+  it("keeps the toggles working without opening the row", async () => {
+    const claude = await show();
+    const skip = await within(claude).findByRole("button", {
+      name: "Skip permissions for claude",
+    });
+    fireEvent.click(skip);
+    fireEvent.click(within(claude).getByRole("button", { name: "Show claude in launcher" }));
+
+    const { launchers } = useDashboardStore.getState().settings;
+    expect(launchers.skipPermissionsAgents).toEqual(["claude"]);
+    expect(launchers.hiddenAgents).toEqual(["claude"]);
+    expect(lineIds(claude)).toEqual([]);
+  });
+
+  it("gives a CLI only a remote host has a row, and orders hosts by problem", async () => {
+    hosts = [
+      host("local", [cli("claude", { version: "2.0.0" })]),
+      host("bare", [missing("claude")]),
+      host("old", null),
+      host("behind", [cli("claude", { version: "1.0.0" }), cli("grok")]),
+    ];
+    const claude = await show();
+    expect(screen.getByTestId("cli-row-grok")).toBeInTheDocument();
+    expect(claude).toHaveTextContent("Update available on 1 · installed on 2 of 3");
+    open(claude);
+    expect(lineIds(claude)).toEqual(["behind", "local", "old", "bare"]);
+    expect(within(claude).getByTestId("cli-host-claude-old")).toHaveTextContent("Not reported");
+    expect(within(claude).getByTestId("cli-host-claude-old")).not.toHaveTextContent(
+      "Not installed",
+    );
+  });
+
+  it("folds the 'Not installed' lines past eight hosts", async () => {
+    hosts = [...hosts, ...Array.from({ length: 8 }, (_, i) => host(`h${i}`, [missing("claude")]))];
+    const claude = await show();
+    open(claude);
+    expect(lineIds(claude)).toEqual(["local"]);
+    fireEvent.click(within(claude).getByRole("button", { name: "Show 8 hosts without it" }));
+    expect(lineIds(claude)).toHaveLength(9);
+  });
+
+  it("checks every reachable host, and a failing one keeps its result and says why", async () => {
+    hosts = [
+      ...hosts,
+      host("flaky", [cli("claude", { version: "2.0.0" })]),
+      host("asleep", [cli("claude", { version: "2.0.0" })], { health: "offline" }),
+      host("waiting", null, { approvalPending: true }),
+    ];
+    refused = { flaky: "host is unreachable" };
+    const claude = await show();
+    open(claude);
+    expect(within(claude).getByTestId("cli-host-claude-asleep")).toHaveTextContent("unreachable");
+    const waiting = within(claude).getByTestId("cli-host-claude-waiting");
+    expect(within(waiting).getByRole("button", { name: /^Check / })).toBeDisabled();
+    expect(waiting).toHaveTextContent("Approve this host");
+
+    fireEvent.click(screen.getByRole("button", { name: "Check all hosts" }));
+    const flaky = within(claude).getByTestId("cli-host-claude-flaky");
+    await waitFor(() => expect(flaky).toHaveTextContent("Check failed: host is unreachable"));
+    expect(flaky).toHaveTextContent("Up to date");
+    await screen.findByRole("button", { name: "Check all hosts" });
+    expect([...posts].sort()).toEqual([
+      "/api/agents/latest/refresh",
+      "/api/hosts/flaky/agents/refresh",
+      "/api/hosts/local/agents/refresh",
+    ]);
+
+    // The line's own Check reaches an unreachable host too.
+    posts = [];
+    const asleep = within(claude).getByTestId("cli-host-claude-asleep");
+    fireEvent.click(within(asleep).getByRole("button", { name: /^Check / }));
+    await waitFor(() => expect(posts).toEqual(["/api/hosts/asleep/agents/refresh"]));
+  });
+
+  it("asks the primary for its list when it has none yet", async () => {
+    hosts = [host("local", null)];
     render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-    const claudeRow = await screen.findByTestId("launcher-row-claude");
-    const piRow = await screen.findByTestId("launcher-row-pi");
-
-    // claude has a skip-perms flag (2 toggles), pi does not (1 toggle) —
-    // both still render both toggle cells, one of them just empty, so the
-    // "available" label sits at the same grid column for both rows.
-    expect(
-      within(claudeRow).getAllByRole("button", { name: /skip permissions|show/i }),
-    ).toHaveLength(2);
-    expect(within(piRow).getAllByRole("button", { name: /show/i })).toHaveLength(1);
-    expect(
-      within(piRow).queryByRole("button", { name: /skip permissions/i }),
-    ).not.toBeInTheDocument();
-
-    expect(within(claudeRow).getByText("available")).toBeInTheDocument();
-    expect(within(piRow).getByText("available")).toBeInTheDocument();
-  });
-
-  it("shows column headers for the toggle columns", async () => {
-    render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-    await screen.findByTestId("launcher-row-zsh");
-    expect(screen.getByText("Skip perms")).toBeInTheDocument();
-    expect(screen.getByText("Status")).toBeInTheDocument();
-    expect(screen.getByText("Show")).toBeInTheDocument();
-  });
-
-  describe("opencode version warning (issue #1593)", () => {
-    it("renders 'update needed' and the warning text for an opencode that is too old", async () => {
-      const warning = "opencode 1.19.0 is too old: Mullion needs opencode 2.0.29 or newer.";
-      agentsDb = agentsDb.map((a) =>
-        a.id === "opencode" ? { ...a, version: "1.19.0", versionWarning: warning } : a,
-      );
-      render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-      const row = await screen.findByTestId("launcher-row-opencode");
-      expect(within(row).getByText("update needed")).toBeInTheDocument();
-      expect(within(row).getByTitle(warning)).toBeInTheDocument();
-      expect(within(row).queryByText("available")).not.toBeInTheDocument();
-    });
-
-    it("renders the ordinary 'available' status for a supported opencode", async () => {
-      agentsDb = agentsDb.map((a) => (a.id === "opencode" ? { ...a, version: "2.0.29" } : a));
-      render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-      const row = await screen.findByTestId("launcher-row-opencode");
-      expect(within(row).getByText("available")).toBeInTheDocument();
-      expect(within(row).queryByText("update needed")).not.toBeInTheDocument();
-    });
-  });
-
-  describe("probe failure vs. not installed", () => {
-    it("says the CLI could not be checked, not 'not found on PATH', when detection failed", async () => {
-      agentsDb = agentsDb.map((a) =>
-        a.id === "pi" ? { ...a, available: false, path: null, probeError: "timeout" } : a,
-      );
-      render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-      const row = await screen.findByTestId("launcher-row-pi");
-      expect(within(row).getByText("could not be checked — press Refresh")).toBeInTheDocument();
-      expect(within(row).queryByText("not found on PATH")).not.toBeInTheDocument();
-    });
-
-    it("still says 'not found on PATH' for a CLI whose probe ran cleanly and found nothing", async () => {
-      agentsDb = agentsDb.map((a) => (a.id === "pi" ? { ...a, available: false, path: null } : a));
-      render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-      const row = await screen.findByTestId("launcher-row-pi");
-      expect(within(row).getByText("not found on PATH")).toBeInTheDocument();
-    });
-  });
-
-  // Issue #882 — this badge (and the config-column remediation text) is the
-  // ONLY frontend surface of getCodexHookTrust() that had no test coverage
-  // at all; the store-slice logic that produces `hookTrust` is covered
-  // separately in store/codex-hook-trust.test.ts.
-  describe("codex hook-trust badge (issue #259/#882)", () => {
-    it("renders 'trust pending' and the remediation text for an agent with hookTrust: 'pending'", async () => {
-      render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-      const codexRow = await screen.findByTestId("launcher-row-codex");
-      expect(within(codexRow).getByText("trust pending")).toBeInTheDocument();
-      expect(
-        within(codexRow).getByTitle(
-          "Hooks not trusted yet. Run /hooks in a Codex session to enable status updates.",
-        ),
-      ).toBeInTheDocument();
-      // The badge REPLACES "available", it doesn't sit alongside it.
-      expect(within(codexRow).queryByText("available")).not.toBeInTheDocument();
-    });
-
-    it("renders the ordinary 'available' status, not the badge, when hookTrust is 'trusted'", async () => {
-      agentsDb = agentsDb.map((a) => (a.id === "codex" ? { ...a, hookTrust: "trusted" } : a));
-      render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-      const codexRow = await screen.findByTestId("launcher-row-codex");
-      expect(within(codexRow).getByText("available")).toBeInTheDocument();
-      expect(within(codexRow).queryByText("trust pending")).not.toBeInTheDocument();
-    });
-
-    it("renders no badge for an agent with no hookTrust field at all (every non-codex agent/shell)", async () => {
-      render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-      const claudeRow = await screen.findByTestId("launcher-row-claude");
-      expect(within(claudeRow).getByText("available")).toBeInTheDocument();
-      expect(within(claudeRow).queryByText("trust pending")).not.toBeInTheDocument();
-    });
-
-    // CodexHookTrust's third value (hooks never merged at all, as opposed
-    // to merged-but-untrusted) deliberately renders identically to
-    // "trusted"/absent today — LaunchersSection.tsx's badge is gated on
-    // `=== "pending"` specifically, not `!== "trusted"`.
-    it("renders the ordinary 'available' status, not the badge, when hookTrust is 'not-installed'", async () => {
-      agentsDb = agentsDb.map((a) => (a.id === "codex" ? { ...a, hookTrust: "not-installed" } : a));
-      render(<Settings onClose={vi.fn()} initialSection="launchers" />);
-
-      const codexRow = await screen.findByTestId("launcher-row-codex");
-      expect(within(codexRow).getByText("available")).toBeInTheDocument();
-      expect(within(codexRow).queryByText("trust pending")).not.toBeInTheDocument();
-    });
+    await waitFor(() => expect(posts).toEqual(["/api/hosts/local/agents/refresh"]));
+    expect(screen.getByText("No host has reported its CLIs yet.")).toBeInTheDocument();
   });
 });

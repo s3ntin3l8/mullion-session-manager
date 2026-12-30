@@ -513,7 +513,16 @@ export async function hostsRoute(app: FastifyInstance) {
   // updated before the answer, so placement sees a new CLI at once.
   app.post<{ Params: { id: string } }>(
     "/api/hosts/:id/agents/refresh",
-    { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+    {
+      config: {
+        rateLimit: {
+          max: 10,
+          timeWindow: "1 minute",
+          // Per host, so "Check all hosts" is not capped by the fleet's size.
+          keyGenerator: (request) => `${request.ip} ${(request.params as { id: string }).id}`,
+        },
+      },
+    },
     async (request, reply) => {
       const { id } = request.params;
       if (id === LOCAL_HOST_ID) {
