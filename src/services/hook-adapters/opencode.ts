@@ -665,6 +665,7 @@ export const openCodeAdapter: HookAgentAdapter = {
   initialPromptArgs: (prompt) => `--prompt ${shellQuote(prompt)}`,
   // sessions.prompt: paste-then-Enter into the running TUI (see standardPromptFraming).
   submitPrompt: standardPromptFraming,
+  usageStore: "opencode",
   // Issue #271 follow-up — resume an existing session by id. v2's
   // `--session <id>` means "continue, or CREATE it if it doesn't exist".
   //

@@ -289,22 +289,19 @@ export interface CwdChangedHookMessage {
   transcriptPath?: string;
   /** Claude Code's own `session_id` — the conversation id `claude --resume`
    * takes, or grok's, for `grok --resume`. Rides on this message exactly like
-   * `transcriptPath` above. Absent for every other CLI (opencode reports its own through `agent_session`). */
+   * `transcriptPath` above. Absent for every other CLI (those report theirs through `agent_session`). */
   sessionId?: string;
 }
 
-/** Promote-flow full-context carryover (issue #271 follow-up) — opencode's
- * own internal session id, so a later promote can `opencode session export`/`import`
- * this session's real conversation history into the new worktree session
- * instead of just a seed summary (see opencode-session-transfer.ts). Sent by
- * opencode-plugin.js on every finished turn (v2's `session.execution.succeeded`
- * already carries `data.sessionID` for free — no extra hook registration needed),
- * overwriting any previous value: this is a LIVE "what's the current
- * opencode session id" fact, same posture as `cwd_changed`/`git_branch`
- * above, not a one-time announcement. Only opencode currently produces this
- * (see hook-adapters/opencode.ts's own `emits` declaration) — Claude Code's
- * `~/.claude/projects/` keys by literal cwd, so it has no equivalent
- * resumable-session-id concept to report in the first place. */
+/** The CLI's own conversation id. Sent by opencode-plugin.js on every finished
+ * turn, and by the forwarder for codex (SessionStart), agy (SessionStart, Stop;
+ * `conversationId`) and mcode (SessionStart, UserPromptSubmit, Stop;
+ * `session_id`). It is a LIVE "what's the current id" fact that overwrites any
+ * previous value, same posture as `cwd_changed`/`git_branch` above. Used to
+ * carry opencode's history over on promote (opencode-session-transfer.ts,
+ * issue #271 follow-up), to resume a conversation, and to find the session's
+ * token usage (session-usage-store.ts). Claude Code's id rides on
+ * `cwd_changed` instead. */
 export interface AgentSessionHookMessage {
   kind: "agent_session";
   sessionId: string;

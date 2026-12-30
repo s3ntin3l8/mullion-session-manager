@@ -8,6 +8,18 @@ import { mapAgyEvent } from "./helpers/forwarder-mappers.js";
 // check; the mappers' inferred-type casts are in helpers/forwarder-mappers.ts.
 
 describe("mapAgyEvent (issue #253)", () => {
+  it.each(["SessionStart", "Stop"])(
+    "puts agent_session from conversationId before %s's own messages (#4157)",
+    (event) => {
+      const own = [mapAgyEvent(event, {})].flat();
+      expect(mapAgyEvent(event, { conversationId: "c1" })).toEqual([
+        { kind: "agent_session", sessionId: "c1" },
+        ...own,
+      ]);
+      expect(mapAgyEvent(event, { conversationId: 7 })).toEqual(mapAgyEvent(event, {}));
+    },
+  );
+
   // fullyIdle is verified live against the installed agy binary (agy
   // 1.1.15) — a real Stop payload on this host carried `"fullyIdle": true`
   // with exactly this key/casing, matching agy's own bundled

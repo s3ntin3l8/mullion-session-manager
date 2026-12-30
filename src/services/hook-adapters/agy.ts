@@ -549,6 +549,7 @@ const AGY_EMITS = [
   "cwd_changed",
   "file_change",
   "session_start",
+  "agent_session",
 ] as const;
 
 export const agyAdapter: HookAgentAdapter = {
@@ -558,6 +559,7 @@ export const agyAdapter: HookAgentAdapter = {
   versionProbe: { args: "--version", parse: parseLastDottedVersion },
   prepareLaunch,
   emits: AGY_EMITS,
+  usageStore: "agy",
   delegationHint: (delegateModel) =>
     delegationText(
       "`invoke_subagent` takes a subagent spec carrying its own `model` and `modelTier`: use " +

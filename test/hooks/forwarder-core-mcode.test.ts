@@ -97,4 +97,19 @@ describe("mapMcodeEvent (issue: mcode support)", () => {
   it("formats a no_response gate decision as a bare {} (fall through to the agent's own prompt)", () => {
     expect(formatGateDecision("mcode", "no_response", undefined)).toEqual({});
   });
+
+  // Issue #4157 — the id comes first, so the usage read a turn end triggers has it.
+  it.each(["SessionStart", "UserPromptSubmit", "Stop"])(
+    "puts agent_session before %s's own message, but not for a subagent",
+    (event) => {
+      const own = mapMcodeEvent(event, {});
+      expect(mapMcodeEvent(event, { session_id: "mvs_1" })).toEqual([
+        { kind: "agent_session", sessionId: "mvs_1" },
+        own,
+      ]);
+      for (const extra of [{ agent_id: "a" }, { agent_type: "t" }, { session_id: 7 }]) {
+        expect(mapMcodeEvent(event, { session_id: "mvs_1", ...extra })).toEqual(own);
+      }
+    },
+  );
 });

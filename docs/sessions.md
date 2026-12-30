@@ -791,7 +791,7 @@ running process back, but it can bring the _work_ back:
 | ----------- | -------------------------------------------------------- |
 | Claude Code | `claude --resume <id>` (the hook payload's `session_id`) |
 | opencode    | `--session <id>`                                         |
-| mcode       | its own `resumeSessionArgs`                              |
+| mcode       | `--session <id>` (the hook payload's `session_id`)       |
 | Codex       | `codex resume <id>` (the hook payload's `session_id`)    |
 | grok        | `grok --resume <id>` (the hook payload's `session_id`)   |
 | agy         | relaunched fresh                                         |

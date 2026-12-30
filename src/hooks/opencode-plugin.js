@@ -305,7 +305,9 @@ function mapOpenCodeEvent(
     const progress = { kind: "progress", phase: "done" };
     if (lastAssistantMessage !== null) progress.lastAssistantMessage = lastAssistantMessage;
     const messages = [progress];
-    if (nonEmptyString(sessionID)) messages.push({ kind: "agent_session", sessionId: sessionID });
+    // First: the usage read this turn end triggers needs the id.
+    if (nonEmptyString(sessionID))
+      messages.unshift({ kind: "agent_session", sessionId: sessionID });
     return messages;
   }
   // A failed turn (provider auth, API failure, ...) is exactly a "needs your

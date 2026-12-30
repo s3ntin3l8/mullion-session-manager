@@ -2166,12 +2166,21 @@ columns are summed from the CLI's own transcript by
 Claude repeats one call's `usage` on every line of its message, so it is counted
 per `message.id`; codex reports a running total, so the latest one wins.
 
+opencode, mcode and agy (`#4157`) are read from their own SQLite databases by
+`services/session-usage-store.ts` (the adapter's `usageStore`), opened read-only
+and closed at once: opencode's `session_v2` row, the sum of mcode's
+`local_runtime_token_usage` rows, and the sum of the protobuf blobs in agy's
+`conversations/<id>.db`. Each is found by the CLI's own session id, which the
+hooks report as `agent_session`; agy's must be a UUID, as it becomes a file
+name. The cursor keeps one total per id (never lowered) and the row is their sum,
+so switching conversations and back counts nothing twice.
+
 `plugins/task-usage.ts` refreshes a row when a turn ends or the session exits, and
 the teardown paths (kill, reseed, rebase, the exited-session reconciler) read once
 more before `terminate()` drops the transcript's path. A read that fails leaves the
 row alone and logs at debug. `updatedAt: null` means never read, not "cost nothing":
-agy, opencode and mcode are not read yet, and subagent transcripts (separate files)
-are not counted. `GET /api/tasks/:id/usage` returns the rows and totals per
+grok is not read, and subagents (transcript files or sessions of their own) are
+not counted. `GET /api/tasks/:id/usage` returns the rows and totals per
 `roundReason`, each row with `startedAt` (the session's `createdAt`) and
 `endedAt`, plus `externalReviews`: the task's latest Hermes run, if one was sent.
 

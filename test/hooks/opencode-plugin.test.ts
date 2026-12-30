@@ -47,8 +47,8 @@ describe("mapOpenCodeEvent (opencode v2 events)", () => {
     // message so a later promote can transfer the real conversation history.
     it("maps session.execution.succeeded to a done progress message plus the live agent_session id", () => {
       expect(mapOpenCodeEvent(ev("session.execution.succeeded", { sessionID: "ses_1" }))).toEqual([
-        { kind: "progress", phase: "done" },
         { kind: "agent_session", sessionId: "ses_1" },
+        { kind: "progress", phase: "done" },
       ]);
     });
 
@@ -605,8 +605,8 @@ describe("mapOpenCodeEvent (opencode v2 events)", () => {
           state,
         ),
       ).toEqual([
-        { kind: "progress", phase: "done" },
         { kind: "agent_session", sessionId: "m" },
+        { kind: "progress", phase: "done" },
       ]);
     });
   });

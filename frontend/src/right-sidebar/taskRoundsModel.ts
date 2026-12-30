@@ -2,9 +2,6 @@ import type { TaskSessionUsage, TaskUsage } from "../../../src/shared/types.js";
 
 // Issue #4177 — the pure half of the task detail's Rounds section.
 
-/** The agents whose transcripts the backend reads (services/session-usage.ts). */
-const COVERED_AGENTS = new Set(["claude", "codex"]);
-
 export interface RoundTokens {
   /** Input plus cache writes. */
   newInput: number;
@@ -12,9 +9,9 @@ export interface RoundTokens {
   output: number;
 }
 
-/** Null means "not recorded": never read, or an agent that is not covered. */
+/** Null means "not recorded": the backend never read this session's usage. */
 export function roundTokens(row: TaskSessionUsage): RoundTokens | null {
-  if (row.updatedAt === null || !COVERED_AGENTS.has(row.agent)) return null;
+  if (row.updatedAt === null) return null;
   return {
     newInput: row.inputTokens + row.cacheCreationInputTokens,
     cacheRead: row.cacheReadInputTokens,

@@ -593,14 +593,16 @@ describe("sessions route: promoting a session into a worktree", () => {
         ]);
       });
 
-      it("never attempts a transfer when this session has no known live agentSessionId", async () => {
+      // #4157 — mcode reports an id too, but has no history transfer.
+      it.each([
+        ["opencode", null],
+        ["mcode", "mvs_source"],
+      ])("never attempts a transfer for %s with live agentSessionId %s", async (command, id) => {
         vi.mocked(transferOpencodeSession).mockReset();
-        const { app, sourceId } = await setupWithSource("opencode");
+        const { app, sourceId } = await setupWithSource(command);
+        if (id) app.pty.get(String(sourceId))!._agentSessionId = id;
 
-        const res = await promote(app, sourceId, {
-          baseRef: "main",
-          seedPrompt: "resume the refactor",
-        });
+        const res = await promote(app, sourceId, { baseRef: "main", seedPrompt: "resume" });
         expect(res.statusCode).toBe(201);
         expect(transferOpencodeSession).not.toHaveBeenCalled();
       });
