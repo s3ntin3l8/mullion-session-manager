@@ -725,6 +725,7 @@ function insertRow(
               taskId === undefined
                 ? "part"
                 : (params.roundReason ?? (role === "reviewer" ? "review" : "claim")),
+            partId: params.partId,
             agent: commandAgentBin(command) ?? "unknown",
             model: model ?? null,
           })
