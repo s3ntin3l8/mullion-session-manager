@@ -152,7 +152,9 @@ export async function detectAgents(
 // than each probing independently.
 const CACHE_TTL_MS = 60_000;
 // A result holding a failed AGENT probe (timeout/error) is not an answer, so it
-// is re-probed sooner than that.
+// is re-probed sooner than that. The delay does not grow (#4882): a re-probe
+// only happens when something reads the list, though one that fails on an
+// unverified PATH still runs the version shells too.
 const FAILED_PROBE_TTL_MS = 10_000;
 
 let cache: { data: DetectedAgent[]; expiresAt: number } | null = null;

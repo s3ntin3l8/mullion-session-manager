@@ -554,7 +554,8 @@ host it runs on. The primary reads each remote host's installed CLIs and Mullion
 version when the host comes online and again every `HOST_AGENTS_TTL_SECONDS`
 (its own list is read on demand, so the very first launch on the primary can
 read `agent list unknown`)
-(`agents`, `agentVersions` and `mullionVersion` in `GET /api/hosts`). A host
+(`agents`, `agentVersions` and `mullionVersion` in `GET /api/hosts`; `clis` there
+is the whole detection result they are derived from). A host
 **known** to lack
 the launch command's CLI is excluded with `no <cli> CLI on this host`; the
 preview takes the command as `?command=`. Task Master requires both the

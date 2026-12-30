@@ -104,7 +104,16 @@ describe("runLoginShell", () => {
       failure,
     });
     expect(spawnMock).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledTimes(failure ? 1 : 0);
+    expect(warn.mock.calls).toEqual(
+      failure
+        ? [
+            [
+              expect.stringContaining("could not resolve the session shell"),
+              expect.objectContaining({ message: "EACCES" }),
+            ],
+          ]
+        : [],
+    );
   });
 
   // The interactive-rc PATH only reaches the probes through this env: swap it
