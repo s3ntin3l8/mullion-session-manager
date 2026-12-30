@@ -126,7 +126,9 @@ function CliRow({
   checks: Checks;
   onCheck: (hostId: string) => void;
 }) {
-  const { settings, updateSettings, theme } = useDashboardStore();
+  const settings = useDashboardStore((s) => s.settings);
+  const updateSettings = useDashboardStore((s) => s.updateSettings);
+  const theme = useDashboardStore((s) => s.theme);
   const [open, setOpen] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
   const id = useId();
@@ -247,7 +249,7 @@ function HostLine({
       <span className="cli-host-version">
         {(cli.kind === "agent" && status.entry?.version) || "–"}
       </span>
-      <span className="cli-host-status">
+      <div className="cli-host-status">
         <span className={status.tone}>{status.text}</span>
         {note && (
           <>
@@ -261,10 +263,14 @@ function HostLine({
           <span className="cli-host-note">Approve this host in Settings → Hosts to check it.</span>
         )}
         {check?.error && <ErrorText>Check failed: {check.error}</ErrorText>}
-      </span>
+      </div>
       <span className="cli-host-check">
         <span className="cli-host-age">{age}</span>
-        <SecondaryButton onClick={onCheck} disabled={check?.busy || host.approvalPending}>
+        <SecondaryButton
+          onClick={onCheck}
+          disabled={check?.busy || host.approvalPending}
+          ariaLabel={`Check ${hostLabel(host)}`}
+        >
           {check?.busy ? "Checking…" : "Check"}
         </SecondaryButton>
       </span>

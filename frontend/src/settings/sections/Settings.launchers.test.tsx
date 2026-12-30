@@ -160,7 +160,7 @@ describe("Settings -> Agents (detected CLIs)", () => {
     open(claude);
     expect(within(claude).getByTestId("cli-host-claude-asleep")).toHaveTextContent("unreachable");
     const waiting = within(claude).getByTestId("cli-host-claude-waiting");
-    expect(within(waiting).getByRole("button", { name: "Check" })).toBeDisabled();
+    expect(within(waiting).getByRole("button", { name: /^Check / })).toBeDisabled();
     expect(waiting).toHaveTextContent("Approve this host");
 
     fireEvent.click(screen.getByRole("button", { name: "Check all hosts" }));
@@ -177,7 +177,7 @@ describe("Settings -> Agents (detected CLIs)", () => {
     // The line's own Check reaches an unreachable host too.
     posts = [];
     const asleep = within(claude).getByTestId("cli-host-claude-asleep");
-    fireEvent.click(within(asleep).getByRole("button", { name: "Check" }));
+    fireEvent.click(within(asleep).getByRole("button", { name: /^Check / }));
     await waitFor(() => expect(posts).toEqual(["/api/hosts/asleep/agents/refresh"]));
   });
 

@@ -580,8 +580,8 @@ lists each CLI with its status. **Settings → Agents** has one row per CLI that
 any host reports; opening it lists every registered host with the version, the
 path, when it was checked and a **Check** button, and one of: `Can't launch`,
 `Couldn't check`, `Update available`, `Up to date`, `Latest version unknown`,
-`Not reported` (the host's list is unknown, which is never shown as not
-installed) or `Not installed`. **Check all hosts** re-checks every reachable
+`Not reported` (the host's list is unknown or lacks the CLI, which is never
+shown as not installed) or `Not installed`; a shell reads `Installed`. **Check all hosts** re-checks every reachable
 host and the published versions; the refresh route's limit counts per host.
 The primary reads the latest published version of each CLI that has an
 npm package (`src/shared/agent-clis.ts`) from registry.npmjs.org about once a
