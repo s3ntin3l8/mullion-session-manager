@@ -357,9 +357,16 @@ export function TaskActions({
   // waiting; every other wait keeps the dispatch give-up.
   // #4217 — out of the queue again. Not gated on Task Master: it starts nothing.
   const unclaim = (
-    <button className="notif-gate-btn" disabled={submitting} onClick={() => void actions.unclaim()}>
-      Back to Ready
-    </button>
+    <>
+      <TaskFeatureStart task={task} />
+      <button
+        className="notif-gate-btn"
+        disabled={submitting}
+        onClick={() => void actions.unclaim()}
+      >
+        Back to Ready
+      </button>
+    </>
   );
   if (canUnclaim(task) && !task.retryHostId) {
     return (

@@ -107,6 +107,8 @@
     "visual/hooks-tasks-feature-build.mjs",
     "frontend/src/featureBuild.ts",
     "frontend/src/right-sidebar/FeatureBuildSections.tsx",
+    "frontend/src/right-sidebar/TaskDetailView.tsx",
+    "frontend/src/TaskActions.tsx",
     "frontend/src/unified-board/FeatureBuildControl.tsx"
   ],
   "tasks-merge-cancelled": [

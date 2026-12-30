@@ -311,6 +311,8 @@ describe("a planned feature build", () => {
   it.each<[string, Partial<Task>, boolean]>([
     ["in Backlog", {}, true],
     ["in Ready", { status: "ready" }, true],
+    ["claimed without a session", { status: "claimed" }, true],
+    ["claimed and waiting for a host", { status: "claimed", retryHostId: "h" }, true],
     ["cancelled without a branch", { status: "cancelled", branchName: null }, true],
     ["cancelled with a branch", { status: "cancelled", branchName: "b" }, false],
   ])("starts from the task's actions, %s", (_, over, button) => {
