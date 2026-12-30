@@ -171,7 +171,8 @@ describe("changing the reviewer of a task in review (#4624)", () => {
     "does not start %s when the reviewer changes while the start waits for CI",
     async (reviewAgent) => {
       const { app, taskId } = await reviewingTask({ reviewAgent });
-      mockFetchRunsForHead.mockImplementationOnce(async () => {
+      // The sweep over tasks in review reads the runs first.
+      mockFetchRunsForHead.mockResolvedValueOnce(ciRuns).mockImplementationOnce(async () => {
         app.db.update(tasks).set({ reviewAgent: "claude" }).where(eq(tasks.id, taskId)).run();
         return ciRuns;
       });

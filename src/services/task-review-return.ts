@@ -1,6 +1,6 @@
-// The reconciler pass over the returns `autoReturnTask` could not make: it
-// sends a kept review's prompt to the worker again (#4327), and lets the
-// auto-approve sweep retry the others on time (#4488).
+// The reconciler pass over the returns `autoReturnTask` could not make: it lets
+// the auto-approve sweep retry them on time (#4488), and sends the stored prompt
+// of a record written before the repair round to the worker again (#4327).
 
 import { and, eq, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -85,8 +85,8 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
       .run();
   }
 
-  // Not replayed: the trigger in the auto-approve sweep makes the attempt. Its
-  // own backoff grows on skipped visits, so clear it once the attempt is due.
+  // Not replayed: the auto-approve sweep starts the round again. Its own backoff
+  // grows on skipped visits, so clear it once the attempt is due.
   if (record.replay === false) {
     const done = released.get(app) ?? new Map<number, number>();
     released.set(app, done);
@@ -150,6 +150,7 @@ async function processOne(app: FastifyInstance, taskId: number): Promise<void> {
       seedPrompt: record.seedPrompt,
       roundStartHeadSha: record.roundStartHeadSha,
       expectedReview: record,
+      replay: true,
     }),
   );
 }

@@ -315,7 +315,6 @@ describe("clearStaleNeedsHumanReasons via reconcileTasks", () => {
       await reconcileTasks(app);
 
       expect(getTask(app, taskId).needsHumanReason).toBe("ci-unfixable");
-      expect(mockFetchCheckRunsForHead).not.toHaveBeenCalled();
     });
 
     it("keeps ci-unfixable when workflow runs lookup fails", async () => {
@@ -347,7 +346,6 @@ describe("clearStaleNeedsHumanReasons via reconcileTasks", () => {
       const row = getTask(app, taskId);
       expect(row.needsHumanReason).toBe("ci-still-red");
       expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-      expect(mockFetchRunsForHeadChecked).not.toHaveBeenCalled();
     });
 
     it("keeps ci-unfixable when check is still failing", async () => {

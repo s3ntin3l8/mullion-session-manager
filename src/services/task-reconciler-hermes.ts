@@ -7,10 +7,8 @@ import { runTaskStep } from "./task-slow-work.js";
 import { and, eq, isNotNull, isNull, lt, lte, ne, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
-import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { isAheadHeld } from "./task-ahead-hold.js";
 import { holdForUnpushedHead, setBounded } from "./task-unpushed-hold.js";
-import { resolveBackend } from "./session-backend.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { clearConflictHold, holdConflictingReview, resolveReviewCi } from "./task-review-gate.js";
 import {
@@ -91,7 +89,6 @@ async function ingestHermesInconclusive(
     finished: false,
     noFindingsReason: reason,
     now,
-    backend: resolveBackend(app, resolveTaskWorkerHost(app, row.task)),
     resolvedTaskMaster,
     latch: { kind: "run", runId },
     reviewedHeadSha: row.task.reviewRunHeadSha ?? undefined,
@@ -544,7 +541,6 @@ async function processHermesRuns(app: FastifyInstance): Promise<void> {
               finished: poll.status === "completed",
               noFindingsReason: reason,
               now,
-              backend: resolveBackend(app, resolveTaskWorkerHost(app, task)),
               resolvedTaskMaster: resolveTaskMasterConfig(app),
               latch: { kind: "run", runId },
               reviewedHeadSha: task.reviewRunHeadSha ?? undefined,

@@ -137,7 +137,7 @@ export async function resolveMullionOwnThreadsWithOutcome(
   }
 
   // Independent review, round 2: cheap pre-filter before the reviewer
-  // identity lookup below, same reasoning as attemptReturnPrCommentsToWorker's
+  // identity lookup below, same reasoning as readNewPrComments's
   // own ordering (D0) — resolveMullionReviewLogins is a live, uncached
   // GraphQL round trip, and this function is called from a merge-retry
   // backoff loop, not a one-shot verdict ingestion, so paying for it on

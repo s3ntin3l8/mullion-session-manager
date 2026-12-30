@@ -28,10 +28,14 @@ placement reason; a new early `return` before the spawn passes is a red flag.
 then force re-seeds the worker. If the
 re-seed fails it rolls back status, rounds, the carry marker, the cap-announce
 markers and `claimedAt` (itself CAS'd). `autoReturnCapAnnouncedAt` and
-`needsHumanReason` are written in the same durable write as the verdict and
-cleared at every site that resumes work (auto-return, reject, retry, entering
-reviewing). The cap is announced on `capReached` alone, not only for
-`changes-requested`.
+`needsHumanReason` are cleared at every site that resumes work (auto-return,
+reject, retry, entering reviewing).
+
+Ingestion starts no round. `decideNextStep` (`task-next-step.ts`) decides on every
+open point together, and `startRepairRound` (`task-repair-round.ts`) is the only
+caller of `autoReturnTask` besides the replay of an old stored prompt
+(`task-review-return.ts`) and the conflict gate. The round limit parks a task there
+too, once, and only when a blocking point is open.
 
 The cap ITSELF is a precedence, not a single number:
 `project.maxAutoReturnRounds ?? installCap`, where `installCap` is the
@@ -69,7 +73,7 @@ head-bound by design: do not flag that as new.
 work; a carried approval surviving a rejection.
 
 **Check.** For any new head-moving auto-return path (CI fix, PR-comment return)
-read how it sets `carryApproval`, whether it requires `hasCurrentApproval`, and
+add a fact to `decideNextStep`, not a path; read how it sets `carryApproval`, whether it requires `hasCurrentApproval`, and
 whether its prompt says so (`approvalCarried`).
 
 ## 4. A `return` inside a per-host loop ends that host's pass

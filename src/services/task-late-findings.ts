@@ -11,7 +11,6 @@ import {
   hasReviewHandle,
 } from "./task-review-handle.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
-import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import type { SessionInfo } from "./pty-manager.js";
 import type { SessionBackend } from "./session-backend.js";
@@ -216,8 +215,7 @@ export interface InconclusiveRetryTask {
  * API task serializer so the two cannot drift apart. */
 export function inconclusiveRetryDueAt(
   task: InconclusiveRetryTask,
-  project: { maxAutoReturnRounds: number | null },
-  taskMasterConfig: { enabled: boolean; maxAutoReturnRounds: number },
+  taskMasterConfig: { enabled: boolean },
 ): Date | null {
   if (!taskMasterConfig.enabled) return null;
   if (task.status !== "reviewing" || task.lastReviewVerdict !== "inconclusive") return null;
@@ -226,12 +224,6 @@ export function inconclusiveRetryDueAt(
   if (task.autoReturnCapAnnouncedAt !== null) return null;
   if (typeof task.reviewProviderLimitedSessionId === "number") return null;
   if (task.inconclusiveReviewRearmCount >= MAX_AUTOMATIC_INCONCLUSIVE_REARMS) return null;
-  if (
-    task.autoReturnRounds >=
-    resolveMaxAutoReturnRounds(project, taskMasterConfig.maxAutoReturnRounds)
-  ) {
-    return null;
-  }
   return new Date(task.lastReviewVerdictAt.getTime() + INCONCLUSIVE_REVIEW_REARM_GRACE_MS);
 }
 
@@ -271,10 +263,10 @@ export async function reannounceInconclusiveReviewsAfterGrace(app: FastifyInstan
     .all();
   if (rows.length === 0) return;
 
-  for (const { task, project } of rows) {
+  for (const { task } of rows) {
     await runTaskStep(app, task.id, "inconclusiveReviews", async () => {
       if (!hasReviewHandle(task)) return; // guaranteed by the query above
-      const dueAt = inconclusiveRetryDueAt(task, project, resolvedTaskMaster);
+      const dueAt = inconclusiveRetryDueAt(task, resolvedTaskMaster);
       if (dueAt === null || now < dueAt.getTime()) return;
 
       // Whichever handle the stalled review has — one of the two is null.

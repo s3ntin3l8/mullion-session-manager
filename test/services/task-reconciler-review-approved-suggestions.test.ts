@@ -18,7 +18,7 @@ import {
   setTask,
 } from "../helpers/task-reconciler-harness.js";
 
-const { reconcileTasks, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
+const { reconcileTasks, resetAutoApproveBackoff, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
 const { tasks, sessions, collectedNits, settings } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -433,17 +433,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     invalidatePRsCache("o", "r");
   });
 
-  // Hermes review, PR #1040 — a capped task's FINAL review can come back
-  // clean or inconclusive, not just changes-requested. Nothing
-  // auto-returns a non-"changes-requested" verdict either way, so this
-  // task is just as genuinely parked as one whose last round wanted
-  // (and was denied) another — gating the announcement on
-  // `wantsAutoReturn && capReached` left this case unannounced forever,
-  // and the board kept claiming "review in flight" on a task nothing
-  // further would ever touch. No cap-reached comment posts here (that
-  // text specifically means "you wanted another round and couldn't have
-  // one," which isn't true for a clean verdict) — only the DB marker.
-  it("sets the cap-announced marker on a capped task's clean final verdict, with no cap-reached comment posted", async () => {
+  it("does not park a task at the round cap whose final verdict is clean", async () => {
     const app = await openApp();
     const { task } = await reviewedTask(app, "p-bounded-clean", {
       title: "already at the round cap, final review is clean",
@@ -464,12 +454,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     expect(row.status).toBe("reviewing");
     expect(row.autoReturnRounds).toBe(DEFAULT_MAX_AUTO_RETURN_ROUNDS);
     expect(row.lastReviewVerdict).toBe("approved");
-    expect(row.autoReturnCapAnnouncedAt).not.toBeNull();
-    // The normal clean-verdict review comment still posts (proving
-    // postReviewFindingsComment actually ran here, not just skipped for
-    // lack of a token/PR) — but its body must not carry the "round cap"
-    // wording, which specifically claims another round was wanted and
-    // denied.
+    expect(row).toMatchObject({ autoReturnCapAnnouncedAt: null, needsHumanReason: null });
     expect(mockCreatePullRequestReview).toHaveBeenCalledWith(
       "tok",
       "o",
@@ -479,14 +464,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     );
   });
 
-  // Task 258971's investigation: the round-cap note must survive into
-  // `reviewSummary`, not just `body` — `postReviewFindingsComment` posts
-  // `reviewSummary` (not `body`) whenever there are inline anchors to
-  // attach, which is exactly the case for a real changes-requested verdict
-  // with structured findings (PR #136 had 8 of them across four rounds,
-  // and the note was silently missing from all four). The test above this
-  // one only asserts DB state; this one asserts the actual GitHub call.
-  it("includes the round-cap note in the review body even when findings are posted as inline anchors", async () => {
+  it("posts the findings, then one round-cap note over several ticks", async () => {
     const app = await openApp();
     const { task } = await reviewedTask(app, "p-bounded-anchored", {
       title: "already at the round cap, with anchored findings",
@@ -505,24 +483,21 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       }),
     );
 
-    await reconcileTasks(app);
+    for (let i = 0; i < 3; i++) {
+      await reconcileTasks(app);
+      resetAutoApproveBackoff(task.id);
+    }
 
-    expect(mockCreatePullRequestReview).toHaveBeenCalledWith(
-      "tok",
-      "o",
-      "r",
-      9,
-      expect.objectContaining({
-        body: expect.stringContaining(`round cap (${DEFAULT_MAX_AUTO_RETURN_ROUNDS})`),
-        comments: [
-          expect.objectContaining({
-            path: "cmd/branchdam/main.go",
-            line: 42,
-            body: expect.stringContaining("unchecked error return"),
-          }),
-        ],
-      }),
-    );
+    const posted = mockCreatePullRequestReview.mock.calls.map((c) => c[4].body as string);
+    expect(posted).toHaveLength(2);
+    expect(posted[0]).toContain("Still failing lint.");
+    expect(posted[1]).toContain(`round cap (${DEFAULT_MAX_AUTO_RETURN_ROUNDS})`);
+    expect(posted[1]).toContain("the review's requested changes");
+    expect(await getTask(app, task.id)).toMatchObject({
+      status: "reviewing",
+      needsHumanReason: "cap",
+      autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
+    });
   });
 
   // The PR review body ("reviewSummary") must not repeat a finding's

@@ -16,7 +16,7 @@ const PR_TITLE_LINT_CHECK_NAMES = new Set([
 ]);
 
 /**
- * #1035 — the actual self-heal, shared by both `attemptReturnRedCiToWorker`
+ * #1035 — the actual self-heal, shared by both `startRepairRound`
  * (red-check path: a red title-lint check burns a round on a
  * fix the worker can't make) and the `attemptMerge` `case "unstable"`
  * branch below (non-required path: a red non-required title-lint check

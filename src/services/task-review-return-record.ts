@@ -78,7 +78,7 @@ export function sameReviewConditions(review: ReviewRef): SQL[] {
 }
 
 /**
- * Does the record still apply? A replayed one (see `replay`) also needs its
+ * Does the record still apply? One for a review's findings also needs that
  * review to be the task's current, ingested one; the others only need the task
  * to be in review, so a newer review does not reset their count.
  */
@@ -88,7 +88,7 @@ export function isReturnCurrent(
 ): boolean {
   // A merge is recorded before the status follows it.
   if (task.status !== "reviewing" || task.mergedAt || task.archivedAt) return false;
-  if (record.replay === false) return true;
+  if (record.reason !== undefined && record.reason !== "review") return true;
   return (
     task.lastReviewVerdict === "changes-requested" &&
     hasIngestedCurrentReview(task) &&
@@ -110,36 +110,6 @@ export interface ReturnAttempt {
   roundStartHeadSha: string | null;
   /** Nothing will raise this return again (see `replay`). */
   replay: boolean;
-}
-
-/** Which of two returns the record keeps the content of: a waiting replayed one
- * is not displaced by one its trigger can raise again. */
-function recordContent(
-  prior: PendingReviewReturn | null,
-  review: typeof tasks.$inferSelect,
-  attempt: ReturnAttempt,
-) {
-  if (prior && !attempt.replay && prior.replay !== false) {
-    const { reason, replay, seedPrompt, roundStartHeadSha, reviewSessionId, reviewRunId } = prior;
-    return { reason, replay, seedPrompt, roundStartHeadSha, reviewSessionId, reviewRunId };
-  }
-  return {
-    ...attempt,
-    reviewSessionId: review.reviewSessionId,
-    reviewRunId: review.reviewRunId,
-  };
-}
-
-/**
- * A replayed return that arrives while an earlier failure is still waiting: its
- * prompt is kept for the next attempt, the counts and the schedule unchanged.
- */
-export function deferredReturnRecord(
-  waiting: PendingReviewReturn,
-  review: typeof tasks.$inferSelect,
-  attempt: ReturnAttempt,
-): PendingReviewReturn {
-  return new PendingReviewReturn({ ...waiting, ...recordContent(waiting, review, attempt) });
 }
 
 /**
@@ -170,10 +140,14 @@ export function pendingReturnPatch(
   const attempts = (before?.attempts ?? 0) + 1;
   const reachableFailures = (before?.reachableFailures ?? 0) + (unreachable ? 0 : 1);
   const stopped = reachableFailures >= MAX_REACHABLE_RETURN_FAILURES;
-  const { hostTransient: _hostTransient, ...attempt } = failure;
+  const { hostTransient: _hostTransient, ...raised } = failure;
+  // Only a replayed return is sent from the record; the others build theirs anew.
+  const attempt = failure.replay ? raised : { ...raised, seedPrompt: "" };
   return {
     pendingReviewReturn: new PendingReviewReturn({
-      ...recordContent(before, review, attempt),
+      ...attempt,
+      reviewSessionId: review.reviewSessionId,
+      reviewRunId: review.reviewRunId,
       hostId,
       firstFailedAt: before?.firstFailedAt ?? now,
       nextAttemptAt: now + reviewReturnDelayMs(attempts),

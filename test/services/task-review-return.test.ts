@@ -379,7 +379,7 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     later(MINUTE);
     await reconcileTasks(app);
     const reads = mockPullRequest.mock.calls.length;
-    later(MINUTE);
+    later(MINUTE / 6);
     await reconcileTasks(app);
     expect(mockPullRequest).toHaveBeenCalledTimes(reads);
     expect(row(task.id).pendingReviewReturn).not.toBeNull();

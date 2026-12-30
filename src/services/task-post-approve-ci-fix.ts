@@ -10,7 +10,7 @@
 //
 // So attemptMerge's `unstable` arm puts the task back into `reviewing`, with its
 // worktree recreated (approve removed it). From there the ordinary red-CI return
-// (`attemptReturnRedCiToWorker`) owns it exactly as it would have owned a check
+// (`startRepairRound`) owns it exactly as it would have owned a check
 // that ran before approve: one worker round, the approval carried through the
 // fix as every CI round carries it (the worker can ask for a re-review), the
 // rerun arm for a flake, and the park for a check no change can fix. Auto-approve

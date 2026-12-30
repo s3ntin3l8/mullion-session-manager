@@ -10,16 +10,12 @@ import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
 import { killSession } from "./session-lifecycle.js";
-import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
+import { resolveSessionHostId } from "./session-live-info.js";
 import { livePrHead, sessionReviewedHead } from "./task-behind-worktree.js";
 import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
 import { TASK_REVIEW_STATUS } from "./session-adopt.js";
 import { healUntrackedTaskSession } from "./session-adopt-remote.js";
-import {
-  resolveBackend,
-  resolveSessionsDirWithFallback,
-  type SessionBackend,
-} from "./session-backend.js";
+import { resolveBackend } from "./session-backend.js";
 import {
   defaultDeriveStatusInfo,
   deriveSessionStatus,
@@ -37,21 +33,16 @@ import { isQuietVerdict, pruneQuietVerdicts } from "./task-quiet-verdict.js";
 import { commandAgentBin } from "./hook-adapters/index.js";
 import { pruneLateFindingsCaches } from "./task-late-findings-cache.js";
 import { ingestLateFindings, staleReviewFlagPatch } from "./task-late-findings.js";
-import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import {
-  taskCommitTitlePath,
   parseReviewFindings,
   renderReviewFindingsMarkdown,
   isApprovingVerdict,
 } from "./task-prompt.js";
-import { buildRepairPrompt } from "./task-repair-prompt.js";
 import { effectiveSeverity } from "./task-review-kind.js";
 import { collectableNits, collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
 import { holdLimitedReviewSession } from "./task-review-session-hold.js";
-import { resolveWorkerDelegation } from "./task-delegation.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { resolveRepoRef } from "./host-git.js";
-import { deriveTaskBranchName } from "./git-worktree.js";
 import { getPRsStatus } from "./github.js";
 import {
   isRateLimitGraceActive,
@@ -59,8 +50,6 @@ import {
   recordRateLimitEvent,
 } from "./task-rate-limit-grace.js";
 import { rateLimitedEmptyHandoff } from "./task-in-progress-grace.js";
-import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
-import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
 import { isParkedWithoutCommit, isSameCommit } from "./task-unchanged-round.js";
 
@@ -270,7 +259,6 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
                       finished,
                       noFindingsReason: "",
                       now,
-                      backend,
                       resolvedTaskMaster,
                       latch: { kind: "session", sessionId: session.id },
                       supersedeInconclusive: true,
@@ -494,7 +482,6 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
               finished: derived.status === "finished" || quietVerdict,
               noFindingsReason,
               now,
-              backend,
               resolvedTaskMaster,
               // The joined session IS `task.reviewSessionId` (see the query's
               // inner join), which is what the ingest marker has to equal.
@@ -556,7 +543,6 @@ async function ingestReviewOutcome(
     finished: boolean;
     noFindingsReason: string;
     now: number;
-    backend: SessionBackend;
     resolvedTaskMaster: ReturnType<typeof resolveTaskMasterConfig>;
     latch: { kind: "session"; sessionId: number } | { kind: "run"; runId: string };
     reviewedHeadSha?: string;
@@ -573,7 +559,6 @@ async function ingestReviewOutcome(
     finished,
     noFindingsReason,
     now,
-    backend,
     resolvedTaskMaster,
     latch,
     cleanupFindingsFile,
@@ -584,65 +569,27 @@ async function ingestReviewOutcome(
     ? `${roundLabel}\n\n${renderReviewFindingsMarkdown(parsed)}${cutShortNote(finished, latch)}`
     : `${roundLabel}\n\n${noFindingsReason} — treat this review as inconclusive.`;
 
-  // Hermes review, PR #576 — a non-seed-capable worker adapter (e.g.
-  // pi — every registered adapter, including OpenCode,
-  // has initialPromptArgs by now; see getAdapterInitialPromptArgs's
-  // own doc comment for the current list) can't receive the findings
-  // as an initial prompt at all (reseedTaskIfSessionExited delivers
-  // argv-only, same as every other Task Master spawn). Auto-returning
-  // anyway would burn the task's
-  // one round, flip it to in_progress, and spawn a fresh session with
-  // NO instructions — one that never ends a turn, so the task just
-  // rides its budget out and fails. Recording + commenting the
-  // findings still happens; only the auto-return (and the round it
-  // would spend) is skipped, leaving a human to act on what's now
-  // visible on the task and the PR.
-  // Hermes review, PR #580 — a review agent that crashes mid-review
-  // AFTER writing a partial findings file also derives "exited" with
-  // a non-null file, so accepting "exited" for INGESTION (above)
-  // would also let a half-written review consume the task's one
-  // auto-return round. Only a genuine "finished" (a deliberate,
-  // complete turn end) is trustworthy enough to act on automatically
-  // — "exited" findings are still ingested and commented, just not
-  // auto-returned.
-  //
-  // `parsed?.verdict === "changes-requested"` (not `findings !== null`)
-  // is the regression guard this verdict contract exists for: a
-  // reviewer that writes JSON with `verdict: "clean"` must NOT
-  // auto-return. Under the old "findings !== null means act on it"
-  // rule, always writing a file (this PR's whole point — see
-  // buildReviewPrompt) would have made a clean review indistinguishable
-  // from one requesting changes, spending the task's one auto-return
-  // round respawning the worker with nothing to do.
-  // #756 — "wants to" is now distinct from "is allowed to": a verdict
-  // of "changes-requested" alone no longer decides the outcome, the
-  // resolved per-project cap does too. Split so a capped task can
-  // still be told WHY it's stuck (see cappedNote below) rather than
-  // silently doing nothing, which was the pre-#756 behavior once a
-  // task had already spent its one round.
-  // #3807 — a rate-limited round that added nothing must not spend another
-  // auto-return. A round that committed is reviewed exactly as today; the
-  // stamp alone also matches that round. A skipped stall (null) would
-  // otherwise auto-return the empty one.
-  // #4626 — after a human push, the round before it says nothing about this verdict.
-  const rateLimitedEmpty = !task.humanPushRearmed && (await rateLimitedEmptyHandoff(app, task));
-  const wantsAutoReturn =
-    finished &&
-    parsed !== null &&
-    parsed.verdict === "changes-requested" &&
-    resolvedTaskMaster.enabled &&
-    task.worktreePath !== null &&
-    task.agentCommand !== null &&
-    commandSupportsSeed(task.agentCommand) &&
-    !rateLimitedEmpty;
-  const maxRounds = resolveMaxAutoReturnRounds(project, resolvedTaskMaster.maxAutoReturnRounds);
-  const capReached = task.autoReturnRounds >= maxRounds;
-  // A loop that has stopped converging asks a human rather than
-  // running out the cap on the same defect. Only worth a lookup when a
-  // return was otherwise about to happen.
-  const stall =
-    wantsAutoReturn && !capReached ? await detectReviewStall(app, task, project, parsed!) : null;
-  const shouldAutoReturn = wantsAutoReturn && !capReached && stall === null;
+  // The findings go back to the worker through the auto-approve sweep, which
+  // decides on every open point together (task-next-step.ts). What it may not
+  // send is recorded here, and the task goes to a person instead:
+  //  - a review that did not end deliberately may be half-written (#580);
+  //  - a worker that cannot take a prompt would restart with no instructions
+  //    and ride out its budget (#576);
+  //  - a round that hit a rate limit and added nothing would only be repeated
+  //    (#3807), unless a person has pushed since (#4626);
+  //  - a loop that has stopped converging (`detectReviewStall`).
+  let stall: ReviewStallReason | "review-inconclusive" | "review-return-failed" | null = null;
+  if (parsed?.verdict === "changes-requested" && resolvedTaskMaster.enabled) {
+    if (!finished) stall = "review-inconclusive";
+    else if (
+      task.worktreePath === null ||
+      task.agentCommand === null ||
+      !commandSupportsSeed(task.agentCommand) ||
+      (!task.humanPushRearmed && (await rateLimitedEmptyHandoff(app, task)))
+    ) {
+      stall = "review-return-failed";
+    } else stall = await detectReviewStall(app, task, project, parsed);
+  }
   // #737 — one local, not two independent `parsed?.verdict ??
   // "inconclusive"` expressions: this is both the durable column
   // value AND the verdict `postReviewFindingsComment` maps onto a
@@ -732,58 +679,20 @@ async function ingestReviewOutcome(
   // autoReturnTask's own CAS runs, that second CAS simply fails and
   // autoReturnTask returns `{ ok: false }` — no round is spent, no
   // transition is recorded.
-  // Issue #1038 — folded into this same durable write, not a
-  // follow-up write after the GitHub comment post below: this column
-  // is the ground truth "the machine actually stopped" signal the
-  // board reads, and this write IS the moment a capped task's
-  // findings are durably ingested (reviewFindingsIngestedSessionId
-  // below), regardless of what the verdict turned out to be. Setting
-  // it here, ahead of the post, means a crash between this write and
-  // the post (reached only when wantsAutoReturn, i.e. changes were
-  // requested — see cappedNote below) leaves the banner CORRECT
-  // (needs a human) with only the notice comment missing.
+  // Issue #1038 — a stall is folded into this same durable write, ahead of the
+  // post: a crash in between leaves the card right with only the note missing.
   //
-  // Hermes review (PR #1040) — deliberately `capReached` alone, NOT
-  // `wantsAutoReturn && capReached`: a capped task whose FINAL review
-  // comes back clean or inconclusive is just as genuinely parked as
-  // one that wanted (and was denied) another round — nothing
-  // auto-returns a non-"changes-requested" verdict either way — but
-  // gating on wantsAutoReturn left that case never announced, so the
-  // board kept claiming "review in flight" on a task nothing further
-  // would ever touch. This durable write only runs when a review's
-  // output is being ingested (isUsableSignal above), so `capReached`
-  // alone already means "a capped task's findings were just
-  // ingested" — no separate ingest-pointer comparison needed here.
-  const announcingCap = (capReached || stall !== null) && !headMoved;
-  const needsHumanReason: "cap" | ReviewStallReason | null = announcingCap
-    ? capReached
-      ? "cap"
-      : stall
-    : null;
-  // #756 — a task that wanted another round but had none left gets one
-  // extra sentence folded into the SAME comment, rather than a second
-  // post: today's single-comment-per-round shape stays exactly that,
-  // shape, just occasionally longer. This is also the only place a
-  // human ever learns the round cap was the reason nothing moved —
-  // without it, a capped task looks identical to one that was never
-  // going to auto-return in the first place.
-  //
-  // Task 258971's investigation: this note must be appended to
-  // `reviewSummary` too, not just `body` — `postReviewFindingsComment`
-  // posts `reviewSummary` as the review's own text whenever there are
-  // anchored findings (`params.findings !== undefined && anchored.length
-  // > 0`), which is the common case for a real changes-requested
-  // verdict. Appending only to `body` meant the note was silently
-  // dropped on every review that actually had findings to anchor —
-  // exactly the capped-and-parked case this exists to surface.
-  const cappedNote =
-    wantsAutoReturn && capReached
-      ? `\n\n_Automatic round cap (${maxRounds}) reached for this task — it needs a human to take it from here._`
+  // Task 258971's investigation: the note must be appended to `reviewSummary`
+  // too, not just `body` — `postReviewFindingsComment` posts `reviewSummary` as
+  // the review's own text whenever there are anchored findings.
+  const stallNote =
+    stall === null
+      ? ""
       : stall === "finding-persisted"
         ? "\n\n_The same earlier finding is still open after two rounds — the automatic loop has stopped; this task needs a human to take it from here._"
         : stall === "no-progress"
           ? "\n\n_The worker returned without pushing a change — the automatic loop has stopped; this task needs a human to take it from here._"
-          : "";
+          : "\n\n_These findings were not sent to the worker automatically — this task needs a human to take it from here._";
 
   // The retry marker rides the SAME write as the verdict, so an approving
   // verdict is never visible to auto-approve without the record that its
@@ -793,10 +702,10 @@ async function ingestReviewOutcome(
     task.prNumber !== null || task.issueNumber !== null
       ? {
           key: `${task.id}-${now}`,
-          body: commentBody + cappedNote,
+          body: commentBody + stallNote,
           ...(parsed
             ? {
-                reviewSummary: `${roundLabel}\n\n${renderReviewFindingsMarkdown(parsed, "review-body")}${cutShortNote(finished, latch)}${cappedNote}`,
+                reviewSummary: `${roundLabel}\n\n${renderReviewFindingsMarkdown(parsed, "review-body")}${cutShortNote(finished, latch)}${stallNote}`,
                 findings: parsed.findings,
               }
             : {}),
@@ -859,8 +768,8 @@ async function ingestReviewOutcome(
             inconclusiveReviewRearmCount: 0,
           }
         : {}),
-      ...(announcingCap
-        ? { autoReturnCapAnnouncedAt: new Date(), needsHumanReason }
+      ...(stall !== null
+        ? { autoReturnCapAnnouncedAt: new Date(), needsHumanReason: stall }
         : staleReviewFlagPatch(task)),
       ...(reviewedHeadSha !== undefined ? { lastReviewedHeadSha: reviewedHeadSha } : {}),
       // An inconclusive review judged nothing, so it covered nothing.
@@ -938,50 +847,6 @@ async function ingestReviewOutcome(
       resetAutoApproveBackoff,
     );
   }
-
-  if (!shouldAutoReturn) return;
-
-  // #939/#1016 — resolved once per spawn, fail-open — see
-  // task-issue-context.ts's own doc comment.
-  const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-  const prompt = buildRepairPrompt({
-    task: {
-      ...task,
-      comments: issueContext?.comments,
-      parent: issueContext?.parent,
-    },
-    branchName: task.branchName ?? deriveTaskBranchName(task),
-    worktreePath: task.worktreePath!,
-    budgetMinutes: resolvedTaskMaster.budgetMinutes,
-    agentCommand: task.agentCommand,
-    delegation: resolveWorkerDelegation(app, task.agentCommand, task, "review"),
-    issueLabel: app.config.MULLION_TASK_LABEL,
-    hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-    // Rendered, not the raw findings-file content — `shouldAutoReturn`
-    // guarantees `parsed !== null` here, but `parsed` may be JSON; the
-    // worker should read prose, not the wire format Mullion parses.
-    points: { review: { findings: renderReviewFindingsMarkdown(parsed!, "worker-prompt") } },
-    // #778 — resolved against the OWNING host's own sessionsDir; see
-    // spawnReviewAgentNow's own comment for the full rationale.
-    commitTitlePath: project.conventionalCommitTitles
-      ? taskCommitTitlePath(
-          await resolveSessionsDirWithFallback(app, backend, {
-            taskId: task.id,
-            hostId: resolveTaskWorkerHost(app, task),
-          }),
-          task.id,
-        )
-      : undefined,
-  });
-  await autoReturnTask(app, task, project, {
-    reason: "review",
-    seedPrompt: prompt,
-    // A Re-review during the awaits above must win over these findings.
-    expectedReview: { reviewSessionId: task.reviewSessionId, reviewRunId: task.reviewRunId },
-    // The row still carries the previous spell's head: this ingest already
-    // wrote the head the worker is about to build on.
-    roundStartHeadSha: reviewedHeadSha ?? task.lastReviewedHeadSha,
-  });
 }
 
 /**

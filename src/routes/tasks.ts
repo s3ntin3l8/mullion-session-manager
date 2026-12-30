@@ -349,7 +349,7 @@ function withAutoReturnCapped<
     ...rest
   } = row;
   const project = { maxAutoReturnRounds: projectMaxAutoReturnRounds };
-  const retryDueAt = inconclusiveRetryDueAt(row, project, taskMaster);
+  const retryDueAt = inconclusiveRetryDueAt(row, taskMaster);
   // A `done` task's head moves with a rebase, so the merge sweep's own record of
   // it is compared, not the last reviewed one.
   const mergeCancelled =

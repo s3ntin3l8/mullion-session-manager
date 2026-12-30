@@ -1,4 +1,4 @@
-// What on a PR head is red AND the worker's to fix, shared by the red-CI return
+// What on a PR head is red AND the worker's to fix, shared by the repair round
 // and the next-step facts (#4511).
 
 import type { GitHubRepoRef } from "./git-remote.js";
@@ -26,10 +26,13 @@ function isUnstableOnly(head: CiHead): boolean {
 }
 
 /** Is the head's check list worth reading? Only once the Actions runs were
- * answered and have finished. */
+ * answered and have finished, or one of them failed: the list says whether that
+ * is the worker's. */
 export function shouldReadCheckRuns(head: CiHead): boolean {
   const settledGreen = head.status === "success" || (head.status === null && head.runsAnswered);
-  return head.status === "failure" || isUnstableOnly(head) || settledGreen;
+  const failed =
+    head.status === "failure" || head.runs.some((r) => isRedCheckConclusion(r.conclusion));
+  return failed || isUnstableOnly(head) || settledGreen;
 }
 
 export function workerCiFailures(head: CiHead, allCheckRuns: CheckRunResult[]) {

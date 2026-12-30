@@ -1215,7 +1215,7 @@ export async function describeSidebarWriteIdentity(
  * The set of GitHub logins Mullion's own review-related posts on a PR can
  * appear under, for callers that need to exclude "our own comments" from
  * something that otherwise looks like new human feedback
- * (`attemptReturnPrCommentsToWorker`, task-reconciler.ts). Fresh review
+ * (`readNewPrComments`, task-pr-comments.ts). Fresh review
  * after #737/#827: a single `viewerLogin` (whichever identity minted the
  * caller's OWN token) is not enough — a gating review round posts from a
  * SECOND, distinct identity (the reviewer App), which the caller's own
