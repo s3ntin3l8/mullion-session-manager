@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
+import { clearLatestCliVersionsForTests } from "../../src/services/cli-latest-versions.js";
 
 vi.unmock("../../src/services/cli-latest-versions.js");
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  clearLatestCliVersionsForTests();
+  vi.unstubAllGlobals();
+});
 
 describe("POST /api/agents/latest/refresh", () => {
   it("reads now, answers the versions and is rate limited", async () => {
