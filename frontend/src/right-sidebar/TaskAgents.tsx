@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, normalizeAgentId } from "../api/index.js";
 import type { Launcher, Task, TaskPlacementPreview } from "../api/index.js";
 import { commandToBinary } from "../cliLogos.js";
+import { ORCHESTRATOR } from "../featureBuild.js";
 import { useAsyncData } from "../hooks/useAsyncData.js";
 import { describeTaskHost, hasRemoteHosts, hostDisplayName } from "../lib/hostBadge.js";
 import { resolvedDefaultModel } from "../lib/taskModelDefault.js";
@@ -131,9 +132,15 @@ export function TaskAgents({ task }: { task: Task }) {
 
   const workerCli = commandModelCli(workerAgent);
   const reviewerCli = reviewerAgent === null ? null : commandModelCli(reviewerAgent);
+  // A started worker shows the model the server saw it run on: a round may have
+  // its own, which the browser cannot work out.
   const workerModel =
-    task.modelOverride ??
-    (workerCli ? resolvedDefaultModel(workerCli, "implementer", task.body, settings) : null);
+    !editable && (task.sessionId !== null || task.workerRoundModel !== null)
+      ? task.workerRoundModel
+      : (task.modelOverride ??
+        (workerCli ? resolvedDefaultModel(workerCli, "implementer", task.body, settings) : null));
+  const workerWord = task.featureMode ? ORCHESTRATOR : "Worker";
+  const aWorker = task.featureMode ? "an orchestrator" : "a worker";
   const reviewerModel = reviewerCli
     ? (task.reviewerModel ?? resolvedDefaultModel(reviewerCli, "reviewer", task.body, settings))
     : null;
@@ -227,7 +234,7 @@ export function TaskAgents({ task }: { task: Task }) {
     <div className="sb-agents" ref={rootRef} tabIndex={-1}>
       {(!unfolded || reviewerOnly) && (
         <dl className="sb-kv">
-          <dt>Worker</dt>
+          <dt>{workerWord}</dt>
           <dd>
             {workerName}
             {workerModel ? ` · ${workerModel}` : ""}{" "}
@@ -269,17 +276,17 @@ export function TaskAgents({ task }: { task: Task }) {
       {!editable && (
         <p className="sb-dim sb-agent-lock">
           {!isReviewerOnlyStatus(task)
-            ? "Locked once a worker has claimed the task. Retry it, or move it to Backlog, to change."
+            ? `Locked once ${aWorker} has claimed the task. Retry it, or move it to Backlog, to change.`
             : reviewerEditable
-              ? "The worker and host are locked once a worker has claimed the task. Only the reviewer can still be changed."
-              : "The worker and host are locked, and a review is running or starting. Wait for it or stop it to change the reviewer."}
+              ? `The ${workerWord.toLowerCase()} and host are locked once ${aWorker} has claimed the task. Only the reviewer can still be changed.`
+              : `The ${workerWord.toLowerCase()} and host are locked, and a review is running or starting. Wait for it or stop it to change the reviewer.`}
         </p>
       )}
       {unfolded && (
         <div className="sb-agent-editor" id={EDITOR_ID} ref={editorRef}>
           {editable && (
             <>
-              <div className="sb-agent-grp">Worker</div>
+              <div className="sb-agent-grp">{workerWord}</div>
               <div className="sb-agent-fld">
                 <span className="sb-agent-lbl">Agent</span>
                 <Dropdown

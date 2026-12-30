@@ -1,14 +1,17 @@
-// #4623 — a board card's lines about a feature build: the build's progress and
-// what it waits for, or, on a sub-issue it holds, the build it is part of.
+// #4623 — a board card's lines about a feature build: its strip, the part being
+// built and the stop it waits at, or, on a sub-issue it holds, the build it is
+// part of.
 import type { MouseEvent } from "react";
 import type { Task } from "../api/index.js";
 import {
+  featureBuildingText,
+  featurePartCount,
   featureProgress,
   featureStopText,
-  featureWaitingText,
   heldText,
   isFeatureHeld,
 } from "../featureBuild.js";
+import { needsYouReason } from "../github/taskMasterSummary.js";
 import { epicUrl } from "./taskLanes.js";
 
 export function FeatureBuildCardLines({
@@ -34,23 +37,45 @@ export function FeatureBuildCardLines({
     );
   }
   if (!task.featureMode) return null;
-  const progress = featureProgress(task.featureParts);
-  const waiting = featureWaitingText(task);
+  const building = featureBuildingText(task.featureParts);
+  const stop = featureStopText(task);
   return (
     <>
-      <div className="task-card-feature">
-        <span className="task-card-feature-tag">Feature build</span>
-        {progress && <span>{progress}</span>}
-      </div>
-      {waiting && (
+      {building && (
+        <div className="task-card-feature task-card-feature-building" title={building}>
+          {building}
+        </div>
+      )}
+      {stop && (
         <div
-          className={`task-card-review-round${featureStopText(task) ? " task-card-review-round-capped" : ""}`}
+          className="task-card-review-round task-card-review-round-capped"
           role="status"
           data-testid="feature-waiting"
         >
-          {waiting}
+          {stop}
         </div>
       )}
     </>
+  );
+}
+
+/** The strip at the top of a feature build's card: its parts are its only count. */
+export function FeatureBuildStrip({ task }: { task: Task }) {
+  const count = featurePartCount(task.featureParts);
+  return (
+    <div
+      className={`task-card-feature-strip${needsYouReason(task) ? " is-waiting" : ""}`}
+      data-testid="feature-strip"
+    >
+      <span className="task-card-feature-tag">Feature build</span>
+      {count && (
+        <>
+          <span className="task-card-feature-bar" aria-hidden="true">
+            <span style={{ width: `${(count.merged / count.total) * 100}%` }} />
+          </span>
+          <span>{featureProgress(task.featureParts)}</span>
+        </>
+      )}
+    </div>
   );
 }

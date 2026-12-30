@@ -56,8 +56,9 @@ import {
 import { AUTO_APPROVED_FOLLOW_UP } from "../../../src/shared/constants.js";
 import { TaskCardMenu, TaskQueueBadges } from "./TaskQueueMarks.js";
 import { useHoldToSelect } from "./useHoldToSelect.js";
-import { FeatureBuildCardLines } from "./FeatureBuildCardLines.js";
-import { isFeatureHeld } from "../featureBuild.js";
+import { FeatureBuildCardLines, FeatureBuildStrip } from "./FeatureBuildCardLines.js";
+import { isFeatureHeld, ORCHESTRATOR, orchestratorStatus } from "../featureBuild.js";
+import { needsYouReason } from "../github/taskMasterSummary.js";
 
 function parseLintFindings(raw: string | null | undefined): string[] {
   try {
@@ -345,7 +346,7 @@ export function TaskCard({
 
   return (
     <div
-      className={`task-card${severityClass ? ` ${severityClass}` : ""}${task.blockedState === "blocked" ? " task-card-is-blocked" : ""}${dropEdge ? ` task-drop-${dropEdge}` : ""}${hold.held ? " task-card-held" : ""}${selected ? " task-card-selected" : ""}${selecting ? " task-card-selecting" : ""}${checked ? " task-card-checked" : ""}${singleProject ? " task-card-one-project" : ""}`}
+      className={`task-card${severityClass ? ` ${severityClass}` : ""}${task.blockedState === "blocked" ? " task-card-is-blocked" : ""}${dropEdge ? ` task-drop-${dropEdge}` : ""}${hold.held ? " task-card-held" : ""}${selected ? " task-card-selected" : ""}${selecting ? " task-card-selecting" : ""}${checked ? " task-card-checked" : ""}${singleProject ? " task-card-one-project" : ""}${task.featureMode ? " task-card-stack" : ""}`}
       style={epicColour ? ({ "--task-epic-colour": epicColour } as CSSProperties) : undefined}
       aria-current={selected ? "true" : undefined}
       // Lets the board find a card again after its layout changes (the
@@ -390,6 +391,7 @@ export function TaskCard({
         />
       )}
       {!selecting && <TaskCardMenu task={task} />}
+      {task.featureMode && <FeatureBuildStrip task={task} />}
       {/* D1 — the title is 2-line-clamped (styles.css), so a truncated one
           was previously unreadable even on hover: nothing carried the full
           text. */}
@@ -511,7 +513,7 @@ export function TaskCard({
               reference install (branchdam) none currently do, so this
               renders on zero cards there today. Documented so a future
               reader doesn't mistake that for a bug. */}
-          {task.subIssueTotal !== null && task.subIssueTotal > 0 && (
+          {!task.featureMode && task.subIssueTotal !== null && task.subIssueTotal > 0 && (
             <span className="task-card-subissues" title="Sub-issues completed">
               {task.subIssueCompleted ?? 0}/{task.subIssueTotal}
             </span>
@@ -937,7 +939,18 @@ export function TaskCard({
         <TaskSessionSlot
           session={workerSession ?? undefined}
           role="worker"
-          round={task.workerRoundReason ? roundLabel(task.workerRoundReason) : null}
+          round={
+            task.featureMode
+              ? ORCHESTRATOR
+              : task.workerRoundReason
+                ? roundLabel(task.workerRoundReason)
+                : null
+          }
+          status={
+            task.featureMode && workerSession
+              ? orchestratorStatus(task, workerSession.sessionStatus, needsYouReason(task) !== null)
+              : null
+          }
           // A task row with no agent command still gets its worker row named.
           agentName={agentName ?? (workerSession ? commandToBinary(workerSession.command) : null)}
           model={task.workerRoundModel}

@@ -31,6 +31,7 @@ export function TaskSessionSlot({
   round = null,
   model = null,
   agentName = null,
+  status = null,
 }: {
   session: Session | undefined;
   role: "worker" | "review";
@@ -41,6 +42,8 @@ export function TaskSessionSlot({
   model?: string | null;
   /** The agent the logo stands for, said in the accessible name (#4385). */
   agentName?: string | null;
+  /** Said in place of the session's status; "" says none. */
+  status?: string | null;
 }) {
   const name = round ?? role;
   if (!session) {
@@ -54,7 +57,7 @@ export function TaskSessionSlot({
 
   const presentation = STATUS_PRESENTATION[session.sessionStatus];
   const logo = resolveAgentLogo(session.command, theme);
-  const label = formatStatusLabel(presentation, session.sessionStatusDetail);
+  const label = status ?? formatStatusLabel(presentation, session.sessionStatusDetail);
   const tint = rowClassNameForSeverity(session.sessionStatusSeverity);
 
   const open = () => onOpenSession(session);
@@ -95,7 +98,7 @@ export function TaskSessionSlot({
       <button
         type="button"
         className="task-card-session-strip-open"
-        title={`${name}: ${label}${model ? ` · ${model}` : ""}`}
+        title={`${name}${label && `: ${label}`}${model ? ` · ${model}` : ""}`}
       >
         <span className="session-dot-wrap">
           <span className={`session-dot-${presentation.tone}`} />
@@ -110,9 +113,9 @@ export function TaskSessionSlot({
             readers. Putting it in the visible text too matches the "ended"
             chip above, which already reads "worker · ended". */}
         {/* One line: when space is short the status is cut first (#4177). */}
-        <span className="task-card-session-strip-label">
+        <span className={`task-card-session-strip-label${status === null ? "" : " is-wrapping"}`}>
           <span className="task-card-session-strip-name">{name}</span>
-          <span className="task-card-session-strip-status"> · {label}</span>
+          {label && <span className="task-card-session-strip-status"> · {label}</span>}
         </span>
         {agentName && <span className="visually-hidden">, agent {agentName}</span>}
       </button>

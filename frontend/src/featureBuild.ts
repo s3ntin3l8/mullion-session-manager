@@ -1,7 +1,7 @@
 // #4623 — what the board reads off a feature build (an epic built as one task)
 // and off the sub-issues it holds. The card, the task detail, the filter and
 // the bell all take their wording from here.
-import type { Task } from "./api/index.js";
+import type { SessionStatus, Task } from "./api/index.js";
 
 export type FeaturePart = NonNullable<Task["featureParts"]>[number];
 
@@ -10,6 +10,18 @@ const STOP_TEXT: Record<NonNullable<Task["featureStopKind"]>, string> = {
   preview: "Preview ready",
   question: "Question for you",
 };
+
+/** What a feature build calls its worker. */
+export const ORCHESTRATOR = "Orchestrator";
+
+/** The task detail's groups of parts, in the order shown. */
+export const PART_GROUPS: ReadonlyArray<readonly [FeaturePart["state"], string]> = [
+  ["working", "Being built"],
+  ["review", "In review"],
+  ["planned", "Planned"],
+  ["merged", "Merged"],
+  ["dropped", "Dropped"],
+];
 
 export const PART_STATE_TEXT: Record<FeaturePart["state"], string> = {
   planned: "planned",
@@ -44,12 +56,51 @@ export function featureWaitingText(
   return building ? "Waiting for parts" : null;
 }
 
-/** "6 of 9 parts", or null before there is a plan. Dropped parts do not count. */
-export function featureProgress(parts: Task["featureParts"]): string | null {
+/** Merged and planned parts, or null before there is a plan. Dropped parts do not count. */
+export function featurePartCount(parts: Task["featureParts"]) {
   const counted = (parts ?? []).filter((p) => p.state !== "dropped");
   if (counted.length === 0) return null;
   const merged = counted.filter((p) => p.state === "merged").length;
-  return `${merged} of ${counted.length} ${counted.length === 1 ? "part" : "parts"}`;
+  return { merged, total: counted.length };
+}
+
+/** "6 of 9 parts", or null before there is a plan. */
+export function featureProgress(parts: Task["featureParts"]): string | null {
+  const n = featurePartCount(parts);
+  return n && `${n.merged} of ${n.total} ${n.total === 1 ? "part" : "parts"}`;
+}
+
+/** The part being built by title, "2 parts being built" for several. */
+export function featureBuildingText(parts: Task["featureParts"]): string | null {
+  const building = (parts ?? []).filter((p) => p.state === "working");
+  if (building.length === 0) return null;
+  return building.length === 1 ? building[0]!.title : `${building.length} parts being built`;
+}
+
+// The session states that only say whether the orchestrator's turn runs.
+const TURN_STATES = new Set<SessionStatus>([
+  "working",
+  "idle",
+  "finished",
+  "subagent",
+  "background",
+  "compacting",
+]);
+
+/**
+ * What the orchestrator's session strip says in place of the session's status:
+ * null keeps the session's own (a permission prompt, an error), "" says nothing
+ * (its turn is over and the task has moved on, to its review say).
+ */
+export function orchestratorStatus(
+  t: Parameters<typeof featureWaitingText>[0],
+  session: SessionStatus,
+  needsYou: boolean,
+): string | null {
+  if (needsYou) return "Waiting for you";
+  if (!TURN_STATES.has(session)) return null;
+  if (t.status !== "in_progress") return "";
+  return featureWaitingText(t) ?? "Working";
 }
 
 export function isIssueTask(t: Pick<Task, "htmlUrl" | "issueNumber">, repo: string, n: number) {

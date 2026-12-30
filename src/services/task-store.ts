@@ -287,7 +287,8 @@ const TASK_ROW_COLUMNS = {
   >`(select round_reason from session_usage where session_usage.session_id = ${tasks.sessionId})`,
   workerRoundModel: sql<
     string | null
-  >`(select model from session_usage where session_usage.session_id = ${tasks.sessionId})`,
+  >`(select model from session_usage where session_usage.session_id = coalesce(${tasks.sessionId},
+    (select id from sessions where sessions.task_id = ${tasks.id} and sessions.name like '% · worker' order by id desc limit 1)))`,
   githubSyncError: tasks.githubSyncError,
   // Workflow-change approval gate — raw `{ sha, files }` JSON while a push is
   // held for the operator (parsed client-side; the approved sha is

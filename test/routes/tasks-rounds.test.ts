@@ -96,6 +96,22 @@ describe("tasks route: rounds (#4177)", () => {
     await app.close();
   });
 
+  it("keeps the model of the last worker once a park clears the session", async () => {
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/demo-parked", "demo-parked");
+    const task = await insertTaskRow(app, { projectId, title: "parked", status: "reviewing" });
+    const session = app.db
+      .insert(sessions)
+      .values({ projectId, command: "claude", taskId: task.id, name: "Task parked · worker" })
+      .returning()
+      .get();
+    addUsage(app, session.id, task.id, "claim");
+
+    const [row] = (await GET(app, "/api/tasks")).json() as Array<{ workerRoundModel: string }>;
+    expect(row!.workerRoundModel).toBe("m");
+    await app.close();
+  });
+
   it("returns each session's start and end, and the stored Hermes run", async () => {
     const app = await buildTestApp();
     const projectId = await createTaskProject(app, "/tmp/demo-rounds-usage", "demo-rounds-usage");

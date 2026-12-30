@@ -15,7 +15,8 @@ import { goSidebarBack } from "../sidebarBack.js";
 import { epicProjectId, isPlainClick } from "../lib/sidebarLinks.js";
 import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import { FeatureParts, FeatureStopReply } from "./FeatureBuildSections.js";
-import { heldText, isFeatureHeld } from "../featureBuild.js";
+import { heldText, isFeatureHeld, ORCHESTRATOR, orchestratorStatus } from "../featureBuild.js";
+import { needsYouReason } from "../github/taskMasterSummary.js";
 import { api } from "../api/index.js";
 import type { Session, Task, TaskBlocker } from "../api/types.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
@@ -64,7 +65,8 @@ import { TaskRounds } from "./TaskRounds.js";
 // reads its own task by id from the store, so it does not depend on what the
 // list is scoped to: a backlog, done, archived or other-project task opens.
 // The section order is the design's: status block, review, pull request,
-// actions, details, hierarchy, rounds, timeline.
+// actions, details, hierarchy, rounds, timeline. A feature build (#4818) reads
+// parts, pull request, review, actions, rounds, details, hierarchy, timeline.
 
 const BODY_COLLAPSED_CHARS = 280;
 
@@ -79,11 +81,14 @@ function SessionPill({
   role,
   session,
   ended = false,
+  status = null,
 }: {
   role: string;
   session: Session | undefined;
   /** The task names a session that is no longer in the store (the card says "ended"). */
   ended?: boolean;
+  /** Said in place of the session's status; "" says none. */
+  status?: string | null;
 }) {
   // "Open session in Workspace" (#3009): from Tasks mode this switches to
   // Workspace and opens the session there; this task stays in the sidebar.
@@ -101,7 +106,9 @@ function SessionPill({
       onClick={() => openSessionInWorkspace(session.id)}
       title={`Open the ${role} session in Workspace`}
     >
-      {role} · {formatStatusLabel(presentation, session.sessionStatusDetail, "compact")}
+      {role}
+      {status !== "" &&
+        ` · ${status ?? formatStatusLabel(presentation, session.sessionStatusDetail, "compact")}`}
       <ExternalLinkIcon size={10} aria-hidden="true" />
     </StatusChip>
   );
@@ -265,13 +272,14 @@ export function TaskDetailView({
     task.reReviewAt,
     task.reviewFindings !== null,
   );
+  const feature = task.featureMode === true;
+  // A feature build has no review until one of the whole feature has started.
   const showReview =
     task.status === "reviewing" ||
-    task.status === "done" ||
     task.reviewSessionId !== null ||
     task.reviewRunId !== null ||
     task.reviewFindings !== null ||
-    worker !== undefined;
+    (!feature && (task.status === "done" || worker !== undefined));
   const pr =
     task.prNumber !== null
       ? matchSessionPr(prsByProject[task.projectId]?.prs, {
@@ -301,8 +309,8 @@ export function TaskDetailView({
     relations.blockedBy.length > 0 ||
     relations.blocks.length > 0 ||
     relations.siblings.length > 0 ||
-    relations.children.length > 0 ||
-    (task.subIssueTotal !== null && task.subIssueTotal > 0);
+    (!feature &&
+      (relations.children.length > 0 || (task.subIssueTotal !== null && task.subIssueTotal > 0)));
   const body = task.body?.trim() ?? "";
   const longBody = body.length > BODY_COLLAPSED_CHARS;
   // #3229 — the branch a "Start fresh" abandoned, and the host it was left
@@ -310,6 +318,127 @@ export function TaskDetailView({
   // them. A task can be started fresh MORE THAN ONCE, so every one of those
   // branches is named — not just the newest.
   const abandonedBranches = describeAbandonedBranches(task.abandonedBranches);
+
+  const reviewSection = showReview && (
+    <SidebarSection title="Review" persistKey="task-detail-review" variant="card">
+      <dl className="sb-kv">
+        <dt>Verdict</dt>
+        <dd>
+          {rounds?.latest.verdict ?? task.lastReviewVerdict ?? "none yet"}
+          {rounds?.latest.counts && (
+            <span className="sb-dim">
+              {" "}
+              · {rounds.latest.counts.critical} critical, {rounds.latest.counts.warnings} warnings,{" "}
+              {rounds.latest.counts.suggestions} suggestions
+            </span>
+          )}
+        </dd>
+        <dt>Round</dt>
+        <dd>
+          {rounds ? `${rounds.latest.round}` : "—"}
+          {task.autoReturnRounds > 0 && (
+            <span className="sb-dim">
+              {" "}
+              · {task.autoReturnRounds} auto-return{task.autoReturnRounds === 1 ? "" : "s"}
+              {task.autoReturnCapped ? " (limit reached)" : ""}
+            </span>
+          )}
+        </dd>
+        {/* #4610 — a session reviewer's limit; a Hermes one is on its chip. */}
+        {providerLimit?.reviewer && (
+          <>
+            <dt>Phase</dt>
+            <dd>{reviewProviderLimitText(providerLimit)}</dd>
+          </>
+        )}
+        {phaseText && (
+          <>
+            <dt>Phase</dt>
+            <dd>
+              {phaseText}
+              {task.reviewPhase === "head-diverged" && <HeadDivergenceAction task={task} />}
+            </dd>
+          </>
+        )}
+        <dt>Approval</dt>
+        <dd>
+          {task.approvalState === "awaiting-human"
+            ? "waiting for a human"
+            : task.approvalState === "auto-pending"
+              ? approvalStateText(task.approvalState, 0, task.autoApproveHold)
+              : "—"}
+        </dd>
+        <dt>Sessions</dt>
+        <dd className="sb-pills">
+          <SessionPill
+            role={feature ? ORCHESTRATOR.toLowerCase() : "worker"}
+            session={worker}
+            ended={task.sessionId !== null}
+            status={
+              feature && worker
+                ? orchestratorStatus(task, worker.sessionStatus, needsYouReason(task) !== null)
+                : null
+            }
+          />
+          {task.reviewSessionId === null && runState !== null ? (
+            <StatusChip
+              tone={runState === "unsent" || providerLimit ? "warn" : "info"}
+              onClick={task.prNumber !== null ? openPr : undefined}
+              title={
+                task.prNumber !== null
+                  ? "Open the PR's review in the GitHub tab"
+                  : "External review (Hermes)"
+              }
+            >
+              Hermes ·{" "}
+              {providerLimit ? reviewProviderLimitText(providerLimit) : HERMES_LABEL[runState]}
+            </StatusChip>
+          ) : (
+            <SessionPill role="reviewer" session={reviewer} ended={task.reviewSessionId !== null} />
+          )}
+        </dd>
+      </dl>
+      {rounds ? (
+        <>
+          <Markdown text={rounds.latest.text} className="task-detail-review-findings" />
+          {rounds.earlier.length > 0 && (
+            <details>
+              <summary>Earlier rounds ({rounds.earlier.length})</summary>
+              {rounds.earlier.map((block) => (
+                <Markdown key={block} text={block} className="task-detail-review-findings" />
+              ))}
+            </details>
+          )}
+        </>
+      ) : (
+        task.reviewFindings && (
+          <Markdown text={task.reviewFindings} className="task-detail-review-findings" />
+        )
+      )}
+    </SidebarSection>
+  );
+  const prSection = task.prNumber !== null && (
+    <SidebarSection title="Pull request" persistKey="task-detail-pr" variant="card">
+      <div className="sb-pr-line">
+        <button type="button" className="sb-link" onClick={openPr} title="Open the pull request">
+          PR #{task.prNumber}
+        </button>
+        <span className="sb-hier-title">{task.prTitle ?? ""}</span>
+      </div>
+      {pr && (
+        <StatusTriad
+          items={prTriadItems(prStatuses(pr as unknown as PrStatusInput, pr.relayReview), () =>
+            openPr(),
+          )}
+        />
+      )}
+    </SidebarSection>
+  );
+  const roundsSection = (
+    <SidebarSection title="Rounds" persistKey="task-detail-rounds">
+      <TaskRounds key={task.id} task={task} />
+    </SidebarSection>
+  );
 
   return (
     <div
@@ -453,122 +582,9 @@ export function TaskDetailView({
 
       <FeatureParts task={task} />
 
-      {showReview && (
-        <SidebarSection title="Review" persistKey="task-detail-review" variant="card">
-          <dl className="sb-kv">
-            <dt>Verdict</dt>
-            <dd>
-              {rounds?.latest.verdict ?? task.lastReviewVerdict ?? "none yet"}
-              {rounds?.latest.counts && (
-                <span className="sb-dim">
-                  {" "}
-                  · {rounds.latest.counts.critical} critical, {rounds.latest.counts.warnings}{" "}
-                  warnings, {rounds.latest.counts.suggestions} suggestions
-                </span>
-              )}
-            </dd>
-            <dt>Round</dt>
-            <dd>
-              {rounds ? `${rounds.latest.round}` : "—"}
-              {task.autoReturnRounds > 0 && (
-                <span className="sb-dim">
-                  {" "}
-                  · {task.autoReturnRounds} auto-return{task.autoReturnRounds === 1 ? "" : "s"}
-                  {task.autoReturnCapped ? " (limit reached)" : ""}
-                </span>
-              )}
-            </dd>
-            {/* #4610 — a session reviewer's limit; a Hermes one is on its chip. */}
-            {providerLimit?.reviewer && (
-              <>
-                <dt>Phase</dt>
-                <dd>{reviewProviderLimitText(providerLimit)}</dd>
-              </>
-            )}
-            {phaseText && (
-              <>
-                <dt>Phase</dt>
-                <dd>
-                  {phaseText}
-                  {task.reviewPhase === "head-diverged" && <HeadDivergenceAction task={task} />}
-                </dd>
-              </>
-            )}
-            <dt>Approval</dt>
-            <dd>
-              {task.approvalState === "awaiting-human"
-                ? "waiting for a human"
-                : task.approvalState === "auto-pending"
-                  ? approvalStateText(task.approvalState, 0, task.autoApproveHold)
-                  : "—"}
-            </dd>
-            <dt>Sessions</dt>
-            <dd className="sb-pills">
-              <SessionPill role="worker" session={worker} ended={task.sessionId !== null} />
-              {task.reviewSessionId === null && runState !== null ? (
-                <StatusChip
-                  tone={runState === "unsent" || providerLimit ? "warn" : "info"}
-                  onClick={task.prNumber !== null ? openPr : undefined}
-                  title={
-                    task.prNumber !== null
-                      ? "Open the PR's review in the GitHub tab"
-                      : "External review (Hermes)"
-                  }
-                >
-                  Hermes ·{" "}
-                  {providerLimit ? reviewProviderLimitText(providerLimit) : HERMES_LABEL[runState]}
-                </StatusChip>
-              ) : (
-                <SessionPill
-                  role="reviewer"
-                  session={reviewer}
-                  ended={task.reviewSessionId !== null}
-                />
-              )}
-            </dd>
-          </dl>
-          {rounds ? (
-            <>
-              <Markdown text={rounds.latest.text} className="task-detail-review-findings" />
-              {rounds.earlier.length > 0 && (
-                <details>
-                  <summary>Earlier rounds ({rounds.earlier.length})</summary>
-                  {rounds.earlier.map((block) => (
-                    <Markdown key={block} text={block} className="task-detail-review-findings" />
-                  ))}
-                </details>
-              )}
-            </>
-          ) : (
-            task.reviewFindings && (
-              <Markdown text={task.reviewFindings} className="task-detail-review-findings" />
-            )
-          )}
-        </SidebarSection>
-      )}
-
-      {task.prNumber !== null && (
-        <SidebarSection title="Pull request" persistKey="task-detail-pr" variant="card">
-          <div className="sb-pr-line">
-            <button
-              type="button"
-              className="sb-link"
-              onClick={openPr}
-              title="Open the pull request"
-            >
-              PR #{task.prNumber}
-            </button>
-            <span className="sb-hier-title">{task.prTitle ?? ""}</span>
-          </div>
-          {pr && (
-            <StatusTriad
-              items={prTriadItems(prStatuses(pr as unknown as PrStatusInput, pr.relayReview), () =>
-                openPr(),
-              )}
-            />
-          )}
-        </SidebarSection>
-      )}
+      {!feature && reviewSection}
+      {prSection}
+      {feature && reviewSection}
 
       <WorkflowChangeApproval task={task} />
 
@@ -596,6 +612,8 @@ export function TaskDetailView({
           />
         )}
       </div>
+
+      {feature && roundsSection}
 
       <SidebarSection title="Details" persistKey="task-detail-details" variant="card">
         <dl className="sb-kv">
@@ -649,7 +667,7 @@ export function TaskDetailView({
             <div className="sb-hier-group">
               <div className="sb-hier-label">
                 Epic{" "}
-                {task.parentIssueRepo && (
+                {!feature && task.parentIssueRepo && (
                   <EpicDoNext repo={task.parentIssueRepo} number={task.parentIssueNumber} />
                 )}
               </div>
@@ -679,7 +697,7 @@ export function TaskDetailView({
               )}
             </div>
           )}
-          {task.subIssueTotal !== null && task.subIssueTotal > 0 && (
+          {!feature && task.subIssueTotal !== null && task.subIssueTotal > 0 && (
             <div className="sb-hier-group">
               <div className="sb-hier-label">Sub-issues</div>
               <div className="sb-dim">
@@ -709,13 +727,11 @@ export function TaskDetailView({
           )}
           <RelatedList title="Also blocked by the same task" tasks={relations.siblings} />
           <RelatedList title="Blocks" tasks={relations.blocks} />
-          <RelatedList title="Sub-issue tasks" tasks={relations.children} />
+          {!feature && <RelatedList title="Sub-issue tasks" tasks={relations.children} />}
         </SidebarSection>
       )}
 
-      <SidebarSection title="Rounds" persistKey="task-detail-rounds">
-        <TaskRounds key={task.id} task={task} />
-      </SidebarSection>
+      {!feature && roundsSection}
 
       <SidebarSection title="Timeline" persistKey="task-detail-timeline">
         <SessionTimeline

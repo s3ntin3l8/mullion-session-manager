@@ -77,6 +77,17 @@ beforeEach(() => {
 });
 
 describe("TaskAgents", () => {
+  it("shows the model a started worker runs on, and the default before that", () => {
+    settings = { claudeCode: { defaultModel: "sonnet" }, codex: {} };
+    const { container, rerender } = render(<TaskAgents task={task({})} />);
+    expect(container.textContent).toContain("claude · sonnet");
+    const started = { status: "in_progress" as const, sessionId: 5, workerRoundModel: "opus" };
+    rerender(<TaskAgents task={task({ ...started, featureMode: true })} />);
+    expect(container.textContent).toContain("claude · opus");
+    expect(screen.getByText("Orchestrator")).toBeTruthy();
+    expect(screen.queryByText("Worker")).toBeNull();
+  });
+
   it("shows the worker's host and preserves the placement reason with its display name", () => {
     sessions = [
       makeSession({
