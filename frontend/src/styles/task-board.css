@@ -755,6 +755,66 @@
   font-size: 0.6875rem;
 }
 
+/* A second edge behind the card, like a small stack. */
+.task-card.task-card-stack {
+  margin: 0 4px 4px 0;
+  box-shadow:
+    3px 3px 0 -1px var(--sidebar),
+    3px 3px 0 0 var(--border);
+}
+.task-card.task-card-stack.task-card-selected {
+  box-shadow:
+    0 0 0 1px var(--ring),
+    4px 4px 0 -1px var(--sidebar),
+    4px 4px 0 0 var(--border);
+}
+
+/* A feature build's status is what the strip is for: a narrow card gives it a
+   second line rather than cut it. */
+.task-card-session-strip-label.is-wrapping {
+  flex-wrap: wrap;
+}
+
+.task-card-feature-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+}
+.task-card-feature-strip.is-waiting {
+  color: var(--status-warn-fg);
+}
+/* Room for the card's menu button. */
+.task-card:has(.task-card-menu) .task-card-feature-strip {
+  padding-right: 22px;
+}
+.task-card-feature-bar {
+  order: 1;
+  flex-basis: 100%;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+.task-card-feature-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+}
+.task-card-feature-strip.is-waiting .task-card-feature-bar > span {
+  background: var(--status-warn-border);
+}
+.task-card-feature-building {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .task-card-feature-tag {
   color: var(--fg);
   font-weight: 600;
@@ -825,10 +885,16 @@
   border-bottom: 1px solid var(--border);
 }
 
+.feature-part-group > summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: var(--muted);
+  font-size: 0.6875rem;
+}
+
 .feature-part-head,
 .feature-part-links {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -836,7 +902,17 @@
 .feature-part-title {
   flex: 1 1 auto;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.feature-part-head > :not(.feature-part-title) {
+  flex: none;
+}
+
+.feature-part-links {
+  flex-wrap: wrap;
 }
 
 /* Thumb-sized on phones. */
@@ -849,6 +925,7 @@
   .feature-stop .notif-gate-btn,
   .create-modal:has(.feature-confirm) .notif-gate-btn,
   .feature-part-links .sb-link,
+  .feature-part-group > summary,
   .task-card-feature-link {
     display: inline-flex;
     align-items: center;

@@ -5,9 +5,15 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError, api } from "./api/index.js";
 import type { Task } from "./api/index.js";
-import { featureProgress, featureWaitingText, type FeaturePart } from "./featureBuild.js";
+import {
+  featureBuildingText,
+  featureProgress,
+  featureWaitingText,
+  type FeaturePart,
+} from "./featureBuild.js";
 import { taskNeedsYou } from "./github/taskMasterSummary.js";
 import { FeatureParts, FeatureStopReply } from "./right-sidebar/FeatureBuildSections.js";
+import { TaskDetailView } from "./right-sidebar/TaskDetailView.js";
 import { useDashboardStore } from "./store/index.js";
 import { canClaim, canDoNext, canRetry } from "./taskActionRules.js";
 import { canStartNow } from "./tasksBoard.js";
@@ -15,6 +21,7 @@ import { taskNextStep } from "./taskStatusModel.js";
 import { makeSession, makeTask } from "./test/fixtures.js";
 import { EpicDoNext } from "./unified-board/EpicDoNext.js";
 import { FeatureBuildCardLines } from "./unified-board/FeatureBuildCardLines.js";
+import { TaskCard } from "./unified-board/TaskCard.js";
 
 const start = vi.spyOn(api, "startFeatureBuild");
 const stop = vi.spyOn(api, "stopFeatureBuild");
@@ -132,23 +139,64 @@ describe("Build as one feature", () => {
 });
 
 describe("a feature build's card", () => {
-  it.each([
-    [{ featureStopKind: "plan" as const }, "Plan ready"],
-    [{ featureStopKind: "preview" as const }, "Preview ready"],
-    [{ featureStopKind: "question" as const }, "Question for you"],
-    [{ featureWorkerIdle: true }, "Waiting for parts"],
-  ])("says what it waits for: %o", (over, text) => {
-    render(<FeatureBuildCardLines task={build(over)} onOpenEpic={() => {}} />);
-    expect(screen.getByTestId("feature-waiting").textContent).toBe(text);
-    expect(screen.getByText("Feature build")).toBeTruthy();
-    expect(screen.getByText("1 of 2 parts")).toBeTruthy();
-  });
-
   it("says nothing while the orchestrator works, or with nothing to wait for", () => {
     expect(featureWaitingText(build())).toBeNull();
     expect(featureWaitingText(build({ featureWorkerIdle: true, featureParts: [] }))).toBeNull();
     expect(featureProgress([])).toBeNull();
     expect(featureProgress([part("a", "merged")])).toBe("1 of 1 part");
+  });
+
+  it.each<[string, Partial<Task>, string, boolean]>([
+    ["works", {}, "Working", false],
+    ["waits for parts", { featureWorkerIdle: true }, "Waiting for parts", false],
+    ["stops for a preview", { featureStopKind: "preview" }, "Waiting for you", true],
+    ["is in its final review", { status: "reviewing" }, "", false],
+  ])("has one count and one orchestrator line while it %s", (_, over, line, warn) => {
+    const task = build({ sessionId: 5, subIssueTotal: 9, subIssueCompleted: 0, ...over });
+    seed([task]);
+    const session = makeSession({ id: 5, sessionStatus: "finished" });
+    useDashboardStore.setState({ sessions: [session] });
+    const card = render(
+      <TaskCard
+        task={task}
+        project={undefined}
+        workerSession={session}
+        reviewSession={null}
+        theme="dark"
+        taskMasterEnabled
+        onOpen={() => {}}
+        onOpenSession={() => {}}
+        onDragBegin={() => {}}
+        onDragFinish={() => {}}
+      />,
+    ).container;
+    const strip = screen.getByTestId("feature-strip");
+    expect(strip.textContent).toBe("Feature build1 of 2 parts");
+    expect(strip.classList.contains("is-waiting")).toBe(warn);
+    expect(card.querySelector(".task-card-session-strip-label")?.textContent).toBe(
+      line ? `Orchestrator · ${line}` : "Orchestrator",
+    );
+    expect(card.querySelector(".task-card-feature-building")?.textContent).toBe("Part b");
+    expect(screen.queryByTestId("feature-waiting")?.textContent).toBe(
+      over.featureStopKind ? "Preview ready" : undefined,
+    );
+    expect(card.textContent).not.toMatch(/Finished|0\/9/);
+
+    const detail = render(<TaskDetailView taskId={70} onBack={() => {}} />).container;
+    expect(detail.textContent).not.toMatch(/Finished|0 of 9/);
+    const titles = [...detail.querySelectorAll(".sb-sec-name")].map((s) => s.textContent);
+    expect(titles).toEqual(
+      over.status
+        ? ["Parts", "Review", "Rounds", "Details", "Timeline"]
+        : ["Parts", "Rounds", "Details", "Timeline"],
+    );
+  });
+
+  it("names the part being built, or counts several", () => {
+    expect(featureBuildingText([part("a", "working"), part("b", "working")])).toBe(
+      "2 parts being built",
+    );
+    expect(featureBuildingText([part("a", "review")])).toBeNull();
   });
 
   it("counts a stop as needing a person, but not waiting for parts", () => {
@@ -277,6 +325,25 @@ describe("a preview stop", () => {
 });
 
 describe("the parts in the task detail", () => {
+  it("groups them, with the merged ones collapsed under their count", () => {
+    seed([]);
+    const { container } = render(
+      <FeatureParts
+        task={build({
+          featureParts: [part("a", "merged"), part("b", "planned"), part("c", "working")],
+        })}
+      />,
+    );
+    const groups = [...container.querySelectorAll(".feature-part-group")];
+    expect(groups.map((g) => g.firstChild?.textContent)).toEqual([
+      "Being built",
+      "Planned",
+      "Merged (1)",
+    ]);
+    expect((groups[2] as HTMLDetailsElement).open).toBe(false);
+    expect(screen.getByTitle("Part c").textContent).toBe("Part c");
+  });
+
   it("lists title, state, sub-issue, pull request and child session", async () => {
     const open = vi.fn();
     const task = build({

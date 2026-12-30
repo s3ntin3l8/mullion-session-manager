@@ -4,7 +4,13 @@
 import { useState } from "react";
 import { api } from "../api/index.js";
 import type { Session, Task } from "../api/index.js";
-import { featureProgress, featureStopText, PART_STATE_TEXT } from "../featureBuild.js";
+import {
+  featureProgress,
+  featureStopText,
+  PART_GROUPS,
+  PART_STATE_TEXT,
+  type FeaturePart,
+} from "../featureBuild.js";
 import { INSTALLING_LABEL, targetKey, useBranchPreview } from "../hooks/useBranchPreview.js";
 import type { BranchPreviewTarget } from "../hooks/useBranchPreview.js";
 import { describeError } from "../lib/describeError.js";
@@ -147,47 +153,65 @@ export function FeatureParts({ task }: { task: Task }) {
   const progress = featureProgress(parts);
   const repo = task.htmlUrl?.match(/^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1] ?? null;
   const issueBase = task.htmlUrl?.replace(/\/\d+$/, "") ?? null;
+  const row = (part: FeaturePart) => {
+    const prUrl = safeGithubUrl(part.prUrl);
+    return (
+      <li key={part.key} className="feature-part">
+        <div className="feature-part-head">
+          <span className="feature-part-title" title={part.title}>
+            {part.title}
+          </span>
+          <StatusChip tone={part.state === "merged" ? "success" : "neutral"}>
+            {PART_STATE_TEXT[part.state]}
+          </StatusChip>
+        </div>
+        <div className="feature-part-links">
+          {part.issueNumber !== null && issueBase && (
+            <a
+              className="sb-link"
+              href={`${issueBase}/${part.issueNumber}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              #{part.issueNumber}
+              <ExternalLinkIcon size={10} aria-hidden="true" />
+            </a>
+          )}
+          {part.prNumber !== null && prUrl && (
+            <a className="sb-link" href={prUrl} target="_blank" rel="noreferrer">
+              PR #{part.prNumber}
+              <ExternalLinkIcon size={10} aria-hidden="true" />
+            </a>
+          )}
+          <PartSession
+            sessionId={part.sessionId}
+            session={sessions.find((s) => s.id === part.sessionId)}
+          />
+        </div>
+      </li>
+    );
+  };
   return (
     <SidebarSection title="Parts" persistKey="task-detail-parts" variant="card">
       <div className="sb-dim">Feature build{progress ? ` · ${progress}` : " · no plan yet"}</div>
-      <ul className="feature-parts">
-        {parts.map((part) => {
-          const prUrl = safeGithubUrl(part.prUrl);
-          return (
-            <li key={part.key} className="feature-part">
-              <div className="feature-part-head">
-                <span className="feature-part-title">{part.title}</span>
-                <StatusChip tone={part.state === "merged" ? "success" : "neutral"}>
-                  {PART_STATE_TEXT[part.state]}
-                </StatusChip>
-              </div>
-              <div className="feature-part-links">
-                {part.issueNumber !== null && issueBase && (
-                  <a
-                    className="sb-link"
-                    href={`${issueBase}/${part.issueNumber}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    #{part.issueNumber}
-                    <ExternalLinkIcon size={10} aria-hidden="true" />
-                  </a>
-                )}
-                {part.prNumber !== null && prUrl && (
-                  <a className="sb-link" href={prUrl} target="_blank" rel="noreferrer">
-                    PR #{part.prNumber}
-                    <ExternalLinkIcon size={10} aria-hidden="true" />
-                  </a>
-                )}
-                <PartSession
-                  sessionId={part.sessionId}
-                  session={sessions.find((s) => s.id === part.sessionId)}
-                />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {PART_GROUPS.map(([state, label]) => {
+        const group = parts.filter((p) => p.state === state);
+        if (group.length === 0) return null;
+        const list = <ul className="feature-parts">{group.map(row)}</ul>;
+        return state === "merged" ? (
+          <details key={state} className="feature-part-group">
+            <summary>
+              {label} ({group.length})
+            </summary>
+            {list}
+          </details>
+        ) : (
+          <div key={state} className="feature-part-group">
+            <div className="sb-hier-label">{label}</div>
+            {list}
+          </div>
+        );
+      })}
       {repo && task.issueNumber !== null && (
         <span className="epic-donext">
           <FeatureBuildControl repo={repo} number={task.issueNumber} />
