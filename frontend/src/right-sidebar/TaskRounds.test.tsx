@@ -66,6 +66,7 @@ describe("TaskRounds", () => {
             roundReason: "review",
             agent: "opencode",
             model: null,
+            updatedAt: null,
             startedAt: "2026-10-01T08:20:00.000Z",
             endedAt: null,
           }),

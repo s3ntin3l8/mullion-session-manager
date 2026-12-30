@@ -156,6 +156,12 @@ export function getAdapterTranscriptFormat(command: string): "claude-code" | "co
   return findAdapter(command)?.transcriptFormat ?? null;
 }
 
+/** The database the agent that `command` resolves to keeps its token usage in,
+ * or `null`. Same pure lookup shape as getAdapterTranscriptFormat above. */
+export function getAdapterUsageStore(command: string): "opencode" | "mcode" | "agy" | null {
+  return findAdapter(command)?.usageStore ?? null;
+}
+
 /**
  * Issue #271 follow-up — returns the argv suffix that resumes the first
  * adapter matching `command` at an existing agent-native session id, or

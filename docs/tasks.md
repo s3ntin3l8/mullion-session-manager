@@ -1341,8 +1341,8 @@ round is a task session (or, in a feature build, a part's child), and `session_u
   (one recorded before the title was stored reads "Part"). The parts are not task
   sessions, so they have no card strip.
 - **Tokens** are new input (input plus cache writes), cache reads and output.
-  They read "not recorded", never 0, when the transcript was never read or the
-  agent is not Claude Code or Codex.
+  They are recorded for Claude Code, Codex, opencode, mcode and agy, and read
+  "not recorded", never 0, when the session's usage was never read.
 - **Duration** runs from the session's start to the moment Mullion ended it
   (`session_usage.ended_at`, set by a database trigger). It is left out when
   that moment is not known: a running session, a session from before this was
@@ -1840,8 +1840,8 @@ human's **Send back** do not raise it.
 Tokens keep **new input** (input plus cache writes), **cache reads** and
 **output** apart. The shares by round type and agent are shares of new input
 plus output, over the same tasks as the medians. Usage is recorded for
-`claude` and `codex` only, so a task with a session of another agent counts as
-unknown, not as zero. An external Hermes review has no session and no tokens.
+`claude`, `codex`, `opencode`, `mcode` and `agy`, so a task with a session of
+another agent counts as unknown, not as zero. An external Hermes review has no session and no tokens.
 
 ## Agent selection
 

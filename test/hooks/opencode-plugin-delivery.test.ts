@@ -104,7 +104,7 @@ describe("opencode-plugin.js turn-end delivery", () => {
     refuse = 2;
     const fake = await start();
     fake.push(ev("session.execution.succeeded", { sessionID: "1" }));
-    await expect.poll(() => received).toEqual(["progress", "agent_session"]);
+    await expect.poll(() => received).toEqual(["agent_session", "progress"]);
     expect(attempts).toBe(3);
   });
 
@@ -113,7 +113,7 @@ describe("opencode-plugin.js turn-end delivery", () => {
     unanswered = 1;
     const fake = await start();
     fake.push(ev("session.execution.succeeded", { sessionID: "1" }));
-    await expect.poll(() => received).toEqual(["progress", "agent_session"]);
+    await expect.poll(() => received).toEqual(["agent_session", "progress"]);
     expect(deliveryIds).toEqual([deliveryIds[0], deliveryIds[0]]);
   });
 
@@ -151,7 +151,7 @@ describe("opencode-plugin.js turn-end delivery", () => {
     fake.push(ev("session.execution.succeeded", { sessionID: "1" }));
     fake.push(ev("session.execution.started", { sessionID: "1" }));
     await expect.poll(() => received).toHaveLength(4);
-    expect(received).toEqual(["progress", "agent_session", "turn_start", "progress"]);
+    expect(received).toEqual(["agent_session", "progress", "turn_start", "progress"]);
   });
 
   it("stops retrying on teardown", async () => {

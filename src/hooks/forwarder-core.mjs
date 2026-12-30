@@ -872,7 +872,21 @@ function mapClaudeCodeEventCore(kind, payload) {
 // --permission flag, and relocating the data dir per session breaks auth —
 // see the mcode adapter's header for the full spike record).
 export function mapMcodeEvent(kind, payload) {
-  return applyAgentEnvelope(payload, mapClaudeCodeEventCore(kind, payload));
+  const mapped = applyAgentEnvelope(payload, mapClaudeCodeEventCore(kind, payload));
+  // A subagent's payload carries its own session id, not the conversation's.
+  const reportsId =
+    (kind === "SessionStart" || kind === "UserPromptSubmit" || kind === "Stop") &&
+    !payload?.agent_id &&
+    !payload?.agent_type;
+  return reportsId ? withAgentSession(payload?.session_id, mapped) : mapped;
+}
+
+/** `mapped` with the CLI's own conversation id in front, so the read a
+ * turn-ending `progress` triggers already knows it. */
+function withAgentSession(sessionId, mapped) {
+  if (typeof sessionId !== "string" || sessionId.length === 0) return mapped;
+  const rest = Array.isArray(mapped) ? mapped : mapped ? [mapped] : [];
+  return [{ kind: "agent_session", sessionId }, ...rest];
 }
 
 // Grok Build sends Claude Code's payload shape with its own tool names.
@@ -1366,6 +1380,13 @@ export function mapAgySessionStart(payload) {
 // corresponding registration removal.
 
 export function mapAgyEvent(kind, payload) {
+  const mapped = mapAgyEventCore(kind, payload);
+  return kind === "SessionStart" || kind === "Stop"
+    ? withAgentSession(payload?.conversationId, mapped)
+    : mapped;
+}
+
+function mapAgyEventCore(kind, payload) {
   switch (kind) {
     case "Stop": {
       // `fullyIdle` (verified live against the installed agy binary, agy

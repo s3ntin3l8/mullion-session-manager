@@ -358,16 +358,11 @@ export interface SessionInfo {
    * CwdChanged hook, or live branch tracking — null when unknown.
    * In-memory only. */
   liveBranch: string | null;
-  /** Issue #271 follow-up — opencode's own internal session id, kept live by
-   * the "agent_session" hook (hook-protocol.ts). Lets a later promote carry
-   * this session's real conversation history (opencode session export/import) into
-   * the new worktree session instead of only a seed summary. `null` for
-   * every other agent, and for an opencode session before its first
-   * finished turn. In-memory only, NOT part of `StoredStateFields`
-   * below — losing it across a restart just means the next promote falls
-   * back to the ordinary seed-only path, same as if opencode had never
-   * reported one; not worth the extra restore-path plumbing a state
-   * machine's own fields need. */
+  /** The agent CLI's own conversation id, kept live by the "agent_session" and
+   * "cwd_changed" hooks (hook-protocol.ts). Lets a later promote carry
+   * opencode's real conversation history into the new worktree session, a
+   * restore resume the conversation, and token usage be read from the CLI's
+   * database. `null` until the CLI has reported one. */
   agentSessionId: string | null;
   /** Issue #4197 — the tool call currently running (Claude Code only), or
    * null. While set, silence is not read as waiting for input. Optional on

@@ -240,7 +240,7 @@ describe("hook adapter emits capability parity (issue: extend surfaced session s
     // The registered events are the ones mcode.ts's buildMcodeHooksJson
     // declares.
     const payloadsByEvent = {
-      SessionStart: [{ source: "startup" }],
+      SessionStart: [{ source: "startup", session_id: "mvs_1" }],
       UserPromptSubmit: [{ prompt: "fix the bug" }],
       PreToolUse: [{ tool_name: "Bash", tool_input: { command: "ls" } }],
       PostToolUse: [
@@ -274,7 +274,7 @@ describe("hook adapter emits capability parity (issue: extend surfaced session s
     // while the events that produce them — Notification, CwdChanged,
     // PreCompact/PostCompact — were never registered).
     const payloadsByEvent: Record<string, Record<string, unknown>[]> = {
-      SessionStart: [{ source: "startup" }],
+      SessionStart: [{ source: "startup", session_id: "mvs_1" }],
       UserPromptSubmit: [{ prompt: "fix the bug" }],
       PreToolUse: [{ tool_name: "ExitPlanMode", tool_input: { plan: "do it" } }],
       PostToolUse: [

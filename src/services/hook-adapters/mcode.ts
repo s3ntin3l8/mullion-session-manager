@@ -983,6 +983,8 @@ const MCODE_EMITS: readonly HookMessageKind[] = [
   "progress",
   // SessionEnd → session_end.
   "session_end",
+  // SessionStart, UserPromptSubmit and Stop → agent_session.
+  "agent_session",
 ];
 
 export const mcodeAdapter = {
@@ -997,6 +999,8 @@ export const mcodeAdapter = {
   versionProbe: { args: "--version", parse: parseMcodeVersion },
 
   emits: MCODE_EMITS,
+
+  usageStore: "mcode",
 
   prepareLaunch(ctx: HookAdapterContext): HookLaunchPlan {
     const forwarderPath = ctx.forwarderPath;
@@ -1062,7 +1066,7 @@ export const mcodeAdapter = {
    * mcode can reopen an existing session by id (`mcode --session <id>`).
    * The id is mcode's own `mvs_<32 hex>` session id.
    */
-  resumeSessionArgs(agentSessionId: string): string {
+  restoreSessionArgs(agentSessionId: string): string {
     return `--session ${shellQuote(agentSessionId)}`;
   },
 

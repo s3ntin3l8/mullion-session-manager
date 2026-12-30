@@ -195,7 +195,7 @@ describe("mcodeAdapter.prepareLaunch", () => {
   });
 });
 
-describe("mcodeAdapter.initialPromptArgs / resumeSessionArgs", () => {
+describe("mcodeAdapter.initialPromptArgs / restoreSessionArgs", () => {
   it("shell-quotes the initial prompt", () => {
     const args = mcodeAdapter.initialPromptArgs!("fix 'the' bug; rm -rf /");
     expect(args.startsWith("'")).toBe(true);
@@ -205,8 +205,8 @@ describe("mcodeAdapter.initialPromptArgs / resumeSessionArgs", () => {
   });
 
   it("passes a session id as --session", () => {
-    expect(mcodeAdapter.resumeSessionArgs!("mvs_abc")).toBe("--session 'mvs_abc'");
-    expect(mcodeAdapter.resumeSessionArgs!("$(id)`id`$HOME'x")).toBe(
+    expect(mcodeAdapter.restoreSessionArgs!("mvs_abc")).toBe("--session 'mvs_abc'");
+    expect(mcodeAdapter.restoreSessionArgs!("$(id)`id`$HOME'x")).toBe(
       "--session '$(id)`id`$HOME'\\''x'",
     );
   });

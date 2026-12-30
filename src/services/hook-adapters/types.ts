@@ -405,7 +405,7 @@ export interface HookAgentAdapter {
   /** Issue #271 follow-up — builds the argv suffix that resumes an EXISTING
    * agent-native session by id, for routes/sessions.ts's promote handler
    * once opencode-session-transfer.ts has imported the source session's
-   * conversation history into the new worktree. Used by opencode and mcode
+   * conversation history into the new worktree. Used by opencode
    * (`--session <id>`, verified empirically to run subsequent tool calls
    * with cwd = the directory opencode was invoked in, not the transferred
    * session's original directory — see opencode-session-transfer.ts's own
@@ -432,6 +432,10 @@ export interface HookAgentAdapter {
    * answers `not-supported` rather than falling back to terminal bytes. Read
    * through hook-adapters/index.ts's getAdapterTranscriptFormat. */
   transcriptFormat?: "claude-code" | "codex";
+  /** The local database this CLI keeps token usage in, when its usage is not
+   * summed from a transcript. Read by services/session-usage-store.ts, through
+   * hook-adapters/index.ts's getAdapterUsageStore. */
+  usageStore?: "opencode" | "mcode" | "agy";
   /**
    * The CLI-specific paragraph telling a Task Master worker when and how to
    * delegate part of its task to a cheaper subagent running `delegateModel` —

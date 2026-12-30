@@ -13,52 +13,21 @@ import {
   type TranscriptSession,
   type TranscriptSource,
 } from "./session-transcript.js";
-import { getAdapterTranscriptFormat } from "./hook-adapters/index.js";
+import { getAdapterTranscriptFormat, getAdapterUsageStore } from "./hook-adapters/index.js";
+import { readUsageStore } from "./session-usage-store.js";
+import {
+  addUsage,
+  ZERO_USAGE as ZERO,
+  type UsageResult,
+  type UsageState,
+  type UsageTotals,
+} from "./usage-totals.js";
 
-export interface UsageTotals {
-  inputTokens: number;
-  cacheCreationInputTokens: number;
-  cacheReadInputTokens: number;
-  outputTokens: number;
-}
-
-/** Where the last read stopped. JSON-safe: the primary stores it and, for a
- * remote session, sends it to the agent. */
-export interface UsageState {
-  /** Hash of the transcript path `offset` belongs to. */
-  file: string;
-  /** Byte offset just past the last complete line read. */
-  offset: number;
-  /** Sum of earlier transcript files of this session. */
-  base: UsageTotals;
-  /** Sum for the current file. */
-  current: UsageTotals;
-  /** The last few Claude message ids and what each was counted as. */
-  recent: Array<{ id: string; usage: UsageTotals }>;
-  model: string | null;
-}
-
-export type UsageResult = { ok: true; state: UsageState } | { ok: false; error: string };
+export { addUsage, type UsageResult, type UsageState, type UsageTotals };
 
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
 const READ_CHUNK_BYTES = 1024 * 1024;
 const RECENT_IDS = 16;
-
-const ZERO: UsageTotals = {
-  inputTokens: 0,
-  cacheCreationInputTokens: 0,
-  cacheReadInputTokens: 0,
-  outputTokens: 0,
-};
-
-export function addUsage(a: UsageTotals, b: UsageTotals): UsageTotals {
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    cacheCreationInputTokens: a.cacheCreationInputTokens + b.cacheCreationInputTokens,
-    cacheReadInputTokens: a.cacheReadInputTokens + b.cacheReadInputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-  };
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -230,12 +199,15 @@ export async function readUsageFile(
   }
 }
 
-/** Resolves a session still held by this host to its transcript and sums it. */
+/** Resolves a session still held by this host to its usage database or its
+ * transcript and sums it. */
 export async function readSessionUsage(
-  session: TranscriptSession | undefined,
+  session: (TranscriptSession & { agentSessionId?: string | null }) | undefined,
   prior: UsageState | null,
 ): Promise<UsageResult> {
   if (!session) return { ok: false, error: "the session is not running" };
+  const store = getAdapterUsageStore(session.command);
+  if (store !== null) return readUsageStore(store, session.agentSessionId ?? null, prior);
   const source = session.getTranscriptSource();
   if (source === null || source.format !== getAdapterTranscriptFormat(session.command)) {
     return { ok: false, error: "the session has no readable transcript" };
