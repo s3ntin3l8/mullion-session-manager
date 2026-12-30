@@ -1314,7 +1314,7 @@ approval` (generic on purpose, no title: a notification tray is outside the
 
 A task can run several rounds: the first implementation, then review fixes,
 CI fixes, PR comments, conflict fixes, a rebase or a retry. Each
-round is a task session, and `session_usage` records what started it
+round is a task session (or, in a feature build, a part's child), and `session_usage` records what started it
 (`frontend/src/lib/roundLabels.ts` holds the names).
 
 - **Card.** The worker session strip names the round in place of "worker", for
@@ -1326,6 +1326,10 @@ round is a task session, and `session_usage` records what started it
   the session ran, plus a total for the task. A row opens its session while
   that still exists. It reads `GET /api/tasks/:id/usage` when the section is
   open, and again when the task's sessions, status or Hermes run change.
+  A feature build has one line for the orchestrator (all its worker rounds
+  summed) and one line that sums the part children and opens to one line per
+  child, by part title; an earlier child of a part that was started again reads
+  "Part". The parts are not task sessions, so they have no card strip.
 - **Tokens** are new input (input plus cache writes), cache reads and output.
   They read "not recorded", never 0, when the transcript was never read or the
   agent is not Claude Code or Codex.

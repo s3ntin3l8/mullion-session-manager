@@ -11,6 +11,7 @@ const ROUND_LABELS: Record<UsageRoundReason, string> = {
   conflict: "Conflict",
   rebase: "Rebase",
   retry: "Retry",
+  part: "Part",
 };
 
 /** A reviewer session's "review" reason is the review itself, not a fix round. */

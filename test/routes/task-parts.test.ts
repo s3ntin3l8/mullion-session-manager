@@ -82,7 +82,8 @@ const { execFileSync } = await import("node:child_process");
 const { gitEnv } = await import("../../src/services/git-env.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { sessionMessages, sessions, taskParts, tasks } = await import("../../src/db/schema.js");
+const { sessionMessages, sessions, sessionUsage, taskParts, tasks } =
+  await import("../../src/db/schema.js");
 const { resolveFeatureChild, notePartPrMerged, processTaskParts } =
   await import("../../src/services/task-part-push.js");
 const { restartParts } = await import("../../src/services/task-parts.js");
@@ -193,6 +194,13 @@ describe("parts of a feature build (#4621)", () => {
     ]);
 
     const child = await spawnPart("api");
+    // #4817 — the child is counted for the task without being one of its sessions.
+    const ofChild = eq(sessionUsage.sessionId, child.id);
+    expect(app.db.select().from(sessionUsage).where(ofChild).get()).toMatchObject({
+      taskId,
+      roundReason: "part",
+    });
+    expect(app.db.select().from(sessions).where(eq(sessions.taskId, taskId)).all()).toEqual([]);
     // The orchestrator's commit was only local until now.
     expect(onOrigin(FEATURE)).toBe(latest);
     expect(git(child.cwd, "rev-parse", "HEAD")).toBe(latest);

@@ -46,12 +46,14 @@ const { closeDb, getDb } = await import("../../src/db/client.js");
 const { createSessionRecord } = await import("../../src/services/session-lifecycle.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
+const { getTaskUsage, refreshSessionUsage } = await import("../../src/services/task-usage.js");
+const { getTaskStats } = await import("../../src/services/task-stats-query.js");
 const { countOccupiedSlots } = await import("../../src/services/task-watcher.js");
 const { countSlots, SLOT_OFFER_MS } = await import("../../src/services/task-slot-usage.js");
 const { refreshFeatureSlots } = await import("../../src/services/task-slot-refresh.js");
 const { settleFeatureSlots } = await import("../../src/services/task-child-slots.js");
 const { hasBusyChildren } = await import("../../src/services/task-feature-worker.js");
-const { tasks, projects, hosts, sessions, taskParts, sessionMessages } =
+const { tasks, projects, hosts, sessions, sessionUsage, taskParts, sessionMessages } =
   await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const hostGitModule = await import("../../src/services/host-git.js");
@@ -224,6 +226,52 @@ describe("worker slots of a feature build (#4629)", () => {
     live[String(ctx.orchestrator.id)] = finished();
     await refreshFeatureSlots(app);
     expect(countSlots(app.db).byHost.get(ctx.a)).toBe(4);
+  });
+
+  it("counts a part's child for its task, on a remote host too (#4817)", async () => {
+    const ctx = await setup({ aLimit: 1 });
+    const first = addPart(ctx, "1").id;
+    const spawned = await spawn(ctx, first);
+    if (!spawned.ok) throw new Error("spawn failed");
+    const childId = spawned.row.id;
+    expect(spawned.row.taskId).toBeNull();
+    // The one refused for want of a slot, and the part already taken, leave no row.
+    expect(await spawn(ctx, addPart(ctx, "2").id)).toMatchObject({ reason: "no-free-slot" });
+    expect(await spawn(ctx, first)).toMatchObject({ reason: "invalid-options" });
+    expect(app.db.select().from(sessionUsage).all()).toMatchObject([
+      { sessionId: childId, taskId: ctx.task.id, role: "worker", roundReason: "part" },
+    ]);
+
+    const used = {
+      inputTokens: 5,
+      cacheCreationInputTokens: 2,
+      cacheReadInputTokens: 9,
+      outputTokens: 3,
+    };
+    const none = { ...used, inputTokens: 0, cacheCreationInputTokens: 0 };
+    vi.mocked(sessionBackendModule.resolveBackend).mockReturnValue(
+      fakeSessionBackend({
+        getUsage: vi.fn().mockResolvedValue({
+          ok: true,
+          state: {
+            file: "f",
+            offset: 1,
+            base: { ...none, cacheReadInputTokens: 0, outputTokens: 0 },
+            current: used,
+            recent: [],
+            model: null,
+          },
+        }),
+      }),
+    );
+    await refreshSessionUsage(app, childId);
+    expect(getTaskUsage(app, ctx.task.id).byRoundReason.part).toEqual(used);
+
+    app.db.update(tasks).set({ mergedAt: new Date() }).where(eq(tasks.id, ctx.task.id)).run();
+    const { tokens } = getTaskStats(app, { days: 7, timeZone: "UTC" }).current;
+    expect(tokens.byRound).toMatchObject([
+      { role: "worker", roundReason: "part", taskCount: 1, newInput: 7, output: 3 },
+    ]);
   });
 
   it("starts the fifth child on a second host", async () => {

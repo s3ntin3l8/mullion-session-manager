@@ -81,9 +81,9 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
     branchName: "mullion/task-904-scheduled-exports",
     needsHumanReason: "feature-stop",
     featureParts: [
-      part("model", "Store the schedules", "merged", 41, 51),
-      part("form", "Schedule form", "merged", 42, 52),
-      part("runner", "Run due exports", "merged", null, 53),
+      part("model", "Store the schedules", "merged", 41, 51, 9001),
+      part("form", "Schedule form", "merged", 42, 52, 9002),
+      part("runner", "Run due exports", "merged", null, 53, 9003),
       part("email", "Send the export by email", "review", 43, 54, session?.id ?? null),
       part("history", "List past runs", "planned", 44, null),
     ],
@@ -96,11 +96,33 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
     featureBuildOf: 40,
   };
   await patchGet(context, "/api/tasks", (tasks) => [...tasks, build, held]);
+  // The orchestrator and the three merged parts.
+  const round = (sessionId, roundReason, model, newInput) => ({
+    sessionId,
+    taskId: 904,
+    role: "worker",
+    roundReason,
+    agent: "claude",
+    model,
+    inputTokens: newInput,
+    cacheCreationInputTokens: 0,
+    cacheReadInputTokens: newInput * 12,
+    outputTokens: Math.round(newInput / 10),
+    updatedAt: "2026-10-01T08:00:00.000Z",
+    startedAt: "2026-10-01T06:12:00.000Z",
+    endedAt: null,
+  });
+  const rounds = [
+    round(9000, "claim", "opus", 567_000),
+    round(9001, "part", "sonnet", 310_000),
+    round(9002, "part", "sonnet", 420_000),
+    round(9003, "part", "sonnet", 265_000),
+  ];
   await context.route(
     (url) => url.pathname === "/api/tasks/904/usage",
     (route) =>
       route
-        .fulfill({ json: { sessions: [], externalReviews: [], byRoundReason: {} } })
+        .fulfill({ json: { sessions: rounds, externalReviews: [], byRoundReason: {} } })
         .catch(() => {}),
   );
 }

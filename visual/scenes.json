@@ -1457,6 +1457,7 @@
         { "click": ".tasks-phone-strip-chip:has-text(\"Active\")" },
         { "click": ".task-card-title:has-text(\"Scheduled exports\")" },
         { "waitFor": ".right-sidebar-panel.phone .tasks-detail [data-testid=\"feature-stop\"]" },
+        { "hover": ".right-sidebar-panel.phone .task-rounds-total" },
         { "wait": 800 }
       ],
       "settle": 500
