@@ -161,8 +161,8 @@ export { isManualOnly };
 // Checking total > 0 would keep a finished epic flagged forever. Where an
 // existing row lands is not changed when it gains sub-issues: the claim paths
 // refuse it (`featureBuildHold`, task-feature-hold.ts).
-// `undefined` (a webhook-built TaskIssue, which has no
-// sub_issues_summary to read) is treated as "not known to be an epic" —
+// `undefined` (a response or delivery without `sub_issues_summary`)
+// is treated as "not known to be an epic" —
 // the same "leave it alone, no fail-closed reasoning" posture #701 already
 // established for this field, not "not an epic."
 // Issues already warned about as untrusted — see upsertIssueTask's trust gate.

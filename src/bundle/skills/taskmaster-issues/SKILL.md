@@ -82,8 +82,9 @@ agent that implements it.
 - **An epic with `mullion-task` and open sub-issues is a planned feature
   build:** it and its direct sub-issues are claimed by nobody until a person
   presses **Build as one feature**, and those sub-issues need no label of their
-  own. An epic whose sub-issues should be claimed one by one stays **without**
-  the label.
+  own. Link the sub-issues first and add the label last: an epic without linked
+  sub-issues is an ordinary task. An epic whose sub-issues should be claimed one
+  by one stays **without** the label.
 - **The same title+body is what the reviewer judges the diff against**,
   when a review agent is configured — spawned once your task moves from
   `in_progress` to `reviewing`, the same point its draft PR opens. Your
