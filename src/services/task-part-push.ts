@@ -5,7 +5,7 @@
 //
 // The target is always the task's own branch and the source the branch Mullion
 // cut for the child: neither is ever taken from the caller.
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, taskParts, tasks } from "../db/schema.js";
 import type { WorkflowChange } from "../shared/types.js";
@@ -24,6 +24,7 @@ import { CHILD_BRANCH_PREFIX } from "./session-lifecycle-types.js";
 import { resolveSessionHostId } from "./session-host.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
+import { noteBuiltSubIssues } from "./task-feature-sub-issues.js";
 import {
   announceParts,
   findFeatureBuild,
@@ -348,13 +349,17 @@ async function readPartPr(app: FastifyInstance, project: ProjectRow, prNumber: n
   return token ? getPullRequestByNumber(token, ref.owner, ref.repo, prNumber) : null;
 }
 
+// The webhook and the sweep can both report one merge; the second changes nothing.
 function markPartMerged(app: FastifyInstance, part: TaskPart, task: TaskRow): void {
-  app.db
+  const before = listTaskParts(app.db, task.id);
+  const { changes } = app.db
     .update(taskParts)
     .set({ state: "merged", workflowChange: null })
-    .where(eq(taskParts.id, part.id))
+    .where(and(eq(taskParts.id, part.id), ne(taskParts.state, "merged")))
     .run();
+  if (changes === 0) return;
   announceParts(task);
+  noteBuiltSubIssues(app, task, before);
 }
 
 /** The `pull_request` webhook's shortcut to what the sweep finds. */

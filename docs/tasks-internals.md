@@ -2332,6 +2332,17 @@ above, which are unchanged.
 | `done`, issue closed      | Done (GitHub sets it on close) |
 | `failed`                  | left as it was                 |
 
+A feature build also writes to the epic's direct sub-issues, which need not
+have a task (`task-feature-sub-issues.ts`, #4854). The write is recorded in
+`githubStatusSeen` of a sub-issue's own task, which keeps its status.
+Which sub-issues are marked is read from the newer of the two comments on each,
+not from the parts, which a later plan edit changes.
+
+| Feature build                           | Sub-issue status                     |
+| --------------------------------------- | ------------------------------------ |
+| its parts merged into the feature       | In review, plus a comment            |
+| stopped or cancelled without that merge | its task's, else Backlog, and a note |
+
 - **Mullion → GitHub** is a `registerTaskTransitionListener` listener, so
   every path that moves a task is covered, with no call per call site. Writes
   for one task run one at a time and use the task's status when they run, not

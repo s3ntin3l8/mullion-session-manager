@@ -14,46 +14,15 @@ import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { closeIssue, createComment, getIssueState, listIssueComments } from "./github-write.js";
 import { fetchEpicSubIssues } from "./task-feature-context.js";
 import { isIssueUrl } from "./task-feature-hold.js";
+import { planFeatureFinish } from "./task-feature-sub-issues.js";
 import { clearGithubSyncError, recordGithubSyncError } from "./task-github-sync.js";
 import { settlePartsBeforeFinish } from "./task-part-push.js";
-import { announceParts, listTaskParts, type TaskPart } from "./task-parts.js";
+import { announceParts, listTaskParts } from "./task-parts.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
 import { recordTaskTransition, type TaskStatus } from "./task-state.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
-
-export interface FeatureFinishPlan {
-  /** Sub-issues the merged feature contains. */
-  close: number[];
-  /** Whether nothing of the epic is missing. */
-  closeEpic: boolean;
-}
-
-/**
- * A sub-issue is built when its last planned part merged and the others merged
- * or were dropped, so a part dropped and planned again under a new key counts
- * once. `subIssues` are the epic's, those of the epic's own repository with
- * `number`, others with `null`.
- */
-export function planFeatureFinish(
-  parts: Pick<TaskPart, "issueNumber" | "state">[],
-  subIssues: { number: number | null; open: boolean }[],
-): FeatureFinishPlan {
-  const built = (issue: number | null) => {
-    const own = issue === null ? [] : parts.filter((p) => p.issueNumber === issue);
-    return (
-      own.at(-1)?.state === "merged" &&
-      own.every((p) => p.state === "merged" || p.state === "dropped")
-    );
-  };
-  const close = subIssues.flatMap((s) => (s.number !== null && built(s.number) ? [s.number] : []));
-  const complete = parts.every(
-    (p) => p.state === "merged" || (p.state === "dropped" && built(p.issueNumber)),
-  );
-  const left = subIssues.some((s) => s.open && (s.number === null || !close.includes(s.number)));
-  return { close, closeEpic: complete && !left };
-}
 
 // `since` is compared with GitHub's clock, in whole seconds; `mergedAt` is this
 // host's, and may be ahead. The marker is the task's own, so reaching further

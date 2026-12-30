@@ -15,6 +15,7 @@ import {
   setTaskParts,
   type PlannedPart,
 } from "../services/task-parts.js";
+import { noteBuiltSubIssues } from "../services/task-feature-sub-issues.js";
 
 /** A list right after a merge should show it; one in a loop must not poll. */
 const LIST_CHECK_MS = 15_000;
@@ -96,9 +97,12 @@ export async function taskPartsRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const task = findBuild(reply, request.params.id);
       if (!task) return reply;
+      const before = listTaskParts(app.db, task.id);
       const result = setTaskParts(app, task.id, request.body.parts);
       if (!result.ok) return reply.conflict(result.detail);
       announceParts(task);
+      // Dropping the last unmerged part of a sub-issue can complete it.
+      noteBuiltSubIssues(app, task, before);
       return { taskId: task.id, parts: result.parts.map(describePart) };
     },
   );

@@ -51,6 +51,7 @@ import { GitHubRateLimitError } from "./github-fetch.js";
 import { GitHubWriteScopeError } from "./github-request.js";
 import { isApprovingVerdict, type ReviewFinding, type ReviewVerdict } from "./task-prompt.js";
 import { severityPrefix } from "./task-review-kind.js";
+import { noteFeatureBuildStopped } from "./task-feature-sub-issues.js";
 import { canTransition, recordTaskTransition, type TaskStatus } from "./task-state.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { getDiffStats, type GitDiffStats } from "./git-diff.js";
@@ -793,6 +794,8 @@ export async function syncUnlabeledIssueToLocal(
     via: "github-sync-unlabeled",
     context: { issueNumber: task.issueNumber },
   });
+  // The row as it was: a trigger clears `featureMode` on cancel.
+  if (task.featureMode) noteFeatureBuildStopped(app, task);
 
   await syncTaskTransition(
     app,
