@@ -1580,6 +1580,25 @@ What is specific to them:
   after Git Bash's directories (its `find`/`sort` still win). No
   `~/.bash_profile` workaround is needed. A session's own `env` can still
   override the variable.
+- **A CLI that ships only a `.cmd` or `.ps1` file can't be launched.** Git Bash
+  finds `mcode.exe` or a script named `mcode` by the name `mcode`, but not
+  `mcode.cmd`, so a CLI installed like that (MiniMax Code 0.9.4) works in
+  PowerShell and not in a session. Settings → Agents shows it as "Can't launch"
+  with the file's path, and placement passes the host over. To fix it, save an
+  `sh` script with no extension, named after the CLI, beside that file:
+
+  ```sh
+  #!/bin/sh
+  exec "$(dirname "$0")/mcode.cmd" "$@"
+  ```
+
+  Use Unix (LF) line endings, then press **Check**. `"$@"` hands every argument
+  on as it was given, and `exec` keeps the exit code. The `.cmd` file itself
+  still runs through `cmd.exe`, which can garble quotes, `%` and newlines in a
+  prompt. If that happens, have the script `exec` what the `.cmd` file runs
+  (open it to see, for example `node` with a `.js` file) instead of the `.cmd`.
+  Mullion does not create this script.
+
 - **Folder trust for unattended Claude sessions**
   ([above](#dispatching-a-child-session-to-another-host); checked with Claude
   Code 2.1.358). Claude keys a folder by the path the session was started with:

@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { createForcedRead } from "./forced-read.js";
 import { runLoginShell, runLoginShellDetailed } from "./login-shell.js";
 import {
@@ -5,6 +7,7 @@ import {
   invalidateUserShellEnv,
   resolveUserShellEnv,
 } from "./user-shell-env.js";
+import { buildSessionEnv } from "./session-env.js";
 import { getCodexHookTrust } from "./hook-adapters/codex-trust.js";
 import type { DetectedAgent } from "../shared/types.js";
 import { AGENT_CLIS } from "../shared/agent-clis.js";
@@ -88,11 +91,28 @@ function interactivePathUnverified(): boolean {
   );
 }
 
+/** A CLI whose installer ships only `<bin>.cmd` or `.ps1` (MiniMax Code) is on
+ * a Windows session's PATH, but `command -v <bin>` in Git Bash misses it
+ * (#4886). The first such file in PATH order, if there is one. */
+async function findWindowsScript(bin: string): Promise<string | undefined> {
+  for (const entry of (buildSessionEnv().PATH ?? "").split(";")) {
+    const dir = entry.replaceAll('"', "");
+    if (!isAbsolute(dir)) continue;
+    for (const extension of [".cmd", ".bat", ".ps1"]) {
+      const candidate = join(dir, bin + extension);
+      // Missing or unreadable: look further.
+      const found = await stat(candidate).catch(() => null);
+      if (found?.isFile()) return candidate;
+    }
+  }
+}
+
 /** Resolve every known shell and agent CLI in one login shell, using the
  * session's PATH. If that lookup fails, keep earlier positive or failed
  * answers from `previous`. Version queries run two at a time. */
 export async function detectAgents(
   previous: readonly DetectedAgent[] = [],
+  platform: NodeJS.Platform = process.platform,
 ): Promise<DetectedAgent[]> {
   const candidates: Array<{ bin: string; kind: DetectedAgent["kind"] }> = [
     ...KNOWN_SHELLS.map((bin) => ({ bin, kind: "shell" as const })),
@@ -112,6 +132,15 @@ export async function detectAgents(
   };
   await Promise.all([probeVersions(), probeVersions()]);
 
+  const scripts = new Map<string, string>();
+  // Only on an answer that can be trusted: otherwise it stays "couldn't check".
+  if (platform === "win32" && !probed.failure && !interactivePathUnverified()) {
+    for (const bin of KNOWN_AGENTS) {
+      const script = paths.has(bin) ? undefined : await findWindowsScript(bin);
+      if (script) scripts.set(bin, script);
+    }
+  }
+
   return candidates.map(({ bin, kind }) => {
     const resolvedPath = paths.get(bin) ?? null;
     // "Nothing found" cannot be trusted when the interactive-PATH resolve
@@ -127,6 +156,7 @@ export async function detectAgents(
     }
     const version = versions.get(bin) ?? null;
     const versionWarning = bin === "opencode" ? opencodeVersionWarning(version) : null;
+    const script = scripts.get(bin);
     return {
       id: `${kind}:${bin}`,
       title: bin,
@@ -135,6 +165,7 @@ export async function detectAgents(
       available: resolvedPath !== null,
       path: resolvedPath,
       ...(failure ? { probeError: failure } : {}),
+      ...(script ? { blocked: { path: script, reason: "windows-script" as const } } : {}),
       // Trust is a hooks.json/config.toml read, not a PATH probe — safe to
       // compute even when Codex itself isn't installed (getCodexHookTrust
       // just reports "not-installed" in that case too).

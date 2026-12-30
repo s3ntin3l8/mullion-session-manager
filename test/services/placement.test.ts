@@ -498,6 +498,17 @@ describe("required agent CLI (issue #2240)", () => {
     expect(decision.reason).not.toContain("agent list unknown");
   });
 
+  it("says a CLI that can't be launched is installed, and still excludes (#4886)", () => {
+    const decision = chooseHost(
+      [candidate({ hostId: "a", agents: [], blockedAgents: ["mcode"] })],
+      context({ requiredAgent: "mcode" }),
+    );
+    expect(decision.fellBack).toBe(true);
+    expect(decision.excluded).toEqual([
+      { hostId: "a", reason: "this host has the mcode CLI installed but can't launch it" },
+    ]);
+  });
+
   it("fails OPEN on an unknown list and says so in the reason", () => {
     for (const agents of [null, undefined]) {
       const decision = chooseHost(

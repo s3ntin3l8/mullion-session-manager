@@ -1,4 +1,7 @@
-import { beforeEach, describe, it, expect, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, describe, it, expect, vi, onTestFinished } from "vitest";
 import type { LoginShellFailure } from "../../src/services/login-shell.js";
 
 // The login shell is faked, so this doesn't depend on which shells or CLIs the
@@ -41,6 +44,12 @@ vi.mock("../../src/services/user-shell-env.js", () => ({
   resolveUserShellEnv: () => resolveUserShellEnvImpl(),
   invalidateUserShellEnv: () => {},
   getUserShellEnvStatus: () => userShellEnvStatus,
+}));
+
+// The PATH a session would get, for the Windows script lookup.
+let sessionPath = "";
+vi.mock("../../src/services/session-env.js", () => ({
+  buildSessionEnv: () => ({ PATH: sessionPath }),
 }));
 
 // getCodexHookTrust() reads the REAL ~/.codex (unless CODEX_HOME is set) —
@@ -248,6 +257,63 @@ describe("probe failure vs. not installed", () => {
   ])("with the interactive-PATH resolve fallen back (%s)", async (reason, probeError) => {
     userShellEnvStatus = { interactiveResolve: "fallback", reason };
     expect((await detected("agent:pi")).probeError).toBe(probeError);
+  });
+});
+
+describe("a CLI that ships only a Windows script (#4886)", () => {
+  /** A temp dir holding these files (a trailing `/` makes a directory). */
+  function dirWith(...names: string[]): string {
+    const dir = mkdtempSync(join(tmpdir(), "mullion win "));
+    for (const name of names) {
+      if (name.endsWith("/")) mkdirSync(join(dir, name));
+      else writeFileSync(join(dir, name), "");
+    }
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+  }
+  const mcode = async (platform: NodeJS.Platform = "win32") =>
+    (await detectAgents([], platform)).find((r) => r.id === "agent:mcode")!;
+
+  it("says where the script is, first in PATH order, skipping entries that don't exist", async () => {
+    const first = dirWith("mcode.cmd/", "mcode.ps1");
+    const second = dirWith("mcode.cmd");
+    sessionPath = ["", "relative", join(first, "gone"), `"${first}"`, second].join(";");
+
+    expect(await mcode()).toMatchObject({
+      available: false,
+      path: null,
+      blocked: { path: join(first, "mcode.ps1"), reason: "windows-script" },
+    });
+  });
+
+  it("prefers .cmd over .bat and .ps1 within one directory", async () => {
+    sessionPath = dirWith("mcode.ps1", "mcode.bat", "mcode.cmd");
+    expect((await mcode()).blocked?.path).toBe(join(sessionPath, "mcode.cmd"));
+  });
+
+  it("is not blocked when command -v finds it, or when there is no script at all", async () => {
+    sessionPath = dirWith("mcode.cmd", "mcode");
+    available = { mcode: `${sessionPath}/mcode` };
+    const found = await mcode();
+    expect(found.available).toBe(true);
+    expect(found).not.toHaveProperty("blocked");
+
+    available = {};
+    sessionPath = dirWith();
+    expect(await mcode()).not.toHaveProperty("blocked");
+  });
+
+  it("is never looked for on another platform, or when the answer can't be trusted", async () => {
+    sessionPath = dirWith("mcode.cmd");
+    expect(await mcode("linux")).not.toHaveProperty("blocked");
+
+    userShellEnvStatus = { interactiveResolve: "fallback", reason: "timeout" };
+    expect(await mcode()).toMatchObject({ probeError: "error" });
+    expect(await mcode()).not.toHaveProperty("blocked");
+
+    userShellEnvStatus = { interactiveResolve: "ok", reason: null };
+    pathFailure = "timeout";
+    expect(await mcode()).not.toHaveProperty("blocked");
   });
 });
 

@@ -131,6 +131,8 @@ export interface PlacementCandidate {
    * CLI a session needs.
    */
   agents?: string[] | null;
+  /** Installed there, but no session can start them (`DetectedAgent.blocked`). */
+  blockedAgents?: readonly string[];
   /**
    * The `PLACEMENT_CAPABILITIES` this host has (issue #2306). Null or absent =
    * UNKNOWN, like `agents`: only a host KNOWN to lack one is excluded.
@@ -753,7 +755,7 @@ function exclusionReason(candidate: PlacementCandidate, context: PlacementContex
   // Issue #2240 — a host KNOWN to lack the CLI cannot run the session. An
   // unknown list does not exclude (fail open); `chooseHost` notes it instead.
   const missing = missingAgent(candidate, context);
-  if (missing !== null) return missingCliText("this host", missing);
+  if (missing !== null) return missingCliText("this host", candidate, missing);
   // Issue #2306 — same for a required capability: known-lacking excludes,
   // unknown fails open (`chooseHost` notes it).
   const lacking = missingCapability(candidate, context);
@@ -827,11 +829,18 @@ function missingCapability(
 
 /**
  * The one place a missing CLI is worded, for Auto and Task Master alike.
- * `who` lacks it; `checkedAt` is when its list was read (ISO).
+ * `who` lacks it, or has it `blocked`; `checkedAt` is when its list was read (ISO).
  */
-function missingCliText(who: string, bin: string, checkedAt?: string | null): string {
+function missingCliText(
+  who: string,
+  candidate: Pick<PlacementCandidate, "blockedAgents">,
+  bin: string,
+  checkedAt?: string | null,
+): string {
   const checked = checkedAt ? `, last checked ${checkedAt.replace(/\.\d{3}Z$/, "Z")}` : "";
-  return `${who} has no ${bin} CLI${checked}`;
+  return candidate.blockedAgents?.includes(bin)
+    ? `${who} has the ${bin} CLI installed but can't launch it${checked}`
+    : `${who} has no ${bin} CLI${checked}`;
 }
 
 function missingAgent(
@@ -949,6 +958,7 @@ function collectCandidates(
   const candidates = listHosts(app).map((host) => {
     const isLocal = host.id === LOCAL_HOST_ID;
     const health = app.hostHeartbeatTracker?.getHealth(host.id);
+    const clis = summarizeHostClis(app.hostAgentTracker?.get(host.id)?.clis);
     return {
       hostId: host.id,
       hostName: host.name || host.id,
@@ -991,7 +1001,8 @@ function collectCandidates(
       // Issue #2239 — what the host is for (burst hosts stay out of Auto).
       role: host.role,
       // Issue #2240 — the CLIs this host has (null while unknown) and its version.
-      agents: summarizeHostClis(app.hostAgentTracker?.get(host.id)?.clis).agents,
+      agents: clis.agents,
+      blockedAgents: clis.blocked,
       // Issue #2569 — what the host negotiated. Issue #2931 — null while
       // never read. Do NOT substitute the legacy baseline here: an offline
       // host whose handshake never happened would then look permanently
@@ -1217,7 +1228,7 @@ function refuseForFlags(
       why.add("the project has no checkout on a matching host");
     }
     const bin = missingAgent(candidate, context);
-    if (bin !== null) why.add(missingCliText("a matching host", bin));
+    if (bin !== null) why.add(missingCliText("a matching host", candidate, bin));
     const lacking = missingCapability(candidate, context);
     if (lacking !== null) why.add(`a matching host lacks ${lacking}`);
     if (unsupportedBy(candidate, context) !== null) {
@@ -1601,7 +1612,7 @@ export function resolveTargetHost(
       if (bin !== null) {
         const checkedAt =
           wantedHost === null ? null : app.hostAgentTracker?.cliList(wantedHost).agentsCheckedAt;
-        why.push(missingCliText(who, bin, checkedAt));
+        why.push(missingCliText(who, candidate, bin, checkedAt));
         if (wantedHost !== null) missingCli = { hostId: wantedHost, cli: bin };
       }
       const lacking = missingCapability(candidate, agentContext);
