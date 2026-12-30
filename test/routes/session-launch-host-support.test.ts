@@ -77,7 +77,7 @@ describe("launch gating on negotiated agent support (issue #2569)", () => {
     },
   ) {
     app.hostAgentTracker?.record(hostId, {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       protocol: {

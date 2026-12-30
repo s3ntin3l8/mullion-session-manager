@@ -15,6 +15,7 @@ import type { SessionBackend } from "../../src/services/session-backend.js";
 import type { TranscriptEntry } from "../../src/services/session-transcript.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
 import { seedHost } from "./hosts.js";
+import { detectedClis } from "./detected-clis.js";
 
 export type App = Awaited<ReturnType<typeof buildApp>>;
 
@@ -98,7 +99,7 @@ export async function setupTransfer(remoteSource = false) {
     sessions: { tracked: 0, alive: 0 },
   });
   const agent = {
-    agents: ["claude", "codex"],
+    clis: detectedClis(["claude", "codex"]),
     capabilities: [],
     mullionVersion: null,
     protocol: { ...localProtocolInfo(), legacy: false },

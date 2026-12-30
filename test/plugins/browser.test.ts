@@ -77,7 +77,7 @@ describe("browser plugin", () => {
     });
     const hostId = host.json().id as string;
     app.hostAgentTracker?.record(hostId, {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       protocol: {

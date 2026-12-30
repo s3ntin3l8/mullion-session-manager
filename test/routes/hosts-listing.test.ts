@@ -14,6 +14,7 @@ import {
   remoteHostId,
   useHostsRouteApps,
 } from "../helpers/hosts-routes.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 // The host list's per-host fields and the small per-host routes, split from
 // hosts.test.ts (pinned by the file-size ratchet) as sibling suites.
@@ -52,7 +53,7 @@ describe("per-host update probe, gated on negotiated support (issue #2569)", () 
     });
     const { app, id } = await connectedHost("legacy-protocol-agent", agent);
     app.hostAgentTracker?.record(id, {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       protocol: { protocolVersion: 0, legacy: true, operations: ["sessions"], launchOptions: [] },
@@ -79,7 +80,7 @@ describe("GET /api/hosts sessionEnv (issue #3156)", () => {
       recoveredKeys: [],
     };
     app.hostAgentTracker?.record(id, {
-      agents: ["claude"],
+      clis: detectedClis(["claude"]),
       capabilities: null,
       sessionEnv,
       mullionVersion: "0.3.40",
@@ -93,14 +94,12 @@ describe("GET /api/hosts agent CLI versions (issue #3812)", () => {
     const app = await open();
     const id = await remoteHostId(app, "mac");
     app.hostAgentTracker?.record("local", {
-      agents: ["claude", "codex"],
-      agentVersions: { claude: "2.1.331", codex: "0.174.0" },
+      clis: detectedClis(["claude", "codex"], { claude: "2.1.331", codex: "0.174.0" }),
       capabilities: null,
       mullionVersion: "0.3.75",
     });
     app.hostAgentTracker?.record(id, {
-      agents: ["claude", "codex"],
-      agentVersions: { claude: "2.1.331", codex: "0.170.0" },
+      clis: detectedClis(["claude", "codex"], { claude: "2.1.331", codex: "0.170.0" }),
       capabilities: null,
       mullionVersion: "0.3.75",
     });
@@ -120,14 +119,15 @@ describe("GET /api/hosts agent CLI versions (issue #3812)", () => {
     const app = await open();
     const id = await remoteHostId(app, "old");
     app.hostAgentTracker?.record(id, {
-      agents: ["claude"],
+      clis: detectedClis(["claude"]),
       capabilities: null,
       mullionVersion: "0.2.0",
     });
 
     expect(await listedHost(app, id)).toMatchObject({
+      clis: detectedClis(["claude"]),
       agents: ["claude"],
-      agentVersions: null,
+      agentVersions: {},
       agentVersionWarnings: [],
     });
   });

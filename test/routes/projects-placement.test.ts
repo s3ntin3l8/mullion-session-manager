@@ -10,6 +10,7 @@ import fs from "node:fs";
 
 import { seedHostResponse } from "../helpers/hosts.js";
 import { buildTestApp } from "../helpers/app.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 // Session creation spawns a real OS process (systemd-run) via PtyManager;
 // only `systemd-run` is faked — see mockProjectsSpawn's doc comment in
@@ -76,13 +77,13 @@ describe("projects route", () => {
     });
     app.hostAgentTracker?.record(hostId, {
       capabilities: null,
-      agents: ["codex"],
+      clis: detectedClis(["codex"]),
       mullionVersion: null,
     });
     // The primary's own list is read on demand (a real login-shell probe).
     app.hostAgentTracker?.record("local", {
       capabilities: null,
-      agents: ["claude"],
+      clis: detectedClis(["claude"]),
       mullionVersion: null,
     });
     const created = await app.inject({

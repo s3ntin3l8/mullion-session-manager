@@ -9,7 +9,12 @@ import {
 } from "../shared/constants.js";
 import { listHosts } from "./host-registry.js";
 import { measureHostCapacity, type HostCapacity } from "./host-capacity.js";
-import { hostProtocol, isOlderVersion, refreshLocalAgents } from "./host-agents.js";
+import {
+  hostProtocol,
+  isOlderVersion,
+  refreshLocalAgents,
+  summarizeHostClis,
+} from "./host-agents.js";
 import { isProtocolCompatible, localProtocolInfo } from "../shared/agent-protocol.js";
 import { appVersion } from "./app-version.js";
 import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";
@@ -981,7 +986,7 @@ function collectCandidates(
       // Issue #2239 — what the host is for (burst hosts stay out of Auto).
       role: host.role,
       // Issue #2240 — the CLIs this host has (null while unknown) and its version.
-      agents: app.hostAgentTracker?.get(host.id)?.agents ?? null,
+      agents: summarizeHostClis(app.hostAgentTracker?.get(host.id)?.clis).agents,
       // Issue #2569 — what the host negotiated. Issue #2931 — null while
       // never read. Do NOT substitute the legacy baseline here: an offline
       // host whose handshake never happened would then look permanently

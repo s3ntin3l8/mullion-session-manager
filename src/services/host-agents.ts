@@ -24,19 +24,15 @@ import { hosts } from "../db/schema.js";
  * hand), so it lives in memory beside the capacity cache, never in the hosts
  * table.
  *
- * `agents: null` means UNKNOWN, which is different from `[]` ("has none"):
+ * A null list means UNKNOWN, which is different from `[]` ("has none"):
  * placement fails open on unknown, and only excludes a host it KNOWS lacks the
  * CLI. An agent build that predates `/internal/agents` answers 404 and is
  * recorded as unknown, not as broken.
  */
 export interface HostAgentEntry {
-  /** `KNOWN_AGENTS` binaries the host has on its PATH; null when unknown. */
-  agents: string[] | null;
-  /** The `x.y.z` each available agent reported (issue #3812); null when the
-   * list could not be read (an agent without the route). A host that reports
-   * binaries but no versions yields an empty map: a bin absent from it has an
-   * UNKNOWN version, which must not be read as "older". */
-  agentVersions?: Record<string, string> | null;
+  /** The CLI detection result (agent CLIs and shells); null when unknown.
+   * Read names and versions through `summarizeHostClis`. */
+  clis: DetectedAgent[] | null;
   /** `PLACEMENT_CAPABILITIES` the host has (issue #2306); null when unknown. */
   capabilities: string[] | null;
   /** The session environment its agent reports (issue #3156); null/absent when unknown. */
@@ -66,40 +62,28 @@ export interface HostProtocol extends AgentProtocolInfo {
 const LEGACY_PROTOCOL: HostProtocol = { ...LEGACY_BASELINE, legacy: true };
 
 /**
- * The agent binaries (`claude`, `codex`, …) a probe found, shells excluded, or
- * `null` (UNKNOWN) when an agent CLI's probe FAILED.
+ * The names and versions `GET /api/hosts` and placement use: agent CLIs only,
+ * keyed by binary. A version a CLI did not report is absent, which the skew
+ * check never treats as older.
  *
- * A failed probe (timed out, errored) is not an answer: with no earlier
- * positive to keep, `detectAgents` reports it `available: false` plus a
- * `probeError`. Listing the host without that CLI would record a KNOWN list
- * lacking it, and placement refuses a host it knows lacks one, so a startup
- * timeout would refuse the host until the next re-read. Advertising the CLI as
- * present would be a lie `/api/hosts` shows as installed. The honest value is
- * `null`, as for an agent that predates `/internal/agents`: placement fails
- * open on it and notes "agent list unknown". A shell probe failing says
- * nothing about the agent CLIs.
+ * `agents` is `null` (UNKNOWN) when the list is, and when an agent CLI's probe
+ * FAILED: listing the host without that CLI would make placement refuse it
+ * until the next re-read. A failed shell probe says nothing about the CLIs.
  */
-export function availableAgentBins(detected: readonly DetectedAgent[]): string[] | null {
-  if (detected.some((a) => a.kind === "agent" && !a.available && a.probeError !== undefined)) {
-    return null;
-  }
-  return detected.filter((a) => a.kind === "agent" && a.available).map((a) => a.command);
-}
-
-/**
- * The version each available agent CLI reported (issue #3812), keyed by the
- * same binary name `availableAgentBins` uses. An unparseable or unprobed
- * version is simply absent: unknown, which the skew check never treats as
- * older.
- */
-export function availableAgentVersions(detected: readonly DetectedAgent[]): Record<string, string> {
-  const versions: Record<string, string> = {};
-  for (const agent of detected) {
-    if (agent.kind === "agent" && agent.available && agent.version) {
-      versions[agent.command] = agent.version;
-    }
-  }
-  return versions;
+export function summarizeHostClis(clis: readonly DetectedAgent[] | null | undefined): {
+  agents: string[] | null;
+  agentVersions: Record<string, string> | null;
+} {
+  if (!clis) return { agents: null, agentVersions: null };
+  const found = clis.filter((c) => c.kind === "agent");
+  const usable = found.filter((c) => c.available);
+  const failed = found.some((c) => !c.available && c.probeError !== undefined);
+  return {
+    agents: failed ? null : usable.map((c) => c.command),
+    agentVersions: Object.fromEntries(
+      usable.flatMap((c) => (c.version ? [[c.command, c.version]] : [])),
+    ),
+  };
 }
 
 export class HostAgentTracker {
@@ -271,15 +255,11 @@ async function readRemoteHostAgents(
   // Started first and read off the critical path (#3511): a cold agent's Xcode
   // probe can take minutes, and the agent list and protocol must not wait.
   const capabilitiesRead = startCapabilitiesRead(tracker, client, hostId);
-  let agents: string[] | null;
-  let agentVersions: Record<string, string> | null = null;
+  let clis: DetectedAgent[] | null = null;
   try {
-    const detected = await client.config.agents();
-    agents = availableAgentBins(detected);
-    agentVersions = availableAgentVersions(detected);
+    clis = await client.config.agents();
   } catch (err) {
     if (!(err instanceof HostRequestError && err.statusCode === 404)) throw err;
-    agents = null;
   }
   // Same rule: 404 is unknown, any other failure keeps the previous reading.
   let sessionEnv: SessionEnvInfo | null = tracker.get(hostId)?.sessionEnv ?? null;
@@ -331,8 +311,7 @@ async function readRemoteHostAgents(
   // describes the OLD agent, so it must not be recorded as fresh.
   if (tracker.epoch(hostId) !== epoch) return;
   tracker.record(hostId, {
-    agents,
-    agentVersions,
+    clis,
     capabilities,
     sessionEnv,
     mullionVersion,
@@ -363,8 +342,7 @@ export function refreshLocalAgents(app: FastifyInstance): void {
         return null;
       });
       tracker.record(LOCAL_HOST_ID, {
-        agents: availableAgentBins(detected),
-        agentVersions: availableAgentVersions(detected),
+        clis: detected,
         capabilities,
         sessionEnv: getSessionEnvInfo(),
         mullionVersion: appVersion,

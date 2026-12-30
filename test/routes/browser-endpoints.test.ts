@@ -91,7 +91,7 @@ describe("browser endpoints (#2688)", () => {
     const hostId = res.json().id as string;
     connectTestChannel(primary, agent, hostId);
     primary.hostAgentTracker?.record(hostId, {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       protocol: {

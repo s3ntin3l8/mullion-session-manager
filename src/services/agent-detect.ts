@@ -152,14 +152,10 @@ export async function detectAgents(
 // than each probing independently.
 const CACHE_TTL_MS = 60_000;
 // A result holding a failed AGENT probe (timeout/error) is not an answer, so it
-// must not be served for the full TTL: a startup burst of probes on a busy host
-// would otherwise pin "not found" for a minute (and the primary's re-read
-// cadence stretches that further). Re-probe sooner, but back off per
-// consecutive failed batch (10 s, 20 s, 40 s, then CACHE_TTL_MS): a host whose
-// probes keep failing is overloaded, and a fixed short TTL would multiply the
-// login-shell churn that caused the timeouts.
+// is re-probed sooner than that. The delay does not grow (#4882): a re-probe
+// only happens when something reads the list, though one that fails on an
+// unverified PATH still runs the version shells too.
 const FAILED_PROBE_TTL_MS = 10_000;
-let consecutiveFailedBatches = 0;
 
 let cache: { data: DetectedAgent[]; expiresAt: number } | null = null;
 // One shared in-flight probe batch: concurrent misses and background
@@ -175,10 +171,7 @@ function refreshAgents(): Promise<DetectedAgent[]> {
     .then(() => detectAgents(cache?.data))
     .then((data) => {
       const failed = data.some((a) => a.kind === "agent" && a.probeError);
-      consecutiveFailedBatches = failed ? consecutiveFailedBatches + 1 : 0;
-      const ttl = failed
-        ? Math.min(FAILED_PROBE_TTL_MS * 2 ** (consecutiveFailedBatches - 1), CACHE_TTL_MS)
-        : CACHE_TTL_MS;
+      const ttl = failed ? FAILED_PROBE_TTL_MS : CACHE_TTL_MS;
       cache = { data, expiresAt: Date.now() + ttl };
       return data;
     })
@@ -213,6 +206,5 @@ export async function getCachedAgents(forceRefresh = false): Promise<DetectedAge
 /** Exported for tests only — production never needs to clear this. */
 export function clearAgentsCacheForTests(): void {
   cache = null;
-  consecutiveFailedBatches = 0;
   refreshPromise = null;
 }

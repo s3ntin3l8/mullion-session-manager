@@ -22,6 +22,7 @@ import fs from "node:fs";
 import { eq } from "drizzle-orm";
 import type { PlacementTarget } from "../../src/services/placement.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
@@ -89,7 +90,7 @@ describe("decideRetryHost — where a retry runs (#3194)", () => {
     }
     if (opts.capabilities) {
       app.hostAgentTracker?.record(hostId, {
-        agents: ["claude"],
+        clis: detectedClis(["claude"]),
         capabilities: opts.capabilities,
         mullionVersion: "1.0.0",
       });
