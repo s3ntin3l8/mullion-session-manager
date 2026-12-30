@@ -1,9 +1,11 @@
 // The Agents settings page (settings-agents, settings-agents-expanded). Every
 // host's list is fixed here, this machine's too: what the render image has
 // installed and the clock must not show. One of each reading: an update, a
-// missing CLI, a probe that failed, and an unreachable host whose "Check"
-// fails. A sibling of hooks.mjs, which is at the file-length limit.
+// missing CLI, a probe that failed, an unreachable host whose "Check" fails,
+// and a Windows host with a CLI that ships only a .cmd file. A sibling of hooks.mjs, which is at the file-length limit.
 const BUILD_BOX_ID = "4e1b7c52-9a0d-4f63-8c2e-5d7a1b3f9e04";
+const WIN_DESK_ID = "7a90d3e1-5c2b-4d18-9f46-2b8c0e5a1d73";
+const MCODE_CMD = "C:\\Users\\demo\\AppData\\Local\\Programs\\MiniMax\\mcode\\bin\\mcode.cmd";
 export const TRAVEL_LAPTOP_ID = "c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28";
 // Minutes before the scene clock (visual/scenes.json).
 const readAt = (minutes) => new Date(Date.parse("2026-10-01T09:00:00Z") - minutes * 60_000);
@@ -41,8 +43,12 @@ function detected(versions, dir, failed = []) {
   });
 }
 
-function withClis(host, versions, dir, minutes, failed) {
-  const clis = detected(versions, dir, failed);
+function withClis(host, versions, dir, minutes, failed, blocked = {}) {
+  const clis = detected(versions, dir, failed).map((cli) =>
+    cli.command in blocked
+      ? { ...cli, blocked: { path: blocked[cli.command], reason: "windows-script" } }
+      : cli,
+  );
   return {
     ...host,
     clis,
@@ -80,6 +86,14 @@ export async function stubCliStatus(context, { patchHosts, remoteHostId }) {
         INSTALLED,
         "/home/demo/.local/bin",
         180,
+      ),
+      withClis(
+        { ...remote, id: WIN_DESK_ID, name: "win-desk", health: "online", platform: "win32" },
+        bare,
+        "/c/Users/demo/.local/bin",
+        3,
+        [],
+        { mcode: MCODE_CMD },
       ),
     ];
   });

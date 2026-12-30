@@ -374,7 +374,14 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
     }
     app.hostAgentTracker?.record(lacking, {
       capabilities: null,
-      clis: detectedClis(["claude"]),
+      clis: [
+        ...detectedClis(["claude"]),
+        {
+          ...detectedClis(["mcode"])[0],
+          available: false,
+          blocked: { path: "C:\\x\\mcode.cmd", reason: "windows-script" },
+        },
+      ],
       mullionVersion: "0.1.0",
     });
     // The primary's own list is read on demand (a real login-shell probe);
@@ -393,6 +400,10 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
     });
     expect(decision.considered.map((c) => c.hostId)).toContain(unknown);
     expect(decision.hostId).toBe(unknown);
+    expect(previewPlacement(app, { project, requiredAgent: "mcode" }).excluded).toContainEqual({
+      hostId: lacking,
+      reason: "this host has the mcode CLI installed but can't launch it",
+    });
     expect(decision.reason).toContain("agent list unknown");
 
     // No required CLI: the same host is a candidate again.

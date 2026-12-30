@@ -136,6 +136,26 @@ describe("SessionLauncher — which hosts have the CLI (#4885)", () => {
     expect(posted).toHaveLength(0);
   });
 
+  it("says a CLI that can't be launched is installed, not missing (#4886)", async () => {
+    const clis: DetectedAgent[] = [
+      {
+        ...detectedClis(["mcode"])[0],
+        available: false,
+        path: null,
+        blocked: { path: "C:\\x\\mcode.cmd", reason: "windows-script" },
+      },
+    ];
+    refreshed = () => jsonResponse(200, { clis });
+    const user = setup([host("local", "local", [], { isLocal: true, clis }), MAC, PI_BOX]);
+    await user.click(await screen.findByRole("radio", { name: /mcode/ }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This server has the mcode CLI installed but can't launch it, last checked 4m ago.",
+    );
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText(/this server still can't launch mcode/)).toBeInTheDocument();
+    expect(posted).toHaveLength(0);
+  });
+
   it("repeats a launch the server refused, with the same options, once", async () => {
     createSession = () =>
       posted.length === 1

@@ -145,7 +145,16 @@ describe("host agent tracker (issue #2240)", () => {
       {},
     ],
   ])("summarizeHostClis: %s", (_name, clis, agents, agentVersions) => {
-    expect(summarizeHostClis(clis)).toEqual({ agents, agentVersions });
+    expect(summarizeHostClis(clis)).toEqual({ agents, agentVersions, blocked: [] });
+  });
+
+  it("lists a CLI that can't be launched apart from the usable ones (#4886)", () => {
+    const blocked = { path: "C:\\x\\mcode.cmd", reason: "windows-script" as const };
+    expect(summarizeHostClis([{ ...agent("mcode", false), blocked }])).toEqual({
+      agents: [],
+      agentVersions: {},
+      blocked: ["mcode"],
+    });
   });
 
   it("goes stale after the TTL, and when nothing is cached", () => {
@@ -189,6 +198,7 @@ describe("host agent tracker (issue #2240)", () => {
     expect(summarizeHostClis(tracker.get("old")?.clis)).toEqual({
       agents: ["claude"],
       agentVersions: {},
+      blocked: [],
     });
   });
 

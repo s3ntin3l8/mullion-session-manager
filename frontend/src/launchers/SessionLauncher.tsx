@@ -920,7 +920,7 @@ function LauncherNewSession({
           hostId={missing.hostId}
           hostName={hostLabel(missing.hostId, hosts)}
           cli={missing.cli}
-          checkedAt={hosts.find((h) => h.id === missing.hostId)?.agentsCheckedAt}
+          host={hosts.find((h) => h.id === missing.hostId)}
           hint={hint}
           onFound={missing.retry}
         />

@@ -73,12 +73,16 @@ const LEGACY_PROTOCOL: HostProtocol = { ...LEGACY_BASELINE, legacy: true };
  * `agents` is `null` (UNKNOWN) when the list is, and when an agent CLI's probe
  * FAILED: listing the host without that CLI would make placement refuse it
  * until the next re-read. A failed shell probe says nothing about the CLIs.
+ *
+ * `blocked` names the CLIs that are installed but can't be launched; they are
+ * not in `agents`.
  */
 export function summarizeHostClis(clis: readonly DetectedAgent[] | null | undefined): {
   agents: string[] | null;
   agentVersions: Record<string, string> | null;
+  blocked: string[];
 } {
-  if (!clis) return { agents: null, agentVersions: null };
+  if (!clis) return { agents: null, agentVersions: null, blocked: [] };
   const found = clis.filter((c) => c.kind === "agent");
   const usable = found.filter((c) => c.available);
   const failed = found.some((c) => !c.available && c.probeError !== undefined);
@@ -87,6 +91,7 @@ export function summarizeHostClis(clis: readonly DetectedAgent[] | null | undefi
     agentVersions: Object.fromEntries(
       usable.flatMap((c) => (c.version ? [[c.command, c.version]] : [])),
     ),
+    blocked: found.filter((c) => c.blocked).map((c) => c.command),
   };
 }
 

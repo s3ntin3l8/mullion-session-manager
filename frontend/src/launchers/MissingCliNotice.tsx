@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, LOCAL_HOST_ID, RateLimitedError } from "../api/index.js";
+import type { Host } from "../api/index.js";
 import { formatRelativeAge } from "../relativeTime.js";
 import { useDashboardStore } from "../store/index.js";
 
@@ -11,15 +12,15 @@ export function MissingCliNotice({
   hostId,
   hostName,
   cli,
-  checkedAt,
+  host,
   hint,
   onFound,
 }: {
   hostId: string;
   hostName: string;
   cli: string;
-  /** When the host's CLIs were last read (ISO); absent while unknown. */
-  checkedAt?: string | null;
+  /** The store's row: what the host's CLIs read and when. */
+  host?: Host;
   // Which hosts to pick instead; absent when there is nothing to suggest.
   hint?: string;
   onFound: () => void;
@@ -34,6 +35,9 @@ export function MissingCliNotice({
     };
   }, []);
 
+  // Installed, but no session can start it (`DetectedAgent.blocked`).
+  const blocked = host?.clis?.some((c) => c.command === cli && c.blocked);
+
   const check = async () => {
     if (checking) return;
     setChecking(true);
@@ -45,8 +49,10 @@ export function MissingCliNotice({
       // server accepts the launch (summarizeHostClis reports `agents: null`).
       const missing =
         !!clis && !clis.some((c) => c.command === cli && (c.available || c.probeError));
-      if (missing) setResult(`Checked again: ${hostName} still has no ${cli} CLI.`);
-      else onFound();
+      if (!missing) onFound();
+      else if (clis.some((c) => c.command === cli && c.blocked)) {
+        setResult(`Checked again: ${hostName} still can't launch ${cli}.`);
+      } else setResult(`Checked again: ${hostName} still has no ${cli} CLI.`);
       await useDashboardStore.getState().refreshHosts();
     } catch (err) {
       console.debug("[launch] check again failed", err);
@@ -65,8 +71,11 @@ export function MissingCliNotice({
   return (
     <div className="session-launcher-error session-launcher-missing" role="alert">
       <span>
-        {hostId === LOCAL_HOST_ID ? "This server" : hostName} has no {cli} CLI
-        {checkedAt && `, last checked ${formatRelativeAge(Date.parse(checkedAt))}`}. {hint}
+        {hostId === LOCAL_HOST_ID ? "This server" : hostName}{" "}
+        {blocked ? `has the ${cli} CLI installed but can't launch it` : `has no ${cli} CLI`}
+        {host?.agentsCheckedAt &&
+          `, last checked ${formatRelativeAge(Date.parse(host.agentsCheckedAt))}`}
+        . {hint}
         {result && <span className="session-launcher-missing-result">{result}</span>}
       </span>
       <button
