@@ -31,6 +31,10 @@
 
 set -u
 
+# cmd.exe starts Git for Windows' `sh.exe` (the PermissionRequest hook) without
+# its own tools on PATH, so `sed` and `head` below would not be found.
+PATH="${PATH:-}:/usr/bin"
+
 # The handoff file: Mullion's mcode adapter writes it per session, at
 # exactly the path this session's TMPDIR points at.
 #
@@ -58,9 +62,11 @@ fi
 # Minimal JSON field extraction — no jq dependency (mcode's hook child has a
 # minimal PATH). The handoff file is written by Mullion itself with a fixed
 # shape, one field per line, so a line-oriented read is sufficient and safe.
+# The last sed undoes JSON's backslash escapes: a Windows pipe name and path
+# are full of them.
 read_field() {
   # $1 = json key
-  sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$HANDOFF_FILE" | head -n 1
+  sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$HANDOFF_FILE" | head -n 1 | sed 's/\\\(.\)/\1/g'
 }
 
 SOCKET_PATH="$(read_field socket)"
