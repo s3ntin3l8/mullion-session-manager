@@ -110,7 +110,7 @@ open and the epic is not closed.
 There is one preview, when every part is merged and the checks have passed:
 after steps 1-3 of section 5, also for an epic without visible changes. An
 earlier one happens only if the approved plan names it: after which part, and
-why it is needed, such as a design that the following parts build on. A merged
+why it is needed — a design that the following parts build on. A merged
 part is never a reason to stop, and neither is a changed preview note. After
 Continue, work on until the next stop the plan names, or the end. Before that,
 stop only when you need a decision (`--kind question`), and ask just that.

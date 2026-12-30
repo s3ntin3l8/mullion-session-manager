@@ -417,6 +417,7 @@
     "frontend/src/BrowserShell.tsx",
     "frontend/src/BrowserPanel.tsx",
     "frontend/src/BrowserOpenExternal.tsx",
+    "frontend/src/lib/browserOpenExternal.ts",
     "frontend/src/right-sidebar/BrowserSidebarView.tsx"
   ]
 }

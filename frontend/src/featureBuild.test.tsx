@@ -143,7 +143,12 @@ describe("a feature build's card", () => {
     ["works", {}, "Working", false],
     ["waits for parts", { featureWorkerIdle: true }, "Waiting for parts", false],
     ["stops for a preview", { featureStopKind: "preview" }, "Waiting for you", true],
-    ["is in its final review", { status: "reviewing" }, "", false],
+    [
+      "is in its final review",
+      { status: "reviewing", prNumber: 12, parentIssueNumber: 3, parentIssueRepo: "o/r" },
+      "",
+      false,
+    ],
   ])("has one count and one orchestrator line while it %s", (_, over, line, warn) => {
     const task = build({ sessionId: 5, subIssueTotal: 9, subIssueCompleted: 0, ...over });
     seed([task]);
@@ -180,7 +185,7 @@ describe("a feature build's card", () => {
     const titles = [...detail.querySelectorAll(".sb-sec-name")].map((s) => s.textContent);
     expect(titles).toEqual(
       over.status
-        ? ["Parts", "Review", "Rounds", "Details", "Timeline"]
+        ? ["Parts", "Pull request", "Review", "Rounds", "Details", "Hierarchy", "Timeline"]
         : ["Parts", "Rounds", "Details", "Timeline"],
     );
   });
@@ -349,6 +354,27 @@ describe("a preview stop", () => {
       slug: "s",
       branch: "mullion/task-70",
     });
+  });
+
+  it("says the preview is installing its dependencies", async () => {
+    let finish!: (p: typeof preview) => void;
+    prPreview.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const setups = vi.spyOn(api, "listDockSetups").mockResolvedValue([
+      {
+        projectId: 3,
+        hostId: "local",
+        dockControlId: null,
+        branch: "mullion/task-70",
+        startedAt: 1,
+      },
+    ]);
+    render(<FeatureStopReply task={atPreview()} />);
+    await click();
+    await screen.findByRole("button", { name: "Installing dependencies…" }, { timeout: 4000 });
+    finish(preview);
+    await screen.findByRole("button", { name: "Open preview" });
+    expect(openPreview).toHaveBeenCalled();
+    setups.mockRestore();
   });
 
   it("uses the task's branch while there is no pull request", async () => {

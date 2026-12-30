@@ -704,10 +704,9 @@ needing you. Its session strip reads "Orchestrator": "Working", "Waiting for
 parts" or "Waiting for you". The task's detail lists the parts by state (title,
 sub-issue, pull request, child session; merged ones collapsed), and shows a
 Review section once the review of the whole feature has started.
-At a stop it also shows the
-orchestrator's note (as markdown), a feedback field and **Continue** (with or
-without text), so no terminal is needed. At a preview stop it also has **Open
-preview**: the same branch preview as "Preview this PR", of the feature pull
+At a stop it also shows the orchestrator's note (as markdown), a feedback field
+and **Continue** (with or without text), so no terminal is needed. At a preview
+stop it also has **Open preview**: the same branch preview as "Preview this PR", of the feature pull
 request, or of the feature branch while there is none. It opens in the browser
 pane and needs a dock control that serves previews; without one, the card says so
 and links to the project's Dock settings. A held sub-issue reads "Waits for the feature build of
@@ -1327,9 +1326,9 @@ round is a task session (or, in a feature build, a part's child), and `session_u
   example "CI fix · Working". The status is cut first when space is short, and
   the tooltip adds the model. A session with no recorded round still reads
   "worker". The review strip is unchanged.
-- **Task detail.** The **Rounds** section, above Timeline, has one row per task
-  session, oldest first: round, agent, model, tokens, start time and how long
-  the session ran, plus a total for the task. A row opens its session while
+- **Task detail.** The **Rounds** section, above Timeline (above Details for a
+  feature build), has one row per task session, oldest first: round, agent,
+  model, tokens, start time and how long the session ran, plus a total for the task. A row opens its session while
   that still exists. It reads `GET /api/tasks/:id/usage` when the section is
   open, and again when the task's sessions, status or Hermes run change.
   A feature build has one line for the orchestrator (all its worker rounds

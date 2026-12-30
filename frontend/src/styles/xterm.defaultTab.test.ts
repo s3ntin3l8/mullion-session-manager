@@ -6,8 +6,14 @@ const files = import.meta.glob(["./xterm.css", "./terminal.css"], {
   query: "?raw",
   import: "default",
 }) as Record<string, string>;
-const css = files["./xterm.css"]!;
-const terminalCss = files["./terminal.css"]!;
+// A rule quoted in a comment is not a rule.
+const uncomment = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
+// Without its @media blocks: these rules must apply on desktop too.
+const css = uncomment(files["./xterm.css"]!).replace(
+  /@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g,
+  "",
+);
+const terminalCss = uncomment(files["./terminal.css"]!);
 
 // jsdom has no layout, so this pins the CSS contract that keeps a default
 // tab's close button inside a tab narrower than its title.

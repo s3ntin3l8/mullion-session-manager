@@ -116,6 +116,7 @@ export function TaskModelControls({
   onUpdate,
   section,
   variant,
+  workerWord = "Worker",
 }: {
   task: Task;
   // The agent ids the worker and reviewer resolve to; reviewerAgent is null
@@ -132,6 +133,8 @@ export function TaskModelControls({
   section?: "worker" | "reviewer";
   // "sidebar": label in the sb-kv column, controls stretched to the cell.
   variant?: "sidebar";
+  // What the panel calls the worker, for the model field's accessible name.
+  workerWord?: string;
 }) {
   const sidebar = variant === "sidebar";
   const [error, setError] = useState<string | null>(null);
@@ -155,7 +158,7 @@ export function TaskModelControls({
         <ModelField
           key={`model-${workerCli}`}
           label="Model"
-          aria="Worker model"
+          aria={`${workerWord} model`}
           cli={workerCli}
           role="implementer"
           value={task.modelOverride ?? null}

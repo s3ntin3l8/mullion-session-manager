@@ -659,9 +659,9 @@ export function BrowserPanel({
         state.retryable !== false;
       return withToolbar(
         <div className="browser-panel-empty">
-          {state.noAddress ? (
+          {state.noAddress && projectId !== undefined ? (
             <BrowserPanelNoAddress
-              projectId={projectId!}
+              projectId={projectId}
               detected={!!detectedDevServerPort}
               message={state.message}
             />
