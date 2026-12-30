@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { appVersion } from "./app-version.js";
-import { getCachedAgents, type DetectedAgent } from "./agent-detect.js";
+import { getAgentsReadAt, getCachedAgents, type DetectedAgent } from "./agent-detect.js";
+import { createForcedRead } from "./forced-read.js";
 import { getSessionEnvInfo, type SessionEnvInfo } from "./user-shell-env.js";
 import { getCachedCapabilities } from "./host-capabilities.js";
 import {
@@ -48,7 +49,10 @@ export interface HostAgentEntry {
    * renewal while a refresh is pending (issue #2596); false/absent once read.
    */
   protocolStale?: boolean;
+  /** Drives the re-read TTL; 0 forces one. */
   checkedAt: number;
+  /** When `clis` was read (#4881); unlike `checkedAt`, never reset to force a re-read. */
+  clisReadAt?: number;
 }
 
 /**
@@ -111,7 +115,37 @@ export class HostAgentTracker {
 
   record(hostId: string, entry: Omit<HostAgentEntry, "checkedAt">, now = Date.now()): void {
     if (entry.protocol) this.protocolReadFailures.delete(hostId);
-    this.entries.set(hostId, { ...entry, checkedAt: now });
+    const prev = this.entries.get(hostId);
+    const { clis, clisReadAt = now } = entry;
+    // A forced read that landed meanwhile is newer than this list: keep it.
+    const list =
+      prev?.clisReadAt !== undefined && prev.clisReadAt > clisReadAt
+        ? { clis: prev.clis, clisReadAt: prev.clisReadAt }
+        : { clis, clisReadAt };
+    this.entries.set(hostId, { ...entry, ...list, checkedAt: now });
+  }
+
+  /**
+   * A forced read's list (#4881): only the list and its time change. A host
+   * with no entry yet stays due for its first full read.
+   */
+  recordClis(hostId: string, clis: DetectedAgent[], now = Date.now()): void {
+    const prev = this.entries.get(hostId) ?? {
+      capabilities: null,
+      mullionVersion: null,
+      checkedAt: 0,
+    };
+    this.entries.set(hostId, { ...prev, clis, clisReadAt: now });
+  }
+
+  /** `clis` and `agentsCheckedAt` as `GET /api/hosts` reports them. */
+  cliList(hostId: string): { clis: DetectedAgent[] | null; agentsCheckedAt: string | null } {
+    const entry = this.entries.get(hostId);
+    const readAt = entry?.clis ? entry.clisReadAt : undefined;
+    return {
+      clis: entry?.clis ?? null,
+      agentsCheckedAt: readAt === undefined ? null : new Date(readAt).toISOString(),
+    };
   }
 
   /**
@@ -255,6 +289,7 @@ async function readRemoteHostAgents(
   // Started first and read off the critical path (#3511): a cold agent's Xcode
   // probe can take minutes, and the agent list and protocol must not wait.
   const capabilitiesRead = startCapabilitiesRead(tracker, client, hostId);
+  const clisReadAt = Date.now();
   let clis: DetectedAgent[] | null = null;
   try {
     clis = await client.config.agents();
@@ -312,6 +347,7 @@ async function readRemoteHostAgents(
   if (tracker.epoch(hostId) !== epoch) return;
   tracker.record(hostId, {
     clis,
+    clisReadAt,
     capabilities,
     sessionEnv,
     mullionVersion,
@@ -319,6 +355,29 @@ async function readRemoteHostAgents(
     protocol,
     protocolStale,
   });
+}
+
+const forcedReads = new WeakMap<HostAgentTracker, (hostId: string) => Promise<void>>();
+
+/**
+ * Asks a remote host's agent to detect its CLIs again and records the list, so
+ * placement sees a new CLI at once (#4881). Throws what the agent call throws,
+ * keeping the previous list.
+ */
+export function forceReadHostClis(app: FastifyInstance, hostId: string): Promise<void> {
+  const tracker = app.hostAgentTracker;
+  if (!tracker) return Promise.resolve();
+  let read = forcedReads.get(tracker);
+  if (!read) {
+    read = createForcedRead(async (id) => {
+      const epoch = tracker.epoch(id);
+      const clis = await getRemoteHostClient(app, id).config.refreshAgents();
+      // A new credential or address: this list describes the OLD agent.
+      if (tracker.epoch(id) === epoch) tracker.recordClis(id, clis);
+    });
+    forcedReads.set(tracker, read);
+  }
+  return read(hostId);
 }
 
 // Per app: tests (and nothing else) build many Fastify instances in one process.
@@ -336,6 +395,7 @@ export function refreshLocalAgents(app: FastifyInstance): void {
   localRefreshing.add(app);
   getCachedAgents()
     .then(async (detected) => {
+      const clisReadAt = getAgentsReadAt();
       // A capabilities failure must not discard the agent list.
       const capabilities = await getCachedCapabilities(app).catch((err: unknown) => {
         app.log.debug({ err }, "[host-agents] local capability detection failed");
@@ -343,6 +403,7 @@ export function refreshLocalAgents(app: FastifyInstance): void {
       });
       tracker.record(LOCAL_HOST_ID, {
         clis: detected,
+        clisReadAt,
         capabilities,
         sessionEnv: getSessionEnvInfo(),
         mullionVersion: appVersion,
@@ -360,9 +421,15 @@ export function refreshLocalAgents(app: FastifyInstance): void {
 /**
  * Re-reads a host's protocol soon after it re-registered or was updated: marks
  * the old reading stale (still served meanwhile), then refreshes best-effort (the agent may still be coming
- * back, in which case the stale entry makes the next heartbeat retry).
+ * back, in which case the stale entry makes the next heartbeat retry). A read
+ * already running may have asked the old process, so another follows it.
  */
 export function refreshHostProtocolSoon(app: FastifyInstance, hostId: string): void {
+  const running = app.hostAgentTracker?.inflight.get(hostId);
+  if (running) {
+    const again = () => refreshHostProtocolSoon(app, hostId);
+    void running.then(again, again);
+  }
   app.hostAgentTracker?.markProtocolStale(hostId);
   void refreshRemoteHostAgents(app, hostId).catch((err: unknown) => {
     app.log.debug({ err, hostId }, "[host-agents] protocol refresh failed");

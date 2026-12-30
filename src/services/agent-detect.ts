@@ -1,3 +1,4 @@
+import { createForcedRead } from "./forced-read.js";
 import { runLoginShell, runLoginShellDetailed } from "./login-shell.js";
 import {
   getUserShellEnvStatus,
@@ -157,7 +158,7 @@ const CACHE_TTL_MS = 60_000;
 // unverified PATH still runs the version shells too.
 const FAILED_PROBE_TTL_MS = 10_000;
 
-let cache: { data: DetectedAgent[]; expiresAt: number } | null = null;
+let cache: { data: DetectedAgent[]; expiresAt: number; readAt: number } | null = null;
 // One shared in-flight probe batch: concurrent misses and background
 // refreshes all await the same promise instead of each spawning their own
 // set of login shells.
@@ -172,7 +173,7 @@ function refreshAgents(): Promise<DetectedAgent[]> {
     .then((data) => {
       const failed = data.some((a) => a.kind === "agent" && a.probeError);
       const ttl = failed ? FAILED_PROBE_TTL_MS : CACHE_TTL_MS;
-      cache = { data, expiresAt: Date.now() + ttl };
+      cache = { data, expiresAt: Date.now() + ttl, readAt: Date.now() };
       return data;
     })
     .finally(() => {
@@ -181,17 +182,26 @@ function refreshAgents(): Promise<DetectedAgent[]> {
   return refreshPromise;
 }
 
+let forcedRead = createForcedRead(rescanAgents);
+
+function rescanAgents(): Promise<DetectedAgent[]> {
+  // An explicit rescan: the user may just have edited their rc file.
+  invalidateUserShellEnv();
+  return refreshAgents();
+}
+
+/** When the list `getCachedAgents` currently answers with was read. */
+export function getAgentsReadAt(): number | undefined {
+  return cache?.readAt;
+}
+
 /** Stale-while-revalidate: once anything is cached, callers get it back
  * immediately and an expired entry only triggers a single background
  * re-probe. Only the very first call (nothing cached yet) or an explicit
  * `forceRefresh` waits on the login-shell probes — otherwise every palette
  * open after the 60s TTL would block on them. */
 export async function getCachedAgents(forceRefresh = false): Promise<DetectedAgent[]> {
-  if (forceRefresh) {
-    // An explicit rescan: the user may just have edited their rc file.
-    invalidateUserShellEnv();
-    return refreshAgents();
-  }
+  if (forceRefresh) return forcedRead("", refreshPromise);
   if (cache) {
     if (cache.expiresAt <= Date.now()) {
       // Best-effort — detectAgents' probes never reject, but don't let an
@@ -207,4 +217,5 @@ export async function getCachedAgents(forceRefresh = false): Promise<DetectedAge
 export function clearAgentsCacheForTests(): void {
   cache = null;
   refreshPromise = null;
+  forcedRead = createForcedRead(rescanAgents);
 }

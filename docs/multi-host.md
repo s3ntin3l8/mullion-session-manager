@@ -564,6 +564,15 @@ worker's and the reviewer's CLI on the host. A host whose list is **unknown**
 placement reason says `agent list unknown`. A chosen agent running an older
 Mullion than the primary is flagged `(agent vX, older than the primary)`.
 
+The list is also re-read when a host's agent channel becomes ready, so an agent
+that restarted too quickly to be seen offline is not judged on its old list.
+`POST /api/hosts/:id/agents/refresh` (rate-limited; `local` works too) detects
+the CLIs again right now, resolving the interactive `PATH` afresh, and answers
+`{ clis, agentsCheckedAt }`. An agent without the `agent-refresh` operation is
+refused with "update this host" (501), an unreachable one with 503; both keep
+the last known list. `agentsCheckedAt` in `GET /api/hosts` is when the list was
+last read (null while unknown), and keeps that time while the host is offline.
+
 Each CLI's own version is carried beside the binary list: `agentVersions` in
 `GET /api/hosts` is keyed like `agents`, and is recorded by the same detection
 pass (`/internal/agents`) that finds the binary. The host's settings

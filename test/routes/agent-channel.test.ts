@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { WebSocket as NodeWebSocket } from "ws";
-import type { FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import { buildTestApp } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { eq } from "drizzle-orm";
@@ -14,11 +14,17 @@ import {
   revokeMachineIdentity,
 } from "../../src/services/host-registry.js";
 import { overrideCredentialRecheckForTests } from "../../src/routes/agent-channel.js";
-import { isChannelHostBound } from "../../src/services/agent-channel-tunnel.js";
+import {
+  AGENT_CHANNEL_MAX_CHANNELS,
+  isChannelHostBound,
+  serveChannelRequest,
+} from "../../src/services/agent-channel-tunnel.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
 import { appVersion } from "../../src/services/app-version.js";
 import { AgentChannelCloseCode } from "../../src/shared/agent-channel.js";
 import { waitUntil } from "../helpers/wait-until.js";
+import { detectedClis } from "../helpers/detected-clis.js";
+import { createMuxConnection } from "../../src/services/ssh-agent-mux.js";
 
 const tmpDb = path.join(os.tmpdir(), `agent-channel-test-${process.pid}.db`);
 
@@ -433,6 +439,43 @@ describe("GET /ws/agent-channel (#2450)", () => {
     expect(sharedWarnings()).toHaveLength(1);
     expect(JSON.stringify(sharedWarnings()[0])).not.toContain(id.credential);
     expect(sharedWarnings()[0][0]).toEqual({ hostId: id.hostId });
+  });
+
+  // Issue #4881 — an agent that restarts before the heartbeat notices.
+  it("re-reads a host's CLIs when its channel is ready again", async () => {
+    const id = enroll();
+    let clis = detectedClis(["claude"]);
+    const agent = Fastify();
+    agent.get("/internal/agents", async () => clis);
+    await agent.ready();
+    const connect = async () => {
+      const ws = dial();
+      await opened(ws);
+      // The mux attaches in the `ready` handler itself, so the primary's first
+      // frames, which can arrive in the same packet, are not lost.
+      ws.once("message", () => {
+        const mux = createMuxConnection(ws as never, {
+          channelIdParity: "odd",
+          maxChannels: AGENT_CHANNEL_MAX_CHANNELS,
+        });
+        mux.onChannel((channel) => serveChannelRequest(agent, channel, "t"));
+      });
+      ws.send(JSON.stringify(authFrame(id)));
+      await waitUntil(() => app.hostAgentTracker?.cliList(id.hostId).clis?.length === clis.length);
+      return ws;
+    };
+    (await connect()).close();
+    await waitUntil(() => !app.agentChannels.has(id.hostId));
+    clis = detectedClis(["claude", "codex"]);
+    await connect();
+    await agent.close();
+  });
+
+  it("does not read the CLIs of a host awaiting approval", async () => {
+    const id = enroll();
+    app.db.update(hosts).set({ approvedAt: null }).where(eq(hosts.id, id.hostId)).run();
+    await handshake(authFrame(id));
+    expect(app.hostAgentTracker?.refreshing.has(id.hostId)).toBe(false);
   });
 
   it("drops the entry when the agent disconnects", async () => {

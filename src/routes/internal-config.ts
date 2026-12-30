@@ -624,4 +624,8 @@ export function registerConfigRoutes(app: FastifyInstance): void {
   app.get("/internal/agents", INTERNAL_RATE_LIMIT, async () => {
     return getCachedAgents();
   });
+
+  app.post("/internal/agents/refresh", INTERNAL_RATE_LIMIT, async () => {
+    return getCachedAgents(true);
+  });
 }
