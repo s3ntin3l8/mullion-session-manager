@@ -213,7 +213,7 @@ describe("mcodeAdapter.initialPromptArgs / resumeSessionArgs", () => {
 });
 
 describe("buildMcodeHooksJson", () => {
-  const json = buildMcodeHooksJson("/host/shim.sh");
+  const json = buildMcodeHooksJson("/host/shim.sh", "linux");
   const parsed = JSON.parse(json);
 
   it("declares the Claude Code event names Mullion consumes", () => {
@@ -293,12 +293,29 @@ describe("buildMcodeHooksJson", () => {
   });
 
   it("is byte-identical across calls (no per-session data in the plugin)", () => {
-    expect(buildMcodeHooksJson("/host/shim.sh")).toBe(json);
+    expect(buildMcodeHooksJson("/host/shim.sh", "linux")).toBe(json);
   });
 });
 
+describe("the win32 hook command (issue #4897)", () => {
+  it.each([buildMcodeHooksJson, buildMcodePermissionHooksJson])(
+    "names sh, passes the shim with forward slashes and fails open",
+    (build) => {
+      const { hooks } = JSON.parse(build("C:\\Users\\a b\\shim.sh", "win32"));
+      for (const [event, entries] of Object.entries(hooks)) {
+        const [{ command }] = (entries as Array<{ hooks: Array<{ command: string }> }>)[0].hooks;
+        expect(command).toMatch(
+          new RegExp(
+            `^"[^"]*sh(\\.exe)?" "C:/Users/a b/shim\\.sh" mcode ${event} \\|\\| echo \\{\\}$`,
+          ),
+        );
+      }
+    },
+  );
+});
+
 describe("buildMcodePermissionHooksJson — the CODEX-format plugin (issue #1814)", () => {
-  const json = buildMcodePermissionHooksJson("/host/shim.sh");
+  const json = buildMcodePermissionHooksJson("/host/shim.sh", "linux");
   const parsed = JSON.parse(json);
 
   it("declares PermissionRequest and NOTHING else", () => {
@@ -349,7 +366,7 @@ describe("buildMcodePermissionHooksJson — the CODEX-format plugin (issue #1814
   });
 
   it("is byte-identical across calls (no per-session data in the plugin)", () => {
-    expect(buildMcodePermissionHooksJson("/host/shim.sh")).toBe(json);
+    expect(buildMcodePermissionHooksJson("/host/shim.sh", "linux")).toBe(json);
   });
 });
 

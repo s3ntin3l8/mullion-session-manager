@@ -89,6 +89,7 @@ import {
 } from "./shared.js";
 import { runLoginShell } from "../login-shell.js";
 import { writeUserConfig } from "./write-user-config.js";
+import { forwarderHookCommand } from "./forwarder-shim.js";
 
 /** The adapter's stable id — also the `<agent>` argv the shared forwarder
  * receives, so forwarder-core.mjs can dispatch to `mapMcodeEvent`. */
@@ -374,35 +375,34 @@ export function matchesMcodeCommand(command: string): boolean {
  * plugin directory is host-global. The per-session socket/token/forwarder path
  * travels in the handoff file the shim reads at run time.
  *
- * Exported for tests. Pure, no I/O. */
+ * `<agent> <kind>` is NOT optional: the forwarder bails out silently when
+ * either argv is missing.
+ *
+ * POSIX: mcode runs the command through `sh -c`, so the shim runs through its
+ * shebang — never `node <shim>`, which fails with ERR_UNKNOWN_FILE_EXTENSION
+ * and silently disables every hook (PR #1793).
+ *
+ * Windows: mcode runs a CLAUDE-format command with Git Bash's `bash -c` and a
+ * CODEX-format one with `cmd.exe`, which cannot run a `.sh` file. The command
+ * agy gets names `sh.exe` itself and reads the same in both (issue #4897).
+ *
+ * Pure apart from finding `sh.exe` on Windows. */
 function mcodeHookEntry(
   shimPath: string,
   event: string,
-  matcher?: string,
+  platform: NodeJS.Platform,
   timeout = 10,
-): { matcher?: string; hooks: Array<{ type: "command"; command: string; timeout: number }> } {
-  // The forwarder is invoked as `<agent> <kind>` (see forwarder.mjs's own
-  // header) — `kind` is the hook EVENT name, and it is NOT optional: the
-  // forwarder bails out (silently, no message) when either argv is missing.
-  // So every entry's command carries its own event name, exactly like
-  // claude-code.ts's hookEntry does.
-  //
-  // The command invokes the SHIM directly — NOT `node <shim>`. The shim is a
-  // POSIX shell script with a `#!/bin/sh` shebang, and mcode runs the command
-  // through `sh -c`, so the shell executes it via its shebang. Prefixing it
-  // with node would ask node to load a `.sh` file and die with
-  // ERR_UNKNOWN_FILE_EXTENSION — which would silently disable every hook
-  // (Hermes review, PR #1793). The shim resolves node ITSELF at run time
-  // (the handoff file's `nodePath`, falling back to PATH), so nothing is
-  // lost by not naming node here.
+): { hooks: Array<{ type: "command"; command: string; timeout: number }> } {
   return {
-    ...(matcher ? { matcher } : {}),
     hooks: [
       {
         type: "command" as const,
         // Stop hands delivery to a detached worker. Replace the hook shell
         // so the forwarder can monitor the agent's PID across that handoff.
-        command: `${event === "Stop" ? "exec " : ""}${JSON.stringify(shimPath)} ${MCODE_ADAPTER_NAME} ${event}`,
+        command:
+          platform === "win32"
+            ? forwarderHookCommand(MCODE_ADAPTER_NAME, event, shimPath, platform)
+            : `${event === "Stop" ? "exec " : ""}${JSON.stringify(shimPath)} ${MCODE_ADAPTER_NAME} ${event}`,
         // Timeout in SECONDS (mcode's own hook schema says so).
         //
         // mcode clamps a DECLARED timeout to at most 10 seconds: its own
@@ -436,27 +436,30 @@ function mcodeHookEntry(
  * names and matchers are written against.
  *
  * Exported for tests. Pure, no I/O. */
-export function buildMcodeHooksJson(shimPath: string): string {
+export function buildMcodeHooksJson(
+  shimPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const hooks: Record<string, unknown[]> = {
-    SessionStart: [mcodeHookEntry(shimPath, "SessionStart")],
-    UserPromptSubmit: [mcodeHookEntry(shimPath, "UserPromptSubmit")],
-    PreToolUse: [mcodeHookEntry(shimPath, "PreToolUse")],
+    SessionStart: [mcodeHookEntry(shimPath, "SessionStart", platform)],
+    UserPromptSubmit: [mcodeHookEntry(shimPath, "UserPromptSubmit", platform)],
+    PreToolUse: [mcodeHookEntry(shimPath, "PreToolUse", platform)],
     PostToolUse: [
       // File-editing tools → file_change (the forwarder maps these).
       {
         matcher: "Write|Edit|MultiEdit|NotebookEdit",
-        ...mcodeHookEntry(shimPath, "PostToolUse"),
+        ...mcodeHookEntry(shimPath, "PostToolUse", platform),
       },
       // Bash → git_branch detection, same as Claude Code's own split.
       {
         matcher: "Bash",
-        ...mcodeHookEntry(shimPath, "PostToolUse"),
+        ...mcodeHookEntry(shimPath, "PostToolUse", platform),
       },
     ],
-    Stop: [mcodeHookEntry(shimPath, "Stop")],
+    Stop: [mcodeHookEntry(shimPath, "Stop", platform)],
     // SessionEnd gets a short timeout: mcode itself budgets only a few
     // seconds for it (its own per-event budget), and it is fire-and-forget.
-    SessionEnd: [mcodeHookEntry(shimPath, "SessionEnd", undefined, 2)],
+    SessionEnd: [mcodeHookEntry(shimPath, "SessionEnd", platform, 2)],
   };
 
   return JSON.stringify({ hooks }, null, 2);
@@ -487,9 +490,12 @@ export function buildMcodeHooksJson(shimPath: string): string {
  * timeout is an "ask", never a denial, in mcode's own hook-result handling).
  *
  * Exported for tests. Pure, no I/O. */
-export function buildMcodePermissionHooksJson(shimPath: string): string {
+export function buildMcodePermissionHooksJson(
+  shimPath: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const hooks: Record<string, unknown[]> = {
-    PermissionRequest: [mcodeHookEntry(shimPath, "PermissionRequest")],
+    PermissionRequest: [mcodeHookEntry(shimPath, "PermissionRequest", platform)],
   };
 
   return JSON.stringify({ hooks }, null, 2);
