@@ -317,7 +317,7 @@ describe("POST /api/sessions/:id/handoff", () => {
     ["offline", "offline"],
     ["parked", "parked/drained"],
     ["checkout", "the project has no checkout on a matching host"],
-    ["cli", "a matching host has no claude CLI"],
+    ["cli", "host Remote has no claude CLI, last checked "],
     ["approval", "host is awaiting approval"],
   ])("refuses a target with %s before export", async (reason, message) => {
     const {

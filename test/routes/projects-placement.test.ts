@@ -105,7 +105,7 @@ describe("projects route", () => {
     });
     expect(withCommand.json().excluded).toContainEqual({
       hostId,
-      reason: "no claude CLI on this host",
+      reason: "this host has no claude CLI",
     });
     const withShell = await app.inject({
       method: "GET",
