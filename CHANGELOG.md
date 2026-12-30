@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.104](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.103...v0.3.104) (2026-12-30)
+
+
+### Features
+
+* **tasks:** show on GitHub when a part of a feature build is merged ([c8ebbce](https://github.com/s3ntin3l8/mullion-session-manager/commit/c8ebbce839d5f97c04a473da052c215a06fcffd6))
+* **tasks:** treat an epic with the task label as a planned feature build ([0658a07](https://github.com/s3ntin3l8/mullion-session-manager/commit/0658a07251826f0ca7291756174044298a311032))
+* **uiux:** open a feature build's preview from its card and format the note ([9965c17](https://github.com/s3ntin3l8/mullion-session-manager/commit/9965c17f160963eabe93650ce915956f945e41c8))
+
+
+### Bug Fixes
+
+* **tasks:** count the child sessions of a feature build in its token usage ([43037c6](https://github.com/s3ntin3l8/mullion-session-manager/commit/43037c64ae158d85fad187c798d8115defd6828e)), refs [#4817](https://github.com/s3ntin3l8/mullion-session-manager/issues/4817)
+* **tasks:** name the part of every child in a feature build's rounds ([fc79857](https://github.com/s3ntin3l8/mullion-session-manager/commit/fc79857f46213c80e0ff5f1d3778ce793fc0988f))
+* **uiux:** give an epic's issue view one clear row of actions ([1e95d0d](https://github.com/s3ntin3l8/mullion-session-manager/commit/1e95d0d726f3268ba0424a6474fa8e3a38013ffc))
+* **uiux:** show a feature build as one on its card and in the task detail ([8c0eb5b](https://github.com/s3ntin3l8/mullion-session-manager/commit/8c0eb5ba7d1765b1d5d18de9b7b07d83f3bfebbf)), refs [#4818](https://github.com/s3ntin3l8/mullion-session-manager/issues/4818)
+
+
+### Performance Improvements
+
+* **git:** read a project's branches with one git call instead of four ([9a66e3a](https://github.com/s3ntin3l8/mullion-session-manager/commit/9a66e3a615bd0b0783172b1ecd1f8d0c93ecf9b8))
+
 ## [0.3.103](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.102...v0.3.103) (2026-12-29)
 
 
