@@ -386,6 +386,43 @@ describe("TerminalPane shared size", () => {
     expect(sizesSent()).toHaveLength(2);
   });
 
+  // A fresh page can open the terminal before the web font arrives: the fallback
+  // font's cells give this phone 52x40, the configured font's 46x38.
+  it("measures the cells again once the web font has loaded", async () => {
+    let fontArrived = () => {};
+    const load = () => new Promise<void>((resolve) => (fontArrived = resolve));
+    Object.defineProperty(document, "fonts", { configurable: true, value: { load } });
+    try {
+      const { term, resize } = mount();
+      let webFont = false;
+      let cells = { cols: 52, rows: 40 };
+      // As xterm does: it measures again only when the font option changes.
+      let family = term.options.fontFamily;
+      Object.defineProperty(term.options, "fontFamily", {
+        get: () => family,
+        set: (value) => {
+          family = value;
+          if (webFont) cells = { cols: 46, rows: 38 };
+        },
+      });
+      const fitAddon = getLatestFitAddonInstance();
+      fitAddon.proposeDimensions.mockImplementation(() => cells);
+      fitAddon.fit.mockImplementation(() => Object.assign(term, cells));
+      resize();
+      geometry(52, 40, false);
+      geometry(52, 40);
+
+      webFont = true;
+      await act(async () => fontArrived());
+
+      expect(sizesSent().at(-1)).toEqual({ type: "resize", cols: 46, rows: 38 });
+      expect([term.cols, term.rows]).toEqual([46, 38]);
+      expect(family).toBe("'Geist Mono', 'Geist Mono', monospace");
+    } finally {
+      Reflect.deleteProperty(document, "fonts");
+    }
+  });
+
   // An older agent names no floor (here 40x4): it applies each size raised to it.
   it.each([
     { own: [20, 3], grid: [40, 4], font: 8 },
