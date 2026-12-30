@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ApiError, api } from "./api/index.js";
-import type { Task } from "./api/index.js";
+import type { GitHubIssueDetail, Task } from "./api/index.js";
 import {
   featureBuildingText,
   featureProgress,
@@ -21,6 +21,7 @@ import { canStartNow } from "./tasksBoard.js";
 import { taskNextStep } from "./taskStatusModel.js";
 import { makeSession, makeTask } from "./test/fixtures.js";
 import { EpicDoNext } from "./unified-board/EpicDoNext.js";
+import { TaskActions } from "./TaskActions.js";
 import { FeatureBuildCardLines } from "./unified-board/FeatureBuildCardLines.js";
 import { TaskCard } from "./unified-board/TaskCard.js";
 
@@ -62,7 +63,13 @@ const build = (over: Partial<Task> = {}) =>
   });
 
 function seed(tasks: Task[]) {
-  useDashboardStore.setState({ tasks, taskMasterEnabled: true, refreshTasks, sessions: [] });
+  useDashboardStore.setState({
+    tasks,
+    taskMasterEnabled: true,
+    refreshTasks,
+    sessions: [],
+    githubCache: {},
+  });
 }
 
 beforeEach(() => {
@@ -227,7 +234,7 @@ describe("a planned feature build", () => {
     subIssueCompleted: 1,
   });
 
-  it("offers the build on its card and detail, without opening the card", async () => {
+  it("offers the build on its card, without opening the card", async () => {
     seed([planned]);
     const open = vi.fn();
     render(
@@ -269,16 +276,50 @@ describe("a planned feature build", () => {
     expect(featureControlState([task], "o/r", 7).canStart).toBe(false);
   });
 
-  it.each<[string, Partial<Task>, boolean, boolean]>([
-    ["cancelled without a branch", { status: "cancelled", branchName: null }, true, false],
-    ["cancelled with a branch", { status: "cancelled", branchName: "b" }, false, false],
-    ["in Backlog", {}, true, true],
-  ])("in the detail, %s", (_, over, button, text) => {
+  it("lists the epic's sub-issues in the detail's Parts card", async () => {
+    vi.spyOn(api, "getProjectIssue").mockResolvedValue({
+      subIssues: [
+        { number: 8, title: "First", state: "open" },
+        { number: 9, title: "Second", state: "closed" },
+        { number: 3, title: "Elsewhere", state: "open", repo: "o/other" },
+      ],
+    } as GitHubIssueDetail);
+    seed([planned]);
+    render(<FeatureParts task={planned} />);
+    expect(screen.getByText("Planned feature build · 2 open sub-issues")).toBeTruthy();
+    const rows = await screen.findAllByRole("listitem");
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "Firstnot started#8",
+      "Seconddone#9",
+      "Elsewherenot startedo/other#3",
+    ]);
+    expect(screen.getByRole("link", { name: "#8" }).getAttribute("href")).toBe(issue(8));
+    expect(screen.getByRole("link", { name: "o/other#3" }).getAttribute("href")).toBe(
+      "https://github.com/o/other/issues/3",
+    );
+  });
+
+  it("shows the heading alone when the sub-issues cannot be loaded", async () => {
+    const get = vi.spyOn(api, "getProjectIssue").mockRejectedValue(new Error("offline"));
+    seed([planned]);
+    render(<FeatureParts task={planned} />);
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    expect(screen.getByText("Planned feature build · 2 open sub-issues")).toBeTruthy();
+    expect(screen.queryByRole("listitem")).toBeNull();
+  });
+
+  it.each<[string, Partial<Task>, boolean]>([
+    ["in Backlog", {}, true],
+    ["in Ready", { status: "ready" }, true],
+    ["cancelled without a branch", { status: "cancelled", branchName: null }, true],
+    ["cancelled with a branch", { status: "cancelled", branchName: "b" }, false],
+  ])("starts from the task's actions, %s", (_, over, button) => {
     const task = { ...planned, ...over };
     seed([task]);
-    const { container } = render(<FeatureParts task={task} />);
-    expect(screen.queryByRole("button", { name: "Build as one feature" }) !== null).toBe(button);
-    expect(container.textContent?.includes("Planned feature build")).toBe(text);
+    render(<TaskActions task={task} />);
+    const first = screen.queryAllByRole("button")[0];
+    expect(first?.textContent === "Build as one feature").toBe(button);
+    if (button) expect(first!.className).toBe("notif-gate-btn notif-gate-approve");
   });
 });
 

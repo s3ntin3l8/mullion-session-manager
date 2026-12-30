@@ -103,6 +103,12 @@
     "frontend/src/unified-board/FeatureBuildCardLines.tsx",
     "frontend/src/unified-board/FeatureBuildControl.tsx"
   ],
+  "tasks-feature-build-planned-detail": [
+    "visual/hooks-tasks-feature-build.mjs",
+    "frontend/src/featureBuild.ts",
+    "frontend/src/right-sidebar/FeatureBuildSections.tsx",
+    "frontend/src/unified-board/FeatureBuildControl.tsx"
+  ],
   "tasks-merge-cancelled": [
     "frontend/src/right-sidebar/RerunFailedJobsButton.tsx",
     "frontend/src/right-sidebar/TaskDetailView.tsx",

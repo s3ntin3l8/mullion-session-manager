@@ -2,6 +2,7 @@
 // to it, and the parts of its plan. On a phone this is all a person needs; the
 // orchestrator's terminal stays closed.
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { api } from "../api/index.js";
 import type { Session, Task } from "../api/index.js";
 import {
@@ -9,17 +10,18 @@ import {
   featureStopText,
   PART_GROUPS,
   PART_STATE_TEXT,
+  plannedBuildText,
   type FeaturePart,
 } from "../featureBuild.js";
 import { INSTALLING_LABEL, targetKey, useBranchPreview } from "../hooks/useBranchPreview.js";
 import type { BranchPreviewTarget } from "../hooks/useBranchPreview.js";
+import { useIssue } from "../hooks/useGitHubData.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 import { ErrorText } from "../ui/ErrorText.js";
 import { ExternalLinkIcon } from "../ui/icons.js";
 import { Markdown } from "../ui/Markdown.js";
 import { SidebarSection, StatusChip } from "../ui/sidebar/index.js";
-import { PlannedBuild } from "../unified-board/FeatureBuildControl.js";
 import { safeGithubUrl } from "../needsHuman.js";
 
 const MAX_REPLY = 4_000;
@@ -145,54 +147,104 @@ function PartSession({
   );
 }
 
-/** The parts of the plan; before there is a build, the offer to start one. */
+function ExternalLink({ href, label }: { href: string; label: string }) {
+  return (
+    <a className="sb-link" href={href} target="_blank" rel="noreferrer">
+      {label}
+      <ExternalLinkIcon size={10} aria-hidden="true" />
+    </a>
+  );
+}
+
+function PartRow(props: { title: string; state: string; done: boolean; children: ReactNode }) {
+  return (
+    <li className="feature-part">
+      <div className="feature-part-head">
+        <span className="feature-part-title" title={props.title}>
+          {props.title}
+        </span>
+        <StatusChip tone={props.done ? "success" : "neutral"}>{props.state}</StatusChip>
+      </div>
+      <div className="feature-part-links">{props.children}</div>
+    </li>
+  );
+}
+
+function PartsCard({ heading, children }: { heading: string; children: ReactNode }) {
+  return (
+    <SidebarSection title="Parts" persistKey="task-detail-parts" variant="card">
+      <div className="sb-dim">{heading}</div>
+      {children}
+    </SidebarSection>
+  );
+}
+
+const issueBaseOf = (task: Task) => task.htmlUrl?.replace(/\/\d+$/, "") ?? null;
+
+/** Before the start, the epic's sub-issues stand in for the parts. */
+function PlannedParts({ task, heading }: { task: Task; heading: string }) {
+  // A planned epic is a GitHub issue: its sub-issue counts come from there.
+  const { data } = useIssue(task.projectId, task.issueNumber!);
+  const issueBase = issueBaseOf(task);
+  return (
+    <PartsCard heading={heading}>
+      <ul className="feature-parts">
+        {data?.subIssues.map((sub) => (
+          <PartRow
+            key={`${sub.repo ?? ""}#${sub.number}`}
+            title={sub.title}
+            state={sub.state === "closed" ? "done" : "not started"}
+            done={sub.state === "closed"}
+          >
+            <ExternalLink
+              href={
+                sub.repo
+                  ? `https://github.com/${sub.repo}/issues/${sub.number}`
+                  : `${issueBase}/${sub.number}`
+              }
+              label={`${sub.repo ?? ""}#${sub.number}`}
+            />
+          </PartRow>
+        ))}
+      </ul>
+    </PartsCard>
+  );
+}
+
+/** The parts of the plan; before there is a build, the sub-issues it would take in. */
 export function FeatureParts({ task }: { task: Task }) {
   const sessions = useDashboardStore((s) => s.sessions);
-  if (!task.featureMode) return <PlannedBuild task={task} />;
+  if (!task.featureMode) {
+    const heading = plannedBuildText(task);
+    return heading && <PlannedParts task={task} heading={heading} />;
+  }
   const parts = task.featureParts ?? [];
   const progress = featureProgress(parts);
-  const issueBase = task.htmlUrl?.replace(/\/\d+$/, "") ?? null;
+  const issueBase = issueBaseOf(task);
   const row = (part: FeaturePart) => {
     const prUrl = safeGithubUrl(part.prUrl);
     return (
-      <li key={part.key} className="feature-part">
-        <div className="feature-part-head">
-          <span className="feature-part-title" title={part.title}>
-            {part.title}
-          </span>
-          <StatusChip tone={part.state === "merged" ? "success" : "neutral"}>
-            {PART_STATE_TEXT[part.state]}
-          </StatusChip>
-        </div>
-        <div className="feature-part-links">
-          {part.issueNumber !== null && issueBase && (
-            <a
-              className="sb-link"
-              href={`${issueBase}/${part.issueNumber}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              #{part.issueNumber}
-              <ExternalLinkIcon size={10} aria-hidden="true" />
-            </a>
-          )}
-          {part.prNumber !== null && prUrl && (
-            <a className="sb-link" href={prUrl} target="_blank" rel="noreferrer">
-              PR #{part.prNumber}
-              <ExternalLinkIcon size={10} aria-hidden="true" />
-            </a>
-          )}
-          <PartSession
-            sessionId={part.sessionId}
-            session={sessions.find((s) => s.id === part.sessionId)}
-          />
-        </div>
-      </li>
+      <PartRow
+        key={part.key}
+        title={part.title}
+        state={PART_STATE_TEXT[part.state]}
+        done={part.state === "merged"}
+      >
+        {part.issueNumber !== null && issueBase && (
+          <ExternalLink href={`${issueBase}/${part.issueNumber}`} label={`#${part.issueNumber}`} />
+        )}
+        {part.prNumber !== null && prUrl && (
+          <ExternalLink href={prUrl} label={`PR #${part.prNumber}`} />
+        )}
+        <PartSession
+          sessionId={part.sessionId}
+          session={sessions.find((s) => s.id === part.sessionId)}
+        />
+      </PartRow>
     );
   };
   return (
-    <SidebarSection title="Parts" persistKey="task-detail-parts" variant="card">
-      <div className="sb-dim">Feature build{progress ? ` · ${progress}` : " · no plan yet"}</div>
+    <PartsCard heading={`Feature build${progress ? ` · ${progress}` : " · no plan yet"}`}>
       {PART_GROUPS.map(([state, label]) => {
         const group = parts.filter((p) => p.state === state);
         if (group.length === 0) return null;
@@ -211,6 +263,6 @@ export function FeatureParts({ task }: { task: Task }) {
           </div>
         );
       })}
-    </SidebarSection>
+    </PartsCard>
   );
 }

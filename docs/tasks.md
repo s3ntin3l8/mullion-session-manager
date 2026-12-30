@@ -676,7 +676,9 @@ started again; the task label is put back if it is missing.
 
 An epic that carries the task label is **planned** before anyone starts it: its
 card and detail read "Planned feature build" with the number of open
-sub-issues and offer the button, and its sub-issues need no label of their own.
+sub-issues and offer the button (in the detail, the Parts card lists the
+sub-issues and the button sits with the task's actions), and its sub-issues need
+no label of their own.
 Removing the label cancels the unstarted task and releases them. A `failed`,
 `cancelled` or archived epic task that is not being built holds nothing.
 

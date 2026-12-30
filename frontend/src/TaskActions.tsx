@@ -35,6 +35,7 @@ import {
   isFinished,
 } from "./taskActionRules.js";
 import { isFeatureHeld } from "./featureBuild.js";
+import { TaskFeatureStart } from "./unified-board/FeatureBuildControl.js";
 
 // What each review action does, said once for the buttons' tooltips and the
 // confirm step's hint — the three of them are easy to confuse.
@@ -276,6 +277,7 @@ export function TaskActions({
   if (canMoveToReady(task)) {
     return (
       <div className="task-detail-actions">
+        <TaskFeatureStart task={task} />
         <button
           className="notif-gate-btn"
           disabled={submitting}
@@ -293,6 +295,7 @@ export function TaskActions({
   if (canMoveToBacklog(task)) {
     return (
       <div className="task-detail-actions">
+        <TaskFeatureStart task={task} />
         {!isFeatureHeld(task) && (
           <button
             className="notif-gate-btn notif-gate-approve"
@@ -329,6 +332,7 @@ export function TaskActions({
   if (task.status === "failed" || task.status === "cancelled") {
     return (
       <div className="task-detail-actions">
+        <TaskFeatureStart task={task} />
         {!isFeatureHeld(task) && (
           <button
             className="notif-gate-btn notif-gate-approve"
