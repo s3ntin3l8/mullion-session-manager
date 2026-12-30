@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { ApiError, api } from "./api/index.js";
 import type { GitHubIssueDetail, Task } from "./api/index.js";
 import {
-  featureBuildingText,
+  featureRunningText,
   featureProgress,
   featureWaitingText,
   type FeaturePart,
@@ -50,6 +50,12 @@ const part = (key: string, state: FeaturePart["state"], over: Partial<FeaturePar
   prNumber: null,
   prUrl: null,
   ...over,
+});
+const running = (key: string) => ({
+  sessionId: key.charCodeAt(0),
+  key,
+  title: `Part ${key}`,
+  hostId: "local",
 });
 const build = (over: Partial<Task> = {}) =>
   makeTask({
@@ -157,7 +163,13 @@ describe("a feature build's card", () => {
       false,
     ],
   ])("has one count and one orchestrator line while it %s", (_, over, line, warn) => {
-    const task = build({ sessionId: 5, subIssueTotal: 9, subIssueCompleted: 0, ...over });
+    const task = build({
+      sessionId: 5,
+      subIssueTotal: 9,
+      subIssueCompleted: 0,
+      workingParts: [running("b")],
+      ...over,
+    });
     seed([task]);
     const session = makeSession({ id: 5, sessionStatus: "finished" });
     useDashboardStore.setState({ sessions: [session] });
@@ -181,7 +193,7 @@ describe("a feature build's card", () => {
     expect(card.querySelector(".task-card-session-strip-label")?.textContent).toBe(
       line ? `Orchestrator · ${line}` : "Orchestrator",
     );
-    expect(card.querySelector(".task-card-feature-building")?.textContent).toBe("Part b");
+    expect(card.querySelector(".task-card-feature-running")?.textContent).toBe("Part b");
     expect(screen.queryByTestId("feature-waiting")?.textContent).toBe(
       over.featureStopKind ? "Preview ready" : undefined,
     );
@@ -197,11 +209,10 @@ describe("a feature build's card", () => {
     );
   });
 
-  it("names the part being built, or counts several", () => {
-    expect(featureBuildingText([part("a", "working"), part("b", "working")])).toBe(
-      "2 parts being built",
-    );
-    expect(featureBuildingText([part("a", "review")])).toBeNull();
+  it("names the running part, or counts several", () => {
+    expect(featureRunningText([running("a"), running("b")])).toBe("2 parts running");
+    expect(featureRunningText([])).toBeNull();
+    expect(featureRunningText(undefined)).toBeNull();
   });
 
   it("counts a stop as needing a person, but not waiting for parts", () => {
@@ -483,14 +494,20 @@ describe("the parts in the task detail", () => {
           prUrl: "https://github.com/o/r/pull/12",
         }),
         part("b", "working", { sessionId: 6 }),
+        part("c", "working"),
       ],
+      workingParts: [running("a"), running("b")],
     });
     seed([task]);
     useDashboardStore.setState({
       sessions: [makeSession({ id: 5 })],
       openSessionInWorkspace: open,
     });
-    render(<FeatureParts task={task} />);
+    const { container } = render(<FeatureParts task={task} />);
+    const dotted = [...container.querySelectorAll(".feature-part")]
+      .filter((li) => li.querySelector(".session-dot-wrap")?.textContent === "running")
+      .map((li) => li.querySelector(".feature-part-title")?.textContent);
+    expect(dotted).toEqual(["Part b", "Part a"]);
     expect(screen.getByText("Part a")).toBeTruthy();
     expect(screen.getByText("in review")).toBeTruthy();
     expect(screen.getByRole("link", { name: "#8" }).getAttribute("href")).toBe(issue(8));

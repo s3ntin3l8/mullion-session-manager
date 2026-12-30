@@ -34,7 +34,8 @@ export function coresText(resources: HostResources): string {
 
 /**
  * "9.8 of 16 cores · 16 test workers" per task id, "waiting" for one that is
- * not working. A task whose session the host does not report has no entry.
+ * not working. A task whose session the host does not report has no entry, nor
+ * does a waiting orchestrator: the panel says that in its own words.
  */
 export function taskShareTexts(
   resources: HostResources,
@@ -46,7 +47,7 @@ export function taskShareTexts(
       task.sessionId === null ? undefined : resources.sessions[String(task.sessionId)];
     if (!session) continue;
     if (!session.working) {
-      texts.set(task.id, "waiting");
+      if (!(task.featureMode && task.featureWorkerIdle)) texts.set(task.id, "waiting");
       continue;
     }
     const cores =

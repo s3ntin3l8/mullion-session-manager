@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { Task } from "../api/index.js";
 import type { TaskWorkingPart } from "../../../src/shared/api-types/tasks.js";
 import type { ResolvedTaskMasterConfig } from "../../../src/shared/types.js";
+import { PART_STATE_TEXT } from "../featureBuild.js";
 import { HostStatusLabel } from "../HostStatusLabel.js";
 import { useOpenTask } from "../hooks/useOpenTask.js";
 import { usePolling } from "../hooks/usePolling.js";
@@ -417,11 +418,20 @@ function TaskLinks({
             <div className="task-slots-reason">Orchestrator waiting, no slot</div>
           )}
           {parts?.has(task.id) && (
-            <ul className="task-slots-parts" aria-label={`Working parts of ${task.title}`}>
-              {parts.get(task.id)!.map((part) => (
-                <li key={part.sessionId}>{part.title}</li>
-              ))}
-            </ul>
+            <>
+              <div className="task-slots-reason">Running now</div>
+              <ul className="task-slots-parts" aria-label={`Working parts of ${task.title}`}>
+                {parts.get(task.id)!.map((part) => {
+                  const state = task.featureParts?.find((p) => p.key === part.key)?.state;
+                  return (
+                    <li key={part.sessionId}>
+                      {part.title}
+                      {state && ` · ${PART_STATE_TEXT[state]}`}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
         </li>
       ))}
