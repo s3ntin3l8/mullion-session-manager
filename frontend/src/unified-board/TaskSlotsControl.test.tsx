@@ -176,12 +176,39 @@ describe("worker slots button", () => {
     expect(view.queryByRole("meter", { name: "Load on This machine" })).toBeNull();
   });
 
-  it("shows the cores for tasks, explains them and links to Settings (#4349)", async () => {
+  it("shows the cores for tasks, running parts and an idle orchestrator once (#4349)", async () => {
     const onOpenHostSettings = vi.fn();
     mount({ onOpenHostSettings });
     act(() => {
       useDashboardStore.setState((s) => ({
-        tasks: s.tasks.map((t) => (t.title === "Beta" ? { ...t, sessionId: 7 } : t)),
+        tasks: s.tasks.map((t) => {
+          if (t.title === "Beta") return { ...t, sessionId: 7 };
+          if (t.title !== "Alpha") return t;
+          const running = (key: string) => ({
+            sessionId: key.charCodeAt(0),
+            key,
+            title: `Part ${key}`,
+            hostId: "local",
+          });
+          const part = (key: string, state: "working" | "review") => ({
+            key,
+            state,
+            title: `Part ${key}`,
+            issueNumber: null,
+            sessionId: null,
+            prNumber: null,
+            prUrl: null,
+          });
+          return {
+            ...t,
+            workerHostId: "local",
+            sessionId: 8,
+            featureMode: true,
+            featureWorkerIdle: true,
+            featureParts: [part("a", "working"), part("b", "working"), part("c", "review")],
+            workingParts: [running("b"), running("c"), running("d")],
+          };
+        }),
         hosts: s.hosts.map((h) =>
           h.isLocal
             ? {
@@ -191,14 +218,17 @@ describe("worker slots button", () => {
                   logicalCores: 32,
                   loadAverage1m: 1,
                   memory: { totalBytes: 2, freeBytes: 1 },
-                  sessions: { tracked: 1, alive: 1 },
+                  sessions: { tracked: 2, alive: 2 },
                   sampledAt: new Date().toISOString(),
                   resources: {
                     coresForAll: 25,
                     guaranteedCores: 19,
                     borrowCores: 28,
                     otherBusyCores: 1,
-                    sessions: { "7": { busyCores: 9.8, share: 16, workers: 16, working: true } },
+                    sessions: {
+                      "7": { busyCores: 9.8, share: 16, workers: 16, working: true },
+                      "8": { busyCores: 0, share: 9, workers: 9, working: false },
+                    },
                   },
                 },
               }
@@ -210,6 +240,15 @@ describe("worker slots button", () => {
     const view = within(panel());
     expect(view.getByText("Tasks use 9.8 of 25 cores (19 guaranteed, 6 borrowed)")).toBeTruthy();
     expect(view.getByText("9.8 of 16 cores · 16 test workers")).toBeTruthy();
+    expect(view.getByText("Running now")).toBeTruthy();
+    const parts = view.getByRole("list", { name: "Working parts of Alpha" });
+    expect([...parts.children].map((li) => li.textContent)).toEqual([
+      "Part b · being built",
+      "Part c · in review",
+      "Part d",
+    ]);
+    expect(view.getByText("Orchestrator waiting, no slot")).toBeTruthy();
+    expect(view.queryByText("waiting", { exact: true })).toBeNull();
     const about = view.getByRole("button", { name: "About cores for tasks on This machine" });
     expect(about).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(about);

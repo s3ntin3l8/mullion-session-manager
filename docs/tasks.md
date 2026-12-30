@@ -700,11 +700,12 @@ under Settings → Models → Task Master rounds, else the implementer's model.
 ### On the board
 
 The epic's card has a second edge and a strip reading "Feature build" with its
-progress bar ("6 of 9 parts", its only count), then the part being built and,
-at a stop, "Plan ready", "Preview ready" or "Question for you", which count as
+progress bar ("6 of 9 parts", its only count), then the running part (several:
+"2 parts running") and, at a stop, "Plan ready", "Preview ready" or "Question for you", which count as
 needing you. Its session strip reads "Orchestrator": "Working", "Waiting for
 parts" or "Waiting for you". The task's detail lists the parts by state (title,
-sub-issue, pull request, child session; merged ones collapsed), and shows a
+sub-issue, pull request, child session, a dot while it runs; merged ones
+collapsed), and shows a
 Review section once the review of the whole feature has started.
 At a stop it also shows the orchestrator's note (as markdown), a feedback field
 and **Continue** (with or without text), so no terminal is needed. At a preview

@@ -106,11 +106,10 @@ export function featureProgress(parts: Task["featureParts"]): string | null {
   return n && `${n.merged} of ${n.total} ${n.total === 1 ? "part" : "parts"}`;
 }
 
-/** The part being built by title, "2 parts being built" for several. */
-export function featureBuildingText(parts: Task["featureParts"]): string | null {
-  const building = (parts ?? []).filter((p) => p.state === "working");
-  if (building.length === 0) return null;
-  return building.length === 1 ? building[0]!.title : `${building.length} parts being built`;
+/** The running part by title, "2 parts running" for several. */
+export function featureRunningText(parts: Task["workingParts"]): string | null {
+  if (!parts?.length) return null;
+  return parts.length === 1 ? parts[0]!.title : `${parts.length} parts running`;
 }
 
 // The session states that only say whether the orchestrator's turn runs.
