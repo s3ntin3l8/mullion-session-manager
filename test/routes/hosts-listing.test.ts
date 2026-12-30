@@ -90,29 +90,19 @@ describe("GET /api/hosts sessionEnv (issue #3156)", () => {
 });
 
 describe("GET /api/hosts agent CLI versions (issue #3812)", () => {
-  it("exposes the per-agent map and flags a remote CLI older than the primary's", async () => {
+  it("carries each host's versions and the published ones on every row", async () => {
     const app = await open();
     const id = await remoteHostId(app, "mac");
-    app.hostAgentTracker?.record("local", {
-      clis: detectedClis(["claude", "codex"], { claude: "2.1.331", codex: "0.174.0" }),
-      capabilities: null,
-      mullionVersion: "0.3.75",
-    });
     app.hostAgentTracker?.record(id, {
-      clis: detectedClis(["claude", "codex"], { claude: "2.1.331", codex: "0.170.0" }),
+      clis: detectedClis(["codex"], { codex: "0.170.0" }),
       capabilities: null,
       mullionVersion: "0.3.75",
     });
 
-    const row = await listedHost(app, id);
-    expect(row?.agentVersions).toEqual({ claude: "2.1.331", codex: "0.170.0" });
-    expect(row?.agentVersionWarnings).toEqual([
-      expect.objectContaining({
-        agent: "codex",
-        version: "0.170.0",
-        primaryVersion: "0.174.0",
-      }),
-    ]);
+    expect(await listedHost(app, id)).toMatchObject({
+      agentVersions: { codex: "0.170.0" },
+      latestCliVersions: {},
+    });
   });
 
   it("keeps a host that predates the version map readable", async () => {
@@ -128,7 +118,6 @@ describe("GET /api/hosts agent CLI versions (issue #3812)", () => {
       clis: detectedClis(["claude"]),
       agents: ["claude"],
       agentVersions: {},
-      agentVersionWarnings: [],
     });
   });
 });

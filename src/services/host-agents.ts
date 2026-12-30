@@ -632,57 +632,6 @@ export function protocolStatus(
   };
 }
 
-/** `a` is an older version than `b` (dotted numeric compare; unparseable → false). */
-export function isOlderVersion(a: string, b: string): boolean {
-  const parse = (v: string) => v.replace(/^v/, "").split(/[-+]/)[0].split(".").map(Number);
-  const pa = parse(a);
-  const pb = parse(b);
-  if ([...pa, ...pb].some((n) => !Number.isInteger(n))) return false;
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d < 0;
-  }
-  return false;
-}
-
-/** A remote CLI version older than the primary's for the same binary (issue #3812). */
-export interface AgentVersionSkew {
-  /** The binary both hosts run (`claude`, `codex`, …). */
-  agent: string;
-  /** The remote host's version. */
-  version: string;
-  /** The primary's version of the same CLI. */
-  primaryVersion: string;
-  /** Advisory text for the host row's warning/tooltip. */
-  message: string;
-}
-
-/**
- * Agent CLIs whose remote version is older than the primary's (issue #3812).
- * Advisory only — placement never reads this. A missing version on either side
- * (an older agent, an unparseable output) is UNKNOWN and never flagged, and
- * `isOlderVersion` itself returns false on an unparseable pair.
- */
-export function staleAgentVersions(
-  remote: Record<string, string> | null | undefined,
-  primary: Record<string, string> | null | undefined,
-): AgentVersionSkew[] {
-  if (!remote || !primary) return [];
-  const skews: AgentVersionSkew[] = [];
-  for (const agent of Object.keys(remote).sort()) {
-    const version = remote[agent];
-    const primaryVersion = primary[agent];
-    if (!version || !primaryVersion || !isOlderVersion(version, primaryVersion)) continue;
-    skews.push({
-      agent,
-      version,
-      primaryVersion,
-      message: `${agent} ${version} on this host is older than the primary's ${primaryVersion} — update the CLI on that host`,
-    });
-  }
-  return skews;
-}
-
 declare module "fastify" {
   interface FastifyInstance {
     hostAgentTracker?: HostAgentTracker;
