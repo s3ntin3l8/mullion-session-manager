@@ -92,7 +92,7 @@ describe("browser execution targets", () => {
   }
   function negotiate(hostId: string, operations: readonly string[]) {
     app.hostAgentTracker?.record(hostId, {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       protocol: {
@@ -196,7 +196,7 @@ describe("browser execution targets", () => {
   it("refuses a legacy-baseline host and an unavailable host", async () => {
     const legacyHost = await addHost();
     app.hostAgentTracker?.record(legacyHost, {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       protocol: { ...LEGACY_BASELINE, legacy: true },
@@ -287,7 +287,7 @@ describe("browser execution targets", () => {
     }
     function negotiateWith(hostId: string, launchOptions: string[]) {
       app.hostAgentTracker?.record(hostId, {
-        agents: null,
+        clis: null,
         capabilities: null,
         mullionVersion: null,
         protocol: {
@@ -325,7 +325,7 @@ describe("browser execution targets", () => {
     it("sends nothing when the session's host cannot do per-target browsers", async () => {
       const a = await addHost();
       app.hostAgentTracker?.record(a, {
-        agents: null,
+        clis: null,
         capabilities: null,
         mullionVersion: null,
         protocol: {

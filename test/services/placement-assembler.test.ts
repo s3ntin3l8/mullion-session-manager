@@ -15,6 +15,7 @@ import * as listHostsModule from "../../src/services/host-registry.js";
 import type { HostCapacity } from "../../src/services/host-capacity.js";
 import { LEGACY_BASELINE } from "../../src/shared/agent-protocol.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 // Issue #1723 / roadmap 8.9 — the assembler's half: what goes INTO the
 // candidate set. The policy's own decision table lives in
@@ -373,12 +374,12 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
     }
     app.hostAgentTracker?.record(lacking, {
       capabilities: null,
-      agents: ["claude"],
+      clis: detectedClis(["claude"]),
       mullionVersion: "0.1.0",
     });
     // The primary's own list is read on demand (a real login-shell probe);
     // record it so this test never launches one.
-    app.hostAgentTracker?.record("local", { capabilities: null, agents: [], mullionVersion: null });
+    app.hostAgentTracker?.record("local", { capabilities: null, clis: [], mullionVersion: null });
     const project = {
       hostId: "remote-x",
       placement: "auto" as const,
@@ -453,7 +454,7 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
       // A protocol that WAS read as the legacy baseline still lacks taskId,
       // and waiting will not grow that option. That refusal stays permanent.
       app.hostAgentTracker?.record(hostId, {
-        agents: null,
+        clis: null,
         capabilities: null,
         mullionVersion: null,
         protocol: { ...LEGACY_BASELINE, legacy: true },

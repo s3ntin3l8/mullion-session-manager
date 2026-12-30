@@ -37,7 +37,7 @@ beforeAll(async () => {
     const entry = realGet.call(this, hostId);
     if (entry?.protocol || process.env.MULLION_TEST_REAL_PROTOCOL === "1") return entry;
     return {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       checkedAt: 0,

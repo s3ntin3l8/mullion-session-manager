@@ -29,6 +29,7 @@ import {
   remoteHostId,
   useHostsRouteApps,
 } from "../helpers/hosts-routes.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 useHostsRouteApps();
 
@@ -205,11 +206,12 @@ describe("hosts route (issue #26)", () => {
     expect(await list()).toMatchObject({ agents: null, mullionVersion: null });
     expect(await list()).toMatchObject({ capabilities: null });
     app.hostAgentTracker?.record(id, {
-      agents: ["claude"],
+      clis: detectedClis(["claude"]),
       capabilities: ["xcode"],
       mullionVersion: "0.3.40",
     });
     expect(await list()).toMatchObject({
+      clis: detectedClis(["claude"]),
       agents: ["claude"],
       capabilities: ["xcode"],
       mullionVersion: "0.3.40",

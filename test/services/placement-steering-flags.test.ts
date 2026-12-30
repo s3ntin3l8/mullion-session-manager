@@ -150,7 +150,7 @@ describe("a project's placement steering flags (issue #2241)", () => {
     "lets a person name a host the %s flag forbids, but not a child session",
     async (_, f, why) => {
       app.hostAgentTracker?.record("local", {
-        agents: null,
+        clis: null,
         capabilities: [],
         mullionVersion: null,
       });
@@ -281,7 +281,7 @@ describe("a project's placement steering flags (issue #2241)", () => {
   describe("capability flag (issue #2306)", () => {
     /** Records what a host reports; a fresh local entry also stops the background refresh. */
     function setCapabilities(hostId: string, capabilities: string[] | null) {
-      app.hostAgentTracker?.record(hostId, { agents: null, capabilities, mullionVersion: null });
+      app.hostAgentTracker?.record(hostId, { clis: null, capabilities, mullionVersion: null });
     }
     const preview = (project: ReturnType<typeof addProject>) =>
       previewPlacement(app, {

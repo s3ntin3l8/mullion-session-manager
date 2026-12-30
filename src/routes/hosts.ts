@@ -56,6 +56,7 @@ import {
   refreshLocalAgents,
   gateOperation,
   staleAgentVersions,
+  summarizeHostClis,
 } from "../services/host-agents.js";
 import { resolveReleaseByTag, UpdateCheckError } from "../services/update-checker.js";
 import type { ReleaseByTagResult } from "../services/update-checker.js";
@@ -228,7 +229,7 @@ export async function hostsRoute(app: FastifyInstance) {
     const pendingEnrollmentPeers = listPendingEnrollmentPeers(app);
     // Issue #3812 — the primary's own CLI versions are the reference for the
     // advisory per-host skew warning. Unknown until the local list is read.
-    const primaryAgentVersions = app.hostAgentTracker?.get(LOCAL_HOST_ID)?.agentVersions ?? null;
+    const primary = summarizeHostClis(app.hostAgentTracker?.get(LOCAL_HOST_ID)?.clis);
     return listHosts(app).map((host) => {
       const health = app.hostHeartbeatTracker?.getHealth(host.id) ?? {
         status: "pending" as const,
@@ -265,17 +266,17 @@ export async function hostsRoute(app: FastifyInstance) {
       // background rather than probed inside this request.
       if (host.id === LOCAL_HOST_ID) refreshLocalAgents(app);
       const agentEntry = app.hostAgentTracker?.get(host.id);
+      const { agents, agentVersions } = summarizeHostClis(agentEntry?.clis);
       return {
         ...host,
-        agents: agentEntry?.agents ?? null,
+        clis: agentEntry?.clis ?? null,
+        agents,
         // Issue #3812 — per-CLI versions, and the advisory "older than the
         // primary" flag. Neither gates placement; absent/nullable so an older
         // agent or primary still reads normally.
-        agentVersions: agentEntry?.agentVersions ?? null,
+        agentVersions,
         agentVersionWarnings:
-          host.id === LOCAL_HOST_ID
-            ? []
-            : staleAgentVersions(agentEntry?.agentVersions, primaryAgentVersions),
+          host.id === LOCAL_HOST_ID ? [] : staleAgentVersions(agentVersions, primary.agentVersions),
         capabilities: agentEntry?.capabilities ?? null,
         // Issue #3156 — null = not reported (an older agent, or nothing read yet).
         sessionEnv: agentEntry?.sessionEnv ?? null,

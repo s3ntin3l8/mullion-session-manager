@@ -1,93 +1,124 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import type * as ChildProcess from "node:child_process";
+import type * as UserShellEnv from "../../src/services/user-shell-env.js";
 
-/**
- * `runLoginShell` is the helper every agent probe goes through
- * (`agent-detect.ts` finds the CLIs with it; the mcode adapter reads mcode's
- * own version with it). It has to be safe to call from a test that stands in
- * for `spawn`, and safe when its deadline fires.
- */
+// `runLoginShell` is what every agent probe goes through. The deadline and kill
+// machinery belongs to shell-spawn.test.ts.
 
 const spawnMock = vi.fn();
-
-// The original module is spread through, so anything else in this test's
-// module graph that imports from node:child_process still gets the real
-// exports — only `spawn` is replaced.
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
-  return {
-    ...actual,
-    spawn: (...args: unknown[]) => spawnMock(...args),
-  };
+  return { ...actual, spawn: (...args: unknown[]) => spawnMock(...args) };
 });
 
-import { runLoginShell } from "../../src/services/login-shell.js";
+let shellResult: () => string | null = () => "/bin/bash";
+vi.mock("../../src/services/session-shell.js", () => ({
+  sessionShellOrNull: () => shellResult(),
+}));
+
+let userPath: string | null = null;
+vi.mock("../../src/services/user-shell-env.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof UserShellEnv>();
+  return { ...actual, getUserShellPath: () => userPath };
+});
+
+import { runLoginShell, runLoginShellDetailed } from "../../src/services/login-shell.js";
+
+// Not pinned across tests (#2439): the env cases set PATH themselves.
+const savedPath = process.env.PATH;
+
+afterEach(() => {
+  // `process.env.PATH = undefined` would store the string "undefined".
+  if (savedPath === undefined) delete process.env.PATH;
+  else process.env.PATH = savedPath;
+  userPath = null;
+  shellResult = () => "/bin/bash";
+  spawnMock.mockReset();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** The next spawn returns a child the test drives by hand. */
+function fakeSpawn() {
+  const handlers: Record<string, (arg?: unknown) => void> = {};
+  const data: Array<(chunk: Buffer) => void> = [];
+  spawnMock.mockImplementation(() => ({
+    stdout: {
+      on: (_event: string, fn: (chunk: Buffer) => void) => data.push(fn),
+      off: vi.fn(),
+    },
+    on: (event: string, fn: (arg?: unknown) => void) => {
+      handlers[event] = fn;
+    },
+    kill: vi.fn(),
+    exitCode: 0,
+    signalCode: null,
+  }));
+  return {
+    print: (text: string) => data.forEach((fn) => fn(Buffer.from(text))),
+    close: () => handlers.close?.(),
+    fail: () => handlers.error?.(new Error("spawn ENOENT")),
+  };
+}
+
+type Fake = ReturnType<typeof fakeSpawn>;
 
 describe("runLoginShell", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-    spawnMock.mockReset();
+  it.each([
+    ["output", (c: Fake) => (c.print("hello\n"), c.close()), "hello", null],
+    ["no output", (c: Fake) => c.close(), null, null],
+    ["a shell that cannot be launched", (c: Fake) => c.fail(), null, "error"],
+    ["a hung shell", () => vi.advanceTimersByTime(5_000), null, "timeout"],
+  ])("reports %s", async (_name, drive, stdout, failure) => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers();
+    const child = fakeSpawn();
+    const detailed = runLoginShellDetailed("command -v claude");
+    drive(child);
+    await expect(detailed).resolves.toEqual({ stdout, failure });
   });
 
-  it("resolves the script's stdout", async () => {
-    const handlers: Record<string, () => void> = {};
-    const stdoutHandlers: Record<string, (chunk: Buffer) => void> = {};
-    spawnMock.mockImplementation(() => ({
-      stdout: {
-        on: (event: string, fn: (chunk: Buffer) => void) => {
-          stdoutHandlers[event] = fn;
-        },
-        off: vi.fn(),
-      },
-      on: (event: string, fn: () => void) => {
-        handlers[event] = fn;
-      },
-      kill: vi.fn(),
-      exitCode: 0,
-      signalCode: null,
-    }));
-
-    const promise = runLoginShell("echo hello");
-    stdoutHandlers.data?.(Buffer.from("hello\n"));
-    handlers.close?.();
-
-    expect(await promise).toBe("hello");
+  it("resolves the bare stdout for callers that need no failure", async () => {
+    const child = fakeSpawn();
+    const result = runLoginShell("echo hello");
+    child.print("hello\n");
+    child.close();
+    expect(await result).toBe("hello");
   });
 
-  it("resolves null when the shell cannot be launched", async () => {
-    spawnMock.mockImplementation(() => ({
-      stdout: { on: vi.fn(), off: vi.fn() },
-      on: (event: string, fn: () => void) => {
-        if (event === "error") fn();
+  // Issue #1728 — a host with no session shell (Windows without Git Bash).
+  it.each([
+    ["no session shell", () => null, null],
+    [
+      "a shell that cannot be resolved",
+      () => {
+        throw new Error("EACCES");
       },
-      kill: vi.fn(),
-      exitCode: null,
-      signalCode: null,
-    }));
-
-    expect(await runLoginShell("mcode --version")).toBeNull();
+      "error",
+    ],
+  ])("spawns nothing and never rejects with %s", async (_name, resolveShell, failure) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    shellResult = resolveShell;
+    await expect(runLoginShellDetailed("command -v claude")).resolves.toEqual({
+      stdout: null,
+      failure,
+    });
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(failure ? 1 : 0);
   });
 
-  it("resolves null when the shell printed nothing", async () => {
-    const handlers: Record<string, () => void> = {};
-    spawnMock.mockImplementation(() => ({
-      stdout: { on: vi.fn(), off: vi.fn() },
-      on: (event: string, fn: () => void) => {
-        handlers[event] = fn;
-      },
-      kill: vi.fn(),
-      exitCode: 0,
-      signalCode: null,
-    }));
-
-    const promise = runLoginShell("command -v nothing-here");
-    handlers.close?.();
-
-    expect(await promise).toBeNull();
+  // The interactive-rc PATH only reaches the probes through this env: swap it
+  // for `process.env` and detection silently misses what only ~/.zshrc adds.
+  it.each([
+    ["/home/u/.minimax-code/bin:/usr/bin", "/home/u/.minimax-code/bin:/usr/bin:/bin"],
+    [null, "/usr/bin:/bin"],
+  ])("hands the probe the interactive PATH %j merged in front", async (resolved, expected) => {
+    process.env.PATH = "/usr/bin:/bin";
+    userPath = resolved;
+    const child = fakeSpawn();
+    const result = runLoginShell("command -v mcode");
+    child.close();
+    await result;
+    expect((spawnMock.mock.calls[0][2] as { env: NodeJS.ProcessEnv }).env.PATH).toBe(expected);
   });
-
-  // The deadline path — a kill-less child, an unguarded `child.kill()` inside
-  // a timer callback, an UNHANDLED exception — belongs to the shared helper
-  // now (issue #1833), so it is tested there:
-  // `test/services/shell-spawn.test.ts`.
 });

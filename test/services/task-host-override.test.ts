@@ -52,7 +52,7 @@ const hostGitModule = await import("../../src/services/host-git.js");
 const tmpDb = path.join(os.tmpdir(), `task-host-override-test-${process.pid}.db`);
 const MAC_CWD = "/Users/me/proj";
 const LINUX_CWD = "/srv/proj";
-const NO_CAPS = { capabilities: [], agents: null, mullionVersion: null };
+const NO_CAPS = { capabilities: [], clis: null, mullionVersion: null };
 
 describe("a task's host choice (hostOverride)", () => {
   beforeAll(() => {
