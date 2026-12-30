@@ -105,6 +105,39 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
     subIssueCompleted: 0,
   };
   await patchGet(context, "/api/tasks", (tasks) => [...tasks, build, held, planned]);
+  // The planned epic's sub-issues, for the Parts card of its detail.
+  await context.route(
+    (url) => url.pathname === `/api/projects/${orbit.id}/github/issues/60`,
+    (route) =>
+      route
+        .fulfill({
+          json: {
+            subIssues: [
+              { number: 61, title: "Meter the API calls", state: "open" },
+              { number: 62, title: "Price the usage tiers", state: "open" },
+              { number: 63, title: "Show the usage on the invoice", state: "open" },
+            ],
+          },
+        })
+        .catch(() => {}),
+  );
+  // The planned task exists only in the list above, so the demo's backend would
+  // answer its detail's placement preview with a 404.
+  await context.route(
+    (url) => url.pathname === "/api/tasks/906/placement-preview",
+    (route) =>
+      route
+        .fulfill({
+          json: {
+            hostId: "local",
+            reason: "the project's host",
+            source: "project",
+            placement: "pinned",
+            requirement: null,
+          },
+        })
+        .catch(() => {}),
+  );
   // The orchestrator and the three merged parts.
   const round = (sessionId, roundReason, model, newInput) => ({
     sessionId,
@@ -127,11 +160,16 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
     round(9002, "part", "sonnet", 420_000),
     round(9003, "part", "sonnet", 265_000),
   ];
-  await context.route(
-    (url) => url.pathname === "/api/tasks/904/usage",
-    (route) =>
-      route
-        .fulfill({ json: { sessions: rounds, externalReviews: [], byRoundReason: {} } })
-        .catch(() => {}),
-  );
+  for (const [id, sessions] of [
+    [904, rounds],
+    [906, []],
+  ]) {
+    await context.route(
+      (url) => url.pathname === `/api/tasks/${id}/usage`,
+      (route) =>
+        route
+          .fulfill({ json: { sessions, externalReviews: [], byRoundReason: {} } })
+          .catch(() => {}),
+    );
+  }
 }

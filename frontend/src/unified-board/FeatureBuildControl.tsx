@@ -1,5 +1,6 @@
 // #4623 — "Build as one feature" for an epic: beside its "Do next"
-// (EpicDoNext.tsx), and on the card and detail of a planned feature build.
+// (EpicDoNext.tsx), on the card of a planned feature build, and among the
+// actions of its task (TaskActions.tsx).
 import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/index.js";
@@ -12,9 +13,26 @@ import { ErrorText } from "../ui/ErrorText.js";
 import { Modal } from "../ui/Modal.js";
 import { ThemedPortal } from "../ui/ThemedPortal.js";
 
+const issueRepo = (task: Task) => task.htmlUrl?.match(/\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1];
+
+/** The start button among a task's actions: a planned epic's, or a cancelled one's. */
+export function TaskFeatureStart({ task }: { task: Task }) {
+  const repo = issueRepo(task);
+  const number = task.issueNumber;
+  if (!repo || number === null) return null;
+  if (!plannedBuildText(task) && task.status !== "cancelled") return null;
+  return (
+    <FeatureBuildControl
+      repo={repo}
+      number={number}
+      className="notif-gate-btn notif-gate-approve"
+    />
+  );
+}
+
 /** A planned epic's line and start button; on a cancelled one, the button alone. */
 export function PlannedBuild({ task }: { task: Task }) {
-  const repo = task.htmlUrl?.match(/\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1];
+  const repo = issueRepo(task);
   const number = task.issueNumber;
   const restart = useDashboardStore(
     (s) =>
@@ -40,12 +58,15 @@ export function FeatureBuildControl({
   number,
   openSubIssues,
   size = "sm",
+  className = "epic-donext-btn",
 }: {
   repo: string;
   number: number;
   /** The epic's open sub-issues, when the caller knows them from GitHub. */
   openSubIssues?: number;
   size?: "sm" | "md";
+  /** The `sm` button's style. */
+  className?: string;
 }) {
   const state = useDashboardStore(
     useShallow((s) => featureControlState(s.tasks, repo, number, openSubIssues)),
@@ -85,7 +106,7 @@ export function FeatureBuildControl({
     <>
       <Btn
         type="button"
-        {...(size === "md" ? { variant: "primary" as const } : { className: "epic-donext-btn" })}
+        {...(size === "md" ? { variant: "primary" as const } : { className })}
         aria-haspopup="dialog"
         title={`${label}: epic #${number}`}
         onClick={open}

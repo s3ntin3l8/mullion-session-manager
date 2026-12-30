@@ -440,8 +440,12 @@ describe("TaskDetailView", () => {
     });
   });
 
-  it("shows sub-issue progress for an epic and its child tasks", () => {
+  it.each<[string, "done" | "backlog", boolean]>([
+    ["shows", "done", true],
+    ["leaves to the Parts card, while planned,", "backlog", false],
+  ])("%s an epic's sub-issue progress and child tasks", (_, status, shown) => {
     const epic = task({
+      status,
       issueNumber: 900,
       htmlUrl: "https://github.com/o/r/issues/900",
       subIssueTotal: 9,
@@ -450,8 +454,8 @@ describe("TaskDetailView", () => {
     const child = task({ parentIssueNumber: 900, parentIssueRepo: "o/r", title: "Child one" });
     setTasks([epic, child]);
     renderDetail(epic.id);
-    expect(screen.getByText("3 of 9 complete")).toBeTruthy();
-    expect(screen.getByText("Child one")).toBeTruthy();
+    expect(screen.queryByText("3 of 9 complete") !== null).toBe(shown);
+    expect(screen.queryByText("Child one") !== null).toBe(shown);
   });
 
   it("shows the review state and opens the worker and reviewer sessions", async () => {

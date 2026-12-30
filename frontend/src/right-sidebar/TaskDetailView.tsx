@@ -15,7 +15,7 @@ import { goSidebarBack } from "../sidebarBack.js";
 import { epicProjectId, isPlainClick } from "../lib/sidebarLinks.js";
 import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import { FeatureParts, FeatureStopReply } from "./FeatureBuildSections.js";
-import { heldText, ORCHESTRATOR, orchestratorStatus } from "../featureBuild.js";
+import { heldText, ORCHESTRATOR, orchestratorStatus, plannedBuildText } from "../featureBuild.js";
 import { needsYouReason } from "../github/taskMasterSummary.js";
 import { api } from "../api/index.js";
 import type { Session, Task, TaskBlocker } from "../api/types.js";
@@ -304,12 +304,14 @@ export function TaskDetailView({
       taskId: task.id,
     });
   const relations = taskRelations(task, allTasks);
+  // The Parts card lists a feature build's sub-issues, planned or started.
+  const inParts = feature || plannedBuildText(task) !== null;
   const hasHierarchy =
     task.parentIssueNumber !== null ||
     relations.blockedBy.length > 0 ||
     relations.blocks.length > 0 ||
     relations.siblings.length > 0 ||
-    (!feature &&
+    (!inParts &&
       (relations.children.length > 0 || (task.subIssueTotal !== null && task.subIssueTotal > 0)));
   const body = task.body?.trim() ?? "";
   const longBody = body.length > BODY_COLLAPSED_CHARS;
@@ -697,7 +699,7 @@ export function TaskDetailView({
               )}
             </div>
           )}
-          {!feature && task.subIssueTotal !== null && task.subIssueTotal > 0 && (
+          {!inParts && task.subIssueTotal !== null && task.subIssueTotal > 0 && (
             <div className="sb-hier-group">
               <div className="sb-hier-label">Sub-issues</div>
               <div className="sb-dim">
@@ -727,7 +729,7 @@ export function TaskDetailView({
           )}
           <RelatedList title="Also blocked by the same task" tasks={relations.siblings} />
           <RelatedList title="Blocks" tasks={relations.blocks} />
-          {!feature && <RelatedList title="Sub-issue tasks" tasks={relations.children} />}
+          {!inParts && <RelatedList title="Sub-issue tasks" tasks={relations.children} />}
         </SidebarSection>
       )}
 
