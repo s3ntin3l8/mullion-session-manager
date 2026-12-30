@@ -158,11 +158,9 @@ export { isManualOnly };
 // OPEN work (`total - completed > 0`), not just any attached children,
 // because GitHub's `sub_issues_summary.total` is cumulative (counts every
 // linked child, closed or open; `completed` is the separate closed count).
-// Checking total > 0 would keep the flag true indefinitely even after all
-// children close, preventing a human-dragged `ready` override from
-// surviving the next poll sweep — see the demotion block below for why
-// that matters. With this shape, a completed epic (all children closed) is
-// no longer treated as an epic, so manual overrides stick permanently.
+// Checking total > 0 would keep a finished epic flagged forever. Where an
+// existing row lands is not changed when it gains sub-issues: the claim paths
+// refuse it (`featureBuildHold`, task-feature-hold.ts).
 // `undefined` (a webhook-built TaskIssue, which has no
 // sub_issues_summary to read) is treated as "not known to be an epic" —
 // the same "leave it alone, no fail-closed reasoning" posture #701 already
@@ -307,10 +305,6 @@ export function upsertIssueTask(
       failureReason: tasks.failureReason,
       branchName: tasks.branchName,
       worktreePath: tasks.worktreePath,
-      // #1016 (Hermes-equivalent review catch) — the re-sighting epic-demotion
-      // check below needs this to tell "newly detected" from "already known,"
-      // see that check's own doc comment for why.
-      subIssueTotal: tasks.subIssueTotal,
       // The pre-update body — the manual-directive-removal promotion below
       // compares it against this sighting's body.
       body: tasks.body,
@@ -501,54 +495,6 @@ export function upsertIssueTask(
   // The worker's report of this issue can arrive after its first sighting.
   if (isProposal) linkFollowUp(app, projectId, issue);
   if (proposed) announceHighProposal(app, projectId, issue, existingRow?.body);
-
-  // #1016 — the upsert above never touches `status` on a re-sighting (same
-  // "durable subset only" rule the relabel-resurrection comment below
-  // explains), so an issue that GAINS sub-issues after already being
-  // ingested `ready` would otherwise stay claimable forever: subIssueTotal
-  // flowing in on a later sweep doesn't retroactively re-run the
-  // `initialStatus` epic check above, that only runs at first insert.
-  // Demoted here instead, narrowly: only `ready → backlog`, and only when
-  // no session has ever touched this task (`sessionId IS NULL`) — a
-  // `claimed`/`in_progress`/`reviewing`/`done`/`failed` task is not this
-  // guard's business, and a task a human has already started work on keeps
-  // going regardless of what GitHub reports about its children afterward.
-  //
-  // Also gated on `(existingRow.subIssueTotal ?? 0) === 0` — i.e. only on
-  // the TRANSITION into "known to be an epic," not on every re-sighting of
-  // an already-known one. Once `subIssueTotal` is already
-  // non-null-and-nonzero in the DB, this block never fires again for that
-  // task, so a human override sticks permanently — matching #1021's own
-  // "not automatic" reverse-direction design, this is the forward-direction
-  // equivalent: detect once, then leave it to a human. With `isEpicIssue`
-  // now checking outstanding OPEN work (total - completed > 0) rather than
-  // cumulative total, a completed epic (all children closed) is no longer
-  // treated as an epic, so a human-dragged `ready` survives the next poll
-  // sweep — no special escape-hatch logic needed.
-  const isNewlyDetectedEpic = (existingRow?.subIssueTotal ?? 0) === 0 && isEpicIssue(issue);
-  if (existingRow !== undefined && isNewlyDetectedEpic) {
-    const demoted = app.db
-      .update(tasks)
-      .set({ status: "backlog" satisfies TaskStatus })
-      .where(
-        and(
-          eq(tasks.id, existingRow.id),
-          eq(tasks.status, "ready" satisfies TaskStatus),
-          isNull(tasks.sessionId),
-        ),
-      )
-      .run();
-    if (demoted.changes > 0) {
-      recordTaskTransition(app, {
-        taskId: existingRow.id,
-        projectId,
-        from: "ready",
-        to: "backlog",
-        via: "github-sync-epic-detected",
-        context: { issueNumber: issue.number },
-      });
-    }
-  }
 
   // Manual-directive addition — the mirror of the removal rule below. An
   // issue ingested `ready` whose body LATER gains `Manual: true` would stay

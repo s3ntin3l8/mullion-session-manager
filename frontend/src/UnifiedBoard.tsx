@@ -50,7 +50,7 @@ import {
 import { AdhocLane } from "./unified-board/AdhocLane.js";
 import { PhoneLaneStrip } from "./unified-board/PhoneLaneStrip.js";
 import { usePhoneLaneSwipe } from "./unified-board/usePhoneLaneSwipe.js";
-import { heldText, isFeatureHeld } from "./featureBuild.js";
+import { heldReason, isFeatureHeld } from "./featureBuild.js";
 import { needsYouReason } from "./github/taskMasterSummary.js";
 import { openEpicInSidebar } from "./lib/sidebarLinks.js";
 import { newUndoToken, offerUndo } from "./undoAction.js";
@@ -453,7 +453,7 @@ export function UnifiedBoard({
     if (action === "refuse") return;
     // #4623 — a held sub-issue offers no claim, by drag either.
     if (action === "claim" && isFeatureHeld(dragged)) {
-      setDragError(`${heldText(dragged.featureBuildOf as number)}.`);
+      setDragError(`${heldReason(dragged)}.`);
       return;
     }
     setDragError(null);

@@ -1,6 +1,6 @@
 // #4623 — a board card's lines about a feature build: its strip, the part being
-// built and the stop it waits at, or, on a sub-issue it holds, the build it is
-// part of.
+// built and the stop it waits at; on a planned one, its start button; on a
+// sub-issue one holds, the build it waits for.
 import type { MouseEvent } from "react";
 import type { Task } from "../api/index.js";
 import {
@@ -9,9 +9,9 @@ import {
   featureProgress,
   featureStopText,
   heldText,
-  isFeatureHeld,
 } from "../featureBuild.js";
 import { needsYouReason } from "../github/taskMasterSummary.js";
+import { PlannedBuild } from "./FeatureBuildControl.js";
 import { epicUrl } from "./taskLanes.js";
 
 export function FeatureBuildCardLines({
@@ -21,7 +21,7 @@ export function FeatureBuildCardLines({
   task: Task;
   onOpenEpic: (e: MouseEvent<HTMLAnchorElement>) => void;
 }) {
-  if (isFeatureHeld(task)) {
+  if (task.featureBuildOf != null) {
     return (
       <div className="task-card-feature">
         <a
@@ -31,12 +31,12 @@ export function FeatureBuildCardLines({
           rel="noreferrer"
           onClick={onOpenEpic}
         >
-          {heldText(task.featureBuildOf as number)}
+          {heldText(task.featureBuildOf)}
         </a>
       </div>
     );
   }
-  if (!task.featureMode) return null;
+  if (!task.featureMode) return <PlannedBuild task={task} />;
   const building = featureBuildingText(task.featureParts);
   const stop = featureStopText(task);
   return (

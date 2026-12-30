@@ -11,7 +11,7 @@ import {
 } from "../services/task-queue-place.js";
 import { clearDispatchBackoff } from "../services/task-dispatch.js";
 import { markEpic, removeEpicMark } from "../services/task-epic-mark.js";
-import { startFeatureBuild, stopFeatureBuild } from "../services/task-feature-mode.js";
+import { startFeatureBuild } from "../services/task-feature-mode.js";
 import type { FeatureModeOutcome } from "../services/task-feature-mode.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { applyUndo, undoTokenOf, type UndoQuery } from "../services/task-undo.js";
@@ -154,15 +154,6 @@ export function registerTaskBatchRoutes(app: FastifyInstance) {
       return answerFeature(reply, await startFeatureBuild(app, repo, number));
     },
   );
-  app.delete<{ Querystring: EpicRef }>(
-    "/api/epics/feature-mode",
-    { schema: { querystring: epicRefSchema } },
-    async (request, reply) => {
-      const { repo, number } = request.query;
-      return answerFeature(reply, stopFeatureBuild(app, repo, number));
-    },
-  );
-
   app.post<{ Params: { token: string } }>("/api/task-undo/:token", async (request, reply) => {
     const result = applyUndo(app, request.params.token, clearDispatchBackoff);
     return result ?? reply.notFound("This can no longer be undone");

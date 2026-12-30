@@ -79,9 +79,11 @@ agent that implements it.
   your own prose is just four characters to the worker — it never expands
   to that issue's content, so paste the conclusion instead of pointing at
   it.
-- **An issue that still has open sub-issues is treated as an epic and
-  parked in `backlog`, not `ready`** — it won't auto-claim until every
-  sub-issue closes (or you claim it by hand).
+- **An epic with `mullion-task` and open sub-issues is a planned feature
+  build:** it and its direct sub-issues are claimed by nobody until a person
+  presses **Build as one feature**, and those sub-issues need no label of their
+  own. An epic whose sub-issues should be claimed one by one stays **without**
+  the label.
 - **The same title+body is what the reviewer judges the diff against**,
   when a review agent is configured — spawned once your task moves from
   `in_progress` to `reviewing`, the same point its draft PR opens. Your

@@ -1,15 +1,39 @@
-// #4623 — "Build as one feature" and "Stop feature build" for an epic, in the
-// same three places as its "Do next" (EpicDoNext.tsx renders it).
+// #4623 — "Build as one feature" for an epic: beside its "Do next"
+// (EpicDoNext.tsx), and on the card and detail of a planned feature build.
 import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/index.js";
-import { featureControlState } from "../featureBuild.js";
+import type { Task } from "../api/index.js";
+import { featureControlState, plannedBuildText } from "../featureBuild.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 import { Button } from "../ui/sidebar/Button.js";
 import { ErrorText } from "../ui/ErrorText.js";
 import { Modal } from "../ui/Modal.js";
 import { ThemedPortal } from "../ui/ThemedPortal.js";
+
+/** A planned epic's line and start button; on a cancelled one, the button alone. */
+export function PlannedBuild({ task }: { task: Task }) {
+  const repo = task.htmlUrl?.match(/\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1];
+  const number = task.issueNumber;
+  const restart = useDashboardStore(
+    (s) =>
+      task.status === "cancelled" &&
+      s.taskMasterEnabled &&
+      !!repo &&
+      number !== null &&
+      featureControlState(s.tasks, repo, number).canStart,
+  );
+  const planned = plannedBuildText(task);
+  if (!planned && !restart) return null;
+  return (
+    // A card opens on a click; the button and its dialog must not.
+    <div className="task-card-feature" onClick={(e) => e.stopPropagation()}>
+      {planned && <span>{planned}</span>}
+      {repo && number !== null && <FeatureBuildControl repo={repo} number={number} />}
+    </div>
+  );
+}
 
 export function FeatureBuildControl({
   repo,
@@ -27,31 +51,28 @@ export function FeatureBuildControl({
     useShallow((s) => featureControlState(s.tasks, repo, number, openSubIssues)),
   );
   const enabled = useDashboardStore((s) => s.taskMasterEnabled);
-  const [confirming, setConfirming] = useState<"start" | "stop" | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const offered = state.build ? (state.canStop ? "stop" : null) : state.canStart ? "start" : null;
-  if (!enabled || (!offered && !confirming)) return null;
-  const action = confirming ?? offered;
-  const label = action === "stop" ? "Stop feature build" : "Build as one feature";
+  if (!enabled || (!state.canStart && !confirming)) return null;
+  const label = "Build as one feature";
 
   const open = () => {
     setError(null);
-    setConfirming(offered);
+    setConfirming(true);
   };
   const close = () => {
-    if (!busy) setConfirming(null);
+    if (!busy) setConfirming(false);
   };
   const confirm = async () => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      if (confirming === "stop") await api.stopFeatureBuild(repo, number);
-      else await api.startFeatureBuild(repo, number);
+      await api.startFeatureBuild(repo, number);
       await useDashboardStore.getState().refreshTasks();
-      setConfirming(null);
+      setConfirming(false);
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -64,9 +85,7 @@ export function FeatureBuildControl({
     <>
       <Btn
         type="button"
-        {...(size === "md"
-          ? { variant: action === "start" ? ("primary" as const) : ("secondary" as const) }
-          : { className: "epic-donext-btn" })}
+        {...(size === "md" ? { variant: "primary" as const } : { className: "epic-donext-btn" })}
         aria-haspopup="dialog"
         title={`${label}: epic #${number}`}
         onClick={open}
@@ -103,19 +122,13 @@ export function FeatureBuildControl({
             }
           >
             <div className="feature-confirm">
-              {confirming === "stop" ? (
-                <p>The sub-issues can then be claimed one by one again.</p>
-              ) : (
-                <>
-                  <p>
-                    {state.count === 1
-                      ? "1 open sub-issue is included."
-                      : `${state.count} open sub-issues are included.`}
-                  </p>
-                  <p>They are no longer claimed one by one.</p>
-                  <p>Nothing reaches the default branch before you approve the whole feature.</p>
-                </>
-              )}
+              <p>
+                {state.count === 1
+                  ? "1 open sub-issue is included."
+                  : `${state.count} open sub-issues are included.`}
+              </p>
+              <p>They are no longer claimed one by one.</p>
+              <p>Nothing reaches the default branch before you approve the whole feature.</p>
               {error && <ErrorText>{error}</ErrorText>}
             </div>
           </Modal>

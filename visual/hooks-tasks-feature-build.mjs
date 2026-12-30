@@ -1,6 +1,6 @@
 // The tasks-feature-build scenes (#4623): a feature build stopped at a preview,
-// with its parts and one sub-issue it holds. The fixtures route knows none of
-// the feature-mode fields, so two rows are created, read back and removed (like
+// with its parts and one sub-issue it holds, and a planned one with its button. The fixtures route knows none of
+// the feature-mode fields, so the rows are created, read back and removed (like
 // seedTasksMergeCancelled) and served with those fields under fixed ids. The
 // issue numbers are served too, not created: deleting a task that has one needs
 // GitHub, which the demo cannot reach.
@@ -31,6 +31,7 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
           parentIssueRepo: REPO,
           parentIssueTitle: "Scheduled exports",
         },
+        { title: "feat(billing): Usage-based billing", status: "backlog" },
       ],
     },
   });
@@ -95,7 +96,15 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
     htmlUrl: issueUrl(43),
     featureBuildOf: 40,
   };
-  await patchGet(context, "/api/tasks", (tasks) => [...tasks, build, held]);
+  const planned = {
+    ...read[2],
+    id: 906,
+    issueNumber: 60,
+    htmlUrl: issueUrl(60),
+    subIssueTotal: 3,
+    subIssueCompleted: 0,
+  };
+  await patchGet(context, "/api/tasks", (tasks) => [...tasks, build, held, planned]);
   // The orchestrator and the three merged parts.
   const round = (sessionId, roundReason, model, newInput) => ({
     sessionId,

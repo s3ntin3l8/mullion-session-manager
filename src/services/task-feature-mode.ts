@@ -1,9 +1,9 @@
-// #4619 — starting and ending a feature build: one task that builds a whole
-// epic. People only (routes/task-batch-routes.ts); task-feature-hold.ts holds
-// the sub-issues.
+// #4619 — starting a feature build: one task that builds a whole epic. People
+// only (routes/task-batch-routes.ts); task-feature-hold.ts holds the
+// sub-issues. Cancelling the epic's task ends it (task-github-sync.ts).
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { projects, tasks } from "../db/schema.js";
+import { projects, tasks, type TaskStatus } from "../db/schema.js";
 import { parseParentIssueUrl } from "./github.js";
 import { fetchAllPages } from "./github-pagination.js";
 import { githubRequest } from "./github-request.js";
@@ -12,11 +12,9 @@ import { resolveGitHubToken } from "./github-integration.js";
 import { resolveRepoRef } from "./host-git.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
-import { isIssueUrl } from "./task-feature-hold.js";
-import { noteFeatureBuildStopped } from "./task-feature-sub-issues.js";
+import { isIssueUrl, isUnstarted } from "./task-feature-hold.js";
 import { upsertIssueTask } from "./task-watcher.js";
 import { enqueueTask } from "./task-claim.js";
-import { unclaimTask } from "./task-unclaim.js";
 import { recordTaskTransition } from "./task-state.js";
 import { nextBoardOrder } from "./task-store.js";
 import { broadcastTaskEvent } from "./task-events.js";
@@ -37,6 +35,7 @@ interface RawIssue {
   pull_request?: unknown;
   user?: { login: string } | null;
   author_association?: string;
+  labels?: { name: string }[];
   parent_issue_url?: string | null;
   sub_issues_summary?: { total?: number; completed?: number } | null;
   issue_dependencies_summary?: { total_blocked_by?: number } | null;
@@ -87,8 +86,9 @@ function refusal(
   const epic = findEpicTask(db, repo, number);
   if (epic?.featureMode) return refused(`#${number} is already in feature mode`);
   if (epic) {
-    if (epic.status !== "backlog" && epic.status !== "ready") {
-      return refused(`The task of #${number} is ${epic.status}; it must be in Backlog or Ready`);
+    // A build ended before it had a branch can be started again.
+    if (!isUnstarted(epic) && !(epic.status === "cancelled" && epic.branchName === null)) {
+      return refused(`The task of #${number} is ${epic.status}; it must not have started`);
     }
     if (proposalBlocksRun(epic)) {
       return refused(`The task of #${number} was filed by Mullion and needs a human Approve first`);
@@ -153,18 +153,25 @@ export async function startFeatureBuild(
   const early = refusal(app.db, repo, number, urls);
   if (early) return early;
 
-  if (!findEpicTask(app.db, repo, number)) {
+  const known = findEpicTask(app.db, repo, number);
+  const label = app.config.MULLION_TASK_LABEL;
+  if (!known) {
     const author = issue.user?.login ?? null;
     if (!isTrustedAuthor(issue.author_association, author, resolveTrustedLogins(app))) {
       return refused(`The author of #${number} is not trusted by Task Master`);
     }
-    // Before any write: a failure here must leave nothing held.
+  }
+  // Before any write: a failure here must leave nothing held.
+  if (!known || !issue.labels?.some((l) => l.name === label)) {
     try {
-      await addLabels(token, ref.owner, ref.repo, number, [app.config.MULLION_TASK_LABEL]);
+      await addLabels(token, ref.owner, ref.repo, number, [label]);
     } catch (err) {
       app.log.warn({ err, repo, number }, "feature mode: could not add the task label");
       return { ok: false, reason: "github", detail: `Could not add the task label to #${number}` };
     }
+  }
+  if (!known) {
+    const author = issue.user?.login ?? null;
     upsertIssueTask(app, project.id, {
       number,
       title: issue.title,
@@ -201,9 +208,17 @@ export async function startFeatureBuild(
         featureMode: true,
         subIssueTotal: subIssues.length,
         subIssueCompleted: subIssues.length - open.length,
-        ...(epic.status === "backlog"
-          ? { status: "ready", boardOrder: nextBoardOrder(tx, "ready") }
-          : {}),
+        ...(epic.status === "ready"
+          ? {}
+          : {
+              status: "ready",
+              boardOrder: nextBoardOrder(tx, "ready"),
+              // What an ended build left behind.
+              failureReason: null,
+              failureDiagnostics: null,
+              completedAt: null,
+              archivedAt: null,
+            }),
       })
       .where(eq(tasks.id, epic.id))
       .run();
@@ -211,11 +226,11 @@ export async function startFeatureBuild(
   });
   if (!marked.ok) return marked;
   const { epic } = marked;
-  if (epic.status === "backlog") {
+  if (epic.status !== "ready") {
     recordTaskTransition(app, {
       taskId: epic.id,
       projectId: epic.projectId,
-      from: "backlog",
+      from: epic.status as TaskStatus,
       to: "ready",
       via: "feature-mode",
     });
@@ -254,28 +269,4 @@ function release(app: FastifyInstance, taskId: number): void {
   } else {
     broadcastTaskEvent({ taskId, projectId: task.projectId, kind: "queue", ts: Date.now() });
   }
-}
-
-/** Ends the feature build of an epic whose task is not running. */
-export function stopFeatureBuild(
-  app: FastifyInstance,
-  repo: string,
-  number: number,
-): FeatureModeOutcome {
-  const epic = findEpicTask(app.db, repo, number);
-  if (!epic?.featureMode) {
-    return { ok: false, reason: "not-found", detail: `#${number} is not in feature mode` };
-  }
-  const running =
-    epic.status === "in_progress" ||
-    epic.status === "reviewing" ||
-    (epic.status === "claimed" && epic.sessionId !== null);
-  if (running) return refused(`The feature build of #${number} is running (${epic.status})`);
-  if (epic.status === "claimed") {
-    const unclaimed = unclaimTask(app, epic.id);
-    if (!unclaimed.ok) return refused(`The feature build of #${number} has just started`);
-  }
-  release(app, epic.id);
-  noteFeatureBuildStopped(app, epic);
-  return { ok: true, taskId: epic.id };
 }

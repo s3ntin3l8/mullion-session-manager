@@ -1463,6 +1463,21 @@
       "settle": 500
     },
     {
+      "name": "tasks-feature-build-planned-phone",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "serial": true,
+      "steps": [
+        { "click": ".phone-mode-bar button:has-text(\"Tasks\")" },
+        { "waitFor": ".task-card" },
+        { "click": ".tasks-phone-strip-chip:has-text(\"Backlog\")" },
+        { "waitFor": ".task-card-feature button" },
+        { "wait": 800 }
+      ],
+      "settle": 500
+    },
+    {
       "name": "tasks-phone-detail",
       "path": "/",
       "tags": ["check", "audit"],

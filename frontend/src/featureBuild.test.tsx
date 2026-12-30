@@ -10,6 +10,7 @@ import {
   featureProgress,
   featureWaitingText,
   type FeaturePart,
+  featureControlState,
 } from "./featureBuild.js";
 import { taskNeedsYou } from "./github/taskMasterSummary.js";
 import { FeatureParts, FeatureStopReply } from "./right-sidebar/FeatureBuildSections.js";
@@ -24,7 +25,6 @@ import { FeatureBuildCardLines } from "./unified-board/FeatureBuildCardLines.js"
 import { TaskCard } from "./unified-board/TaskCard.js";
 
 const start = vi.spyOn(api, "startFeatureBuild");
-const stop = vi.spyOn(api, "stopFeatureBuild");
 const reply = vi.spyOn(api, "replyToFeatureStop");
 const refreshTasks = vi.fn(async () => {});
 
@@ -67,7 +67,6 @@ function seed(tasks: Task[]) {
 
 beforeEach(() => {
   start.mockReset().mockResolvedValue({ taskId: 70 });
-  stop.mockReset().mockResolvedValue({ taskId: 70 });
   reply.mockReset().mockResolvedValue({ ok: true });
   refreshTasks.mockClear();
 });
@@ -107,16 +106,10 @@ describe("Build as one feature", () => {
     expect(screen.queryByRole("button", { name: "Do next" })).toBeNull();
   });
 
-  it("gives way to Stop while the build does not run, and offers no Do next", async () => {
+  it("offers nothing on a failed build but no Do next either", () => {
     seed([build({ status: "failed" }), child(8, { featureBuildOf: 7, status: "backlog" })]);
-    render(<EpicDoNext repo="o/r" number={7} />);
-    expect(screen.queryByRole("button", { name: "Do next" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Build as one feature" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Stop feature build" }));
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.textContent).toContain("claimed one by one again");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Stop feature build" }));
-    expect(stop).toHaveBeenCalledWith("o/r", 7);
+    const { container } = render(<EpicDoNext repo="o/r" number={7} />);
+    expect(container.textContent).toBe("");
   });
 
   it("keeps Do next once a finished build has released its sub-issues", () => {
@@ -210,13 +203,77 @@ describe("a feature build's card", () => {
   it("links a held sub-issue to the build, and offers no claim", () => {
     const held = child(8, { featureBuildOf: 7, blockedState: "clear" });
     render(<FeatureBuildCardLines task={held} onOpenEpic={() => {}} />);
-    const link = screen.getByRole("link", { name: "Part of the feature build of #7" });
+    const link = screen.getByRole("link", { name: "Waits for the feature build of #7" });
     expect(link.getAttribute("href")).toBe(issue(7));
     expect(canClaim(held, true)).toBe(false);
     expect(canDoNext(held)).toBe(false);
     expect(canStartNow(held)).toBe(false);
     expect(canRetry({ ...held, status: "failed" }, true)).toBe(false);
-    expect(taskNextStep(held).lead).toContain("Part of the feature build of #7");
+    expect(taskNextStep(held).lead).toContain("Waits for the feature build of #7");
+  });
+});
+
+describe("a planned feature build", () => {
+  const planned = build({
+    status: "backlog",
+    featureMode: false,
+    featureParts: [],
+    subIssueTotal: 3,
+    subIssueCompleted: 1,
+  });
+
+  it("offers the build on its card and detail, without opening the card", async () => {
+    seed([planned]);
+    const open = vi.fn();
+    render(
+      <div onClick={open}>
+        <FeatureBuildCardLines task={planned} onOpenEpic={() => {}} />
+      </div>,
+    );
+    expect(screen.getByText("Planned feature build · 2 open sub-issues")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Build as one feature" }));
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Build as one feature" }),
+    );
+    expect(start).toHaveBeenCalledWith("o/r", 7);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("is never claimed or retried as one task", () => {
+    const ready = { ...planned, status: "ready" as const };
+    expect(canClaim(ready, true)).toBe(false);
+    expect(canDoNext(ready)).toBe(false);
+    expect(canRetry({ ...planned, status: "failed" }, true)).toBe(false);
+    expect(taskNextStep(ready).lead).toContain("Build as one feature");
+  });
+
+  it("offers a cancelled build again on its card", () => {
+    const task = { ...planned, status: "cancelled" as const, branchName: null };
+    seed([task]);
+    render(<FeatureBuildCardLines task={task} onOpenEpic={() => {}} />);
+    expect(screen.getByRole("button", { name: "Build as one feature" })).toBeTruthy();
+    expect(screen.queryByText(/Planned feature build/)).toBeNull();
+  });
+
+  it("leaves a queued resume to the queue", () => {
+    const task = { ...planned, status: "ready" as const, branchName: "b", resumeQueued: true };
+    seed([task]);
+    const { container } = render(<FeatureParts task={task} />);
+    expect(container.innerHTML).toBe("");
+    expect(canClaim(task, true)).toBe(true);
+    expect(featureControlState([task], "o/r", 7).canStart).toBe(false);
+  });
+
+  it.each<[string, Partial<Task>, boolean, boolean]>([
+    ["cancelled without a branch", { status: "cancelled", branchName: null }, true, false],
+    ["cancelled with a branch", { status: "cancelled", branchName: "b" }, false, false],
+    ["in Backlog", {}, true, true],
+  ])("in the detail, %s", (_, over, button, text) => {
+    const task = { ...planned, ...over };
+    seed([task]);
+    const { container } = render(<FeatureParts task={task} />);
+    expect(screen.queryByRole("button", { name: "Build as one feature" }) !== null).toBe(button);
+    expect(container.textContent?.includes("Planned feature build")).toBe(text);
   });
 });
 

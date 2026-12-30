@@ -91,15 +91,6 @@ describe("an epic's actions in the issue view", () => {
     ]);
   });
 
-  it("adds Stop feature build when it can be used", async () => {
-    const held = child({ featureBuildOf: 7 });
-    expect(await actions({ tasks: [build("failed"), held] })).toEqual([
-      "Stop feature build",
-      "Open task*",
-      "Start session",
-    ]);
-  });
-
   it("keeps Start session primary when a build cannot start", async () => {
     expect(await actions({ tasks: [child({ status: "in_progress" })] })).toEqual([
       "Do next",

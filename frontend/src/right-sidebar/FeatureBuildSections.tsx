@@ -19,7 +19,7 @@ import { ErrorText } from "../ui/ErrorText.js";
 import { ExternalLinkIcon } from "../ui/icons.js";
 import { Markdown } from "../ui/Markdown.js";
 import { SidebarSection, StatusChip } from "../ui/sidebar/index.js";
-import { FeatureBuildControl } from "../unified-board/FeatureBuildControl.js";
+import { PlannedBuild } from "../unified-board/FeatureBuildControl.js";
 import { safeGithubUrl } from "../needsHuman.js";
 
 const MAX_REPLY = 4_000;
@@ -145,13 +145,12 @@ function PartSession({
   );
 }
 
-/** The parts of the plan, and "Stop feature build" while the task is not running. */
+/** The parts of the plan; before there is a build, the offer to start one. */
 export function FeatureParts({ task }: { task: Task }) {
   const sessions = useDashboardStore((s) => s.sessions);
-  if (!task.featureMode) return null;
+  if (!task.featureMode) return <PlannedBuild task={task} />;
   const parts = task.featureParts ?? [];
   const progress = featureProgress(parts);
-  const repo = task.htmlUrl?.match(/^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1] ?? null;
   const issueBase = task.htmlUrl?.replace(/\/\d+$/, "") ?? null;
   const row = (part: FeaturePart) => {
     const prUrl = safeGithubUrl(part.prUrl);
@@ -212,11 +211,6 @@ export function FeatureParts({ task }: { task: Task }) {
           </div>
         );
       })}
-      {repo && task.issueNumber !== null && (
-        <span className="epic-donext">
-          <FeatureBuildControl repo={repo} number={task.issueNumber} />
-        </span>
-      )}
     </SidebarSection>
   );
 }
