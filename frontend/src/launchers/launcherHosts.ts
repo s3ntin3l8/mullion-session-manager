@@ -27,6 +27,8 @@ function autoMayUse(host: Host, project: Project): boolean {
   const constraints = project.placementConstraints;
   return (
     host.health === "online" &&
+    // Auto passes over a host that has reported no capacity reading.
+    !!host.capacity &&
     !host.drained &&
     !host.approvalPending &&
     (host.role !== "burst" ||

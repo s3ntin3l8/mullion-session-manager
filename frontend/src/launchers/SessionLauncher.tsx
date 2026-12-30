@@ -491,8 +491,8 @@ function LauncherNewSession({
     launch(row, commandOffersModel(row.command) ? { model: model.forLaunch(row.command) } : {});
   const launchRow = (row: Launcher) => {
     // Picking it is what shows why it cannot launch.
-    if (missingFor(row)) setPickedRowId(row.id);
-    else sendRow(row);
+    setPickedRowId(row.id);
+    if (!missingFor(row)) sendRow(row);
   };
   // A row that offers a model is selected first, so the choice is made before
   // it launches; any other row launches straight away.
@@ -643,7 +643,8 @@ function LauncherNewSession({
   const hostOptions = target ? buildHostTargetOptions(target, hosts, cli) : [];
 
   // What the notice says, and what "Check again" repeats.
-  let missing: { hostId: string; cli: string; message: string; retry: () => void } | null = refusal;
+  let missing: { hostId: string; cli: string; message: string; retry: () => void } | null =
+    refusal?.cli === cli ? refusal : null;
   if (!missing && blocked && primary) {
     const name = hostLabel(blocked.host.id, hosts);
     const checked = blocked.host.agentsCheckedAt?.replace(/\.\d{3}Z$/, "Z");

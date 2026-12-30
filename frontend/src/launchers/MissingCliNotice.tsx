@@ -39,7 +39,8 @@ export function MissingCliNotice({
     try {
       const { clis } = await api.refreshHostAgents(hostId);
       if (!alive.current) return;
-      // Unknown (no list, or this probe failed) is not "still missing".
+      // Unknown is not "still missing": with no list, or a failed probe, the
+      // server accepts the launch (summarizeHostClis reports `agents: null`).
       const missing =
         !!clis && !clis.some((c) => c.command === cli && (c.available || c.probeError));
       if (missing) setResult(`Checked again: ${hostName} still has no ${cli} CLI.`);

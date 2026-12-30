@@ -104,7 +104,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.625rem;
-  color: var(--dim);
+  color: var(--muted);
 }
 .session-launcher-tile-flag {
   position: absolute;
@@ -132,7 +132,7 @@
 }
 .launcher-form-label {
   font-size: 0.78125rem;
-  color: var(--dim);
+  color: var(--muted);
 }
 .launcher-form-control {
   display: flex;
@@ -287,7 +287,7 @@
 }
 .session-launcher-row-badge {
   font-size: 0.625rem;
-  color: var(--dim);
+  color: var(--muted);
 }
 .session-launcher-error {
   padding: 8px 10px;
@@ -345,7 +345,7 @@
   border: none;
   border-bottom: 2px solid transparent;
   background: none;
-  color: var(--dim);
+  color: var(--muted);
   font: inherit;
   font-size: 0.875rem;
   cursor: pointer;

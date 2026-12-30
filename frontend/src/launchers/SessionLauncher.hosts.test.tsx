@@ -28,6 +28,7 @@ const host = (id: string, name: string, agents: string[] | null, over: Partial<H
     id,
     name,
     health: "online",
+    capacity: {} as Host["capacity"],
     agents,
     clis: agents && detectedClis(agents),
     agentsCheckedAt: agents && "2026-01-02T03:04:00.000Z",
