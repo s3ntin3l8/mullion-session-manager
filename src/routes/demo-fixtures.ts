@@ -319,6 +319,22 @@ export async function demoFixturesRoute(app: FastifyInstance): Promise<void> {
   // dials itself, and this one never dials.
   app.post("/api/demo/fixtures/hosts", async (_request, reply) => {
     const host = insertDemoRemoteHost(app);
+    // #4883 — codex is behind the demo's fixed latest version, so the host row
+    // shows the update warning. claude is listed without a version.
+    app.hostAgentTracker?.record(host.id, {
+      clis: ["claude", "codex"].map((bin) => ({
+        id: bin,
+        title: bin,
+        command: bin,
+        kind: "agent",
+        available: true,
+        path: `/usr/local/bin/${bin}`,
+        ...(bin === "codex" && { version: "0.170.0" }),
+        emits: [],
+      })),
+      capabilities: null,
+      mullionVersion: null,
+    });
     return reply.code(201).send({ host: { id: host.id, name: host.name } });
   });
 

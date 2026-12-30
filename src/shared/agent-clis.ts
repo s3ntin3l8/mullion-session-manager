@@ -10,14 +10,27 @@ export interface AgentCli {
   label: string;
   /** The CLI's alias for `--model`, when it has one. */
   modelShortFlag?: string;
+  /** The npm package the CLI's own install docs name. Absent: no known latest version. */
+  npmPackage?: string;
 }
 
 export const AGENT_CLIS = [
-  { id: "claude-code", bin: "claude", label: "Claude Code" },
-  { id: "codex", bin: "codex", label: "Codex", modelShortFlag: "-m" },
-  { id: "opencode", bin: "opencode", label: "opencode" },
+  {
+    id: "claude-code",
+    bin: "claude",
+    label: "Claude Code",
+    npmPackage: "@anthropic-ai/claude-code",
+  },
+  { id: "codex", bin: "codex", label: "Codex", modelShortFlag: "-m", npmPackage: "@openai/codex" },
+  { id: "opencode", bin: "opencode", label: "opencode", npmPackage: "@opencode/cli" },
   { id: "agy", bin: "agy", label: "Antigravity" },
-  { id: "mcode", bin: "mcode", label: "MiniMax Code", modelShortFlag: "-m" },
+  {
+    id: "mcode",
+    bin: "mcode",
+    label: "MiniMax Code",
+    modelShortFlag: "-m",
+    npmPackage: "@minimax-ai/code",
+  },
   { id: "grok", bin: "grok", label: "Grok Build", modelShortFlag: "-m" },
 ] as const satisfies readonly AgentCli[];
 
@@ -32,6 +45,14 @@ export const AGENT_CLI_IDS: readonly AgentCliId[] = AGENT_CLIS.map((cli) => cli.
 export function agentCli(id: AgentCliId | undefined): AgentCli | undefined {
   return AGENT_CLIS.find((cli) => cli.id === id);
 }
+
+/** npm package per binary. `pi` has no hook adapter, so it is not in the table above. */
+export const NPM_PACKAGES: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(
+    AGENT_CLIS.flatMap((cli: AgentCli) => (cli.npmPackage ? [[cli.bin, cli.npmPackage]] : [])),
+  ),
+  pi: "@earendil-works/pi-coding-agent",
+};
 
 /** The settings section that holds a CLI's models. */
 export function modelSettingsKey(cli: ModelFlagCli) {

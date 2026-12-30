@@ -1,5 +1,6 @@
 import type { Host, HostUpdateStatus } from "../../api/index.js";
 import { api, LOCAL_HOST_ID } from "../../api/index.js";
+import { cliUpdates, cliUpdateText } from "../../../../src/shared/agent-versions.js";
 import { useDashboardStore } from "../../store/index.js";
 import { deriveHostStatus, repairChip, type PingState } from "../../hostStatus.js";
 import { formatCapacityAge, formatHostCapacityNow } from "../../hostCapacity.js";
@@ -48,9 +49,13 @@ function connectionText(host: Host): string | null {
 }
 
 /** Everything on this host that needs attention, each with its hover explanation. */
-function hostWarnings(host: Host, now: number): { text: string; title?: string }[] {
+function hostWarnings(host: Host, now: number, fleet: Host[]): { text: string; title?: string }[] {
   const { protocol, sessionEnv: env, leakedBrowsers = 0, stillRunningSessions = 0 } = host;
-  const outdated = host.agentVersionWarnings ?? [];
+  const outdated = cliUpdates(
+    host.agentVersions,
+    host.latestCliVersions,
+    fleet.map((other) => other.agentVersions),
+  );
   const chip = repairChip(host);
   return [
     host.stale &&
@@ -89,8 +94,8 @@ function hostWarnings(host: Host, now: number): { text: string; title?: string }
     },
     // Issue #3812 — advisory only; placement never reads it.
     outdated.length > 0 && {
-      text: `older than this machine: ${outdated.map((s) => s.agent).join(", ")}`,
-      title: outdated.map((s) => s.message).join("\n"),
+      text: `CLI updates available: ${outdated.map((u) => u.agent).join(", ")}`,
+      title: outdated.map(cliUpdateText).join("\n"),
     },
     leakedBrowsers > 0 && {
       text: `${leakedBrowsers} leaked browser${leakedBrowsers === 1 ? "" : "s"}`,
@@ -166,7 +171,7 @@ export function HostRow({
     ? { dot: "on" as const, label: "online", color: "var(--status-success-fg)", title: undefined }
     : deriveHostStatus(host, click);
   const connection = connectionText(host);
-  const warnings = hostWarnings(host, now);
+  const warnings = hostWarnings(host, now, hosts);
   const updateFailure = currentUpdateFailure(update, updating);
   // While an update runs, or with an agent that did not come back (no version),
   // the footer says all there is.

@@ -51,6 +51,7 @@ import {
 } from "../services/remote-host-errors.js";
 import { MAX_PROJECTS_ROOTS } from "../services/agent-projects-roots.js";
 import { buildAgentConfig } from "./internal.js";
+import { latestCliVersions } from "../services/cli-latest-versions.js";
 import { appVersion, reportedVersion } from "./server-info.js";
 import {
   protocolStatus,
@@ -58,7 +59,6 @@ import {
   gateOperation,
   forceReadHostClis,
   unsupportedOperation,
-  staleAgentVersions,
   summarizeHostClis,
 } from "../services/host-agents.js";
 import { resolveReleaseByTag, UpdateCheckError } from "../services/update-checker.js";
@@ -230,9 +230,7 @@ export async function hostsRoute(app: FastifyInstance) {
     const stillRunning = countStillRunningByHost(app);
     const recentReplacements = listRecentIdentityReplacements(app);
     const pendingEnrollmentPeers = listPendingEnrollmentPeers(app);
-    // Issue #3812 — the primary's own CLI versions are the reference for the
-    // advisory per-host skew warning. Unknown until the local list is read.
-    const primary = summarizeHostClis(app.hostAgentTracker?.get(LOCAL_HOST_ID)?.clis);
+    const latest = latestCliVersions(app.config.MULLION_DEMO);
     return listHosts(app).map((host) => {
       const health = app.hostHeartbeatTracker?.getHealth(host.id) ?? {
         status: "pending" as const,
@@ -274,12 +272,11 @@ export async function hostsRoute(app: FastifyInstance) {
         ...host,
         ...(app.hostAgentTracker?.cliList(host.id) ?? { clis: null, agentsCheckedAt: null }),
         agents,
-        // Issue #3812 — per-CLI versions, and the advisory "older than the
-        // primary" flag. Neither gates placement; absent/nullable so an older
-        // agent or primary still reads normally.
+        // Issues #3812, #4883 — per-CLI versions and the latest published ones.
+        // Neither gates placement; absent/nullable so an older agent or primary
+        // still reads normally.
         agentVersions,
-        agentVersionWarnings:
-          host.id === LOCAL_HOST_ID ? [] : staleAgentVersions(agentVersions, primary.agentVersions),
+        latestCliVersions: latest,
         capabilities: agentEntry?.capabilities ?? null,
         // Issue #3156 — null = not reported (an older agent, or nothing read yet).
         sessionEnv: agentEntry?.sessionEnv ?? null,

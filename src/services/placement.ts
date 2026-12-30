@@ -9,12 +9,8 @@ import {
 } from "../shared/constants.js";
 import { getHostRow, listHosts } from "./host-registry.js";
 import { measureHostCapacity, type HostCapacity } from "./host-capacity.js";
-import {
-  hostProtocol,
-  isOlderVersion,
-  refreshLocalAgents,
-  summarizeHostClis,
-} from "./host-agents.js";
+import { hostProtocol, refreshLocalAgents, summarizeHostClis } from "./host-agents.js";
+import { isOlderVersion } from "../shared/agent-versions.js";
 import { isProtocolCompatible, localProtocolInfo } from "../shared/agent-protocol.js";
 import { appVersion } from "./app-version.js";
 import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";

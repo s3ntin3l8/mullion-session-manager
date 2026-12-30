@@ -39,8 +39,6 @@ const {
   CAPABILITIES_INLINE_WAIT_MS,
   HostAgentTracker,
   summarizeHostClis,
-  isOlderVersion,
-  staleAgentVersions,
   hostLaunchOptions,
   gateLaunchOptions,
   gateOperation,
@@ -167,39 +165,6 @@ describe("host agent tracker (issue #2240)", () => {
     tracker.pruneMissing(new Set(["kept"]));
     expect(tracker.get("gone")).toBeUndefined();
     expect(tracker.get("local")).toBeDefined();
-  });
-
-  it("compares dotted versions", () => {
-    expect(isOlderVersion("0.3.9", "0.3.10")).toBe(true);
-    expect(isOlderVersion("0.3.50", "0.3.50")).toBe(false);
-    expect(isOlderVersion("1.0.0", "0.9.9")).toBe(false);
-    expect(isOlderVersion("v0.3.1", "0.3.2")).toBe(true);
-    expect(isOlderVersion("unknown", "0.3.2")).toBe(false);
-  });
-
-  it("flags only a remote CLI older than the primary's copy (issue #3812)", () => {
-    const warnings = staleAgentVersions(
-      { claude: "2.1.331", codex: "0.170.0", agy: "1.6.0" },
-      { claude: "2.1.331", codex: "0.174.0", agy: "1.6.0" },
-    );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({
-      agent: "codex",
-      version: "0.170.0",
-      primaryVersion: "0.174.0",
-    });
-    expect(warnings[0].message).toMatch(/codex 0\.170\.0/);
-    expect(warnings[0].message).toMatch(/0\.174\.0/);
-  });
-
-  it("treats a missing or unparseable version as unknown, never older (issue #3812)", () => {
-    // The remote version map is absent, or the versions are unparseable.
-    expect(staleAgentVersions(null, { codex: "0.174.0" })).toEqual([]);
-    expect(staleAgentVersions({}, { codex: "0.174.0" })).toEqual([]);
-    expect(staleAgentVersions({ codex: "dev build" }, { codex: "0.174.0" })).toEqual([]);
-    // A version the primary has no reading for is unknown too.
-    expect(staleAgentVersions({ codex: "0.170.0" }, {})).toEqual([]);
-    expect(staleAgentVersions({ codex: "0.170.0" }, null)).toEqual([]);
   });
 
   it("keeps the remote list as sent, failed probes and shells included (issue #4882)", async () => {

@@ -590,12 +590,16 @@ last read (null while unknown), and keeps that time while the host is offline.
 
 Each CLI's own version is carried beside the binary list: `agentVersions` in
 `GET /api/hosts` is keyed like `agents`, and is recorded by the same detection
-pass (`/internal/agents`) that finds the binary. The host's settings
-dialog lists it, and `agentVersionWarnings` flags a remote CLI
-whose version is older than the primary's copy of the same binary as an
-advisory warning on the host row. That warning never gates placement, and a
-missing or unparseable version is **unknown**, not older. The map is nullable,
-so a host (or a primary) that predates it still reads normally.
+pass (`/internal/agents`) that finds the binary. The host's settings dialog
+lists it. The primary reads the latest published version of each CLI that has an
+npm package (`src/shared/agent-clis.ts`) from registry.npmjs.org about once a
+day, sending nothing about the install. `GET /api/hosts` answers with what is
+cached as `latestCliVersions`, and `POST /api/agents/latest/refresh` reads again.
+The host row, "This machine" included, says which CLIs have an update. A CLI
+with no known published version (`agy`, `grok`, or a failed read with nothing
+cached) is compared with the newest version on any host instead. None of this
+gates placement, a missing or unparseable version is **unknown**, not older, and
+a host (or a primary) that predates it still reads normally.
 
 **Host roles.** Each host has a role, set in the host's settings (**Settings → Hosts**) or with
 `PATCH /api/hosts/:id` `{"role": "worker" | "burst"}`:
