@@ -100,6 +100,15 @@ describe("POST /api/hosts/:id/agents/refresh", () => {
     expect(res.json().message).toContain("update this host");
   });
 
+  it("says to update an agent that advertises the operation but lacks the route", async () => {
+    const agent = Fastify();
+    agent.get("/internal/protocol", async () => localProtocolInfo());
+    const { app, id } = await connectedHost("rolled-back", agent);
+    const res = await refresh(app, id);
+    expect(res.statusCode).toBe(501);
+    expect(res.json().message).toContain("update this host");
+  });
+
   it("refuses an unreachable host and keeps its last list", async () => {
     const app = await open();
     const id = await remoteHostId(app, "gone");

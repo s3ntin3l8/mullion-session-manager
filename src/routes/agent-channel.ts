@@ -1,8 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import type { WebSocket as NodeWebSocket, RawData } from "ws";
-import { getHostRow, isHostApproved } from "../services/host-registry.js";
 import { refreshHostProtocolSoon } from "../services/host-agents.js";
-import { checkMachineCredential, markChannelConnected } from "../services/host-registry.js";
+import {
+  checkMachineCredential,
+  markChannelConnected,
+  isHostIdApproved,
+} from "../services/host-registry.js";
 import { createMuxConnection } from "../services/ssh-agent-mux.js";
 import { bindChannelHost, unbindChannelHost } from "../services/agent-channel-tunnel.js";
 import { AGENT_OPERATIONS, localProtocolInfo } from "../shared/agent-protocol.js";
@@ -271,7 +274,7 @@ export async function agentChannelRoute(app: FastifyInstance) {
         app.log.info({ hostId, protocolVersion: entry.protocolVersion }, "agent channel ready");
         // Issue #4881 — an agent that restarted before the heartbeat noticed
         // would otherwise keep its old CLI list until the TTL lapsed.
-        if (isHostApproved(getHostRow(app, hostId)!)) refreshHostProtocolSoon(app, hostId);
+        if (isHostIdApproved(app, hostId)) refreshHostProtocolSoon(app, hostId);
       }
       socket.on("message", onFirstFrame);
     },

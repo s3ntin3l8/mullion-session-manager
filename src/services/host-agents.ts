@@ -98,6 +98,8 @@ export class HostAgentTracker {
   private epochs = new Map<string, number>();
   /** Hosts with a capabilities read in flight; it outlives the refresh that started it (#3511). */
   readonly capabilitiesReading = new Set<string>();
+  /** Hosts with a re-read queued behind a running one: a burst queues one. */
+  readonly rereadQueued = new Set<string>();
   /** The refresh in flight per host, so a gate can wait on the read already running. */
   readonly inflight = new Map<string, Promise<void>>();
   /** The bounded read a gate started per host, shared by concurrent gates (issue #2596). */
@@ -425,12 +427,17 @@ export function refreshLocalAgents(app: FastifyInstance): void {
  * already running may have asked the old process, so another follows it.
  */
 export function refreshHostProtocolSoon(app: FastifyInstance, hostId: string): void {
-  const running = app.hostAgentTracker?.inflight.get(hostId);
-  if (running) {
-    const again = () => refreshHostProtocolSoon(app, hostId);
+  const tracker = app.hostAgentTracker;
+  const running = tracker?.inflight.get(hostId);
+  if (running && !tracker!.rereadQueued.has(hostId)) {
+    tracker!.rereadQueued.add(hostId);
+    const again = () => {
+      tracker!.rereadQueued.delete(hostId);
+      refreshHostProtocolSoon(app, hostId);
+    };
     void running.then(again, again);
   }
-  app.hostAgentTracker?.markProtocolStale(hostId);
+  tracker?.markProtocolStale(hostId);
   void refreshRemoteHostAgents(app, hostId).catch((err: unknown) => {
     app.log.debug({ err, hostId }, "[host-agents] protocol refresh failed");
   });

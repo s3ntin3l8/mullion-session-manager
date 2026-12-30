@@ -68,7 +68,11 @@ import {
 } from "./internal-schemas.js";
 import { isBackgroundPercent } from "../shared/background-pool.js";
 import { applyBackgroundShare } from "../services/background-pool.js";
-import { INTERNAL_RATE_LIMIT, PROJECTS_ROOTS_RATE_LIMIT } from "./internal-rate-limits.js";
+import {
+  AGENTS_REFRESH_RATE_LIMIT,
+  INTERNAL_RATE_LIMIT,
+  PROJECTS_ROOTS_RATE_LIMIT,
+} from "./internal-rate-limits.js";
 import { requireWithinRoots } from "./internal-roots.js";
 
 /**
@@ -625,7 +629,7 @@ export function registerConfigRoutes(app: FastifyInstance): void {
     return getCachedAgents();
   });
 
-  app.post("/internal/agents/refresh", INTERNAL_RATE_LIMIT, async () => {
+  app.post("/internal/agents/refresh", AGENTS_REFRESH_RATE_LIMIT, async () => {
     return getCachedAgents(true);
   });
 }

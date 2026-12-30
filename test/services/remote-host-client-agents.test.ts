@@ -50,4 +50,21 @@ describe("RemoteHostClient config.agents budget (#3524)", () => {
       DEFAULT_RESOLVE_TIMEOUT_MS + probeWaves * PROBE_TIMEOUT_MS + requestHeadroomMs,
     );
   });
+
+  it("gives a forced read, which may wait out a running one, twice the budget", async () => {
+    requestViaChannelMock.mockResolvedValue([]);
+    const client = new RemoteHostClient({
+      hostId: "h1",
+      resolveTransport: () => ({ kind: "channel", channel: {} as never }),
+    });
+
+    await client.config.refreshAgents();
+    expect(requestViaChannelMock).toHaveBeenCalledWith(
+      "h1",
+      expect.anything(),
+      "/internal/agents/refresh",
+      { method: "POST" },
+      2 * AGENTS_REQUEST_TIMEOUT_MS,
+    );
+  });
 });
