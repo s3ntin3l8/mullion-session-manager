@@ -201,7 +201,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
     const wantsFetch = base === "AUTO" && fresh === "1" && fetch === "1";
     const fetched = wantsFetch ? await fetchOriginForGate(resolvedCwd) : undefined;
     const autoBase =
-      base === "AUTO" ? getDefaultBaseRef(resolvedCwd, { fresh: fresh === "1" }) : null;
+      base === "AUTO" ? await getDefaultBaseRef(resolvedCwd, { fresh: fresh === "1" }) : null;
     const effectiveBase = base === "AUTO" ? (autoBase ?? undefined) : base;
     const rawStats = await getDiffStats(resolvedCwd, effectiveBase, { fresh: fresh === "1" });
     // `AUTO` that resolves to nothing falls back to `git diff HEAD`, which is
@@ -355,7 +355,8 @@ export function registerGitRoutes(app: FastifyInstance): void {
         : filePath;
       if (resolvedPath.startsWith("..")) return { patch: null };
 
-      const effectiveBase = base === "AUTO" ? (getDefaultBaseRef(resolvedCwd) ?? undefined) : base;
+      const effectiveBase =
+        base === "AUTO" ? ((await getDefaultBaseRef(resolvedCwd)) ?? undefined) : base;
       const patch = await getFileDiff(resolvedCwd, resolvedPath, effectiveBase);
       return { patch };
     },

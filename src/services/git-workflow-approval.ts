@@ -84,7 +84,7 @@ export async function workflowChangeStillMatches(
   if ((await gitStrict(cwd, ["rev-parse", "--is-shallow-repository"]))?.trim() !== "false") {
     return false;
   }
-  const baseRef = getDefaultBaseRef(cwd, { fresh: true });
+  const baseRef = await getDefaultBaseRef(cwd, { fresh: true });
   if (baseRef === null) return false;
   // One resolution of the base for both merge-bases: a fetch in between must
   // not compare two different base commits.
@@ -158,7 +158,7 @@ export async function listWorkflowFilesDifferingFromBase(
 export async function workflowDiffAt(cwd: string, headSha: string): Promise<WorkflowDiff | null> {
   const fetched = await fetchOriginForGate(cwd);
   if (!fetched) return null;
-  const baseRef = getDefaultBaseRef(cwd, { fresh: true });
+  const baseRef = await getDefaultBaseRef(cwd, { fresh: true });
   if (baseRef === null) return null;
   // Resolve the base once so both git calls below compare against the exact
   // same commit object.

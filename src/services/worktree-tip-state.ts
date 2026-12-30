@@ -46,7 +46,7 @@ export async function readWorktreeTipState(
     resolveCommitSha(cwd, `refs/heads/${branch}`),
     operationInProgress(cwd),
   ]);
-  const base = baseRef ?? getDefaultBaseRef(cwd, { fresh: true });
+  const base = baseRef ?? (await getDefaultBaseRef(cwd, { fresh: true }));
   const baseSha = base === null ? null : await resolveCommitSha(cwd, base);
   const stats =
     base === null || baseSha === null ? null : await getDiffStats(cwd, base, { fresh: true });

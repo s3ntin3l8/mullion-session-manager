@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   getDiffStats,
   getDefaultBaseRef,
@@ -12,6 +12,13 @@ import {
   branchExistsOnOrigin,
 } from "../../src/services/git-diff.js";
 import { gitEnv } from "../../src/services/git-env.js";
+import type * as ChildProcessNs from "node:child_process";
+
+// Passthrough spies, to count the git starts of a default-branch lookup.
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof ChildProcessNs>();
+  return { ...actual, spawn: vi.fn(actual.spawn), spawnSync: vi.fn(actual.spawnSync) };
+});
 
 function git(cwd: string, args: string[]) {
   execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
@@ -272,48 +279,48 @@ describe("getDefaultBaseRef", () => {
     clearGitDiffStatsCacheForTests();
   });
 
-  it("caches a resolved ref for 30s and a null only for a few seconds", () => {
+  it("caches a resolved ref for 30s and a null only for a few seconds", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       initRepo(tmpDir);
       fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
       commitAll(tmpDir, "initial");
-      expect(getDefaultBaseRef(tmpDir)).toBeNull();
+      expect(await getDefaultBaseRef(tmpDir)).toBeNull();
       const remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-remote-"));
       execFileSync("git", ["init", "--bare", remoteDir], { stdio: "pipe", env: gitEnv() });
       git(tmpDir, ["remote", "add", "origin", remoteDir]);
       git(tmpDir, ["push", "origin", "main", "--no-verify"]);
       // The null is still cached inside its short window (no re-spawn)...
-      expect(getDefaultBaseRef(tmpDir)).toBeNull();
+      expect(await getDefaultBaseRef(tmpDir)).toBeNull();
       // ...and flips once it lapses.
       vi.setSystemTime(Date.now() + 4_000);
-      expect(getDefaultBaseRef(tmpDir)).toBe("origin/main");
+      expect(await getDefaultBaseRef(tmpDir)).toBe("origin/main");
       // A resolved ref is served from cache even after the remote ref is gone...
       git(tmpDir, ["update-ref", "-d", "refs/remotes/origin/main"]);
       vi.setSystemTime(Date.now() + 20_000);
-      expect(getDefaultBaseRef(tmpDir)).toBe("origin/main");
+      expect(await getDefaultBaseRef(tmpDir)).toBe("origin/main");
       // ...unless the caller asks for a fresh read (the push gates do).
-      expect(getDefaultBaseRef(tmpDir, { fresh: true })).toBeNull();
+      expect(await getDefaultBaseRef(tmpDir, { fresh: true })).toBeNull();
       // That fresh read replaced the cached answer (now a null).
       git(tmpDir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-      expect(getDefaultBaseRef(tmpDir)).toBeNull();
+      expect(await getDefaultBaseRef(tmpDir)).toBeNull();
       vi.setSystemTime(Date.now() + 4_000);
-      expect(getDefaultBaseRef(tmpDir)).toBe("origin/main");
+      expect(await getDefaultBaseRef(tmpDir)).toBe("origin/main");
       git(tmpDir, ["update-ref", "-d", "refs/remotes/origin/main"]);
       // ...otherwise until its TTL lapses.
       vi.setSystemTime(Date.now() + 31_000);
-      expect(getDefaultBaseRef(tmpDir)).toBeNull();
+      expect(await getDefaultBaseRef(tmpDir)).toBeNull();
       fs.rmSync(remoteDir, { recursive: true, force: true });
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("bounds the cache instead of keeping every cwd forever", () => {
+  it("bounds the cache instead of keeping every cwd forever", async () => {
     // Non-repos resolve to null without spawning git, but each is still cached.
     // Without the cap the map would hold all 300.
     for (let i = 0; i < 300; i++) {
-      expect(getDefaultBaseRef(path.join(tmpDir, `missing-${i}`))).toBeNull();
+      expect(await getDefaultBaseRef(path.join(tmpDir, `missing-${i}`))).toBeNull();
     }
     expect(baseRefCacheSizeForTests()).toBeLessThanOrEqual(256);
     expect(baseRefCacheSizeForTests()).toBeGreaterThan(200);
@@ -323,41 +330,33 @@ describe("getDefaultBaseRef", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("returns null for a non-git-repo directory", () => {
-    expect(getDefaultBaseRef(tmpDir)).toBeNull();
-  });
-
-  it("returns null when no remote tracking refs exist", () => {
+  it("returns null for a directory that is not a repository, even inside one", async () => {
+    expect(await getDefaultBaseRef(tmpDir)).toBeNull();
     initRepo(tmpDir);
     fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
     commitAll(tmpDir, "initial");
-    expect(getDefaultBaseRef(tmpDir)).toBeNull();
+    git(tmpDir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    fs.mkdirSync(path.join(tmpDir, "sub"));
+    expect(await getDefaultBaseRef(path.join(tmpDir, "sub"))).toBeNull();
   });
 
-  it("returns origin/main when git symbolic-ref points at it", () => {
+  it.each([
+    ["no remote refs", [], null, null],
+    ["origin/HEAD on another branch", ["main", "trunk"], "trunk", "origin/trunk"],
+    ["a dangling origin/HEAD", ["main"], "trunk", "origin/main"],
+    ["only origin/master", ["master"], null, "origin/master"],
+  ])("resolves %s with one git start", async (_, branches, head, expected) => {
     initRepo(tmpDir);
     fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
     commitAll(tmpDir, "initial");
-    const remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-remote-"));
-    execFileSync("git", ["init", "--bare", remoteDir], { stdio: "pipe", env: gitEnv() });
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main", "--no-verify"]);
-    git(tmpDir, ["remote", "set-head", "origin", "main"]);
-    expect(getDefaultBaseRef(tmpDir)).toBe("origin/main");
-    fs.rmSync(remoteDir, { recursive: true, force: true });
-  });
-
-  it("falls back to origin/main when symbolic-ref fails but the ref exists", () => {
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    const remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-remote-"));
-    execFileSync("git", ["init", "--bare", remoteDir], { stdio: "pipe", env: gitEnv() });
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main", "--no-verify"]);
-    // Don't set remote HEAD — the fallback should find origin/main via rev-parse.
-    expect(getDefaultBaseRef(tmpDir)).toBe("origin/main");
-    fs.rmSync(remoteDir, { recursive: true, force: true });
+    for (const b of branches) git(tmpDir, ["update-ref", `refs/remotes/origin/${b}`, "HEAD"]);
+    if (head) {
+      git(tmpDir, ["symbolic-ref", "refs/remotes/origin/HEAD", `refs/remotes/origin/${head}`]);
+    }
+    vi.mocked(spawn).mockClear();
+    vi.mocked(spawnSync).mockClear();
+    expect(await getDefaultBaseRef(tmpDir)).toBe(expected);
+    expect(vi.mocked(spawn).mock.calls.length + vi.mocked(spawnSync).mock.calls.length).toBe(1);
   });
 });
 

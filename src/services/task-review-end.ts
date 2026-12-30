@@ -143,7 +143,7 @@ export async function branchHasNothingToMerge(
     return remoteBranchHasNothingToMerge(app, hostId, task.worktreePath, task.branchName);
   }
   try {
-    const base = getDefaultBaseRef(task.worktreePath);
+    const base = await getDefaultBaseRef(task.worktreePath);
     if (base === null) return false;
     const [head, tip] = await Promise.all([
       resolveCommitSha(task.worktreePath, "HEAD"),

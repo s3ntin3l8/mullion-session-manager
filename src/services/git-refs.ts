@@ -45,6 +45,17 @@ function runGit(cwd: string, args: string[]): Promise<string | null> {
   return runGitStdout({ cwd, args, timeoutMs: GIT_TIMEOUT_MS, capture: "stdout" });
 }
 
+const REMOTES = "refs/remotes/";
+
+/** `origin/HEAD`'s target, else `origin/main`, else `origin/master`, else
+ * `null`. `symrefs` maps the remote ref names `for-each-ref` listed to their
+ * `%(symref)`; it leaves a dangling `origin/HEAD` out. */
+function pickDefaultBranch(symrefs: Map<string, string>): string | null {
+  const head = symrefs.get(`${REMOTES}origin/HEAD`);
+  if (head?.startsWith(REMOTES)) return head.slice(REMOTES.length);
+  return ["origin/main", "origin/master"].find((c) => symrefs.has(REMOTES + c)) ?? null;
+}
+
 /** Parses `%(upstream:track)`'s bracketed form into ahead/behind/gone —
  * shared by `readRefs` below. Verified against a real repo (see
  * git-refs.test.ts): "[ahead 3, behind 1]", "[behind 4]", "[gone]", or
@@ -99,9 +110,7 @@ async function branchesWithUnpushedTips(cwd: string): Promise<Set<string> | null
  * Remote branches drop symbolic refs such as `origin/HEAD`, and are sliced
  * from the full ref name (`%(refname:short)` prints that one as `origin`).
  *
- * `defaultBranch` (the base-ref pickers' default) is `origin/HEAD`'s target,
- * else `origin/main`, else `origin/master`, else `null`. `for-each-ref` leaves
- * a dangling `origin/HEAD` out, so it falls through to the next candidate.
+ * `defaultBranch` is the base-ref pickers' default (`pickDefaultBranch`).
  */
 async function readRefs(cwd: string, detail?: boolean) {
   if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
@@ -116,8 +125,7 @@ async function readRefs(cwd: string, detail?: boolean) {
 
   const branches: GitBranchInfo[] = [];
   const remoteBranches: string[] = [];
-  const remotes = "refs/remotes/";
-  let originHead = "";
+  const symrefs = new Map<string, string>();
   for (const line of output.split("\n")) {
     const [head, ref = "", name, upstream, track, relative, sha, symref] = line.split("\t");
     if (ref.startsWith("refs/heads/")) {
@@ -127,13 +135,12 @@ async function readRefs(cwd: string, detail?: boolean) {
       if (relative) info.lastCommitRelative = relative;
       if (sha) info.sha = sha;
       branches.push(info);
-    } else if (ref.startsWith(remotes)) {
-      if (!symref) remoteBranches.push(ref.slice(remotes.length));
-      else if (ref === `${remotes}origin/HEAD`) originHead = symref.slice(remotes.length);
+    } else if (ref.startsWith(REMOTES)) {
+      symrefs.set(ref, symref ?? "");
+      if (!symref) remoteBranches.push(ref.slice(REMOTES.length));
     }
   }
-  const defaultBranch =
-    [originHead, "origin/main", "origin/master"].find((c) => remoteBranches.includes(c)) ?? null;
+  const defaultBranch = pickDefaultBranch(symrefs);
 
   // No remote default means no isMerged at all, rather than a misleading
   // "merged into whatever branch you're standing on".
@@ -197,51 +204,20 @@ export async function readProjectRefs(cwd: string, opts?: { detail?: boolean }) 
  * HEAD` always accepts for a repo with at least one commit).
  */
 /**
- * The fallback chain of `resolveDefaultBaseRef` below (`readRefs` above reads
- * the same one from its own `for-each-ref`):
- * `symbolic-ref refs/remotes/origin/HEAD` -> `origin/main` -> `origin/master`
- * -> `HEAD`. Deliberately does NOT fetch — see `resolveDefaultBaseRef`'s own
- * doc comment for the fetching variant. Assumes `cwd` has already been
- * validated (`isSafeAbsolutePath` + `.git` exists) by the caller.
+ * `pickDefaultBranch` from one `git` start, `"HEAD"` when origin has none.
+ * Does not fetch (`resolveDefaultBaseRef` does). The caller has validated
+ * `cwd` (`isSafeAbsolutePath` and `.git` exists).
  */
 export async function resolveDefaultBaseRefNoFetch(cwd: string): Promise<string> {
-  const symbolic = await runGit(cwd, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
-  const remotePrefix = "refs/remotes/";
-  if (symbolic) {
-    const trimmed = symbolic.trim();
-    if (trimmed.startsWith(remotePrefix)) {
-      const target = trimmed.slice(remotePrefix.length);
-      // Hermes review, PR #695 — unlike the origin/main|origin/master
-      // candidates below, `symbolic-ref` alone doesn't confirm `target`
-      // still resolves to a real commit: a stale clone whose upstream
-      // default branch was renamed/deleted leaves a dangling
-      // `refs/remotes/origin/HEAD` pointing at a ref that no longer exists
-      // locally. Verify before trusting it as the picker default — an
-      // unusable ref here would otherwise reach `git worktree add -b …
-      // <target>` and fail promote/the launcher's worktree toggle outright,
-      // instead of falling through to the same origin/main|origin/master
-      // check every other candidate already gets.
-      const verified = await runGit(cwd, [
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        `${target}^{commit}`,
-      ]);
-      if (verified !== null) return target;
-    }
-  }
-
-  for (const candidate of ["origin/main", "origin/master"]) {
-    const verified = await runGit(cwd, [
-      "rev-parse",
-      "--verify",
-      "--quiet",
-      `${candidate}^{commit}`,
-    ]);
-    if (verified !== null) return candidate;
-  }
-
-  return "HEAD";
+  const out = await runGit(cwd, [
+    "for-each-ref",
+    "--format=%(refname)%09%(symref)",
+    `${REMOTES}origin/HEAD`,
+    `${REMOTES}origin/main`,
+    `${REMOTES}origin/master`,
+  ]);
+  const symrefs = new Map((out ?? "").split("\n").map((l) => l.split("\t") as [string, string]));
+  return pickDefaultBranch(symrefs) ?? "HEAD";
 }
 
 /** How long a fetch of origin may run (the base-ref route's worst case is built on it). */
