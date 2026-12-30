@@ -2154,7 +2154,10 @@ Ansible role), not in this repo.
 `session_usage` has one row per Task Master session: `createSessionRecord` inserts
 it in the same transaction as the session, with the task, the role and the
 `roundReason` the spawn site passed (`claim`, `retry`, `rebase`, `review`, or the
-auto-return reason). The token columns are summed from the CLI's own transcript by
+auto-return reason). A feature build's child that builds one part gets a row too, in
+the transaction that links it to its part: `role` `worker`, `roundReason` `part`,
+and the part's task, while `sessions.taskId` stays empty (the sweeps for a task's
+own sessions read it). The token columns are summed from the CLI's own transcript by
 `services/session-usage.ts`, on the host that holds the file
 (`POST /internal/sessions/:id/usage` for a remote one), from a stored byte offset.
 Claude repeats one call's `usage` on every line of its message, so it is counted

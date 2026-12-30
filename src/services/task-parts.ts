@@ -156,6 +156,12 @@ export function partSpawnRefusal(db: Pick<Db, "select">, part: TaskPart): string
   return child?.status === "active" ? `Part ${key} is being built by session ${sessionId}` : null;
 }
 
+/** The task a part belongs to, if there is such a part. */
+export function partTaskId(tx: Db, partId: number | undefined): number | undefined {
+  if (partId === undefined) return undefined;
+  return tx.select().from(taskParts).where(eq(taskParts.id, partId)).get()?.taskId;
+}
+
 /** Gives a part to the child just inserted, in the insert's own transaction.
  * Returns why not when another child got it first. */
 export function linkPart(

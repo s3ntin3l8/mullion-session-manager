@@ -51,9 +51,18 @@ export interface TaskWorkerRound {
   workerRoundModel: string | null;
 }
 
-/** Issue #4176 — what spawned a task's session. */
+/** Issue #4176 — what spawned a task's session. "part" is a feature build's
+ * child that builds one part (#4817). */
 export type UsageRoundReason =
-  "claim" | "review" | "suggestions" | "ci" | "pr-comment" | "conflict" | "rebase" | "retry";
+  | "claim"
+  | "review"
+  | "suggestions"
+  | "ci"
+  | "pr-comment"
+  | "conflict"
+  | "rebase"
+  | "retry"
+  | "part";
 
 export interface TaskSessionUsage {
   sessionId: number;

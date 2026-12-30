@@ -2896,7 +2896,17 @@ export const sessionUsage = sqliteTable(
     taskId: integer("task_id"),
     role: text("role", { enum: ["worker", "reviewer", "other"] }).notNull(),
     roundReason: text("round_reason", {
-      enum: ["claim", "review", "suggestions", "ci", "pr-comment", "conflict", "rebase", "retry"],
+      enum: [
+        "claim",
+        "review",
+        "suggestions",
+        "ci",
+        "pr-comment",
+        "conflict",
+        "rebase",
+        "retry",
+        "part",
+      ],
     }).notNull(),
     agent: text("agent").notNull(),
     model: text("model"),

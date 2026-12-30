@@ -1,5 +1,5 @@
 import { withDockPreviewPort } from "./dock-preview-port.js";
-import { announcePartsOf, linkPart } from "./task-parts.js";
+import { announcePartsOf, linkPart, partTaskId } from "./task-parts.js";
 import { launchingSessionIds } from "./session-attach.js";
 import { partSlotRefusal, placeSession, refuseForSlot } from "./session-part-slot.js";
 import { claimHostStep, hostUpdatingReason, withHostSteps } from "./host-holds.js";
@@ -711,15 +711,20 @@ function insertRow(
         })
         .returning()
         .all();
-      // #4176 — a task session's usage row, saying what it was spawned for.
-      if (taskId !== undefined) {
+      // #4176 — a task session's usage row, saying what it was spawned for. A
+      // feature build's part child counts for its part's task (#4817).
+      const usageTaskId = taskId ?? partTaskId(tx, params.partId);
+      if (usageTaskId !== undefined) {
         const role = params.taskRole ?? "worker";
         tx.insert(sessionUsage)
           .values({
             sessionId: rows[0]!.id,
-            taskId,
+            taskId: usageTaskId,
             role,
-            roundReason: params.roundReason ?? (role === "reviewer" ? "review" : "claim"),
+            roundReason:
+              taskId === undefined
+                ? "part"
+                : (params.roundReason ?? (role === "reviewer" ? "review" : "claim")),
             agent: commandAgentBin(command) ?? "unknown",
             model: model ?? null,
           })

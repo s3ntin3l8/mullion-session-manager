@@ -101,6 +101,42 @@ describe("TaskRounds", () => {
     );
   });
 
+  it("shows a feature build as the orchestrator, its summed parts and the total", async () => {
+    sessions = [makeSession({ id: 12, status: "active" })];
+    getTaskUsage.mockResolvedValue(
+      usage([
+        row({ sessionId: 3 }),
+        row({ sessionId: 11, roundReason: "part" }),
+        row({ sessionId: 12, roundReason: "part" }),
+        row({ sessionId: 13, roundReason: "part", updatedAt: null }),
+      ]),
+    );
+    const part = (sessionId: number, title: string) => ({
+      key: title,
+      title,
+      state: "merged" as const,
+      issueNumber: null,
+      sessionId,
+      prNumber: null,
+      prUrl: null,
+    });
+    const featureParts = [part(12, "Schedule form"), part(13, "Run due exports")];
+    render(<TaskRounds task={task({ featureMode: true, featureParts })} />);
+    await screen.findByText("Orchestrator");
+
+    const [orchestrator, parts, first, second] = roundTexts();
+    expect(orchestrator).toContain("1.8M new input");
+    expect(parts).toContain("3 sessions");
+    expect(parts).toContain("3.6M new input · 25k cache read · 1.9k output · 1 round not recorded");
+    expect(first).toContain("Part");
+    expect(second).toContain("Schedule form");
+    expect(document.querySelector(".task-rounds-total")?.textContent).toBe(
+      "Total: 5.4M new input · 37k cache read · 2.9k output · 1 round not recorded",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Schedule form" }));
+    expect(openSessionInWorkspace).toHaveBeenCalledWith(12);
+  });
+
   it("opens a session that still exists, and offers nothing for a removed one", async () => {
     sessions = [makeSession({ id: 1, status: "killed" })];
     getTaskUsage.mockResolvedValue(
