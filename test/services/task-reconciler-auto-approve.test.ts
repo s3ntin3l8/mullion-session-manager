@@ -358,7 +358,13 @@ describe("reconcileTasks — auto-approve sweep", () => {
         mockFetchCheckRunsForHead.mockResolvedValue([{ name: "CI", conclusion: "failure" }]);
         reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValueOnce(true);
 
-        expect((await tick(app, taskId)).status).toBe("in_progress");
+        expect((await tick(app, taskId)).status).toBe("reviewing");
+        vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 16 * 60_000 });
+        try {
+          expect((await tick(app, taskId)).status).toBe("in_progress");
+        } finally {
+          vi.useRealTimers();
+        }
         expect(reconcilerMocks.mockReseedTaskIfSessionExited.mock.calls[0]?.[5]).toEqual({
           force: true,
           endReviewSessionId: reviewSessionId,
@@ -527,7 +533,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
     // REQUIRED check can return the task even when one of them would
     // otherwise block forever), so `getPullRequestByNumber` genuinely IS
     // called now. CI is mocked to "success" unless the case is about CI —
-    // `attemptReturnRedCiToWorker`'s own very first check is
+    // The repair round's own very first check is
     // `current.status !== "failure"`, so a passing CI status makes it a
     // no-op immediately and these tests still isolate exactly the gate
     // they're named for. The slow reviewing-PR-state sweep (#2103) may read
@@ -1166,16 +1172,8 @@ describe("auto-approve dirty-tree streak (#3553)", () => {
     expect(row.needsHumanReason).toBeNull();
   });
 
-  it("does not count a refusal that never read the tree, and does not clobber another reason", async () => {
+  it("does not count a refusal that never read the tree", async () => {
     const app = await openApp();
-    const { taskId } = await createAutoApproveCandidate(app);
-    await setTask(app, taskId, { needsHumanReason: "cap" });
-    mockPromoteTaskToPR.mockResolvedValue({ ok: false, reason: "dirty-tree" });
-
-    await ticks(app, taskId, 3);
-
-    expect(await reasonOf(app, taskId)).toBe("cap");
-
     const broken = (await createAutoApproveCandidate(app)).taskId;
     refuse("dirty-tree");
     await ticks(app, broken);

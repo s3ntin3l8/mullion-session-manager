@@ -1664,15 +1664,17 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   (a task with no PR, whose round goes to an issue comment, has no such check).
   The issue-comment fallback is tried on the first attempt only.
 
-- **Trigger an automatic `reviewing → in_progress` round.** If the verdict
-  is `changes-requested`, this task hasn't already spent its round budget,
-  and `taskMaster.enabled`: the task flips back to `in_progress` and the
-  worker is re-seeded with the findings as its prompt — via `autoReturnTask`
-  (`task-reconciler.ts`), the mechanism shared by every automatic
-  "reviewing → in_progress" trigger (`#756`; a red CI check and an
-  unresolved PR review comment are later triggers on the same model — see
-  `AUTO_RETURN_VIA`'s three `via` tags: `review-feedback`, `ci-feedback`,
-  `pr-comment-feedback` — and [Auto-approve](#auto-approve) below). That
+- **Store the findings for the next round.** Ingestion starts no round itself: it
+  writes the verdict, `openReviewPoints` and, when they may not go to the worker, the
+  reason a person is needed. The sweep then acts on them together with everything else
+  that is open, usually in the same tick: see
+  [Repair rounds](#repair-rounds-4511-4689). Not sent are findings of a review that did
+  not end deliberately (`review-inconclusive`), findings for a worker that cannot be
+  given a prompt or whose last round only hit a rate limit (`review-return-failed`),
+  and those of a loop that stopped converging (below).
+- **A round restarts the worker with a prompt.** `autoReturnTask`
+  (`task-reconciler-auto-return.ts`) is the one writer of "reviewing → in_progress"
+  for a round (`AUTO_RETURN_VIA` names its `via` tags). That
   helper wraps `task-reseed.ts`'s `reseedTaskIfSessionExited`, called with
   `force: true`. That force flag matters: unlike Reject's own re-seed (which
   leaves a still-alive session alone, since a human is expected to type
@@ -1681,12 +1683,11 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   genuinely idle session with nobody watching to feed it anything. `force`
   terminates that survivor first, then always spawns fresh via the same
   argv-prompt mechanism every other Task Master spawn uses — it never
-  injects keystrokes into a live, possibly mid-tool-call TUI. An `approved`
-  verdict never auto-returns — nor does an inconclusive (missing-file) one.
+  injects keystrokes into a live, possibly mid-tool-call TUI.
 - **A return whose restart failed is spaced, counted and capped** (`#4327`,
   `#4488`). When `reseedTaskIfSessionExited` fails (a terminate or spawn error),
   `autoReturnTask`'s rollback — the write that restores `reviewing` — also stores
-  `tasks.pendingReviewReturn`, for **every** reason but `conflict` (below): the reason, the seed prompt,
+  `tasks.pendingReviewReturn`, for **every** reason but `conflict` (below): the reason,
   `roundStartHeadSha`, the ingested review's session or run id, the first
   failure's time, the failure counts and the next attempt's time. `autoReturnTask`
   reads it before anything else: until the attempt is due, or once the attempts
@@ -1699,18 +1700,16 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   limit; five failures with the host reachable stop the attempts and set
   `needsHumanReason: "review-return-failed"`. The count is the task's, not one
   reason's.
-  Who makes the next attempt depends on the trigger:
-  - A return from a review's ingest (`review`) is edge-triggered, so `processPendingReviewReturns` (`task-review-return.ts`,
-    each reconciler tick) calls `autoReturnTask` again with the stored prompt. A
-    later failure of another trigger keeps that prompt. These records are dropped when
-    the review they name is no longer the current ingested one (Re-review, a
-    newly armed review), and the retry's forward write also requires that review,
-    so a newer one armed mid-attempt wins. At the round cap the retry parks the
-    task as `cap` instead.
-  - `ci` and `pr-comment` stay true on a later tick, so
-    the auto-approve sweep makes the attempt and builds a fresh prompt (new
-    comments included). The pass only clears the sweep's backoff when an attempt
-    falls due.
+  Who makes the next attempt:
+  - A repair round is started again by the sweep, with a prompt built from the points
+    open at that moment; its record (`replay: false`) holds no prompt.
+    `processPendingReviewReturns` (`task-review-return.ts`, each reconciler tick) only
+    clears the sweep's backoff when an attempt falls due. A record for a review's
+    findings is dropped, with its park, when that review is no longer the current
+    ingested one.
+  - A record from before the repair round can still carry a prompt (`replay` true or
+    absent). That pass sends it once more, and the sweep leaves the task alone
+    meanwhile. At the round cap it parks the task as `cap` instead.
   - `conflict` has no retry: the gate that raises it parks the task
     (`rebase-exhausted`) when the restart really fails, so the failure leaves no
     record of its own, and another trigger's record is not counted against.
@@ -1780,11 +1779,8 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   The cap is a backstop, not the thing that ends the loop: an approval ends
   it, and a **stall guard** stops it earlier when it isn't converging.
   `tasks.lastAutoReturnReason` records which trigger most recently spent a
-  round. A task that wants another round but has none left gets one extra
-  sentence folded into its posted review comment, naming the cap, so it's
-  distinguishable from a task that was never going to auto-return in the
-  first place — and stays in `reviewing` for a human either way. Only a
-  `changes-requested` review (and the CI / PR-comment triggers) spends a
+  round. At the limit the task is parked for a person (see
+  [Repair rounds](#repair-rounds-4511-4689)). Every repair round spends one
   round; the `conflict` return never does (see review dispatch gating, #3339).
 - **A loop that stops converging asks a human.** When a `changes-requested`
   review would otherwise send the task back again, `detectReviewStall`
@@ -2125,7 +2121,7 @@ mode states `HERMES_REVIEW_TURN_BUDGET` (`task-prompt.ts`, keep it equal to that
 setting): lean on the PR's CI result (that sentence is dropped when the prompt
 carries no CI summary), review in priority order, and emit the
 findings JSON before the budget runs out, marking unreviewed areas `not-checked`. A failed run's structured verdict is
-ingested with `finished: false` (never auto-returns) and its round comment
+ingested with `finished: false` (requested changes go to a person, `review-inconclusive`) and its round comment
 ends with a note that the review ran out of turns.
 
 **What Hermes must do.** Nothing is installed on the Hermes host for this: the
@@ -3550,7 +3546,7 @@ the task `done -> reviewing` (`via: "post-approve-ci"`, the one edge out of
 `done`). That move clears `completedAt` and `mergeRequestedAt`, restamps
 `reviewingAt` (every path into `reviewing` does), and syncs the linked issue
 with the `reopened` event (see the table below). From there the
-ordinary red-CI return (`attemptReturnRedCiToWorker`) owns it, exactly as for a
+ordinary [repair round](#repair-rounds-4511-4689) owns it, exactly as for a
 check that ran before approve: one worker round with the approval carried
 (`approvalCarriedAt`; the worker can ask for a re-review), the rerun arm for a
 flake, and the park for a check no change can fix. Auto-approve then approves
@@ -3870,7 +3866,7 @@ once **all** of the following hold:
    runner for a job it cancels the job (its check run reads `cancelled`) and
    ends the workflow run as `failure`. So a failed workflow run with no red
    check run, whose latest check runs include a cancelled one, never returns the
-   worker: `attemptReturnRedCiToWorker` (`splitCancelledWorkflows`) hands the
+   worker: `holdCiForHuman` (`splitCancelledWorkflows`) hands the
    head's cancelled checks straight to `holdCancelledCi`, whatever the review
    verdict. If another failed workflow run has neither a red nor a cancelled
    check run, the worker is returned for that one, and the same-head re-run
@@ -3970,17 +3966,131 @@ a human to separately approve on GitHub too. See "Post as an actual GitHub
 PR review" in [Review agent mechanics](#review-agent-mechanics) and
 `blocked`'s review-decision breakdown above for the mechanism.
 
-**A red CI check returns the task to the worker (`#755`).** The CI lookup
-(step 4 above) is fetched _before_ steps 2/3, not after: a project with no
-review agent configured never writes a verdict at all (step 2 never
-passes), and an `inconclusive` verdict never satisfies step 3 either — so a
-red check on either of those would otherwise stall in `reviewing` forever.
+**A remote-hosted task can now auto-approve (`#760`).** Review-findings
+ingestion (step 2 above) used to be local-only — this process could only
+read the findings file off its own filesystem, so a remote-hosted review
+agent's file (written on the REMOTE host) was invisible, and
+`lastReviewVerdict` never got written for one regardless of what its
+review agent actually found. `SessionBackend` gained a narrow,
+identifier-only pair —
+`readTaskReviewFindings(taskId, round)`/`deleteTaskReviewFindings(taskId,
+round)` — that reads/deletes from whichever host actually ran the review,
+mirroring the git-worktree proxy methods already on that interface
+(`resumeTaskWorktree`, `listTaskWorktreeDirs`, ...). The remote agent-side
+route (`/internal/task-review-findings`) derives the path entirely from
+its own `hookSocketPath` plus the two numeric identifiers — no
+caller-supplied path fragment at all, the same "target never a
+caller-supplied path" safety `/internal/agent-rules` already relies on for
+its own global-scope targets.
+
+**The seed-side gap this left is now closed too (`#778`).** A remote-hosted
+review agent's _seed prompt_ (`buildReviewPrompt`, telling it where to
+write) used to be computed from THIS process's own local `sessionsDir`
+unconditionally — a real (not merely theoretical) risk for a remote host
+whose `sessionsDir` differs from the primary's: the read side would see a
+genuinely-absent file (`null`, not an error) and, once
+`REVIEW_FINDINGS_GRACE_MS` elapses, that reads identically to "the agent
+never wrote anything," ingesting the task as **inconclusive** with a posted
+PR comment — a confident wrong answer, worse than the honest stall this
+gap produced before `#760`. Fixed via `SessionBackend.resolveSessionsDir()`
+— `LocalBackend` returns `path.dirname(app.pty.hookSocketPath)` as before;
+`RemoteBackend` asks the peer's own `/internal/config` route (already
+existed, issue #247/roadmap 7.4) for its `sessionsDir`. Deliberately
+uncached (a spawn happens once per round, not once per sweep tick, and
+caching risks staleness across a remote host redeploy the primary never
+restarts for); a resolution failure falls back to the primary's local path
+with a warn rather than blocking the spawn. The same primitive fixes the
+identical gap in the Conventional Commits title's seed path (`#761`'s
+`commitTitlePath`, at every worker/re-seed spawn site) and adds a matching
+`readTaskCommitTitle`/`/internal/task-commit-title` pair for its READ side
+— see the Commit title section above.
+
+#### Repair rounds (`#4511`, `#4689`)
+
+`processAutoApprovals` visits **every** `reviewing` task, with or without
+`autoApprove` and with or without a pull request. A visit (`attemptAutoApprove`)
+reads the facts, asks `decideNextStep` (`task-next-step.ts`) for one `step` and one
+`reason`, and acts on that. There is one list of open points, one decision and one
+way back to the worker: a new case adds a fact, never a path.
+
+Open points: a conflict, failed CI, a `changes-requested` review and unanswered PR
+comments are all blocking. The first matching rule wins:
+
+| Rule | When                                                                | Step     | Reason                   |
+| ---- | ------------------------------------------------------------------- | -------- | ------------------------ |
+| 1    | a hold only a person can clear                                      | `human`  | `operator`               |
+| 3a   | a blocking point, and the auto-return rounds are used up            | `human`  | `round-limit`            |
+| 3b   | only PR comments block, the last one younger than 5 min             | `wait`   | `comments-settling`      |
+| 3c   | a conflict, and no review of this head                              | `repair` | `conflict-before-review` |
+| 3d   | something pending (below), first blocking point younger than 15 min | `wait`   | `collecting`             |
+| 3e   | any other blocking point                                            | `repair` | `open-points`            |
+| 4a   | no blocking point, mergeability still unknown                       | `wait`   | `mergeability-pending`   |
+| 4b   | no review of this head                                              | `review` | `needs-review`           |
+| 4b   | review running                                                      | `wait`   | `review-running`         |
+| 4c   | CI pending or unknown                                               | `wait`   | `ci-pending`             |
+| 4d   | an approving review that did not finish                             | `human`  | `review-unfinished`      |
+| 4e   | the PR comments could not all be read                               | `wait`   | `pr-comments-unknown`    |
+| 4f   | otherwise                                                           | `merge`  | `ready`                  |
+
+Pending in 3d is a running review, and, unless the PR conflicts, also CI (a check
+or an Actions run without a conclusion), unknown mergeability, or anything GitHub
+did not answer. GitHub starts no `pull_request` workflow for a conflicting PR. So a
+review that takes longer than 15 minutes is ended by a red check, and a failed
+GitHub read delays findings by 15 minutes at most.
+
+**The facts** (`nextStepFacts`, `task-next-step-facts.ts`):
+
+- **No pull request**: no CI, conflict or comments to wait for, so its findings
+  start a round at once.
+- **CI** is `failed` only for what a worker can fix (`workerCiFailures`,
+  `task-ci-failures.ts`). A check list that was not read or not answered is never
+  `passed`.
+- **The review** is the ingested verdict of the current one. An `inconclusive`
+  verdict reads as no review. Its findings are `tasks.openReviewPoints`.
+- **PR comments** come from `readNewPrComments` (below). A batch collected as nits
+  counts as none.
+- **Holds.** `SELF_CLEARING_HOLDS` lists the `needsHumanReason` values the flow
+  lifts or re-checks itself; the others are rule 1. A CI park counts while its head
+  is not green, and yields to findings or PR comments, which a round can take up.
+  `review-return-failed` counts while there is something to send. A task parked
+  because its round added no commit stays parked.
+
+**What each step does:**
+
+- `repair` calls `startRepairRound` (`task-repair-round.ts`): all open points in one
+  prompt (`buildRepairPrompt`), one `autoReturnTask`, one round of the budget. A
+  conflict alone keeps the rebase and conflict-return paths; beside another point it
+  is left out of the round and handled after it. `lastAutoReturnReason` is the first of `review`, `ci`
+  and `pr-comment` in the round. The approval is carried only when it is current
+  (`hasCurrentApproval`) and `ci` is the only point. On success the round records
+  `ciReturnHeadSha` and `ciRerunCount`, and moves the comment cursor
+  `lastPrReviewCommentAt`; `openReviewPoints` is cleared with the round itself.
+- A round yields to an Approve or Send back still at work. When no worker can take it
+  (no worktree, or an agent that cannot be given a prompt), the task is parked as
+  `review-return-failed`.
+- `human` with `round-limit` sets `needsHumanReason: "cap"` and
+  `autoReturnCapAnnouncedAt` and posts one comment naming the open points. The
+  columns are the guard, so later ticks and a restart post nothing. Once no point is
+  open any more, the task goes on and the park is lifted.
+- `wait` and `review` record the matching hold reason. When a review starts stays
+  with the dispatch gate.
+- `merge` goes on to the gates above. Without `autoApprove`, without a pull request,
+  and for a feature build it means "waiting for a person".
+
+One log line at info, `task next-step: decision`, when the head, step, reason or
+sources changed: `taskId`, `headSha`, `step`, `reason`, `sources`,
+`sinceFirstBlockingMs`. The first-seen time is kept in memory per task and starts
+again when the head moves or Mullion restarts.
+
+A red title check is fixed by Mullion and starts no round (see "Exception — PR-title
+lint self-heals" above). The CI part of the prompt lists the checks and links, not
+the logs: the worker can run `gh run view --log-failed` itself.
 
 **Optional checks count too.** A red check is work to fix whether or not
 branch protection requires it: the merge sweep holds on an `unstable` PR
 (see "Why `unstable` doesn't merge" above), so an unfixed optional check
 (`codecov/patch`, this repo's `test-e2e`) strands the task exactly like a
-required one. Branch protection is therefore **not read** by this gate, and an
+required one. Branch protection is therefore **not read** for the decision, and an
 unreadable required-checks list can no longer stall it. (`#2327`'s "CI gating
 unavailable" flag is no longer set; a value left by an earlier version is
 cleared on the next tick.) The trigger is a red Actions run (the coarse
@@ -4053,85 +4163,20 @@ comment linking `/security/code-scanning?query=pr%3A<n>+is%3Aopen`. With another
 red check or failed workflow beside it, the worker is returned for that one
 only, and the alerts park once they are all that is left (a `ci-still-red` park
 on such a head names both). A code-scanning check never reopens a `done` task
-for a post-approve CI fix either. Unlike the same-head hold, this park takes only the tick
+for a post-approve CI fix either. This park takes only the tick
 that sets it: later ticks fall through, so a conflicted head is still
-auto-rebased and a new PR comment still reaches the worker. It replaces an
+auto-rebased, and any other open point still starts a round. Only projects with
+`autoApprove` are parked this way; elsewhere the board names the check as
+blocking the PR. It replaces an
 approved task's round-cap stamp (the board hides that text behind the
 approval), and a cancelled check beside the alerts is still re-run
 (`holdCancelledCi`), so the park can lift. Any other red
 non-Actions check takes the ordinary path: one return for the head, then
 `ci-still-red`, since there is no Actions run to re-run.
 
-Shares `tasks.autoReturnRounds`/`maxAutoReturnRounds` — the same counter and
-cap every other auto-return trigger uses (`reason: "ci"`). Once the cap is
-spent, one PR comment names it and the red checks (the same `postReviewFindingsComment`
-mechanism the review-feedback loop's own cap-reached note uses) and the
-task stays in `reviewing` — deduped per round (`ciCapCommentedRounds`,
-`task-reconciler.ts`) so a task stuck red-and-capped gets exactly one
-comment, not a fresh one on every sweep tick indefinitely; unlike the
-review-feedback loop's own cap comment, which is naturally single-shot
-(tied to a findings-ingestion CAS write), this path runs unconditionally
-every tick a candidate row still matches, with no equivalent state
-transition to hang a "have I already said this" check on. The worker is
-re-seeded with a rendering of the same `ReviewCiInfo` the review agent
-itself would see (`renderCiSummary`/`buildRepairPrompt`,
-`task-repair-prompt.ts`) — Mullion does not fetch or summarize Actions logs
-itself; the worker has a shell and the real worktree, and can run
-`gh run view --log-failed` far more precisely.
-
-**A remote-hosted task can now auto-approve (`#760`).** Review-findings
-ingestion (step 2 above) used to be local-only — this process could only
-read the findings file off its own filesystem, so a remote-hosted review
-agent's file (written on the REMOTE host) was invisible, and
-`lastReviewVerdict` never got written for one regardless of what its
-review agent actually found. `SessionBackend` gained a narrow,
-identifier-only pair —
-`readTaskReviewFindings(taskId, round)`/`deleteTaskReviewFindings(taskId,
-round)` — that reads/deletes from whichever host actually ran the review,
-mirroring the git-worktree proxy methods already on that interface
-(`resumeTaskWorktree`, `listTaskWorktreeDirs`, ...). The remote agent-side
-route (`/internal/task-review-findings`) derives the path entirely from
-its own `hookSocketPath` plus the two numeric identifiers — no
-caller-supplied path fragment at all, the same "target never a
-caller-supplied path" safety `/internal/agent-rules` already relies on for
-its own global-scope targets.
-
-**The seed-side gap this left is now closed too (`#778`).** A remote-hosted
-review agent's _seed prompt_ (`buildReviewPrompt`, telling it where to
-write) used to be computed from THIS process's own local `sessionsDir`
-unconditionally — a real (not merely theoretical) risk for a remote host
-whose `sessionsDir` differs from the primary's: the read side would see a
-genuinely-absent file (`null`, not an error) and, once
-`REVIEW_FINDINGS_GRACE_MS` elapses, that reads identically to "the agent
-never wrote anything," ingesting the task as **inconclusive** with a posted
-PR comment — a confident wrong answer, worse than the honest stall this
-gap produced before `#760`. Fixed via `SessionBackend.resolveSessionsDir()`
-— `LocalBackend` returns `path.dirname(app.pty.hookSocketPath)` as before;
-`RemoteBackend` asks the peer's own `/internal/config` route (already
-existed, issue #247/roadmap 7.4) for its `sessionsDir`. Deliberately
-uncached (a spawn happens once per round, not once per sweep tick, and
-caching risks staleness across a remote host redeploy the primary never
-restarts for); a resolution failure falls back to the primary's local path
-with a warn rather than blocking the spawn. The same primitive fixes the
-identical gap in the Conventional Commits title's seed path (`#761`'s
-`commitTitlePath`, at every worker/re-seed spawn site) and adds a matching
-`readTaskCommitTitle`/`/internal/task-commit-title` pair for its READ side
-— see the Commit title section above.
-
-**A red-CI fix keeps the approval.** When the task's verdict is approving and
-current (`hasCurrentApproval`: an approving verdict ingested for the current
-review session), the red-CI return passes `carryApproval`, so the worker's
-return sets `approvalCarriedAt` and skips the re-review — as when a human fixes
-CI by hand on the PR, a head that moves for a CI fix does not re-open an
-approval. The round is still spent (the cap bounds a CI loop), and the CI prompt
-says the round is not reviewed again. Auto-rebase is unchanged on purpose: it only
-ever runs for a genuine merge conflict, which rewrites code the reviewer saw,
-so it re-reviews; a clean "update branch" merge does not touch the review
-fields at all.
-
 **A red check on a head the worker was already returned for is not returned
-again.** `attemptReturnRedCiToWorker` stamps `ciReturnHeadSha` with the PR head
-each CI return was for. If the next sweep finds a red check on that same head,
+again.** `startRepairRound` stamps `ciReturnHeadSha` with the PR head of each round
+that held a CI point. If the next sweep finds a red check on that same head,
 the worker came back without pushing — typically because nothing in the code is
 wrong (a lost runner, an abandoned shard, a run GitHub never created jobs for;
 tasks 1031536, 1031838 and 1031834 looped on exactly that, one reseed per
@@ -4172,7 +4217,8 @@ re-arm and auto-approve see the task again. Legacy commit statuses are invisible
 here, as they are to the whole red-CI path; a red one then holds the merge on
 GitHub's `unstable`/`blocked` with "Merge anyway" available. A rerun request that
 itself fails (rate limit, network) holds the tick without parking. A new head
-that is still red is a real round and returns the worker as before.
+that is still red is a new round. When another point is open on the same head, the
+round starts for that point and leaves the CI part out.
 
 **A worker can declare a red check unfixable from this PR.** Some failures no
 commit can fix: an upstream advisory with no patched release, an outside service
@@ -4232,109 +4278,17 @@ fixed, so it stays parked for a human. The fix issue itself is a proposal when t
 bot filed it, so it still needs a human Approve (see "Proposed tasks" below) and
 is never auto-approved.
 
-**New PR review comments return the task to the worker (`#757`).** A human
-leaving inline review comments directly on GitHub — not through Mullion's
-own review agent — is a second real feedback channel Task Master used to
-ignore entirely once a task reached `reviewing`. Hoisted the same way
-`#755`'s CI check is, above steps 2/3, for the identical reason: a project
-with no review agent never writes a verdict, and an `inconclusive` verdict
-never satisfies step 3, so PR comments plus either would otherwise stall
-forever. Resolved-vs-unresolved thread state has no REST equivalent —
-`fetchPullRequestReviewThreads` (`github-write.ts`) is this repo's second
-GraphQL call (after `markPullRequestReadyForReview`), reading
-`reviewThreads { isResolved, comments { author, createdAt, path, line,
-body, pullRequestReview { state } } }` for the task's PR. Only **unresolved** threads with at least one
-comment newer than `tasks.lastPrReviewCommentAt` trigger a round — GitHub
-leaves a thread unresolved until a human clicks Resolve, so without that
-cursor the same thread would re-trigger a round on every reconcile tick
-forever. The cursor only advances once `autoReturnTask` actually confirms
-the round started, never on a lost CAS race, so a losing attempt can't
-cause a later, successful one to skip comments.
+**New PR review comments (`#757`).** `readNewPrComments` (`task-pr-comments.ts`) asks
+`fetchPullRequestReviewThreads` for the PR's threads; REST does not say whether one
+is resolved. Only **unresolved** threads with a trusted comment newer than
+`tasks.lastPrReviewCommentAt` count. The cursor moves once the round has really
+started, so a failed start skips no comment. Mullion's own review posts are left out
+by comparing each author with the identities it posts as.
 
-Mullion's own review posts (`postReviewFindingsComment`) are filtered out
-by comparing each comment's author against `viewerLogin` — the identity
-`token` itself authenticates as (an App's `<slug>[bot]` for an installation
-token, a human login for a PAT fallback) — read from the same GraphQL
-response rather than hardcoded, so this can't feed on its own output
-regardless of which auth mode is configured.
-
-**Comments inside an approving review.** A comment's `pullRequestReview.state`
-is the state of the review it was posted as part of. When _every_ new comment
-belongs to an `APPROVED` review, the task's own verdict is currently approving
-(`hasCurrentApproval`) and each one opens with a `docs`/`nit`/`suggestion` tag,
-no round starts and they are collected instead (tasks.md, "Collected nits").
-Anything else, a reply under such a review included (it is its own `COMMENTED`
-review), takes the ordinary `pr-comment` path below: it spends a round and
-carries no approval.
-
-Shares `tasks.autoReturnRounds`/`maxAutoReturnRounds` with every other
-auto-return trigger (`reason: "pr-comment"`). Once the cap is spent, one PR
-comment names it, deduped per round (`prCommentCapCommentedRounds`,
-`task-reconciler.ts`) — same posture as `#755`'s own cap-reached comment,
-kept in a separate map since the two triggers can each hit the cap for a
-task independently and post different text.
-
-#### Next-step decision (shadow, `#4511`)
-
-`decideNextStep` (`task-next-step.ts`) turns the facts about a pull request into
-one `step` (`wait`, `repair`, `review`, `merge`, `human`) and one `reason`.
-**Nothing acts on it yet**: the flow above is unchanged, and the decision is only
-logged next to it.
-
-Open points: a conflict, failed CI, a `changes-requested` review and unanswered PR
-comments are all blocking. The first matching rule wins:
-
-| Rule | When                                                                | Step     | Reason                   |
-| ---- | ------------------------------------------------------------------- | -------- | ------------------------ |
-| 1    | a hold only a person can clear                                      | `human`  | `operator`               |
-| 3a   | a blocking point, and the auto-return rounds are used up            | `human`  | `round-limit`            |
-| 3b   | only PR comments block, the last one younger than 5 min             | `wait`   | `comments-settling`      |
-| 3c   | a conflict, and no review of this head                              | `repair` | `conflict-before-review` |
-| 3d   | something pending (below), first blocking point younger than 15 min | `wait`   | `collecting`             |
-| 3e   | any other blocking point                                            | `repair` | `open-points`            |
-| 4a   | no blocking point, mergeability still unknown                       | `wait`   | `mergeability-pending`   |
-| 4b   | no review of this head                                              | `review` | `needs-review`           |
-| 4b   | review running                                                      | `wait`   | `review-running`         |
-| 4c   | CI pending or unknown                                               | `wait`   | `ci-pending`             |
-| 4d   | the PR comments could not all be read                               | `wait`   | `pr-comments-unknown`    |
-| 4e   | otherwise                                                           | `merge`  | `ready`                  |
-
-Pending in 3d is a running review, and, unless the PR conflicts, also CI (a check
-or an Actions run without a conclusion) or unknown mergeability. GitHub starts no
-`pull_request` workflow for a conflicting PR.
-
-The facts, from what the visit read before any path acts (one check-runs call and
-one review-threads call):
-
-- **CI** is `failed` only for what would return the worker (`workerCiFailures`,
-  `task-ci-failures.ts`, shared with the red-CI return). A check list that was
-  not read or not answered is never `passed`. The check list is read once the
-  Actions runs are answered and finished, so while one is running only a failed
-  workflow run is seen.
-- **PR comments** come from `readNewPrComments` (`task-pr-comments.ts`), shared
-  with the PR-comment return. A batch that is collected as nits counts as none.
-- **Holds.** `SELF_CLEARING_HOLDS` (`task-next-step-facts.ts`) lists the
-  `needsHumanReason` values the flow lifts or re-checks itself; only the others
-  are a `human` step. A CI park still counts while the head it was set on is not
-  green.
-
-`review` means a review is due; when it starts stays with the dispatch gate.
-
-The decision is computed only for tasks the sweep visits (`autoApprove` projects,
-at the sweep's backoff cadence). What it remembers per task is in memory and is
-dropped by the next sweep after the task leaves `reviewing`. An `inconclusive`
-verdict reads as no review. An error in the shadow is logged once as a warning
-and never reaches the flow.
-
-Two log lines, both at info:
-
-- `task next-step (shadow): decision`, from `attemptAutoApprove` before any path
-  acts, when the head, step, reason or sources changed: `taskId`, `headSha`,
-  `step`, `reason`, `sources`, `sinceFirstBlockingMs`.
-- `task next-step (shadow): actual`, when the flow returns a worker
-  (`return:<reason>`), spawns a rebase worker (`rebase`) or auto-approves
-  (`approve`): `taskId`, `actual`, `shadowStep`, `shadowReason`, `shadowSources`,
-  `shadowAgeMs` (nulls when no decision was computed).
+When _every_ new comment belongs to an `APPROVED` review, the task's own verdict is
+currently approving and each one opens with a `docs`/`nit`/`suggestion` tag, they are
+collected instead (tasks.md, "Collected nits"). Anything else, a reply under such a
+review included, is an open point.
 
 ### External review workflows
 
@@ -4508,8 +4462,8 @@ earlier round does not block a genuinely finished turn. A worker that
 committed since the round started — before the limit or after it — still
 advances.
 
-If a rate-limited round still reaches `reviewing`, an auto-return is
-suppressed only when that round added no commits since it started — the
+If a rate-limited round still reaches `reviewing`, its findings go to a person
+(`review-return-failed`) instead of the worker only when that round added no commits since it started — the
 same worktree comparison against `roundStartHeadSha`, not the stamp and
 not `lastReviewedHeadSha`. A later ingest of the same head (an inconclusive
 pass that records the worker's commit, then late findings) must not make
@@ -4517,7 +4471,7 @@ that committed round look empty. A worker that committed and whose turn
 then ended in a rate limit advances, and a changes-requested review of
 that head auto-returns exactly as today; the stamp-vs-`reviewingAt` test
 by itself also matches that round and would leave it in `reviewing` with
-ingested findings, no auto-return and no reason for a human.
+ingested findings and a needless `review-return-failed`.
 `detectReviewStall` skips the same empty round, so it is not labelled
 `no-progress`. A stamp after `reviewingAt` is the review agent's, written
 to the same column, and does not suppress anything. A live `api_error` /

@@ -17,9 +17,7 @@ import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { reseedTaskIfSessionExited } from "./task-reseed.js";
 import { ensureTaskWorktree } from "./task-worktree-repair.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
-import { logActualStep } from "./task-next-step-log.js";
 import {
-  deferredReturnRecord,
   isReturnCurrent,
   isReturnDue,
   isReviewReturnHeld,
@@ -212,59 +210,32 @@ export async function autoReturnTask(
      * skipped one does none of the work of building the prompt. */
     seedPrompt: string | (() => Promise<string>);
     carryApproval?: boolean;
-    /**
-     * The commit this spell starts from. The review-ingest caller passes the
-     * head it just recorded: its in-memory `task.lastReviewedHeadSha` is the
-     * previous spell's, because the ingest write landed before this call.
-     * Omitted, the row's `lastReviewedHeadSha` is that head (CI, PR comment,
-     * conflict — those callers have not just overwritten it).
-     */
+    /** The commit this spell starts from, when a stored record names it.
+     * Omitted, the row's `lastReviewedHeadSha` is the fallback. */
     roundStartHeadSha?: string | null;
-    /**
-     * A return from a review's ingest: the review its prompt came from. The
-     * forward write requires it to still be the task's, so a review armed while
-     * the prompt was being built or the worktree read wins. Its presence also
-     * says nothing else will raise this return again.
-     */
+    /** The review this return was decided on. The forward write requires it to
+     * still be the task's, so one armed during the awaits below wins. */
     expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
+    /** Nothing else will raise this return again: a failure stores its prompt. */
+    replay?: boolean;
   },
 ): Promise<{ ok: boolean; skipped?: boolean }> {
   // A "conflict" return (a PR that cannot merge, handed back before its review
   // was dispatched) spends nothing: no review ran, so no fix-up round was used.
   // It carries no approval — the head the worker pushes was never reviewed.
   const readRow = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get() ?? task;
-  const replay = opts.expectedReview !== undefined;
+  const replay = opts.replay ?? false;
   // #4488 — an earlier attempt failed and the next is not due (or none will
   // be): nothing is written and the host is not asked for anything.
   const early = readRow();
   const waiting = early.pendingReviewReturn;
   if (waiting && isReturnCurrent(waiting, early) && !isReturnDue(app, waiting)) {
-    if (replay && typeof opts.seedPrompt === "string") {
-      app.db
-        .update(tasks)
-        .set({
-          pendingReviewReturn: deferredReturnRecord(waiting, early, {
-            reason: opts.reason,
-            seedPrompt: opts.seedPrompt,
-            roundStartHeadSha: opts.roundStartHeadSha ?? null,
-            replay,
-          }),
-        })
-        .where(
-          and(
-            eq(tasks.id, task.id),
-            eq(tasks.status, "reviewing"),
-            ...sameReviewConditions(opts.expectedReview!),
-          ),
-        )
-        .run();
-    }
     return { ok: false, skipped: true };
   }
   // #4523 — held until the worktree is back on the branch; nothing is spent.
   if (readRow().needsHumanReason === "off-branch") return { ok: false, skipped: true };
-  // A due retry yields to a human's Approve or Send back that is still at work.
-  if (waiting && isReviewReturnHeld(app, task.id)) return { ok: false, skipped: true };
+  // Yields to a human's Approve or Send back that is still at work.
+  if (isReviewReturnHeld(app, task.id)) return { ok: false, skipped: true };
   const seedPrompt =
     typeof opts.seedPrompt === "string" ? opts.seedPrompt : await opts.seedPrompt();
   const spendsRound = opts.reason !== "conflict";
@@ -296,9 +267,7 @@ export async function autoReturnTask(
   // The row the failure's count continues from. Held is asked again: an action
   // can have started during the awaits above.
   const previous = readRow();
-  if (previous.pendingReviewReturn && isReviewReturnHeld(app, task.id)) {
-    return { ok: false, skipped: true };
-  }
+  if (isReviewReturnHeld(app, task.id)) return { ok: false, skipped: true };
   const updated = app.db
     .update(tasks)
     .set({
@@ -361,7 +330,6 @@ export async function autoReturnTask(
   // the previous round was still waiting on its verdict/CI must not carry
   // into the next `reviewing` stint.
   resetAutoApproveBackoff(task.id);
-  logActualStep(app, task.id, `return:${opts.reason}`);
 
   recordTaskTransition(app, {
     taskId: task.id,

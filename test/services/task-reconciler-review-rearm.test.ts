@@ -413,14 +413,16 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.needsHumanReason).toBeNull();
       });
 
-      it("fails open when the PR head can't be read", async () => {
+      it("does not read an unreadable PR head as no-progress, and waits for GitHub", async () => {
         const app = await openApp();
         const task = await seedNoProgress(app, "sha-reviewed");
         mockGetPullRequestByNumber.mockRejectedValue(new Error("GitHub is down"));
 
         await reconcileTasks(app);
 
-        expect((await getTask(app, task.id)).status).toBe("in_progress");
+        const row = await getTask(app, task.id);
+        expect(row).toMatchObject({ status: "reviewing", needsHumanReason: null });
+        expect(row.openReviewPoints).not.toBeNull();
       });
     });
   });

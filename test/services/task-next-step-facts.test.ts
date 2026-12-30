@@ -5,6 +5,7 @@ type Args = Parameters<typeof nextStepFacts>;
 
 const task = {
   id: 1,
+  prNumber: 3,
   needsHumanReason: null,
   autoApproveHold: null,
   lastReviewVerdict: "approved",
@@ -43,7 +44,6 @@ const runs = (...conclusions: (string | null)[]) => ({ runs: conclusions.map(run
 const checks = (conclusion: string, app?: string) => ({
   checkRuns: { ok: true, runs: [{ ...run(conclusion), app }] },
 });
-const hold = (autoApproveHold: string) => ({ autoApproveHold });
 
 describe("nextStepFacts", () => {
   it.each<[string, object, object, object]>([
@@ -62,8 +62,16 @@ describe("nextStepFacts", () => {
       checks("failure"),
       { operatorHold: null },
     ],
-    ["an operator hold", hold("push-forbidden"), {}, { operatorHold: "push-forbidden" }],
-    ["another hold", hold("ci-pending"), {}, { operatorHold: null }],
+    [
+      "a CI park beside review findings",
+      {
+        needsHumanReason: "ci-still-red",
+        lastReviewVerdict: "changes-requested",
+        openReviewPoints: "- x",
+      },
+      checks("failure"),
+      { operatorHold: null },
+    ],
     ["a dirty PR", {}, { mergeableState: "dirty" }, { conflict: true }],
     ["an unmergeable PR", {}, { mergeable: false }, { conflict: true }],
     ["mergeability unknown", {}, { mergeable: null }, { conflict: null }],
@@ -74,7 +82,7 @@ describe("nextStepFacts", () => {
     ["unreadable checks", {}, { checkRuns: { ok: false, detail: "x" } }, { ci: "unknown" }],
     ["a cancelled check", {}, checks("cancelled"), { ci: "unknown" }],
     ["a red check", {}, checks("failure"), { ci: "failed" }],
-    ["an unfinished review", { lastReviewUnfinished: true }, {}, { review: "running" }],
+    ["an unfinished review", { lastReviewUnfinished: true }, {}, { review: "unfinished" }],
     ["an inconclusive review", { lastReviewVerdict: "inconclusive" }, {}, { review: "none" }],
     ["no review", { reviewSessionId: null }, {}, { review: "none" }],
     ["a code-scanning check", {}, checks("failure", "github-advanced-security"), { ci: "unknown" }],
@@ -83,9 +91,26 @@ describe("nextStepFacts", () => {
     expect(facts(taskPatch, currentPatch)).toMatchObject(expected);
   });
 
+  it("has nothing to wait for without a PR, and waits for one it could not read", () => {
+    const read = (prNumber: number | null) =>
+      nextStepFacts(
+        { ...task, prNumber } as unknown as Args[0],
+        { maxAutoReturnRounds: null } as Args[1],
+        null,
+        1000,
+        5,
+        { kind: prNumber === null ? "none" : "unreadable" },
+      );
+    expect(read(null)).toMatchObject({ conflict: false, ci: "passed", prComments: 0 });
+    expect(read(3)).toMatchObject({ conflict: null, ci: "pending", prComments: null });
+  });
+
   it("keeps when a blocking point was first seen, until the head moves", () => {
     const at = (now: number, headSha: string) =>
       facts({ id: 2 }, { ...runs("failure"), headSha }, now).firstBlockingAt;
     expect([at(1000, "a"), at(61_000, "a"), at(62_000, "b")]).toEqual([1000, 1000, 62_000]);
+    // Solved on the same head: a later point waits its own time.
+    expect(facts({ id: 2 }, { headSha: "b" }, 63_000).firstBlockingAt).toBeNull();
+    expect(at(64_000, "b")).toBe(64_000);
   });
 });

@@ -56,7 +56,6 @@ import {
   workerExitedRapidly,
 } from "./worker-rapid-exit.js";
 import { recordMergeError } from "./task-merge-human.js";
-import { logActualStep } from "./task-next-step-log.js";
 import {
   currentRebaseOutage,
   describeRebaseOutage,
@@ -500,7 +499,7 @@ export type RebaseOutcome = "spawned" | "waiting" | "blocked" | "declined";
  * `reviewing`) throughout, with rebaseStartedAt bounding attempt staleness.
  *
  * Gated on `project.autoApprove`, the same "nobody is watching" opt-in
- * `attemptAutoApprove`/`attemptReturnRedCiToWorker` use — spawning an
+ * `attemptAutoApprove` uses to approve — spawning an
  * unattended worker against a task nobody asked to be re-touched is exactly
  * the kind of action that opt-in exists to gate.
  */
@@ -1004,7 +1003,6 @@ async function rebaseOnHost(
     { taskId: task.id, sessionId: spawnedSessionId, attempt: task.rebaseAttempts + 1 },
     "task auto-rebase: spawned a worker to resolve a merge conflict",
   );
-  logActualStep(app, task.id, "rebase");
   return "spawned";
 }
 

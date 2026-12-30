@@ -437,7 +437,7 @@ first and preserve every other field (`strict`, `enforce_admins`,
 `required_conversation_resolution`, ...) — a PUT replaces the whole object,
 so a PUT that sends only the contexts silently drops the rest.
 
-**Task Master does not read this.** `attemptReturnRedCiToWorker` treats every
+**Task Master does not read this.** `startRepairRound` treats every
 red check as work to fix, required or not, because the merge sweep holds on an
 `unstable` PR either way — so it reads neither branch protection nor needs the
 optional **Administration: Read-only** App permission. The `gh api` recipe

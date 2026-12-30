@@ -1,6 +1,6 @@
 // One decision for a `reviewing` task's next step (#4511): from the facts about
 // its pull request, one step and one reason. Pure: no I/O, and `now` is a fact.
-// Nothing acts on it yet; task-next-step-shadow.ts only logs it.
+// `attemptAutoApprove` (task-reconciler-auto-approve.ts) acts on it.
 
 export type TaskNextStep = "wait" | "repair" | "review" | "merge" | "human";
 
@@ -18,9 +18,16 @@ export interface NextStepFacts {
   /** Null while GitHub is still computing mergeability. */
   conflict: boolean | null;
   ci: "pending" | "passed" | "failed" | "unknown";
-  /** The review of the current head. */
-  review: "none" | "running" | "changes-requested" | "approved" | "approved-with-suggestions";
-  /** A check run or an Actions run has no conclusion yet. */
+  /** The review of the current head; `unfinished` approves without having
+   * covered everything. */
+  review:
+    | "none"
+    | "running"
+    | "unfinished"
+    | "changes-requested"
+    | "approved"
+    | "approved-with-suggestions";
+  /** A check run or an Actions run has no conclusion yet, or could not be read. */
   ciRunning: boolean;
   /** Unanswered PR comments; null when they could not all be read. */
   prComments: number | null;
@@ -83,7 +90,10 @@ export function decideNextStep(facts: NextStepFacts): NextStepDecision {
     const pending =
       facts.review === "running" ||
       (facts.conflict !== true &&
-        (facts.ci === "pending" || facts.ciRunning || facts.conflict === null));
+        (facts.ci === "pending" ||
+          facts.ciRunning ||
+          facts.conflict === null ||
+          facts.prComments === null));
     const collectingFor = facts.now - (facts.firstBlockingAt ?? facts.now);
     if (pending && collectingFor < (facts.maxCollectMs ?? DEFAULT_MAX_COLLECT_MS)) {
       return decide("wait", "collecting");
@@ -95,6 +105,7 @@ export function decideNextStep(facts: NextStepFacts): NextStepDecision {
   if (facts.review === "none") return decide("review", "needs-review");
   if (facts.review === "running") return decide("wait", "review-running");
   if (facts.ci === "pending" || facts.ci === "unknown") return decide("wait", "ci-pending");
+  if (facts.review === "unfinished") return decide("human", "review-unfinished");
   if (facts.prComments === null) return decide("wait", "pr-comments-unknown");
   return decide("merge", "ready");
 }

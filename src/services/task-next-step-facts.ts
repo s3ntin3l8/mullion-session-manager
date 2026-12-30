@@ -1,23 +1,25 @@
 // The facts `decideNextStep` reads (#4511), built from the task row and the
-// lookups the auto-approve sweep already made. No GitHub call, no DB write.
+// lookups the sweep already made. No GitHub call, no DB write.
 
+import type { FastifyInstance } from "fastify";
 import type { projects, tasks } from "../db/schema.js";
 import { isPassingCheckConclusion, latestCheckRunsByName } from "./github.js";
-import { workerCiFailures } from "./task-ci-failures.js";
+import { shouldReadCheckRuns, workerCiFailures } from "./task-ci-failures.js";
 import type { PrCommentRead } from "./task-pr-comments.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
-import { openPoints, type NextStepFacts } from "./task-next-step.js";
+import {
+  openPoints,
+  type NextStepDecision,
+  type NextStepFacts,
+  type NextStepSource,
+} from "./task-next-step.js";
 import { isApprovingVerdict } from "./task-prompt.js";
 import type { fetchCurrentCiStatus } from "./task-review-gate.js";
 import { hasIngestedCurrentReview, hasReviewHandle } from "./task-review-handle.js";
+import { isTaskBusy } from "./task-slow-work.js";
+import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 
 type CurrentCiStatus = NonNullable<Awaited<ReturnType<typeof fetchCurrentCiStatus>>>;
-
-const OPERATOR_HOLDS: ReadonlySet<string> = new Set([
-  "workflow-approval-required",
-  "push-forbidden",
-  "host-unsupported",
-]);
 
 type NeedsHumanReason = NonNullable<(typeof tasks.$inferSelect)["needsHumanReason"]>;
 
@@ -39,22 +41,44 @@ export const SELF_CLEARING_HOLDS: ReadonlySet<NeedsHumanReason> = new Set<NeedsH
   "worker-not-started",
 ]);
 
-const CI_PARKS: ReadonlySet<NeedsHumanReason> = new Set<NeedsHumanReason>([
+export const CI_PARKS: ReadonlySet<NeedsHumanReason> = new Set<NeedsHumanReason>([
   "ci-unfixable",
   "ci-still-red",
   "ci-cancelled",
   "code-scanning-alerts",
 ]);
 
-/** Per task: when a blocking point was first seen on the head it now has. */
-const firstBlocking = new Map<number, { headSha: string; at: number }>();
+/** Per task: when a blocking point was first seen on the head it now has. The
+ * head is null while GitHub has not been read. */
+const firstBlocking = new Map<number, { headSha: string | null; at: number }>();
 
-export function dropFirstBlocking(taskId: number): void {
-  firstBlocking.delete(taskId);
+/** What the last `decision` line of a task said, to log a change only. */
+const lastLogged = new Map<number, string>();
+
+/** Drops what is remembered of tasks that left `reviewing`. A busy task is
+ * kept: its visit is still running. */
+export function pruneNextSteps(reviewingTaskIds: readonly number[]): void {
+  const reviewing = new Set(reviewingTaskIds);
+  for (const taskId of new Set([...firstBlocking.keys(), ...lastLogged.keys()])) {
+    if (reviewing.has(taskId) || isTaskBusy(taskId)) continue;
+    firstBlocking.delete(taskId);
+    lastLogged.delete(taskId);
+  }
 }
 
-export function firstBlockingTaskIds(): number[] {
-  return [...firstBlocking.keys()];
+export function logDecision(
+  app: FastifyInstance,
+  taskId: number,
+  headSha: string | null,
+  facts: NextStepFacts,
+  decision: NextStepDecision,
+): void {
+  const said = JSON.stringify([headSha, decision]);
+  if (lastLogged.get(taskId) === said) return;
+  lastLogged.set(taskId, said);
+  const sinceFirstBlockingMs =
+    facts.firstBlockingAt === null ? null : facts.now - facts.firstBlockingAt;
+  app.log.info({ taskId, headSha, ...decision, sinceFirstBlockingMs }, "task next-step: decision");
 }
 
 function latestChecks(current: CurrentCiStatus) {
@@ -63,6 +87,11 @@ function latestChecks(current: CurrentCiStatus) {
 
 function isCiRunning(current: CurrentCiStatus): boolean {
   return [...current.runs, ...latestChecks(current)].some((r) => r.conclusion === null);
+}
+
+/** A lookup GitHub did not answer: the head's CI may still be anything. */
+function isCiUnread(current: CurrentCiStatus): boolean {
+  return !current.runsAnswered || (shouldReadCheckRuns(current) && !current.checkRuns?.ok);
 }
 
 function classifyCi(current: CurrentCiStatus): NextStepFacts["ci"] {
@@ -86,14 +115,15 @@ function classifyCi(current: CurrentCiStatus): NextStepFacts["ci"] {
 }
 
 /** Does a CI park still hold this head? The same test `releaseGreenRedCiPark`
- * lifts it by. A code-scanning park yields to a failure that is the worker's. */
+ * lifts it by. It yields to a point a round can take up beside it. */
 function ciParkStands(
   task: typeof tasks.$inferSelect,
   current: CurrentCiStatus,
-  ci: NextStepFacts["ci"],
+  points: NextStepSource[],
 ): boolean {
   if (task.lastReviewedHeadSha !== current.headSha) return false;
-  if (task.needsHumanReason === "code-scanning-alerts" && ci === "failed") return false;
+  if (task.needsHumanReason === "code-scanning-alerts" && points.length > 0) return false;
+  if (points.some((p) => p.source === "review" || p.source === "pr-comment")) return false;
   const checks = latestChecks(current);
   const green =
     (current.status === "success" || (current.status === null && current.runsAnswered)) &&
@@ -104,21 +134,24 @@ function ciParkStands(
 
 function operatorHold(
   task: typeof tasks.$inferSelect,
-  current: CurrentCiStatus,
-  ci: NextStepFacts["ci"],
+  current: CurrentCiStatus | null,
+  points: NextStepSource[],
 ): string | null {
   const reason = task.needsHumanReason;
-  if (reason !== null) {
-    if (!SELF_CLEARING_HOLDS.has(reason)) return reason;
-    if (CI_PARKS.has(reason) && ciParkStands(task, current, ci)) return reason;
+  if (reason === null) return null;
+  if (isParkedWithoutCommit(task)) return reason;
+  // With nothing left to send, the failed return is history.
+  if (reason === "review-return-failed") {
+    return points.some((p) => p.source !== "conflict") ? reason : null;
   }
-  const hold = task.autoApproveHold;
-  return hold && OPERATOR_HOLDS.has(hold) ? hold : null;
+  if (!SELF_CLEARING_HOLDS.has(reason)) return reason;
+  return current && CI_PARKS.has(reason) && ciParkStands(task, current, points) ? reason : null;
 }
 
 function reviewState(task: typeof tasks.$inferSelect): NextStepFacts["review"] {
-  if (hasIngestedCurrentReview(task) && task.lastReviewUnfinished !== true) {
+  if (hasIngestedCurrentReview(task)) {
     const verdict = task.lastReviewVerdict;
+    if (task.lastReviewUnfinished && isApprovingVerdict(verdict)) return "unfinished";
     if (verdict === "changes-requested" || verdict === "approved-with-suggestions") return verdict;
     // "inconclusive" or none: the head still needs a review.
     return isApprovingVerdict(verdict) ? "approved" : "none";
@@ -126,45 +159,63 @@ function reviewState(task: typeof tasks.$inferSelect): NextStepFacts["review"] {
   return hasReviewHandle(task) ? "running" : "none";
 }
 
+/** What the visit could read of the pull request. Without one there is nothing
+ * to wait for; one that could not be read counts as pending. */
+function prFacts(
+  task: typeof tasks.$inferSelect,
+  current: CurrentCiStatus | null,
+): Pick<NextStepFacts, "conflict" | "ci" | "ciRunning"> {
+  if (task.prNumber === null) return { conflict: false, ci: "passed", ciRunning: false };
+  if (!current) return { conflict: null, ci: "pending", ciRunning: true };
+  const dirty = current.mergeable === false || current.mergeableState === "dirty";
+  return {
+    conflict: dirty ? true : current.mergeable === null ? null : false,
+    ci: classifyCi(current),
+    ciRunning: isCiRunning(current) || isCiUnread(current),
+  };
+}
+
 export function nextStepFacts(
   task: typeof tasks.$inferSelect,
   project: typeof projects.$inferSelect,
-  current: CurrentCiStatus,
+  current: CurrentCiStatus | null,
   now: number,
   /** The install-wide `taskMaster.maxAutoReturnRounds`. */
   installRoundsCap: number,
-  comments: PrCommentRead | undefined,
+  comments: PrCommentRead,
 ): NextStepFacts {
-  const review = reviewState(task);
-  const batch = comments?.kind === "read" ? comments : null;
-  const points = {
-    conflict:
-      current.mergeable === false || current.mergeableState === "dirty"
-        ? true
-        : current.mergeable === null
-          ? null
-          : false,
-    ci: classifyCi(current),
-    review,
+  const batch = comments.kind === "read" ? comments : null;
+  const facts = {
+    ...prFacts(task, current),
+    review: reviewState(task),
     prComments:
-      comments?.kind === "none" ? 0 : batch ? (batch.nits ? 0 : batch.newComments.length) : null,
+      comments.kind === "none" ? 0 : batch ? (batch.nits ? 0 : batch.newComments.length) : null,
   };
+  const points = openPoints(facts);
 
+  const headSha = current?.headSha ?? null;
   let seen = firstBlocking.get(task.id);
-  if (seen && seen.headSha !== current.headSha) {
+  if (seen && headSha !== null) {
+    seen.headSha ??= headSha;
+    if (seen.headSha !== headSha) {
+      firstBlocking.delete(task.id);
+      seen = undefined;
+    }
+  }
+  // Everything was read and nothing is open: the next point starts its own wait.
+  if (points.length === 0 && facts.ci === "passed" && facts.prComments !== null) {
     firstBlocking.delete(task.id);
     seen = undefined;
   }
-  if (!seen && openPoints(points).some((p) => p.blocking)) {
-    seen = { headSha: current.headSha, at: now };
+  if (!seen && points.some((p) => p.blocking)) {
+    seen = { headSha, at: now };
     firstBlocking.set(task.id, seen);
   }
 
   return {
-    ...points,
+    ...facts,
     now,
-    ciRunning: isCiRunning(current),
-    operatorHold: operatorHold(task, current, points.ci),
+    operatorHold: operatorHold(task, current, points),
     lastPrCommentAt: batch?.newestCommentAt.getTime() ?? null,
     firstBlockingAt: seen?.at ?? null,
     roundsUsed: task.autoReturnRounds,

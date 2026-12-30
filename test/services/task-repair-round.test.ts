@@ -47,8 +47,6 @@ const {
   DEFAULT_MAX_AUTO_RETURN_ROUNDS,
   resetUnstableRunsUnreadableWarningsForTests,
 } = await import("../../src/services/task-reconciler.js");
-const { projects } = await import("../../src/db/schema.js");
-const { eq } = await import("drizzle-orm");
 const reviewGate = await import("../../src/services/task-review-gate.js");
 const repairPrompt = await import("../../src/services/task-repair-prompt.js");
 const { resetCiApprovalGateLogsForTests } =
@@ -76,7 +74,7 @@ type CandidateOverrides = Parameters<typeof createAutoApproveCandidate>[1];
 // timed out before reaching its own close() makes every LATER test fail with
 // SocketAlreadyListeningError (seen on PR #3446). openApp() registers the app
 // and the lifecycle's afterEach closes it whatever the test did.
-setupReconcilerTestLifecycle("task-reconciler-ci-hold");
+setupReconcilerTestLifecycle("task-repair-round");
 
 beforeEach(() => {
   mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
@@ -179,16 +177,6 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       expect(row.autoReturnRounds).toBe(0);
     }
 
-    it("carries an approving verdict through a red-CI fix: the round is spent, the re-review is not", async () => {
-      const { app, taskId } = await redCiTask({ lastReviewVerdict: "approved" });
-
-      const row = await tick(app, taskId);
-      expect(row.status).toBe("in_progress");
-      expect(row.autoReturnRounds).toBe(1);
-      expect(row.lastAutoReturnReason).toBe("ci");
-      expect(row.approvalCarriedAt).not.toBeNull();
-    });
-
     it("returns a carried fix to review without a new one, then approves it on green CI", async () => {
       const { app, taskId } = await redCiTask({
         lastReviewVerdict: "approved",
@@ -219,14 +207,6 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       });
       resetAutoApproveBackoff(taskId);
       expect((await tick(app, taskId)).status).toBe("done");
-    });
-
-    it("does not carry a verdict that isn't an approval through a red-CI fix", async () => {
-      const { app, taskId } = await redCiTask({ lastReviewVerdict: "changes-requested" });
-
-      const row = await tick(app, taskId);
-      expect(row.status).toBe("in_progress");
-      expect(row.approvalCarriedAt).toBeNull();
     });
 
     // #1035 regression guard folded in: no self-heal is attempted (the check
@@ -320,7 +300,7 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       const standDownWarnings = warnSpy.mock.calls.filter(
         ([ctx, msg]) =>
           (ctx as { taskId?: number }).taskId === taskId &&
-          String(msg).includes("red-CI return stands down"),
+          String(msg).includes("its checks are not read"),
       );
       expect(standDownWarnings).toHaveLength(1);
 
@@ -366,7 +346,7 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
     for (const [title, overrides] of [
       [
         "returns the task even with no review agent configured (gate 2 would otherwise never pass)",
-        { reviewFindingsIngestedSessionId: null, lastReviewVerdict: null },
+        { reviewSessionId: null, reviewFindingsIngestedSessionId: null, lastReviewVerdict: null },
       ],
       [
         "returns the task even when the verdict is inconclusive (gate 3 would otherwise never pass)",
@@ -396,7 +376,7 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
         9,
         expect.objectContaining({
           body: expect.stringContaining(
-            `(test-node / lint-and-test), but it has already reached its automatic round cap (${DEFAULT_MAX_AUTO_RETURN_ROUNDS})`,
+            `automatic round cap (${DEFAULT_MAX_AUTO_RETURN_ROUNDS}) and still has open points: failing CI (test-node / lint-and-test)`,
           ),
         }),
       );
@@ -420,32 +400,6 @@ describe("reconcileTasks — auto-approve red required CI (#755)", () => {
       expect(body).not.toMatch(/#\d/);
       expect(body).not.toMatch(/@[a-zA-Z0-9_/-]/);
       expect(body).toContain("Deploy #​42 / org/repo#​99 by @​release-bot");
-    });
-
-    // Note: `ciCapCommentedRounds`'s dedup ALSO covers a LATER tick, once
-    // `autoApproveRetryState`'s own ~30s-to-30min backoff has elapsed and
-    // this task becomes eligible for another attempt — that direction
-    // isn't meaningfully exercisable here without fake timers, which this
-    // block deliberately never uses (time here is faked via backdated DB
-    // timestamps, not `vi.useFakeTimers` there's no DB-backed clock
-    // for an in-memory `Map`). The test below covers what CAN be tested
-    // with this block's existing tooling: the dedup is keyed per-task, not
-    // shared/global — a mis-keying bug (e.g. accidentally keying on the
-    // round number alone) would under-post across different tasks in the
-    // very same tick, which needs no elapsed time to observe.
-    it("keys the cap-reached dedup per task, not globally — two different capped tasks in the same tick both get a comment", async () => {
-      const { app } = await redCiTask(capped);
-      await returnableCandidate(app, capped);
-
-      await reconcileTasks(app);
-
-      expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(2);
-    });
-
-    it("does not return the task when the project's autoApprove is off", async () => {
-      const { app, taskId } = await redCiTask({ autoApprove: false });
-
-      await expectNotReturned(await tick(app, taskId));
     });
 
     // #1035 — a red REQUIRED title-lint check (e.g.
@@ -679,7 +633,7 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
     for (const [title, overrides] of [
       [
         "returns the task even with no review agent configured (gate 2 would otherwise never pass)",
-        { reviewFindingsIngestedSessionId: null, lastReviewVerdict: null },
+        { reviewSessionId: null, reviewFindingsIngestedSessionId: null, lastReviewVerdict: null },
       ],
       [
         "returns the task even when the verdict is inconclusive (gate 3 would otherwise never pass)",
@@ -693,52 +647,6 @@ describe("reconcileTasks — auto-approve new PR review comments (#757)", () => 
         expect(row.lastAutoReturnReason).toBe("pr-comment");
       });
     }
-
-    it("posts a cap-reached comment and stays in 'reviewing' once the round budget is spent", async () => {
-      const app = await openApp();
-      const { taskId } = await returnableCandidate(app, {
-        autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
-      });
-      mockThreads(fixThis());
-
-      await reconcileTasks(app);
-
-      expect(mockCreatePullRequestReview).toHaveBeenCalledWith(
-        "tok",
-        "o",
-        "r",
-        9,
-        expect.objectContaining({
-          body: expect.stringContaining(`round cap (${DEFAULT_MAX_AUTO_RETURN_ROUNDS})`),
-        }),
-      );
-      // Issue #1038 — same reasoning as the red-CI cap test above: its
-      // own CAS'd write, no other durable write to piggyback on.
-      expect((await getTask(app, taskId)).autoReturnCapAnnouncedAt).not.toBeNull();
-
-      // A second tick with the SAME (unchanged) comments must not post a
-      // second cap-reached comment — deduped per round, same as #755's.
-      await reconcileTasks(app);
-      expect(mockCreatePullRequestReview).toHaveBeenCalledTimes(1);
-    });
-
-    // Fresh review, PR #784 — attemptReturnPrCommentsToWorker resolves
-    // its own repoRef/token independently of attemptAutoApprove's own CI
-    // lookup specifically so a REST-side failure (this repo's own
-    // getPullRequestByNumber, a different rate-limit bucket than
-    // GraphQL) doesn't also block PR-comment ingestion. Only a test that
-    // combines BOTH a thrown CI lookup AND a pending new comment can
-    // catch a regression back to the early `return` this fix removed.
-    it("still returns the task for a new PR comment even when the CI lookup itself throws", async () => {
-      const app = await openApp();
-      const { taskId } = await returnableCandidate(app);
-      mockThreads(fixThis());
-      mockGetPullRequestByNumber.mockRejectedValue(new Error("network blip"));
-
-      const row = await tick(app, taskId);
-      expect(row.status).toBe("in_progress");
-      expect(row.lastAutoReturnReason).toBe("pr-comment");
-    });
 
     // Fresh review, PR #784 — resolveGitHubToken must be called with the
     // SAME scope postReviewFindingsComment itself uses ("write", not
@@ -918,18 +826,6 @@ describe("red CI on a head the worker was already returned for", () => {
     return { app, taskId, projectId };
   }
 
-  it("records the head it returned the worker for", async () => {
-    const { app, taskId } = await redCandidate();
-
-    const row = await tick(app, taskId);
-
-    expect(row.status).toBe("in_progress");
-    expect(row.lastAutoReturnReason).toBe("ci");
-    expect(row.ciReturnHeadSha).toBe(HEAD_SHA);
-    expect(row.ciRerunCount).toBe(0);
-    expect(mockRerunFailedJobs).not.toHaveBeenCalled();
-  });
-
   describe("a failed workflow with no red check run (#3805)", () => {
     const startupFailure = {
       ...mockPr({ headSha: HEAD_SHA, mergedAt: null }),
@@ -996,27 +892,6 @@ describe("red CI on a head the worker was already returned for", () => {
         needsHumanReason: null,
       });
       expect(mockRerunFailedJobs).toHaveBeenCalledWith("tok", "o", "r", 4242);
-    });
-
-    it("marks the task as needing a human when its rounds are spent", async () => {
-      const { app, taskId, projectId } = await redCandidate({ autoReturnRounds: 1 });
-      app.db
-        .update(projects)
-        .set({ maxAutoReturnRounds: 1 })
-        .where(eq(projects.id, projectId))
-        .run();
-
-      expect(await tick(app, taskId)).toMatchObject({
-        status: "reviewing",
-        needsHumanReason: "cap",
-      });
-      expect(mockCreatePullRequestReview).toHaveBeenCalledWith(
-        "tok",
-        "o",
-        "r",
-        9,
-        expect.objectContaining({ body: expect.stringContaining("Visual check") }),
-      );
     });
   });
 

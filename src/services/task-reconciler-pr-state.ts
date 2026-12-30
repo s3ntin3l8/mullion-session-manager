@@ -87,9 +87,8 @@ async function prEndedBeforeReturn(
 }
 
 // #2103 — how often the all-projects reviewing sweep re-reads one task's PR.
-// Projects with autoApprove already read it every tick; this is the slow
-// safety net for the rest, so a closed PR is noticed within minutes without a
-// per-tick GitHub call per reviewing task.
+// The auto-approve sweep reads it too, but its backoff grows up to 30 minutes
+// while a task waits for a person; this notices a closed PR sooner.
 const REVIEWING_PR_STATE_INTERVAL_MS = 10 * 60_000;
 const MAX_REVIEWING_PR_STATE_CHECKS_PER_SWEEP = 10;
 const reviewingPrStateCheckedAt = new Map<number, number>();
@@ -97,7 +96,7 @@ const reviewingPrStateCheckedAt = new Map<number, number>();
 /**
  * #2103 — ends reviewing tasks whose PR was merged or closed without merging,
  * and tasks whose auto-rebase left nothing to merge, in projects that don't
- * run `autoApprove` (those are covered per tick by attemptAutoApprove), plus
+ * run `autoApprove` (where a task can wait for a person for long), plus
  * any task waiting out a closed-PR grace window (#2140).
  */
 async function processReviewingPrState(app: FastifyInstance): Promise<void> {

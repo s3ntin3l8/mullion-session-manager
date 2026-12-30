@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { broadcastTaskEvent } from "./task-events.js";
 import { and, eq, isNull, or } from "drizzle-orm";
 import { tasks } from "../db/schema.js";
 import type { projects } from "../db/schema.js";
@@ -234,7 +235,7 @@ async function recordFlakeCause(
  * it did not clear it (#3604). `code-scanning-alerts`: a code-scanning check is
  * red (`holdCodeScanningAlerts`). Set BEFORE the post, CAS'd on the task still
  * reviewing and not yet parked (same reasoning as the round-cap notice in
- * `attemptReturnRedCiToWorker`); `lastReviewedHeadSha` is the head so only a
+ * `startRepairRound`); `lastReviewedHeadSha` is the head so only a
  * GENUINE later push re-arms it (`reannounceCappedTasksAfterHumanPush`).
  */
 async function parkRedCiForHuman(
@@ -342,7 +343,7 @@ async function parkRedCiForHuman(
 }
 
 /**
- * The same-head arm of the red-CI gate (`attemptReturnRedCiToWorker`): the PR
+ * The same-head arm of the red-CI gate (`startRepairRound`): the PR
  * head is the one the worker was last returned for, so the worker pushed
  * nothing and sending it back again would replay an identical prompt every
  * tick (task 1031536 did that 116 times). Instead:
@@ -606,6 +607,12 @@ export async function releaseGreenRedCiPark(
     { taskId: task.id, headSha, reason },
     "task reconcile: the parked red check is green on the same head — lifted the park",
   );
+  broadcastTaskEvent({
+    taskId: task.id,
+    projectId: task.projectId,
+    kind: "ingested",
+    ts: Date.now(),
+  });
   return true;
 }
 

@@ -322,7 +322,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         );
       }
 
-      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
+      mockFetchRunsForHead.mockResolvedValue([ciRun("completed", "success")]);
       row = await tick(app, taskId);
       expect(row.reviewSessionId).not.toBeNull();
       // Only the review AGENT's spawn was gated, not the worker's own completion.
@@ -463,7 +463,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
       expect((await getTask(app, taskId)).reviewSpawnClaimedAt).toBeNull();
 
       await setTask(app, taskId, { reviewSpawnClaimedAt: new Date(Date.now() - claimAgeMs) });
-      mockFetchRunsForHead.mockResolvedValueOnce([ciRun("completed", "success")]);
+      mockFetchRunsForHead.mockResolvedValue([ciRun("completed", "success")]);
 
       const row = await tick(app, taskId);
       expect(row.status).toBe("reviewing");
@@ -671,7 +671,6 @@ describe("reconcileTasks — review-findings loop", () => {
 
         await reconcileTasks(app);
 
-        expect(mockFetchPullRequestReviewThreads).not.toHaveBeenCalled();
         expect(mockResolveReviewThread).not.toHaveBeenCalled();
       });
 
@@ -687,7 +686,6 @@ describe("reconcileTasks — review-findings loop", () => {
 
         const row = await getTask(app, taskId);
         expect(row.lastReviewVerdict).toBe("inconclusive");
-        expect(mockFetchPullRequestReviewThreads).not.toHaveBeenCalled();
         expect(mockResolveReviewThread).not.toHaveBeenCalled();
       });
 

@@ -2613,11 +2613,12 @@ extensive design comments.
   webhook races the sweep.
 - **A red CI check never seems to trigger an automatic return to the
   worker.** Any red check on the head counts, required or not, so branch
-  protection is not the cause. Check, in order: the project has `autoApprove`
-  on and Task Master is enabled; the task's agent can take a seeded prompt;
+  protection is not the cause. Check, in order: Task Master is enabled; a review
+  is not still running (a red check waits up to 15 minutes for it, so that both go
+  to the worker in one round); the task's agent can take a seeded prompt;
   the task still has a worktree; and the automatic round cap
   (`maxAutoReturnRounds`) is not already spent — once it is, the task stays in
-  Reviewing with one PR comment naming the failing check(s), and "Merge anyway"
+  Reviewing with one PR comment naming what is still open, and "Merge anyway"
   is the override when only non-required checks are red. A check that is only _pending_ never returns the worker, and
   neither does a red check while the head's Actions runs are still going. A
   code-scanning check never returns the worker (see `code-scanning-alerts` under

@@ -194,11 +194,6 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         1,
       ],
       [
-        "does not re-arm a task that has already spent its auto-return round budget",
-        { autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS },
-        0,
-      ],
-      [
         "does not re-arm a capped, announced task",
         {
           autoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS,
@@ -316,11 +311,10 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       inconclusiveReviewRearmCount: 0,
       autoReturnRounds: 0,
     };
-    const project = { maxAutoReturnRounds: null };
-    const enabled = { enabled: true, maxAutoReturnRounds: DEFAULT_MAX_AUTO_RETURN_ROUNDS };
+    const enabled = { enabled: true };
 
-    it("returns lastReviewVerdictAt + 60 min for a first inconclusive Hermes-run review", () => {
-      const due = inconclusiveRetryDueAt(baseTask, project, enabled);
+    it("returns lastReviewVerdictAt + 60 min for a first inconclusive review, at the round cap too", () => {
+      const due = inconclusiveRetryDueAt({ ...baseTask, autoReturnRounds: 99 }, enabled);
       expect(due?.getTime()).toBe(verdictAt.getTime() + INCONCLUSIVE_REVIEW_REARM_GRACE_MS);
     });
 
@@ -333,9 +327,9 @@ describe("reconcileTasks — review round cap and re-arm", () => {
       ["the cap is announced", { autoReturnCapAnnouncedAt: verdictAt }, enabled],
       ["the verdict is not inconclusive", { lastReviewVerdict: "clean" }, enabled],
       ["the run is not ingested yet", { reviewRunIngestedId: null }, enabled],
-      ["Task Master is disabled", {}, { ...enabled, enabled: false }],
+      ["Task Master is disabled", {}, { enabled: false }],
     ])("returns null when %s", (_label, overrides, config) => {
-      expect(inconclusiveRetryDueAt({ ...baseTask, ...overrides }, project, config)).toBeNull();
+      expect(inconclusiveRetryDueAt({ ...baseTask, ...overrides }, config)).toBeNull();
     });
   });
 });
