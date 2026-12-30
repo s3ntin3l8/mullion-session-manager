@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { modelSettingsKey } from "../../../src/shared/agent-clis.js";
-import { api } from "../api/index.js";
+import { api, ApiError } from "../api/index.js";
 import type { AppSettings, Launcher, Project, Session } from "../api/index.js";
 import type { PlacementPreview } from "../api/types.js";
 import { useDashboardStore } from "../store/index.js";
@@ -15,7 +15,6 @@ import { projectHostCount } from "../lib/hostBadge.js";
 import { resolveActiveProjectId } from "../panelUtils.js";
 import {
   AUTO_VALUE,
-  buildHostTargetOptions,
   rememberHostChoice,
   resolveHostChoice,
   withoutAutoChoices,
@@ -138,10 +137,6 @@ export function useLaunchTarget(target: Project | null, sessions: Session[]) {
   const targetId = target?.id ?? null;
   // Only a project reaching more than one host (its own plus its `hostCwds`)
   // gets a host choice; a single-host project launches as before.
-  const hostOptions = useMemo(
-    () => (target ? buildHostTargetOptions(target, hosts) : []),
-    [target, hosts],
-  );
   const showHostChip = target !== null && projectHostCount(target, sessions) > 1;
   const hostChoice = target
     ? resolveHostChoice(rememberedHosts[String(target.id)], target, hosts, true)
@@ -174,7 +169,6 @@ export function useLaunchTarget(target: Project | null, sessions: Session[]) {
 
   return {
     hosts,
-    hostOptions,
     showHostChip,
     hostChoice,
     placedElsewhere,
@@ -248,6 +242,15 @@ export function useLaunchModel(activeCommand: string | null) {
   };
 }
 
+export interface CliRefusal {
+  hostId: string;
+  cli: string;
+  message: string;
+  retry: () => void;
+  projectId: number;
+  hostChoice: string | null;
+}
+
 // The launch itself. A failed launch (a 4xx from a bad worktree base ref, a
 // 503 from a dead remote host, ...) must surface where the user is looking and
 // must NOT close the surface — closing would unmount the very component about
@@ -266,6 +269,9 @@ export function useLaunchSession({
   const sessions = useDashboardStore((s) => s.sessions);
   const [launching, setLaunching] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
+  // Issue #4885 — the server's "that host has no such CLI", with the launch
+  // to repeat. Shown only while the same project and host are chosen.
+  const [refused, setRefused] = useState<CliRefusal | null>(null);
 
   const launch = (
     launcher: Launcher,
@@ -280,43 +286,68 @@ export function useLaunchSession({
     });
     const { placedElsewhere, showHostChip, hostChoice, worktreeEnabled } = launchTarget;
     const trimmedBaseRef = launchTarget.worktreeBaseRef.trim();
-    setLaunching(true);
-    setLaunchError(null);
-    useDashboardStore
-      .getState()
-      .createSession(projectId, launcher.command, {
-        // A launcher's cwd is a path on the project's own host; it means
-        // nothing on another one (and `isolate` excludes it).
-        cwd: placedElsewhere ? undefined : launcher.cwd,
-        name,
-        // A base ref picked here is unsafe on another host: send `isolate`
-        // and let the server cut the worktree from that host's default.
-        worktree:
-          worktreeEnabled && !placedElsewhere && trimmedBaseRef
-            ? { baseRef: trimmedBaseRef }
-            : undefined,
-        isolate: worktreeEnabled && placedElsewhere ? true : undefined,
-        targetHostId:
-          showHostChip && hostChoice !== null && hostChoice !== AUTO_VALUE ? hostChoice : undefined,
-        placement: showHostChip && hostChoice === AUTO_VALUE ? "auto" : undefined,
-        model: options.model,
-        skipPermissions: resolveSkipPermissions(
-          launcher,
-          settings,
-          options.skipPermissionsOverride,
-        ),
-      })
-      .then((session) => {
-        // Only a launch that happened becomes the next open's default project.
-        writeNumber(STORAGE_KEYS.lastLaunchProjectId, projectId);
-        onLaunched(session);
-      })
-      .catch((err: unknown) => {
-        console.debug("[launch] failed", err);
-        setLaunching(false);
-        setLaunchError(err instanceof Error ? err.message : "Failed to launch — try again.");
-      });
+    const send = () => {
+      setLaunching(true);
+      setLaunchError(null);
+      setRefused(null);
+      useDashboardStore
+        .getState()
+        .createSession(projectId, launcher.command, {
+          // A launcher's cwd is a path on the project's own host; it means
+          // nothing on another one (and `isolate` excludes it).
+          cwd: placedElsewhere ? undefined : launcher.cwd,
+          name,
+          // A base ref picked here is unsafe on another host: send `isolate`
+          // and let the server cut the worktree from that host's default.
+          worktree:
+            worktreeEnabled && !placedElsewhere && trimmedBaseRef
+              ? { baseRef: trimmedBaseRef }
+              : undefined,
+          isolate: worktreeEnabled && placedElsewhere ? true : undefined,
+          targetHostId:
+            showHostChip && hostChoice !== null && hostChoice !== AUTO_VALUE
+              ? hostChoice
+              : undefined,
+          placement: showHostChip && hostChoice === AUTO_VALUE ? "auto" : undefined,
+          model: options.model,
+          skipPermissions: resolveSkipPermissions(
+            launcher,
+            settings,
+            options.skipPermissionsOverride,
+          ),
+        })
+        .then((session) => {
+          // Only a launch that happened becomes the next open's default project.
+          writeNumber(STORAGE_KEYS.lastLaunchProjectId, projectId);
+          onLaunched(session);
+        })
+        .catch((err: unknown) => {
+          console.debug("[launch] failed", err);
+          setLaunching(false);
+          if (err instanceof ApiError && err.code === "agent_cli_missing") {
+            setRefused({
+              hostId: String(err.body?.hostId),
+              cli: String(err.body?.cli),
+              message: `${err.message}.`,
+              retry: send,
+              projectId,
+              hostChoice,
+            });
+            void useDashboardStore
+              .getState()
+              .refreshHosts()
+              .catch(() => {});
+            return;
+          }
+          setLaunchError(err instanceof Error ? err.message : "Failed to launch — try again.");
+        });
+    };
+    send();
   };
 
-  return { launch, launching, launchError };
+  const refusal =
+    refused?.projectId === target?.id && refused?.hostChoice === launchTarget.hostChoice
+      ? refused
+      : null;
+  return { launch, launching, launchError, refusal };
 }

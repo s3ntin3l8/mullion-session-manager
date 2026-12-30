@@ -20,6 +20,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 const { buildApp } = await import("../../src/app.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const { createSessionRecord } = await import("../../src/services/session-lifecycle.js");
+const { detectedClis } = await import("../helpers/detected-clis.js");
 const { HostRequestError } = await import("../../src/services/remote-host-errors.js");
 
 // Issue #1951 — a caller can NAME the host (or platform) a session runs on.
@@ -143,6 +144,42 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
     });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe("invalid-options");
+  });
+
+  // #4885 — the refusal the launcher's "Check again" reads.
+  it("names the host the caller named, with a code, and launches once the CLI is there (#4885)", async () => {
+    const { projectId, hostId } = await setup();
+    app.hostAgentTracker?.recordClis(hostId, detectedClis(["claude"]), Date.UTC(2026, 0, 2, 3, 4));
+    const body = { projectId, command: "mcode", targetHostId: hostId };
+
+    const refused = await POST(app, "/api/sessions", body);
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toMatchObject({ code: "agent_cli_missing", hostId, cli: "mcode" });
+    expect(refused.json().message).toBe(
+      "no eligible host matches host mac-agent " +
+        "(host mac-agent has no mcode CLI, last checked 2026-01-02T03:04:00Z)",
+    );
+
+    app.hostAgentTracker?.recordClis(hostId, detectedClis(["claude", "mcode"]));
+    expect((await POST(app, "/api/sessions", body)).statusCode).toBe(201);
+  });
+
+  it("says nothing about which host lacks the CLI to a platform target (#4885)", async () => {
+    const { projectId, hostId } = await setup();
+    app.hostAgentTracker?.recordClis(hostId, detectedClis(["claude"]));
+    const res = await POST(app, "/api/sessions", {
+      projectId,
+      command: "mcode",
+      targetPlatform: "darwin",
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe(
+      "no eligible host matches platform darwin (a matching host has no mcode CLI)",
+    );
+    expect(res.json()).not.toHaveProperty("code");
+    expect(res.json()).not.toHaveProperty("hostId");
+    expect(res.body).not.toContain(hostId);
+    expect(res.body).not.toContain("mac-agent");
   });
 
   // #2857 — a session placed on a remote host is answered by that agent, so the

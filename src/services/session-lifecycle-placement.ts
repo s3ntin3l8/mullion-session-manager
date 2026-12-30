@@ -208,6 +208,7 @@ export function resolveSessionPlacement(
         | "host-updating"
         | "no-free-slot";
       detail: string;
+      missingCli?: { hostId: string; cli: string };
     }
   | { ok: false; reason: "preparing-checkout"; projectId: number; hostId: string; detail: string } {
   const hostCwds = parseHostCwds(project.hostCwds);
@@ -243,7 +244,12 @@ export function resolveSessionPlacement(
       if (targeted.slotsFull) {
         return { ok: false, reason: "no-free-slot", detail: targeted.detail };
       }
-      return { ok: false, reason: "no-target-host", detail: targeted.detail };
+      return {
+        ok: false,
+        reason: "no-target-host",
+        detail: targeted.detail,
+        missingCli: targeted.missingCli,
+      };
     }
     if (targeted.decision.needsCheckout) {
       return preparingCheckout(app, project, targeted.decision.hostId);

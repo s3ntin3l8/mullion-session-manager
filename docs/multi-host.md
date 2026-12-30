@@ -517,7 +517,18 @@ one host (its own plus the `hostCwds` hosts), the New session launcher shows a
 the same choice as an **On** chip). Its options are the project's own host (the
 default, "this server" when it is local — a launch you do not touch behaves as
 before), each `hostCwds` host by name, then **Auto**. A host that is offline or
-parked is listed but disabled. Choosing a host sends `targetHostId`; choosing
+parked is listed but disabled.
+
+The launcher (not the palette) also knows which host has which agent CLI
+(#4885). It offers a CLI that only another host the project can run on has
+(its `hostCwds` hosts; for an `auto` git project also a host Auto may use),
+marked "on <host>", as the bare command: that host's own project launchers are
+not offered. A host **known** to lack the chosen CLI, the project's own
+included, is disabled as "(no <cli>)" and a launch on it does not start; a host
+whose list is unknown stays selectable. The launcher says which hosts have it
+and offers **Check again**, which calls
+`POST /api/hosts/:id/agents/refresh` and repeats the same launch once if the CLI
+is there. Choosing a host sends `targetHostId`; choosing
 Auto sends `placement: "auto"` on `POST /api/sessions`, which applies Auto to
 that one launch without changing the project's stored mode (it is exclusive
 with `targetHostId`/`targetPlatform`, `400` otherwise). For Auto the chip shows
@@ -547,7 +558,11 @@ offline (`burst host (only an explicit target uses it)`, `offline`, `parked`,
 placement preview (`GET /api/projects/:id/placement-preview`,
 `POST /api/projects/placement-preview`) and in the server log. The project
 dialog's Auto preview shows it as "Not considered: …". It is never put in a
-refusal a session-scoped caller can read.
+refusal a session-scoped caller can read. Such a refusal names a host only when
+the caller named it (`targetHostId`): then by its name and, for a missing CLI,
+with when its list was last read; the `409` also carries
+`code: "agent_cli_missing"`, `hostId` and `cli`. A platform target reads "a
+matching host" and carries neither.
 
 **The agent CLI.** A session needs its own CLI (`claude`, `codex`, …) on the
 host it runs on. The primary reads each remote host's installed CLIs and Mullion
@@ -557,7 +572,7 @@ read `agent list unknown`)
 (`agents`, `agentVersions` and `mullionVersion` in `GET /api/hosts`; `clis` there
 is the whole detection result they are derived from). A host
 **known** to lack
-the launch command's CLI is excluded with `no <cli> CLI on this host`; the
+the launch command's CLI is excluded with `this host has no <cli> CLI`; the
 preview takes the command as `?command=`. Task Master requires both the
 worker's and the reviewer's CLI on the host. A host whose list is **unknown**
 (an agent too old to answer, or not read yet) is never excluded — the

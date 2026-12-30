@@ -19,7 +19,14 @@ import { LauncherWorkspaceRow } from "./LauncherWorkspaceRow.js";
 import { defaultLaunchWorkspaceId } from "./workspaceOptions.js";
 import { LauncherProjectActionsContext } from "./launcherProjectActions.js";
 import type { LauncherProjectActions } from "./launcherProjectActions.js";
-import { AUTO_VALUE, OWN_HOST_VALUE, describeAutoPreview } from "../command-palette/hostTarget.js";
+import {
+  AUTO_VALUE,
+  OWN_HOST_VALUE,
+  buildHostTargetOptions,
+  describeAutoPreview,
+} from "../command-palette/hostTarget.js";
+import { hostLabel, hostLacksCli, launcherCli, withOtherHostLaunchers } from "./launcherHosts.js";
+import { MissingCliNotice } from "./MissingCliNotice.js";
 import { buildPickerSections } from "../lib/mobileSessionPicker.js";
 import type { PickerPanel } from "../lib/mobileSessionPicker.js";
 import { collectTaskSessionIds } from "../boardLanes.js";
@@ -392,7 +399,12 @@ function LauncherNewSession({
       ? defaultLaunchWorkspaceId(workspaces, activeWorkspaceId, target?.id ?? null)
       : activeWorkspaceId);
   const launchTarget = useLaunchTarget(target, sessions);
-  const { launchers, loaded } = useProjectLaunchers(target?.id ?? null);
+  const { launchers: ownLaunchers, loaded } = useProjectLaunchers(target?.id ?? null);
+  const isRepo = useDashboardStore((s) => !!target && s.gitStatuses[target.id] != null);
+  const { launchers, foundOn } = useMemo(
+    () => withOtherHostLaunchers(ownLaunchers, target, launchTarget.hosts, isRepo),
+    [ownLaunchers, target, launchTarget.hosts, isRepo],
+  );
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(initialLauncherId);
   // A shell or script picked in the palette (#3054). Picking an agent tile
@@ -445,7 +457,7 @@ function LauncherNewSession({
     selected && skipOverride?.agentId === selected.id ? skipOverride.value : null;
   const skipValue = skipOverrideValue ?? skipSetting;
 
-  const { launch, launching, launchError } = useLaunchSession({
+  const { launch, launching, launchError, refusal } = useLaunchSession({
     target,
     launchTarget,
     onLaunched: (session) =>
@@ -454,15 +466,34 @@ function LauncherNewSession({
         phone && workspaceId !== null && workspaceId !== activeWorkspaceId ? workspaceId : null,
       ),
   });
-  const launchAgent = (agent: Launcher) =>
+  // Issue #4885 — the host chosen now (null = Auto picks, and it knows), and
+  // the launcher's CLI when that host is known to lack it.
+  const { showHostChip, hostChoice } = launchTarget;
+  const autoPicks = showHostChip ? hostChoice === AUTO_VALUE : target?.placement === "auto";
+  const chosenHostId =
+    !target || autoPicks ? null : ((showHostChip ? hostChoice : null) ?? target.hostId);
+  const missingFor = (launcher: Launcher) => {
+    const cli = launcherCli(launcher);
+    const host = launchTarget.hosts.find((h) => h.id === chosenHostId);
+    return cli !== null && host && hostLacksCli(host, cli) ? { cli, host } : null;
+  };
+  const sendAgent = (agent: Launcher) =>
     launch(agent, {
       model: model.forLaunch(agent.command),
       skipPermissionsOverride: skipOverride?.agentId === agent.id ? skipOverride.value : null,
     });
+  const launchAgent = (agent: Launcher) => {
+    if (!missingFor(agent)) sendAgent(agent);
+  };
   // A shell or script has only the Model option, and only when its command
   // runs an agent that takes one (#3058).
-  const launchRow = (row: Launcher) =>
+  const sendRow = (row: Launcher) =>
     launch(row, commandOffersModel(row.command) ? { model: model.forLaunch(row.command) } : {});
+  const launchRow = (row: Launcher) => {
+    // Picking it is what shows why it cannot launch.
+    if (missingFor(row)) setPickedRowId(row.id);
+    else sendRow(row);
+  };
   // A row that offers a model is selected first, so the choice is made before
   // it launches; any other row launches straight away.
   // Activating the row that is already selected (a second click, or Enter or
@@ -474,6 +505,7 @@ function LauncherNewSession({
   // What Enter launches from the filter: a shell or script picked in the
   // palette, else the selected agent, else the first shell or script.
   const primary = pickedRow ?? selected ?? rows[0] ?? null;
+  const blocked = primary ? missingFor(primary) : null;
   const launchPrimary = () => {
     if (!primary) return;
     if (primary.kind === "agent") launchAgent(primary);
@@ -606,7 +638,34 @@ function LauncherNewSession({
     }
   };
 
-  const { hosts, hostOptions, showHostChip, hostChoice, onHostChange, autoPreview } = launchTarget;
+  const { hosts, onHostChange, autoPreview } = launchTarget;
+  const cli = primary ? launcherCli(primary) : null;
+  const hostOptions = target ? buildHostTargetOptions(target, hosts, cli) : [];
+
+  // What the notice says, and what "Check again" repeats.
+  let missing: { hostId: string; cli: string; message: string; retry: () => void } | null = refusal;
+  if (!missing && blocked && primary) {
+    const name = hostLabel(blocked.host.id, hosts);
+    const checked = blocked.host.agentsCheckedAt?.replace(/\.\d{3}Z$/, "Z");
+    missing = {
+      hostId: blocked.host.id,
+      cli: blocked.cli,
+      message:
+        `${name.charAt(0).toUpperCase()}${name.slice(1)} has no ${blocked.cli} CLI` +
+        `${checked ? `, last checked ${checked}` : ""}.`,
+      retry: () => (primary.kind === "agent" ? sendAgent(primary) : sendRow(primary)),
+    };
+  }
+  const havingIt = (missing ? hostOptions : [])
+    .filter((o) => !o.disabled && o.value !== AUTO_VALUE)
+    .map((o) => (o.value === OWN_HOST_VALUE ? target!.hostId : o.value))
+    .filter((id) => hosts.find((h) => h.id === id)?.agents?.includes(missing!.cli));
+  const hint =
+    havingIt.length > 0
+      ? `Choose a host that has it: ${havingIt.map((id) => hostLabel(id, hosts)).join(", ")}.`
+      : primary && target?.placement === "auto" && foundOn.has(primary.id) && showHostChip
+        ? "Choose Auto to run it on a host that has it."
+        : undefined;
 
   // Back from the Add/Edit project view: focus the control that opened it.
   useEffect(() => {
@@ -775,6 +834,11 @@ function LauncherNewSession({
                         {logo ? <img src={logo} alt="" width={20} height={20} /> : "✳"}
                       </span>
                       <span className="session-launcher-tile-name">{agent.title}</span>
+                      {foundOn.has(agent.id) && (
+                        <span className="session-launcher-tile-where">
+                          on {foundOn.get(agent.id)}
+                        </span>
+                      )}
                       {skips && (
                         <span className="session-launcher-tile-flag">
                           <span aria-hidden="true">⚠</span>
@@ -854,6 +918,17 @@ function LauncherNewSession({
         </>
       )}
 
+      {missing && (
+        <MissingCliNotice
+          key={`${missing.hostId}:${missing.cli}:${primary?.id}`}
+          hostId={missing.hostId}
+          hostName={hostLabel(missing.hostId, hosts)}
+          cli={missing.cli}
+          message={missing.message}
+          hint={hint}
+          onFound={missing.retry}
+        />
+      )}
       {launchError && (
         <div className="session-launcher-error" role="alert">
           {launchError}
@@ -874,7 +949,7 @@ function LauncherNewSession({
           // `aria-disabled`, not `disabled`, while a launch is in flight: a
           // disabled button drops focus out of the dialog, and a failed launch
           // would leave Tab and Escape with nothing to act on.
-          disabled={!primary}
+          disabled={!primary || blocked !== null}
           aria-disabled={launching || undefined}
           onClick={() => {
             if (!launching) launchPrimary();

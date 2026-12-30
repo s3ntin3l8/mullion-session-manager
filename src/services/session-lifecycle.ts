@@ -341,8 +341,8 @@ async function createSessionRecordInner(
   }
   const placementResult = await placeSession(app, project, params, needs);
   if (!placementResult.ok) {
-    if (placementResult.reason === "preparing-checkout") return placementResult;
-    return { ok: false, reason: placementResult.reason, detail: placementResult.detail };
+    // The result is already a create refusal, `missingCli` and all.
+    return placementResult;
   }
   const placement = placementResult.placement;
   const placementHost = placement.hostId;

@@ -127,7 +127,7 @@ export function previewTaskPlacement(
     }
     return {
       hostId: null,
-      reason: `requires ${describeTarget(requirement)}: ${targeted.detail}`,
+      reason: `requires ${describeTarget(app, requirement)}: ${targeted.detail}`,
       source,
       placement: project.placement,
       requirement,

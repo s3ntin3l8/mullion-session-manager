@@ -97,6 +97,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* #4885 — a CLI that only another host has: where it is. */
+.session-launcher-tile-where {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.625rem;
+  color: var(--dim);
+}
 .session-launcher-tile-flag {
   position: absolute;
   top: 3px;
@@ -123,7 +132,7 @@
 }
 .launcher-form-label {
   font-size: 0.78125rem;
-  color: var(--muted);
+  color: var(--dim);
 }
 .launcher-form-control {
   display: flex;
@@ -278,7 +287,7 @@
 }
 .session-launcher-row-badge {
   font-size: 0.625rem;
-  color: var(--muted);
+  color: var(--dim);
 }
 .session-launcher-error {
   padding: 8px 10px;
@@ -287,6 +296,20 @@
   color: var(--status-danger-fg);
   font-size: 0.75rem;
   overflow-wrap: anywhere;
+}
+.session-launcher-missing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.session-launcher-missing > span {
+  flex: 1;
+}
+.session-launcher-missing-result {
+  display: block;
+}
+.session-launcher-missing > .sb-btn {
+  flex: none;
 }
 .session-launcher-footer {
   position: sticky;
@@ -322,7 +345,7 @@
   border: none;
   border-bottom: 2px solid transparent;
   background: none;
-  color: var(--muted);
+  color: var(--dim);
   font: inherit;
   font-size: 0.875rem;
   cursor: pointer;

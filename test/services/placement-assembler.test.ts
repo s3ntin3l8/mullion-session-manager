@@ -389,7 +389,7 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
     const decision = previewPlacement(app, { project, requiredAgent: "codex" });
     expect(decision.excluded).toContainEqual({
       hostId: lacking,
-      reason: "no codex CLI on this host",
+      reason: "this host has no codex CLI",
     });
     expect(decision.considered.map((c) => c.hostId)).toContain(unknown);
     expect(decision.hostId).toBe(unknown);
@@ -408,7 +408,9 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
       requiredAgent: "codex",
     });
     expect(refused).toMatchObject({ ok: false, transient: false });
-    expect(refused.ok === false && refused.detail).toContain("a matching host has no codex CLI");
+    expect(refused.ok === false && refused.detail).toContain(
+      "host no-codex has no codex CLI, last checked ",
+    );
     // Without the requirement the same target places fine.
     expect(
       resolveTargetHost(app, { project, target: { hostId: lacking }, unattended: true }).ok,

@@ -912,6 +912,16 @@ export async function sessionsRoute(app: FastifyInstance) {
           // matches. A conflict with the fleet's current state, not a
           // malformed request: the same body succeeds once such a host is
           // online and mapped for the project.
+          // #4885 — a code the launcher reads to offer "Check again".
+          if (result.missingCli) {
+            return reply.code(409).send({
+              statusCode: 409,
+              error: "Conflict",
+              code: "agent_cli_missing",
+              message: result.detail,
+              ...result.missingCli,
+            });
+          }
           return reply.conflict(result.detail);
         }
         if (

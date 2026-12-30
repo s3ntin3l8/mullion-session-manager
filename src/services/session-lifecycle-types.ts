@@ -353,7 +353,13 @@ export type CreateSessionResult =
   // eligible AND matches. `detail` names only the target the caller asked
   // for, never the rest of the fleet. Issue #2241 — also an Auto launch that
   // the project's platform flag leaves no host for (`detail` names the flag).
-  | { ok: false; reason: "no-target-host"; detail: string }
+  | {
+      ok: false;
+      reason: "no-target-host";
+      detail: string;
+      /** Issue #4885 — the named host lacks this CLI. */
+      missingCli?: { hostId: string; cli: string };
+    }
   // Lazy checkout materialization — placement chose a host the project has no
   // checkout on yet; the clone job is running (or was just started). No session
   // row exists. POST /api/sessions answers 202 and the launcher re-submits once
