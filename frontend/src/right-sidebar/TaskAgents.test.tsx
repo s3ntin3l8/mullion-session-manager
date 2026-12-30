@@ -225,6 +225,13 @@ describe("TaskAgents", () => {
     expect(screen.getByRole("combobox", { name: "Reviewer model" })).toBeInTheDocument();
   });
 
+  it("names a feature build's worker controls after the orchestrator", async () => {
+    render(<TaskAgents task={task({ featureMode: true })} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("combobox", { name: "Orchestrator agent" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Orchestrator model")).toBeInTheDocument();
+  });
+
   it("moves keyboard focus into the editor on Edit and back to Edit on Done", async () => {
     const user = userEvent.setup();
     render(<TaskAgents task={task({})} />);

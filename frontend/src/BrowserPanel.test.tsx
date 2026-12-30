@@ -98,6 +98,14 @@ describe("BrowserPanel", () => {
       expect(screen.queryByRole("button", { name: /preview/i })).toBeNull();
     });
 
+    it("asks for nothing while the project is not loaded", async () => {
+      const dock = vi.spyOn(api, "listProjectDock");
+      useDashboardStore.setState({ projects: [] });
+      render(<BrowserPanel params={{ projectId: 1 }} />);
+      expect(await screen.findByText(HINT)).toBeInTheDocument();
+      expect(dock).not.toHaveBeenCalled();
+    });
+
     it("keeps the hint for a detected dev server, next to the preview offer", async () => {
       show({ detected: "5173", controls: [PREVIEW_CONTROL] });
       expect(await screen.findByText(/detected one running on port 5173/i)).toBeInTheDocument();

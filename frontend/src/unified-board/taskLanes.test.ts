@@ -192,6 +192,17 @@ describe("epicProgress", () => {
     ];
     expect(epicProgress(tasks, "acme/widgets#10")).toEqual({ done: 0, total: 4, basis: "closed" });
   });
+
+  it("shows none for an epic built as one feature", () => {
+    const build = makeTask({
+      id: 99,
+      issueNumber: 10,
+      htmlUrl: "https://github.com/acme/widgets/issues/10",
+      featureMode: true,
+    });
+    const child = makeTask({ id: 1, ...epic(10), parentSubIssueTotal: 4 });
+    expect(epicProgress([build, child], "acme/widgets#10")).toBeNull();
+  });
 });
 
 describe("columnItems", () => {

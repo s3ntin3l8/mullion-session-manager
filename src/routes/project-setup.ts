@@ -100,7 +100,7 @@ import {
 // missing piece host-git.ts's own header used to flag as absent:
 // reading/writing arbitrary scaffold file content, diffing a written file,
 // and committing it, all on whichever host actually owns the project's
-// checkout (host-files.ts's readHostFiles/writeHostFiles, host-git.ts's
+// checkout (host-files.ts's readHostFilesWithRealPaths/writeHostFiles, host-git.ts's
 // resolveHostFileDiff/commitHostWipChanges).
 //
 // `/setup/generate` needed a SEPARATE fix on top of #895's (issue #1101):

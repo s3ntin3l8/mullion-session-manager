@@ -53,8 +53,8 @@ import { requireWithinRoots } from "./internal-roots.js";
 export function registerProjectFilesRoutes(app: FastifyInstance): void {
   // Issue #895 — reads `paths`' current content directly off this agent's
   // own filesystem, for a remote-hosted project's scaffold preview/apply
-  // (routes/project-setup.ts's readHostFiles, via
-  // RemoteHostClient.files.readFiles). Delegates to the SAME readFilesLocally
+  // (routes/project-setup.ts's readHostFilesWithRealPaths, via
+  // RemoteHostClient.files.readFilesWithRealPaths). Delegates to the SAME readFilesLocally
   // (host-files.ts) the LOCAL_HOST_ID caller uses directly — see that
   // function's own doc comment for the EISDIR-as-empty-string sentinel and
   // "missing key = doesn't exist yet" conventions this preserves over the

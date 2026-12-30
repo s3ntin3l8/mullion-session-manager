@@ -291,7 +291,7 @@ export function TaskAgents({ task }: { task: Task }) {
                 <span className="sb-agent-lbl">Agent</span>
                 <Dropdown
                   small
-                  ariaLabel="Worker agent"
+                  ariaLabel={`${workerWord} agent`}
                   value={task.agent ?? UNSET_AGENT}
                   onChange={(val) => save({ agent: val === UNSET_AGENT ? null : val })}
                   options={withCurrent(
@@ -307,6 +307,7 @@ export function TaskAgents({ task }: { task: Task }) {
                 settings={settings}
                 onUpdate={(patch) => updateTask(task.id, patch)}
                 section="worker"
+                workerWord={workerWord}
                 variant="sidebar"
               />
             </>

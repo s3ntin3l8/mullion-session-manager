@@ -88,7 +88,7 @@ export function featureWaitingText(
   return building ? "Waiting for parts" : null;
 }
 
-/** Merged and planned parts, or null before there is a plan. Dropped parts do not count. */
+/** The non-dropped parts, or null before there is a plan. Dropped parts do not count. */
 export function featurePartCount(parts: Task["featureParts"]) {
   const counted = (parts ?? []).filter((p) => p.state !== "dropped");
   if (counted.length === 0) return null;

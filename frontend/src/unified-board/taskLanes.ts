@@ -101,12 +101,19 @@ export interface EpicProgress {
 /**
  * An epic's progress, from fields the board already has (no fetch): the epic's own task
  * when it is on the board and carries sub-issue counts, else the done share of its child
- * tasks.
+ * tasks. None while the epic is built as one feature: its sub-issues close only when the
+ * feature merges, and the build's card counts its parts.
  */
 export function epicProgress(allTasks: Task[], epicKey: string): EpicProgress | null {
   const children = allTasks.filter((t) => epicKeyOf(t) === epicKey);
   if (children.length === 0) return null;
   const first = children[0];
+  const own = allTasks.filter(
+    (t) =>
+      t.issueNumber === first.parentIssueNumber &&
+      (t.htmlUrl ?? "").includes(`/${first.parentIssueRepo}/issues/`),
+  );
+  if (own.some((t) => t.featureMode)) return null;
   // The epic's own counts, fetched by the backend (#2919): authoritative.
   const fetched = children.find((t) => (t.parentSubIssueTotal ?? 0) > 0);
   if (fetched) {
@@ -116,13 +123,7 @@ export function epicProgress(allTasks: Task[], epicKey: string): EpicProgress | 
       basis: "closed",
     };
   }
-  const parent = allTasks.find(
-    (t) =>
-      t.issueNumber === first.parentIssueNumber &&
-      t.subIssueTotal !== null &&
-      t.subIssueTotal > 0 &&
-      (t.htmlUrl ?? "").includes(`/${first.parentIssueRepo}/issues/`),
-  );
+  const parent = own.find((t) => t.subIssueTotal !== null && t.subIssueTotal > 0);
   if (parent && parent.subIssueTotal !== null) {
     return { done: parent.subIssueCompleted ?? 0, total: parent.subIssueTotal, basis: "closed" };
   }
