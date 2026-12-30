@@ -2266,12 +2266,12 @@
       "name": "launcher-cli-missing-on-host",
       "path": "/",
       "tags": ["check", "audit"],
-      "viewports": ["desktop"],
+      "viewports": ["desktop", "phone"],
       "steps": [
-        { "click": ".project-add-session >> nth=0" },
+        { "click": ".project-add-session:visible, .phone-mode-new" },
         { "click": "role=radio[name=/mcode/]" },
         { "click": "role=combobox[name=\"Host\"]" },
-        { "waitFor": "role=option[name=/no mcode/]" },
+        { "waitFor": ".session-launcher-missing" },
         { "wait": 800 }
       ],
       "settle": 500,

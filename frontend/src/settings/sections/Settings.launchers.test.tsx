@@ -127,12 +127,17 @@ describe("Settings -> Agents (detected CLIs)", () => {
       host("bare", [missing("claude")]),
       host("old", null),
       host("behind", [cli("claude", { version: "1.0.0" }), cli("grok")]),
+      host("win", [
+        { ...missing("claude"), blocked: { path: "C:\\claude.cmd", reason: "windows-script" } },
+      ]),
     ];
     const claude = await show();
     expect(screen.getByTestId("cli-row-grok")).toBeInTheDocument();
-    expect(claude).toHaveTextContent("Update available on 1 · installed on 2 of 3");
+    expect(claude).toHaveTextContent(
+      "Can't launch on 1 · update available on 1 · installed on 3 of 4",
+    );
     open(claude);
-    expect(lineIds(claude)).toEqual(["behind", "local", "old", "bare"]);
+    expect(lineIds(claude)).toEqual(["win", "behind", "local", "old", "bare"]);
     expect(within(claude).getByTestId("cli-host-claude-old")).toHaveTextContent("Not reported");
     expect(within(claude).getByTestId("cli-host-claude-old")).not.toHaveTextContent(
       "Not installed",

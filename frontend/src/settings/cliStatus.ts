@@ -88,8 +88,10 @@ export function cliNote(entry: Agent | undefined): { badge: string; text: string
   return entry?.versionWarning ? { badge: "update needed", text: entry.versionWarning } : null;
 }
 
-/** Sort key: problems first, then installed, unknown, and "Not installed" last. */
+/** Sort key: problems first (the worst on top), then installed, unknown, and "Not installed" last. */
 export function cliRank(status: CliStatus): number {
+  if (status.kind === "cant-launch") return -2;
+  if (status.kind === "couldnt-check") return -1;
   if (status.tone === "warn" || cliNote(status.entry)) return 0;
   if (status.kind === "not-installed") return 3;
   return status.kind === "not-reported" ? 2 : 1;
