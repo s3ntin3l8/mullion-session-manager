@@ -55,7 +55,7 @@ export function WorktreeOptions({
   // (or, on a later manual pick, anything) before it's actually present in
   // `branches`: `resolveDefaultBaseRefNoFetch` now verifies a symbolic-ref
   // target resolves to a real commit before returning it, but that's a
-  // different check than "listRemoteBranches enumerated this exact ref" —
+  // different check than "readProjectRefs enumerated this exact ref" —
   // and unlike PromoteDialog, this picker had no fallback for the gap. A
   // native `<select>` given a `value` that isn't among its `<option>`s
   // renders the first option while React state still holds the mismatched

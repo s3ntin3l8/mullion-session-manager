@@ -137,6 +137,52 @@ const { buildApp } = await import("../../src/app.js");
 
 describe("projects route", () => {
   describe("GET /api/projects/git-refs (batch, issue #1007)", () => {
+    it("reads local projects one after another, with 2 git starts each", async () => {
+      const { execFileSync, spawn } = await import("node:child_process");
+      const app = await buildApp();
+      const dirs: string[] = [];
+      const ids: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "batch-git-refs-serial-"));
+        execFileSync("git", ["init", "-b", "main"], { cwd, stdio: "pipe", env: gitEnv() });
+        const created = await app.inject({
+          method: "POST",
+          url: "/api/projects",
+          payload: { createDir: true, allowDuplicate: true, name: `serial-${i}`, cwd },
+        });
+        dirs.push(cwd);
+        ids.push(created.json().id as number);
+      }
+
+      const starts: string[] = [];
+      const running: string[] = [];
+      const overlaps: string[] = [];
+      const passthrough = vi.mocked(spawn).getMockImplementation()!;
+      vi.mocked(spawn).mockImplementation((command, args, options) => {
+        const child = passthrough(command, args, options);
+        const dir = dirs.find((d) => args.includes(d) || options?.cwd === d);
+        if (command === "git" && dir) {
+          starts.push(dir);
+          if (running.some((other) => other !== dir)) overlaps.push(dir);
+          running.push(dir);
+          child.once("close", () => running.splice(running.indexOf(dir), 1));
+        }
+        return child;
+      });
+      const res = await app.inject({
+        method: "GET",
+        url: `/api/projects/git-refs?ids=${ids.join(",")}`,
+      });
+      vi.mocked(spawn).mockImplementation(passthrough);
+
+      expect(Object.keys(res.json().branches)).toHaveLength(3);
+      expect(starts.sort()).toEqual(dirs.flatMap((d) => [d, d]).sort());
+      expect(overlaps).toEqual([]);
+
+      for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
+      await app.close();
+    });
+
     it("returns empty branches/prs maps when no ids are given", async () => {
       const app = await buildApp();
       const res = await app.inject({ method: "GET", url: "/api/projects/git-refs" });

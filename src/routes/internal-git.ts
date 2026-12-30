@@ -28,11 +28,9 @@ import {
   isValidSha,
 } from "../services/git-log.js";
 import {
-  listBranches,
-  listRemoteBranches,
   listWorktrees,
   resolveDefaultBaseRefWithFetch,
-  resolveDefaultBaseRefForPicker,
+  readProjectRefs,
   resolveCommitSha,
   isPlainBranchName,
 } from "../services/git-refs.js";
@@ -449,14 +447,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
         const found = await listWorktrees(resolvedCwd, { fromSubdirectory: true });
         return found && { branches: [], worktrees: found, remoteBranches: [] };
       }
-      const [branches, worktrees, remoteBranches, defaultBranch] = await Promise.all([
-        listBranches(resolvedCwd, { detail: detail === "1" }),
-        listWorktrees(resolvedCwd),
-        listRemoteBranches(resolvedCwd),
-        resolveDefaultBaseRefForPicker(resolvedCwd),
-      ]);
-      if (!branches || !worktrees || !remoteBranches) return null;
-      return { branches, worktrees, remoteBranches, defaultBranch };
+      return await readProjectRefs(resolvedCwd, { detail: detail === "1" });
     },
   );
 

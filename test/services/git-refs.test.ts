@@ -7,11 +7,10 @@ import {
   getBranchDetail,
   isPlainBranchName,
   listBranches,
-  listRemoteBranches,
+  readProjectRefs,
   listWorktrees,
   resolveDefaultBaseRef,
   resolveDefaultBaseRefWithFetch,
-  resolveDefaultBaseRefForPicker,
   isAncestorOf,
   resolveCommitSha,
   resolveTreeSha,
@@ -225,13 +224,17 @@ describe("listBranches enrichment (issue #442)", () => {
   });
 });
 
-describe("listRemoteBranches (issue #271)", () => {
+describe("readProjectRefs", () => {
   let tmpDir: string;
   let remoteDir: string;
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-refs-remote-branches-test-"));
-    remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-refs-remote-origin-test-"));
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-refs-project-test-"));
+    remoteDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-refs-project-origin-test-"));
+    git(remoteDir, ["init", "--bare", "-b", "main"]);
+    initRepo(tmpDir);
+    commitAllowEmpty(tmpDir);
+    git(tmpDir, ["remote", "add", "origin", remoteDir]);
   });
 
   afterEach(() => {
@@ -239,47 +242,51 @@ describe("listRemoteBranches (issue #271)", () => {
     fs.rmSync(remoteDir, { recursive: true, force: true });
   });
 
+  const defaultBranch = async () => (await readProjectRefs(tmpDir))?.defaultBranch;
+
   it("returns null for a non-git-repo directory", async () => {
-    expect(await listRemoteBranches(tmpDir)).toBeNull();
+    expect(await readProjectRefs(remoteDir)).toBeNull();
   });
 
-  it("returns an empty list for a repo with no remote configured", async () => {
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    expect(await listRemoteBranches(tmpDir)).toEqual([]);
+  it("has no remote branches and a null default branch without a remote", async () => {
+    expect(await readProjectRefs(tmpDir)).toMatchObject({
+      branches: [{ name: "main" }],
+      worktrees: [{ branch: "main" }],
+      remoteBranches: [],
+      defaultBranch: null,
+    });
   });
 
-  it("lists remote-tracking branches, stripping the symbolic origin/HEAD entry", async () => {
-    git(remoteDir, ["init", "--bare", "-b", "main"]);
-
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main"]);
-    git(tmpDir, ["checkout", "-b", "feature/x"]);
-    fs.writeFileSync(path.join(tmpDir, "b.txt"), "b");
-    commitAll(tmpDir, "second");
-    git(tmpDir, ["push", "origin", "feature/x"]);
-    git(tmpDir, ["fetch", "origin"]);
+  it("lists remote branches of any remote without symbolic refs", async () => {
+    git(tmpDir, ["remote", "add", "fork", remoteDir]);
+    git(tmpDir, ["push", "origin", "main", "main:feature/HEAD"]);
+    git(tmpDir, ["fetch", "fork"]);
     git(tmpDir, ["remote", "set-head", "origin", "main"]);
 
-    const remoteBranches = await listRemoteBranches(tmpDir);
-    expect(remoteBranches).toContain("origin/main");
-    expect(remoteBranches).toContain("origin/feature/x");
-    expect(remoteBranches).not.toContain("origin/HEAD");
-    expect(remoteBranches).not.toContain("origin");
+    expect((await readProjectRefs(tmpDir))?.remoteBranches).toEqual([
+      "fork/feature/HEAD",
+      "fork/main",
+      "origin/feature/HEAD",
+      "origin/main",
+    ]);
   });
 
-  it("keeps a real branch whose last segment is HEAD", async () => {
-    git(remoteDir, ["init", "--bare", "-b", "main"]);
-    initRepo(tmpDir);
-    commitAllowEmpty(tmpDir);
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main:refs/heads/feature/HEAD"]);
+  it("takes the default branch from a valid origin/HEAD", async () => {
+    git(tmpDir, ["push", "origin", "main", "main:trunk"]);
+    git(tmpDir, ["remote", "set-head", "origin", "trunk"]);
+    expect(await defaultBranch()).toBe("origin/trunk");
+  });
 
-    expect(await listRemoteBranches(tmpDir)).toEqual(["origin/feature/HEAD"]);
+  it("falls through to origin/main when origin/HEAD is dangling", async () => {
+    git(tmpDir, ["push", "origin", "main", "main:trunk"]);
+    git(tmpDir, ["remote", "set-head", "origin", "trunk"]);
+    git(tmpDir, ["update-ref", "-d", "refs/remotes/origin/trunk"]);
+    expect(await defaultBranch()).toBe("origin/main");
+  });
+
+  it("falls back to origin/master when only that exists", async () => {
+    git(tmpDir, ["push", "origin", "main:master"]);
+    expect(await defaultBranch()).toBe("origin/master");
   });
 });
 
@@ -361,79 +368,6 @@ describe("resolveDefaultBaseRef (issue #216)", () => {
     git(tmpDir, ["push", "origin", "main:master"]);
 
     expect(await resolveDefaultBaseRef(tmpDir)).toBe("origin/master");
-  });
-});
-
-describe("resolveDefaultBaseRefForPicker (issue #271 follow-up)", () => {
-  // The base-ref pickers' variant: same no-fetch chain as
-  // resolveDefaultBaseRef, but "HEAD" (a fine worktree-creation arg, a bad
-  // UI default) is normalized to `null` instead of leaking through.
-  let tmpDir: string;
-  let remoteDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "git-refs-default-base-ref-picker-test-"));
-    remoteDir = fs.mkdtempSync(
-      path.join(os.tmpdir(), "git-refs-default-base-ref-picker-origin-test-"),
-    );
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(remoteDir, { recursive: true, force: true });
-  });
-
-  it("returns null for a non-git-repo directory", async () => {
-    expect(await resolveDefaultBaseRefForPicker(tmpDir)).toBeNull();
-  });
-
-  it("returns null (not the literal 'HEAD') for a repo with no origin remote configured", async () => {
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    expect(await resolveDefaultBaseRefForPicker(tmpDir)).toBeNull();
-  });
-
-  it("resolves origin/main when origin/HEAD's symbolic ref is set", async () => {
-    git(remoteDir, ["init", "--bare", "-b", "main"]);
-
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main"]);
-    git(tmpDir, ["remote", "set-head", "origin", "main"]);
-
-    expect(await resolveDefaultBaseRefForPicker(tmpDir)).toBe("origin/main");
-  });
-
-  // Hermes review, PR #695 — a dangling `refs/remotes/origin/HEAD` (upstream
-  // default branch renamed/deleted, or a stale clone whose local
-  // remote-tracking ref got pruned) must not be returned unverified: the
-  // symbolic ref itself still resolves, but its target commit doesn't.
-  // Falls through to the same origin/main|origin/master check every other
-  // candidate already gets, same as if origin/HEAD had never been set at
-  // all. No-fetch is what makes this reproducible: resolveDefaultBaseRef's
-  // own `git fetch origin` would otherwise just re-download the "missing"
-  // ref from this test's still-intact bare remote and mask the bug.
-  it("falls through to origin/master when origin/HEAD points at a locally-pruned origin/main", async () => {
-    git(remoteDir, ["init", "--bare", "-b", "main"]);
-
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main"]);
-    git(tmpDir, ["push", "origin", "main:master"]);
-    git(tmpDir, ["remote", "set-head", "origin", "main"]);
-    // Simulates a stale clone whose local remote-tracking ref for the
-    // upstream default branch is gone (pruned, or the branch itself
-    // renamed/deleted upstream and never re-fetched): refs/remotes/
-    // origin/HEAD still symbolically points at refs/remotes/origin/main,
-    // but that ref itself no longer exists locally.
-    git(tmpDir, ["update-ref", "-d", "refs/remotes/origin/main"]);
-
-    expect(await resolveDefaultBaseRefForPicker(tmpDir)).toBe("origin/master");
   });
 });
 

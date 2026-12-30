@@ -1215,7 +1215,7 @@ export interface GitBranchesResult {
   // base-ref picker's "not one hardcoded rule" requirement (a human present
   // may want to branch off a remote branch, not just a local one). Kept
   // separate from `branches` rather than merged in — see
-  // src/services/git-refs.ts's listRemoteBranches doc comment.
+  // src/services/git-refs.ts's readRefs doc comment.
   remoteBranches: string[];
   // Issue #271 follow-up — the repo's resolved default branch (e.g.
   // "origin/main"), for the promote/launcher base-ref pickers to prefer
@@ -1224,7 +1224,7 @@ export interface GitBranchesResult {
   // fetching host resolved it and found no usable default (no remote
   // configured, or the fallback chain bottomed out). Both cases mean
   // "fall back to the current branch" — see git-refs.ts's
-  // resolveDefaultBaseRefForPicker.
+  // readProjectRefs.
   defaultBranch?: string | null;
 }
 

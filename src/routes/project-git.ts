@@ -45,13 +45,7 @@ import { getGitStatus, getGitStatusFailure, isGitRepo } from "../services/git-st
 import type { GitDiffStats } from "../services/git-diff.js";
 import { getDiffStats, getDefaultBaseRef, getFileDiff } from "../services/git-diff.js";
 import type { GitBranchInfo, GitWorktreeInfo } from "../services/git-refs.js";
-import {
-  listBranches,
-  listRemoteBranches,
-  listWorktrees,
-  resolveDefaultBaseRefForPicker,
-  isPlainBranchName,
-} from "../services/git-refs.js";
+import { listWorktrees, readProjectRefs, isPlainBranchName } from "../services/git-refs.js";
 import {
   MAX_LOG_PAGE,
   getCommitDetail,
@@ -100,7 +94,7 @@ function parseIdListParam(param: string | undefined): number[] {
 // upgraded yet (see the degradation convention at shared/types.ts's own
 // doc comment); `null` when this host resolved it and found no usable
 // default (no remote, or the fallback chain bottomed out at "HEAD" — see
-// resolveDefaultBaseRefForPicker). Either way callers fall back to the
+// readProjectRefs). Either way callers fall back to the
 // current branch.
 /**
  * Issue #2991: one batch request often names many entries that resolve to the
@@ -163,16 +157,7 @@ export async function resolveProjectGitBranches(
 ): Promise<ProjectGitBranchesResult | null> {
   let result: ProjectGitBranchesResult | null;
   if (project.hostId === LOCAL_HOST_ID) {
-    const [branches, worktrees, remoteBranches, defaultBranch] = await Promise.all([
-      listBranches(project.cwd, { detail }),
-      listWorktrees(project.cwd),
-      listRemoteBranches(project.cwd),
-      resolveDefaultBaseRefForPicker(project.cwd),
-    ]);
-    result =
-      branches && worktrees && remoteBranches
-        ? { branches, worktrees, remoteBranches, defaultBranch }
-        : null;
+    result = await readProjectRefs(project.cwd, { detail });
   } else {
     result = await getRemoteHostClient(app, project.hostId).git.branches(project.cwd, detail);
   }
@@ -489,6 +474,9 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
       const rows = getProjectsByIds(app.db, ids);
 
       const refsOutcome = new HostOutcomes();
+      // Local projects are read one after another: starting git blocks the
+      // main thread, and all at once is one long freeze.
+      let localRead = Promise.resolve();
       await Promise.all(
         rows.map(async (project) => {
           // Branches half and PR half run concurrently, not sequentially —
@@ -501,7 +489,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
           // omit it, which keeps the dashboard's last-known-good.
           const hostOffline =
             project.hostId !== LOCAL_HOST_ID && isHostOffline(app, project.hostId);
-          const branchesPromise = (async () => {
+          const readBranches = async () => {
             if (hostOffline) {
               refsOutcome.failed(project.hostId);
               return;
@@ -517,7 +505,11 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
               refsOutcome.failed(project.hostId);
               warnHostThrottled(app.log, project.hostId, { projectId: project.id, err }, MSG_REFS);
             }
-          })();
+          };
+          const branchesPromise =
+            project.hostId === LOCAL_HOST_ID
+              ? (localRead = localRead.then(readBranches))
+              : readBranches();
 
           // PR half — a warm-cache read (github-pr-poller.ts's background
           // poller), same as the per-project /github/prs route. Uses
