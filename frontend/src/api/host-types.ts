@@ -30,14 +30,6 @@ export interface HostSessionEnv {
   recoveredKeys: string[];
 }
 
-/** Issue #3812 — a remote CLI older than the primary's copy of the same one. */
-export interface HostAgentVersionSkew {
-  agent: string;
-  version: string;
-  primaryVersion: string;
-  message: string;
-}
-
 export interface Host {
   id: string;
   name: string;
@@ -110,9 +102,6 @@ export interface Host {
   // (an old agent, or not read yet). A missing bin's version is unknown, not
   // older.
   agentVersions?: Record<string, string> | null;
-  // Issue #3812 — CLIs whose version is older than the primary's. Advisory:
-  // placement never reads it, and absent from an older primary.
-  agentVersionWarnings?: HostAgentVersionSkew[];
   // Issue #4880 — everything detection found on the host (agent CLIs and
   // shells); null while unknown, absent from an older primary.
   clis?: DetectedAgent[] | null;
