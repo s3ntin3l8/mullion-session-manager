@@ -423,6 +423,7 @@ const usageRound = (sessionId, roundReason, role, startedAt, endedAt, tokens) =>
   roundReason,
   agent: "claude",
   model: "claude-sonnet-5",
+  partTitle: null,
   inputTokens: tokens?.[0] ?? 0,
   cacheCreationInputTokens: tokens?.[1] ?? 0,
   cacheReadInputTokens: tokens?.[2] ?? 0,

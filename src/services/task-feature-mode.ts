@@ -86,8 +86,9 @@ function refusal(
   const epic = findEpicTask(db, repo, number);
   if (epic?.featureMode) return refused(`#${number} is already in feature mode`);
   if (epic) {
-    // A build ended before it had a branch can be started again.
-    if (!isUnstarted(epic) && !(epic.status === "cancelled" && epic.branchName === null)) {
+    // A task that ended before it had a branch can be started again.
+    const ended = epic.status === "cancelled" || epic.status === "failed";
+    if (!isUnstarted(epic) && !(ended && epic.branchName === null)) {
       return refused(`The task of #${number} is ${epic.status}; it must not have started`);
     }
     if (proposalBlocksRun(epic)) {

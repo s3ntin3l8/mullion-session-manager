@@ -139,8 +139,9 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
         .catch(() => {}),
   );
   // The orchestrator and the three merged parts.
-  const round = (sessionId, roundReason, model, newInput) => ({
+  const round = (sessionId, roundReason, model, newInput, partTitle = null) => ({
     sessionId,
+    partTitle,
     taskId: 904,
     role: "worker",
     roundReason,
@@ -156,9 +157,9 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
   });
   const rounds = [
     round(9000, "claim", "opus", 567_000),
-    round(9001, "part", "sonnet", 310_000),
-    round(9002, "part", "sonnet", 420_000),
-    round(9003, "part", "sonnet", 265_000),
+    round(9001, "part", "sonnet", 310_000, "Store the schedules"),
+    round(9002, "part", "sonnet", 420_000, "Schedule form"),
+    round(9003, "part", "sonnet", 265_000, "Run due exports"),
   ];
   for (const [id, sessions] of [
     [904, rounds],

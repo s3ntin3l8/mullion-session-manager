@@ -259,8 +259,8 @@ describe("a planned feature build", () => {
     expect(taskNextStep(ready).lead).toContain("Build as one feature");
   });
 
-  it("offers a cancelled build again on its card", () => {
-    const task = { ...planned, status: "cancelled" as const, branchName: null };
+  it.each(["cancelled", "failed"] as const)("offers a %s build again on its card", (status) => {
+    const task = { ...planned, status, branchName: null };
     seed([task]);
     render(<FeatureBuildCardLines task={task} onOpenEpic={() => {}} />);
     expect(screen.getByRole("button", { name: "Build as one feature" })).toBeTruthy();
@@ -315,6 +315,8 @@ describe("a planned feature build", () => {
     ["claimed and waiting for a host", { status: "claimed", retryHostId: "h" }, true],
     ["cancelled without a branch", { status: "cancelled", branchName: null }, true],
     ["cancelled with a branch", { status: "cancelled", branchName: "b" }, false],
+    ["failed without a branch", { status: "failed", branchName: null }, true],
+    ["failed with a branch", { status: "failed", branchName: "b" }, false],
   ])("starts from the task's actions, %s", (_, over, button) => {
     const task = { ...planned, ...over };
     seed([task]);

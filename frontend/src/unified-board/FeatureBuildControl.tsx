@@ -5,7 +5,7 @@ import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/index.js";
 import type { Task } from "../api/index.js";
-import { featureControlState, plannedBuildText } from "../featureBuild.js";
+import { featureControlState, isEnded, plannedBuildText } from "../featureBuild.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 import { Button } from "../ui/sidebar/Button.js";
@@ -15,12 +15,12 @@ import { ThemedPortal } from "../ui/ThemedPortal.js";
 
 const issueRepo = (task: Task) => task.htmlUrl?.match(/\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1];
 
-/** The start button among a task's actions: a planned epic's, or a cancelled one's. */
+/** The start button among a task's actions: a planned epic's, or an ended one's. */
 export function TaskFeatureStart({ task }: { task: Task }) {
   const repo = issueRepo(task);
   const number = task.issueNumber;
   if (!repo || number === null) return null;
-  if (!plannedBuildText(task) && task.status !== "cancelled") return null;
+  if (!plannedBuildText(task) && !isEnded(task)) return null;
   return (
     <FeatureBuildControl
       repo={repo}
@@ -30,13 +30,13 @@ export function TaskFeatureStart({ task }: { task: Task }) {
   );
 }
 
-/** A planned epic's line and start button; on a cancelled one, the button alone. */
+/** A planned epic's line and start button; on an ended one, the button alone. */
 export function PlannedBuild({ task }: { task: Task }) {
   const repo = issueRepo(task);
   const number = task.issueNumber;
   const restart = useDashboardStore(
     (s) =>
-      task.status === "cancelled" &&
+      isEnded(task) &&
       s.taskMasterEnabled &&
       !!repo &&
       number !== null &&

@@ -11,7 +11,7 @@
 
 import { createHash } from "node:crypto";
 import { githubApiFetch, GitHubApiError } from "./github-fetch.js";
-import { parseParentIssueUrl } from "./github.js";
+import { parseParentIssueUrl, parseSubIssues } from "./github.js";
 import type { IssueComment } from "../shared/types.js";
 export type { IssueComment } from "../shared/types.js";
 
@@ -163,12 +163,7 @@ function toItem(raw: RawIssue): IssueListItem {
     milestone: raw.milestone?.title ?? null,
     createdAt: raw.created_at,
     updatedAt: raw.updated_at,
-    subIssuesSummary: raw.sub_issues_summary
-      ? {
-          total: raw.sub_issues_summary.total ?? 0,
-          completed: raw.sub_issues_summary.completed ?? 0,
-        }
-      : null,
+    subIssuesSummary: parseSubIssues(raw.sub_issues_summary) ?? null,
   };
 }
 

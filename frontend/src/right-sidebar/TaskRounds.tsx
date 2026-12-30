@@ -49,10 +49,10 @@ function SummedTokens({ rows }: { rows: TaskSessionUsage[] }) {
     byRoundReason: {},
   });
   return (
-    <div className="sb-dim">
+    <span className="sb-dim task-round-tokens">
       {tokensText(sum)}
       {sum && missing > 0 && ` · ${missing} round${missing === 1 ? "" : "s"} not recorded`}
-    </div>
+    </span>
   );
 }
 

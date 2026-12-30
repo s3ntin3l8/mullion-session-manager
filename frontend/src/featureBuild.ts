@@ -59,6 +59,10 @@ const isUnstarted = (t: QueueState & Pick<Task, "sessionId">) =>
   !isQueuedResume(t) &&
   (t.status === "backlog" || t.status === "ready" || (t.status === "claimed" && !t.sessionId));
 
+/** Cancelled or failed: it can be built while it has no branch (task-feature-mode.ts). */
+export const isEnded = (t: Pick<Task, "status">) =>
+  t.status === "cancelled" || t.status === "failed";
+
 /** An epic waiting for a person to build it: "Planned feature build · …", else null. */
 export function plannedBuildText(
   t: EpicCounts & QueueState & Pick<Task, "sessionId" | "archivedAt">,
@@ -174,7 +178,7 @@ export function featureControlState(
   // The server's refusals that the board can see for itself (task-feature-mode.ts).
   const canStart =
     count > 0 &&
-    (!epic || isUnstarted(epic) || (epic.status === "cancelled" && !epic.branchName)) &&
+    (!epic || isUnstarted(epic) || (isEnded(epic) && !epic.branchName)) &&
     epic?.proposalState !== "proposed" &&
     !children.some((t) => BUSY.has(t.status)) &&
     !children.some((t) => t.parentIssueState === "closed");
