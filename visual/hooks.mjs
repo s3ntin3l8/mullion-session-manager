@@ -15,6 +15,7 @@ import {
   transcriptEndPattern,
 } from "../scripts/demo/seed.mjs";
 import { stubTaskSlots } from "./hooks-task-slots.mjs";
+import { stubLauncherCli } from "./hooks-launcher-cli.mjs";
 import { stubCliStatus } from "./hooks-cli-status.mjs";
 import { seedTasksMergeCancelled } from "./hooks-tasks-merge-cancelled.mjs";
 import { seedTasksFeatureBuild } from "./hooks-tasks-feature-build.mjs";
@@ -942,6 +943,9 @@ export async function beforeScene({ context, page, scene, cfg }) {
     await stubPhoneHosts(context, { remoteOffline: true });
   }
   if (scene.name === "settings-hosts-updating") await stubUpdatingHosts(context);
+  if (scene.name === "launcher-cli-missing-on-host") {
+    await stubLauncherCli(context, { patchGet, patchHosts, remoteHostId: DEMO_REMOTE_HOST_ID });
+  }
   if (/^settings-agents/.test(scene.name)) {
     await stubCliStatus(context, { patchHosts, remoteHostId: DEMO_REMOTE_HOST_ID });
   }

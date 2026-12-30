@@ -1,4 +1,11 @@
 {
+  "launcher-cli-missing-on-host": [
+    "frontend/src/launchers/launcherHosts.ts",
+    "frontend/src/launchers/MissingCliNotice.tsx",
+    "frontend/src/launchers/SessionLauncher.tsx",
+    "frontend/src/command-palette/hostTarget.ts",
+    "frontend/src/styles/session-launcher.css"
+  ],
   "tasks-reviewer-limited": ["frontend/src/unified-board/reviewProviderLimit.ts"],
   "project-git-pull": [
     "frontend/src/git/useProjectPull.ts",

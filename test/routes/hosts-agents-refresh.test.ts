@@ -84,7 +84,7 @@ describe("POST /api/hosts/:id/agents/refresh", () => {
       });
       return (res.json().excluded as Array<{ hostId: string }>).filter((e) => e.hostId === id);
     };
-    expect(await excluded()).toEqual([{ hostId: id, reason: "no codex CLI on this host" }]);
+    expect(await excluded()).toEqual([{ hostId: id, reason: "this host has no codex CLI" }]);
 
     const res = await refresh(app, id);
     expect(res.statusCode).toBe(200);

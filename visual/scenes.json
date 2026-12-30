@@ -2263,6 +2263,21 @@
       }
     },
     {
+      "name": "launcher-cli-missing-on-host",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop"],
+      "steps": [
+        { "click": ".project-add-session >> nth=0" },
+        { "click": "role=radio[name=/mcode/]" },
+        { "click": "role=combobox[name=\"Host\"]" },
+        { "waitFor": "role=option[name=/no mcode/]" },
+        { "wait": 800 }
+      ],
+      "settle": 500,
+      "emphasis": { "css": ".discover-block { display: none !important; }" }
+    },
+    {
       "name": "fold-open-existing",
       "path": "/",
       "tags": ["check", "audit"],

@@ -447,7 +447,9 @@ describe("claimTask", () => {
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-refused" });
       expect(getTask(app, task.id).status).toBe("failed");
-      expect(getTask(app, task.id).failureReason).toContain(`host ${linux} (platform darwin)`);
+      expect(getTask(app, task.id).failureReason).toContain(
+        "host req-both-linux (platform darwin)",
+      );
       expect(fakeBackend.createWorktree).not.toHaveBeenCalled();
 
       await app.close();

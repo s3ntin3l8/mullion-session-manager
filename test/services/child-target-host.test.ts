@@ -161,7 +161,7 @@ describe("a session can be targeted at a host or platform (issue #1951)", () => 
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.row.hostId).toBe(hostId);
-    expect(res.row.placementReason).toMatch(new RegExp(`host ${hostId}`));
+    expect(res.row.placementReason).toMatch(/host mac-agent/);
   });
 
   it("can name the local host by its platform", async () => {

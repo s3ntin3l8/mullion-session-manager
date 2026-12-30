@@ -51,7 +51,8 @@ export function placementFlagNote(
 /**
  * The options for a project: its own host first (the default, "this server"
  * when it is local), each `hostCwds` host by name, then Auto. The project's
- * own host is never disabled — it is what the launcher does anyway.
+ * own host is disabled only when it is KNOWN to lack `cli`, the agent CLI
+ * about to be launched (issue #4885).
  */
 export function buildHostTargetOptions(
   project: {
@@ -61,14 +62,23 @@ export function buildHostTargetOptions(
     placementConstraints?: PlacementConstraints;
   },
   hosts: readonly Host[],
+  cli: string | null = null,
 ): HostTargetOption[] {
   const byId = new Map(hosts.map((h) => [h.id, h]));
   const nameOf = (id: string) => byId.get(id)?.name ?? id;
   const own = project.hostId;
+  const lacks = (id: string) => {
+    const agents = byId.get(id)?.agents;
+    return cli !== null && !!agents && !agents.includes(cli);
+  };
   const noteOf = (id: string) => placementFlagNote(id, byId.get(id), project.placementConstraints);
   const ownLabel = own === LOCAL_HOST_ID ? "this server" : nameOf(own);
   const options: HostTargetOption[] = [
-    { value: OWN_HOST_VALUE, label: `${ownLabel}${noteOf(own)}`, disabled: false },
+    {
+      value: OWN_HOST_VALUE,
+      label: `${ownLabel}${lacks(own) ? ` (no ${cli})` : noteOf(own)}`,
+      disabled: lacks(own),
+    },
   ];
   for (const id of Object.keys(project.hostCwds ?? {})) {
     if (id === own) continue;
@@ -79,10 +89,11 @@ export function buildHostTargetOptions(
     // changes, replace this length check with an explicit loaded flag.
     if (hosts.length > 0 && !byId.has(id)) continue;
     const state = unavailableState(byId.get(id));
+    const why = state ?? (lacks(id) ? `no ${cli}` : null);
     options.push({
       value: id,
-      label: `${nameOf(id)}${state ? ` (${state})` : noteOf(id)}`,
-      disabled: state !== null,
+      label: `${nameOf(id)}${why ? ` (${why})` : noteOf(id)}`,
+      disabled: why !== null,
     });
   }
   options.push({ value: AUTO_VALUE, label: "Auto", disabled: false });

@@ -494,7 +494,7 @@ describe("required agent CLI (issue #2240)", () => {
       context({ requiredAgent: "claude" }),
     );
     expect(decision.hostId).toBe("b");
-    expect(decision.excluded).toEqual([{ hostId: "a", reason: "no claude CLI on this host" }]);
+    expect(decision.excluded).toEqual([{ hostId: "a", reason: "this host has no claude CLI" }]);
     expect(decision.reason).not.toContain("agent list unknown");
   });
 
@@ -519,7 +519,7 @@ describe("required agent CLI (issue #2240)", () => {
       context({ requiredAgent: ["claude", "codex"] }),
     );
     expect(decision.hostId).toBe("b");
-    expect(decision.excluded).toEqual([{ hostId: "a", reason: "no codex CLI on this host" }]);
+    expect(decision.excluded).toEqual([{ hostId: "a", reason: "this host has no codex CLI" }]);
   });
 
   it("applies no filter without a required CLI, and falls back when every host lacks it", () => {
