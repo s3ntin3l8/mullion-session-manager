@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.3.105](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.104...v0.3.105) (2026-12-30)
+
+
+### Features
+
+* **hosts:** show every agent CLI's status on every host, and re-check it on request ([c94b613](https://github.com/s3ntin3l8/mullion-session-manager/commit/c94b6131be89c72d671ecaac95385ce856000463))
+* **uiux:** show the sub-issues of a planned feature build before it starts ([7a40968](https://github.com/s3ntin3l8/mullion-session-manager/commit/7a409685fba855f2b26c0d2cdafe65d3731132c0))
+
+
+### Bug Fixes
+
+* **hooks:** make mcode session hooks work on Windows hosts ([3cfcb1f](https://github.com/s3ntin3l8/mullion-session-manager/commit/3cfcb1f96808766c038768779b8767d1b6a8d23d))
+* **sessions:** mcode's task summary no longer makes a working title read as idle ([6a32de3](https://github.com/s3ntin3l8/mullion-session-manager/commit/6a32de386d48d85640af7bba50f7de577cac5e91))
+* **tasks:** read an epic's sub-issue counts from the webhook ([3681096](https://github.com/s3ntin3l8/mullion-session-manager/commit/36810962f29393691e96f254d101e17890bc44b2))
+* **terminal:** a phone terminal sometimes renders with smaller cells than its font size ([173b27e](https://github.com/s3ntin3l8/mullion-session-manager/commit/173b27eab9b6b6db5a50c436abc9a2256d878dfa))
+* **uiux:** tell a feature build's running parts from their progress ([347248e](https://github.com/s3ntin3l8/mullion-session-manager/commit/347248e788e24d2f8389f76d43274a9f8261d157))
+
+
+### Performance Improvements
+
+* **git:** use one lookup for the default branch instead of three ([2ac5cc9](https://github.com/s3ntin3l8/mullion-session-manager/commit/2ac5cc97157b45280eb0d635b736365bbb2e1f62))
+
 ## [0.3.104](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.103...v0.3.104) (2026-12-30)
 
 
