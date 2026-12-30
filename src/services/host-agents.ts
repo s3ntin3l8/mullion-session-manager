@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { appVersion } from "./app-version.js";
-import { getCachedAgents, type DetectedAgent } from "./agent-detect.js";
+import { getAgentsReadAt, getCachedAgents, type DetectedAgent } from "./agent-detect.js";
+import { createForcedRead } from "./forced-read.js";
 import { getSessionEnvInfo, type SessionEnvInfo } from "./user-shell-env.js";
 import { getCachedCapabilities } from "./host-capabilities.js";
 import {
@@ -24,19 +25,15 @@ import { hosts } from "../db/schema.js";
  * hand), so it lives in memory beside the capacity cache, never in the hosts
  * table.
  *
- * `agents: null` means UNKNOWN, which is different from `[]` ("has none"):
+ * A null list means UNKNOWN, which is different from `[]` ("has none"):
  * placement fails open on unknown, and only excludes a host it KNOWS lacks the
  * CLI. An agent build that predates `/internal/agents` answers 404 and is
  * recorded as unknown, not as broken.
  */
 export interface HostAgentEntry {
-  /** `KNOWN_AGENTS` binaries the host has on its PATH; null when unknown. */
-  agents: string[] | null;
-  /** The `x.y.z` each available agent reported (issue #3812); null when the
-   * list could not be read (an agent without the route). A host that reports
-   * binaries but no versions yields an empty map: a bin absent from it has an
-   * UNKNOWN version, which must not be read as "older". */
-  agentVersions?: Record<string, string> | null;
+  /** The CLI detection result (agent CLIs and shells); null when unknown.
+   * Read names and versions through `summarizeHostClis`. */
+  clis: DetectedAgent[] | null;
   /** `PLACEMENT_CAPABILITIES` the host has (issue #2306); null when unknown. */
   capabilities: string[] | null;
   /** The session environment its agent reports (issue #3156); null/absent when unknown. */
@@ -52,7 +49,10 @@ export interface HostAgentEntry {
    * renewal while a refresh is pending (issue #2596); false/absent once read.
    */
   protocolStale?: boolean;
+  /** Drives the re-read TTL; 0 forces one. */
   checkedAt: number;
+  /** When `clis` was read (#4881); unlike `checkedAt`, never reset to force a re-read. */
+  clisReadAt?: number;
 }
 
 /**
@@ -66,40 +66,33 @@ export interface HostProtocol extends AgentProtocolInfo {
 const LEGACY_PROTOCOL: HostProtocol = { ...LEGACY_BASELINE, legacy: true };
 
 /**
- * The agent binaries (`claude`, `codex`, …) a probe found, shells excluded, or
- * `null` (UNKNOWN) when an agent CLI's probe FAILED.
+ * The names and versions `GET /api/hosts` and placement use: agent CLIs only,
+ * keyed by binary. A version a CLI did not report is absent, which the skew
+ * check never treats as older.
  *
- * A failed probe (timed out, errored) is not an answer: with no earlier
- * positive to keep, `detectAgents` reports it `available: false` plus a
- * `probeError`. Listing the host without that CLI would record a KNOWN list
- * lacking it, and placement refuses a host it knows lacks one, so a startup
- * timeout would refuse the host until the next re-read. Advertising the CLI as
- * present would be a lie `/api/hosts` shows as installed. The honest value is
- * `null`, as for an agent that predates `/internal/agents`: placement fails
- * open on it and notes "agent list unknown". A shell probe failing says
- * nothing about the agent CLIs.
+ * `agents` is `null` (UNKNOWN) when the list is, and when an agent CLI's probe
+ * FAILED: listing the host without that CLI would make placement refuse it
+ * until the next re-read. A failed shell probe says nothing about the CLIs.
+ *
+ * `blocked` names the CLIs that are installed but can't be launched; they are
+ * not in `agents`.
  */
-export function availableAgentBins(detected: readonly DetectedAgent[]): string[] | null {
-  if (detected.some((a) => a.kind === "agent" && !a.available && a.probeError !== undefined)) {
-    return null;
-  }
-  return detected.filter((a) => a.kind === "agent" && a.available).map((a) => a.command);
-}
-
-/**
- * The version each available agent CLI reported (issue #3812), keyed by the
- * same binary name `availableAgentBins` uses. An unparseable or unprobed
- * version is simply absent: unknown, which the skew check never treats as
- * older.
- */
-export function availableAgentVersions(detected: readonly DetectedAgent[]): Record<string, string> {
-  const versions: Record<string, string> = {};
-  for (const agent of detected) {
-    if (agent.kind === "agent" && agent.available && agent.version) {
-      versions[agent.command] = agent.version;
-    }
-  }
-  return versions;
+export function summarizeHostClis(clis: readonly DetectedAgent[] | null | undefined): {
+  agents: string[] | null;
+  agentVersions: Record<string, string> | null;
+  blocked: string[];
+} {
+  if (!clis) return { agents: null, agentVersions: null, blocked: [] };
+  const found = clis.filter((c) => c.kind === "agent");
+  const usable = found.filter((c) => c.available);
+  const failed = found.some((c) => !c.available && c.probeError !== undefined);
+  return {
+    agents: failed ? null : usable.map((c) => c.command),
+    agentVersions: Object.fromEntries(
+      usable.flatMap((c) => (c.version ? [[c.command, c.version]] : [])),
+    ),
+    blocked: found.filter((c) => c.blocked).map((c) => c.command),
+  };
 }
 
 export class HostAgentTracker {
@@ -110,6 +103,8 @@ export class HostAgentTracker {
   private epochs = new Map<string, number>();
   /** Hosts with a capabilities read in flight; it outlives the refresh that started it (#3511). */
   readonly capabilitiesReading = new Set<string>();
+  /** Hosts with a re-read queued behind a running one: a burst queues one. */
+  readonly rereadQueued = new Set<string>();
   /** The refresh in flight per host, so a gate can wait on the read already running. */
   readonly inflight = new Map<string, Promise<void>>();
   /** The bounded read a gate started per host, shared by concurrent gates (issue #2596). */
@@ -127,7 +122,37 @@ export class HostAgentTracker {
 
   record(hostId: string, entry: Omit<HostAgentEntry, "checkedAt">, now = Date.now()): void {
     if (entry.protocol) this.protocolReadFailures.delete(hostId);
-    this.entries.set(hostId, { ...entry, checkedAt: now });
+    const prev = this.entries.get(hostId);
+    const { clis, clisReadAt = now } = entry;
+    // A forced read that landed meanwhile is newer than this list: keep it.
+    const list =
+      prev?.clisReadAt !== undefined && prev.clisReadAt > clisReadAt
+        ? { clis: prev.clis, clisReadAt: prev.clisReadAt }
+        : { clis, clisReadAt };
+    this.entries.set(hostId, { ...entry, ...list, checkedAt: now });
+  }
+
+  /**
+   * A forced read's list (#4881): only the list and its time change. A host
+   * with no entry yet stays due for its first full read.
+   */
+  recordClis(hostId: string, clis: DetectedAgent[], now = Date.now()): void {
+    const prev = this.entries.get(hostId) ?? {
+      capabilities: null,
+      mullionVersion: null,
+      checkedAt: 0,
+    };
+    this.entries.set(hostId, { ...prev, clis, clisReadAt: now });
+  }
+
+  /** `clis` and `agentsCheckedAt` as `GET /api/hosts` reports them. */
+  cliList(hostId: string): { clis: DetectedAgent[] | null; agentsCheckedAt: string | null } {
+    const entry = this.entries.get(hostId);
+    const readAt = entry?.clis ? entry.clisReadAt : undefined;
+    return {
+      clis: entry?.clis ?? null,
+      agentsCheckedAt: readAt === undefined ? null : new Date(readAt).toISOString(),
+    };
   }
 
   /**
@@ -271,15 +296,12 @@ async function readRemoteHostAgents(
   // Started first and read off the critical path (#3511): a cold agent's Xcode
   // probe can take minutes, and the agent list and protocol must not wait.
   const capabilitiesRead = startCapabilitiesRead(tracker, client, hostId);
-  let agents: string[] | null;
-  let agentVersions: Record<string, string> | null = null;
+  const clisReadAt = Date.now();
+  let clis: DetectedAgent[] | null = null;
   try {
-    const detected = await client.config.agents();
-    agents = availableAgentBins(detected);
-    agentVersions = availableAgentVersions(detected);
+    clis = await client.config.agents();
   } catch (err) {
     if (!(err instanceof HostRequestError && err.statusCode === 404)) throw err;
-    agents = null;
   }
   // Same rule: 404 is unknown, any other failure keeps the previous reading.
   let sessionEnv: SessionEnvInfo | null = tracker.get(hostId)?.sessionEnv ?? null;
@@ -331,8 +353,8 @@ async function readRemoteHostAgents(
   // describes the OLD agent, so it must not be recorded as fresh.
   if (tracker.epoch(hostId) !== epoch) return;
   tracker.record(hostId, {
-    agents,
-    agentVersions,
+    clis,
+    clisReadAt,
     capabilities,
     sessionEnv,
     mullionVersion,
@@ -340,6 +362,29 @@ async function readRemoteHostAgents(
     protocol,
     protocolStale,
   });
+}
+
+const forcedReads = new WeakMap<HostAgentTracker, (hostId: string) => Promise<void>>();
+
+/**
+ * Asks a remote host's agent to detect its CLIs again and records the list, so
+ * placement sees a new CLI at once (#4881). Throws what the agent call throws,
+ * keeping the previous list.
+ */
+export function forceReadHostClis(app: FastifyInstance, hostId: string): Promise<void> {
+  const tracker = app.hostAgentTracker;
+  if (!tracker) return Promise.resolve();
+  let read = forcedReads.get(tracker);
+  if (!read) {
+    read = createForcedRead(async (id) => {
+      const epoch = tracker.epoch(id);
+      const clis = await getRemoteHostClient(app, id).config.refreshAgents();
+      // A new credential or address: this list describes the OLD agent.
+      if (tracker.epoch(id) === epoch) tracker.recordClis(id, clis);
+    });
+    forcedReads.set(tracker, read);
+  }
+  return read(hostId);
 }
 
 // Per app: tests (and nothing else) build many Fastify instances in one process.
@@ -357,14 +402,15 @@ export function refreshLocalAgents(app: FastifyInstance): void {
   localRefreshing.add(app);
   getCachedAgents()
     .then(async (detected) => {
+      const clisReadAt = getAgentsReadAt();
       // A capabilities failure must not discard the agent list.
       const capabilities = await getCachedCapabilities(app).catch((err: unknown) => {
         app.log.debug({ err }, "[host-agents] local capability detection failed");
         return null;
       });
       tracker.record(LOCAL_HOST_ID, {
-        agents: availableAgentBins(detected),
-        agentVersions: availableAgentVersions(detected),
+        clis: detected,
+        clisReadAt,
         capabilities,
         sessionEnv: getSessionEnvInfo(),
         mullionVersion: appVersion,
@@ -382,10 +428,21 @@ export function refreshLocalAgents(app: FastifyInstance): void {
 /**
  * Re-reads a host's protocol soon after it re-registered or was updated: marks
  * the old reading stale (still served meanwhile), then refreshes best-effort (the agent may still be coming
- * back, in which case the stale entry makes the next heartbeat retry).
+ * back, in which case the stale entry makes the next heartbeat retry). A read
+ * already running may have asked the old process, so another follows it.
  */
 export function refreshHostProtocolSoon(app: FastifyInstance, hostId: string): void {
-  app.hostAgentTracker?.markProtocolStale(hostId);
+  const tracker = app.hostAgentTracker;
+  const running = tracker?.inflight.get(hostId);
+  if (running && !tracker!.rereadQueued.has(hostId)) {
+    tracker!.rereadQueued.add(hostId);
+    const again = () => {
+      tracker!.rereadQueued.delete(hostId);
+      refreshHostProtocolSoon(app, hostId);
+    };
+    void running.then(again, again);
+  }
+  tracker?.markProtocolStale(hostId);
   void refreshRemoteHostAgents(app, hostId).catch((err: unknown) => {
     app.log.debug({ err, hostId }, "[host-agents] protocol refresh failed");
   });
@@ -652,57 +709,6 @@ export function protocolStatus(
     ),
     legacy: protocol.legacy,
   };
-}
-
-/** `a` is an older version than `b` (dotted numeric compare; unparseable → false). */
-export function isOlderVersion(a: string, b: string): boolean {
-  const parse = (v: string) => v.replace(/^v/, "").split(/[-+]/)[0].split(".").map(Number);
-  const pa = parse(a);
-  const pb = parse(b);
-  if ([...pa, ...pb].some((n) => !Number.isInteger(n))) return false;
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d < 0;
-  }
-  return false;
-}
-
-/** A remote CLI version older than the primary's for the same binary (issue #3812). */
-export interface AgentVersionSkew {
-  /** The binary both hosts run (`claude`, `codex`, …). */
-  agent: string;
-  /** The remote host's version. */
-  version: string;
-  /** The primary's version of the same CLI. */
-  primaryVersion: string;
-  /** Advisory text for the host row's warning/tooltip. */
-  message: string;
-}
-
-/**
- * Agent CLIs whose remote version is older than the primary's (issue #3812).
- * Advisory only — placement never reads this. A missing version on either side
- * (an older agent, an unparseable output) is UNKNOWN and never flagged, and
- * `isOlderVersion` itself returns false on an unparseable pair.
- */
-export function staleAgentVersions(
-  remote: Record<string, string> | null | undefined,
-  primary: Record<string, string> | null | undefined,
-): AgentVersionSkew[] {
-  if (!remote || !primary) return [];
-  const skews: AgentVersionSkew[] = [];
-  for (const agent of Object.keys(remote).sort()) {
-    const version = remote[agent];
-    const primaryVersion = primary[agent];
-    if (!version || !primaryVersion || !isOlderVersion(version, primaryVersion)) continue;
-    skews.push({
-      agent,
-      version,
-      primaryVersion,
-      message: `${agent} ${version} on this host is older than the primary's ${primaryVersion} — update the CLI on that host`,
-    });
-  }
-  return skews;
 }
 
 declare module "fastify" {

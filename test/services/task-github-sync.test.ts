@@ -45,7 +45,7 @@ vi.mock("../../src/services/remote-host-client.js", () => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks } = await import("../../src/db/schema.js");
+const { hosts, tasks } = await import("../../src/db/schema.js");
 const {
   syncTaskTransition,
   syncClosedIssueToLocal,
@@ -60,7 +60,7 @@ const {
   LABEL_REVIEWING,
   LABEL_DONE,
 } = await import("../../src/services/task-github-sync.js");
-const { eq } = await import("drizzle-orm");
+const { eq, inArray } = await import("drizzle-orm");
 const { execFileSync } = await import("node:child_process");
 const { gitEnv } = await import("../../src/services/git-env.js");
 
@@ -342,10 +342,19 @@ describe("task-github-sync", () => {
       );
     });
 
-    it("failed: removes both active labels and comments the failure reason", async () => {
+    it("failed: removes both active labels and comments the failure reason without host names", async () => {
+      app.db
+        .insert(hosts)
+        .values([
+          { id: "h1", name: "mac" },
+          { id: "h2", name: "mac mini (2)" },
+        ])
+        .run();
+      const failureReason =
+        "gave up: host mac mini (2) has no codex CLI; waiting for mac, mac mini (2); macOS only";
       await syncTaskTransition(
         app,
-        baseTask({ status: "failed", failureReason: "budget exceeded after 120 minutes" }),
+        baseTask({ status: "failed", failureReason, failureDiagnostics: "me@mac:~$" }),
         project,
         "failed",
       );
@@ -368,8 +377,14 @@ describe("task-github-sync", () => {
         "test-owner",
         "test-repo",
         5,
-        expect.stringContaining("budget exceeded after 120 minutes"),
+        expect.stringMatching(
+          /^Task failed: gave up: a host has no codex CLI; waiting for a host, a host; macOS only[^]*me@a host:~\$/,
+        ),
       );
+      app.db
+        .delete(hosts)
+        .where(inArray(hosts.id, ["h1", "h2"]))
+        .run();
     });
 
     it("rejected: comments the feedback text when given, a generic message otherwise", async () => {

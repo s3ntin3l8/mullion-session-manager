@@ -2,6 +2,7 @@ import type * as HostCapabilities from "../../src/services/host-capabilities.js"
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { DetectedAgent } from "../../src/services/agent-detect.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 // Local detection and the remote client are stubbed (no login shell, no
 // network), the way test/services/agent-detect.test.ts stubs child_process.
@@ -14,12 +15,13 @@ vi.mock("../../src/services/host-capabilities.js", async (importOriginal) => ({
 }));
 vi.mock("../../src/services/agent-detect.js", () => ({
   getCachedAgents: (...args: unknown[]) => getCachedAgents(...args),
+  getAgentsReadAt: () => undefined,
 }));
 const client = {
   detectCapabilities: vi.fn(),
   detectSessionEnv: vi.fn(),
   detectProtocol: vi.fn(),
-  config: { agents: vi.fn(), read: vi.fn() },
+  config: { agents: vi.fn(), read: vi.fn(), refreshAgents: vi.fn() },
 };
 vi.mock("../../src/services/remote-host-client.js", async () => {
   class HostRequestError extends Error {
@@ -36,10 +38,7 @@ vi.mock("../../src/services/remote-host-client.js", async () => {
 const {
   CAPABILITIES_INLINE_WAIT_MS,
   HostAgentTracker,
-  availableAgentBins,
-  availableAgentVersions,
-  isOlderVersion,
-  staleAgentVersions,
+  summarizeHostClis,
   hostLaunchOptions,
   gateLaunchOptions,
   gateOperation,
@@ -48,6 +47,7 @@ const {
   PROTOCOL_READ_FAILURE_TTL_MS,
   protocolStatus,
   refreshHostProtocolSoon,
+  forceReadHostClis,
   refreshLocalAgents,
   refreshRemoteHostAgents,
   requireLaunchOptions,
@@ -115,41 +115,52 @@ describe("host agent tracker (issue #2240)", () => {
     client.detectSessionEnv.mockResolvedValue(null);
   });
 
-  it("keeps only available agents, never shells", () => {
-    expect(
-      availableAgentBins([
-        agent("bash", true, "shell"),
-        agent("claude", true),
-        agent("codex", false),
-      ]),
-    ).toEqual(["claude"]);
+  const timedOut = (bin: string, kind: "agent" | "shell" = "agent") => ({
+    ...agent(bin, false, kind),
+    probeError: "timeout" as const,
   });
-
-  it("is unknown (null) when an agent probe failed, so a startup timeout never reads as not installed", () => {
-    const timedOut = { ...agent("claude", false), probeError: "timeout" as const };
-    expect(availableAgentBins([timedOut, agent("codex", true)])).toBeNull();
-  });
-
-  it("ignores a failed shell probe: it says nothing about the agent CLIs", () => {
-    const timedOut = { ...agent("bash", false, "shell"), probeError: "timeout" as const };
-    expect(availableAgentBins([timedOut, agent("codex", true)])).toEqual(["codex"]);
-  });
-
-  it("keeps each available agent CLI's version, never shells or unavailable ones", () => {
-    expect(
-      availableAgentVersions([
+  it.each([
+    ["an unread list is unknown", null, null, null],
+    [
+      "only available agent CLIs count, never shells, each with its reported version",
+      [
         agent("bash", true, "shell", "5.9.0"),
         agent("claude", true, "agent", "2.1.331"),
         agent("codex", false, "agent", "0.174.0"),
-        agent("agy", true, "agent"),
-      ]),
-    ).toEqual({ claude: "2.1.331" });
+        agent("agy", true),
+      ],
+      ["claude", "agy"],
+      { claude: "2.1.331" },
+    ],
+    [
+      "a failed agent probe makes the names unknown, so a timeout never reads as not installed",
+      [timedOut("claude"), agent("codex", true)],
+      null,
+      {},
+    ],
+    [
+      "a failed shell probe says nothing about the agent CLIs",
+      [timedOut("bash", "shell"), agent("codex", true)],
+      ["codex"],
+      {},
+    ],
+  ])("summarizeHostClis: %s", (_name, clis, agents, agentVersions) => {
+    expect(summarizeHostClis(clis)).toEqual({ agents, agentVersions, blocked: [] });
+  });
+
+  it("lists a CLI that can't be launched apart from the usable ones (#4886)", () => {
+    const blocked = { path: "C:\\x\\mcode.cmd", reason: "windows-script" as const };
+    expect(summarizeHostClis([{ ...agent("mcode", false), blocked }])).toEqual({
+      agents: [],
+      agentVersions: {},
+      blocked: ["mcode"],
+    });
   });
 
   it("goes stale after the TTL, and when nothing is cached", () => {
     const tracker = new HostAgentTracker();
     expect(tracker.isStale("h", 1000)).toBe(true);
-    tracker.record("h", { agents: [], capabilities: null, mullionVersion: null }, 1000);
+    tracker.record("h", { clis: [], capabilities: null, mullionVersion: null }, 1000);
     expect(tracker.isStale("h", 500, 1400)).toBe(false);
     expect(tracker.isStale("h", 500, 1500)).toBe(true);
     tracker.invalidateHost("h");
@@ -158,71 +169,36 @@ describe("host agent tracker (issue #2240)", () => {
 
   it("prunes deleted hosts but keeps the local entry", () => {
     const tracker = new HostAgentTracker();
-    tracker.record("local", { agents: [], capabilities: null, mullionVersion: "1" });
-    tracker.record("gone", { agents: [], capabilities: null, mullionVersion: "1" });
+    tracker.record("local", { clis: [], capabilities: null, mullionVersion: "1" });
+    tracker.record("gone", { clis: [], capabilities: null, mullionVersion: "1" });
     tracker.pruneMissing(new Set(["kept"]));
     expect(tracker.get("gone")).toBeUndefined();
     expect(tracker.get("local")).toBeDefined();
   });
 
-  it("compares dotted versions", () => {
-    expect(isOlderVersion("0.3.9", "0.3.10")).toBe(true);
-    expect(isOlderVersion("0.3.50", "0.3.50")).toBe(false);
-    expect(isOlderVersion("1.0.0", "0.9.9")).toBe(false);
-    expect(isOlderVersion("v0.3.1", "0.3.2")).toBe(true);
-    expect(isOlderVersion("unknown", "0.3.2")).toBe(false);
-  });
-
-  it("flags only a remote CLI older than the primary's copy (issue #3812)", () => {
-    const warnings = staleAgentVersions(
-      { claude: "2.1.331", codex: "0.170.0", agy: "1.6.0" },
-      { claude: "2.1.331", codex: "0.174.0", agy: "1.6.0" },
-    );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({
-      agent: "codex",
-      version: "0.170.0",
-      primaryVersion: "0.174.0",
-    });
-    expect(warnings[0].message).toMatch(/codex 0\.170\.0/);
-    expect(warnings[0].message).toMatch(/0\.174\.0/);
-  });
-
-  it("treats a missing or unparseable version as unknown, never older (issue #3812)", () => {
-    // The remote version map is absent, or the versions are unparseable.
-    expect(staleAgentVersions(null, { codex: "0.174.0" })).toEqual([]);
-    expect(staleAgentVersions({}, { codex: "0.174.0" })).toEqual([]);
-    expect(staleAgentVersions({ codex: "dev build" }, { codex: "0.174.0" })).toEqual([]);
-    // A version the primary has no reading for is unknown too.
-    expect(staleAgentVersions({ codex: "0.170.0" }, {})).toEqual([]);
-    expect(staleAgentVersions({ codex: "0.170.0" }, null)).toEqual([]);
-  });
-
-  it("fills a remote host from config.agents() and config.read().version", async () => {
+  it("keeps the remote list as sent, failed probes and shells included (issue #4882)", async () => {
     const tracker = new HostAgentTracker();
-    client.config.agents.mockResolvedValue([agent("claude", true), agent("codex", false)]);
+    const detected = [agent("bash", true, "shell"), agent("claude", true), timedOut("codex")];
+    client.config.agents.mockResolvedValue(detected);
     client.config.read.mockResolvedValue({ version: "0.3.40" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({
-      agents: ["claude"],
+      clis: detected,
       capabilities: [],
       mullionVersion: "0.3.40",
     });
   });
 
-  it("round-trips the per-agent version map in the host inventory (issue #3812)", async () => {
+  it("accepts an older agent's list without the optional fields", async () => {
     const tracker = new HostAgentTracker();
-    client.config.agents.mockResolvedValue([
-      agent("claude", true, "agent", "2.1.331"),
-      agent("codex", true, "agent", "0.174.0"),
-      agent("agy", true, "agent"),
-      agent("pi", false, "agent", "0.21.0"),
-    ]);
-    client.config.read.mockResolvedValue({ version: "0.3.40" });
-    await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-    expect(tracker.get("mac")).toMatchObject({
-      agents: ["claude", "codex", "agy"],
-      agentVersions: { claude: "2.1.331", codex: "0.174.0" },
+    const bare = { id: "agent:claude", command: "claude", kind: "agent", available: true };
+    client.config.agents.mockResolvedValue([bare]);
+    client.config.read.mockResolvedValue({ version: "0.2.0" });
+    await refreshRemoteHostAgents(fakeApp(tracker), "old");
+    expect(summarizeHostClis(tracker.get("old")?.clis)).toEqual({
+      agents: ["claude"],
+      agentVersions: {},
+      blocked: [],
     });
   });
 
@@ -256,33 +232,29 @@ describe("host agent tracker (issue #2240)", () => {
     client.config.read.mockResolvedValue({ version: "0.2.0" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({
-      agents: null,
-      agentVersions: null,
+      clis: null,
       mullionVersion: "0.2.0",
     });
-  });
-
-  it("keeps an entry that predates the version map readable (issue #3812)", () => {
-    const tracker = new HostAgentTracker();
-    tracker.record("old", { agents: ["claude"], capabilities: null, mullionVersion: "0.2.0" });
-    expect(tracker.get("old")).toMatchObject({
-      agents: ["claude"],
-      mullionVersion: "0.2.0",
-    });
-    expect(tracker.get("old")?.agentVersions).toBeUndefined();
   });
 
   it("keeps the previous entry when the host is unreachable, and survives a version failure", async () => {
     const tracker = new HostAgentTracker();
-    tracker.record("mac", { agents: ["claude"], capabilities: null, mullionVersion: "0.3.40" });
+    tracker.record("mac", {
+      clis: detectedClis(["claude"]),
+      capabilities: null,
+      mullionVersion: "0.3.40",
+    });
     client.config.agents.mockRejectedValue(new HostRequestError("mac", 502, ""));
     await expect(refreshRemoteHostAgents(fakeApp(tracker), "mac")).rejects.toThrow();
-    expect(tracker.get("mac")?.agents).toEqual(["claude"]);
+    expect(tracker.get("mac")?.clis).toEqual(detectedClis(["claude"]));
 
     client.config.agents.mockResolvedValue([agent("codex", true)]);
     client.config.read.mockRejectedValue(new Error("down"));
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-    expect(tracker.get("mac")).toMatchObject({ agents: ["codex"], mullionVersion: null });
+    expect(tracker.get("mac")).toMatchObject({
+      clis: detectedClis(["codex"]),
+      mullionVersion: null,
+    });
   });
 
   it("does not stack a second refresh on a host that is still being read", async () => {
@@ -326,7 +298,7 @@ describe("host agent tracker (issue #2240)", () => {
     const app = fakeApp(tracker);
     getCachedAgents.mockResolvedValue([agent("claude", true)]);
     refreshLocalAgents(app);
-    await vi.waitFor(() => expect(tracker.get("local")?.agents).toEqual(["claude"]));
+    await vi.waitFor(() => expect(tracker.get("local")?.clis).toEqual(detectedClis(["claude"])));
     refreshLocalAgents(app);
     expect(getCachedAgents).toHaveBeenCalledTimes(1);
   });
@@ -346,7 +318,10 @@ describe("host agent tracker (issue #2240)", () => {
     client.detectCapabilities.mockResolvedValue({ capabilities: ["xcode"] });
     client.config.read.mockResolvedValue({ version: "1" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-    expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: ["xcode"] });
+    expect(tracker.get("mac")).toMatchObject({
+      clis: detectedClis(["claude"]),
+      capabilities: ["xcode"],
+    });
   });
 
   describe("a slow capabilities read (#3511)", () => {
@@ -361,7 +336,7 @@ describe("host agent tracker (issue #2240)", () => {
       try {
         const tracker = new HostAgentTracker();
         tracker.record("mac", {
-          agents: [],
+          clis: [],
           capabilities: ["android-emulator"],
           mullionVersion: null,
         });
@@ -374,12 +349,15 @@ describe("host agent tracker (issue #2240)", () => {
         await run;
         // Recorded with the previous capabilities, not held for the probe.
         expect(tracker.get("mac")).toMatchObject({
-          agents: ["claude"],
+          clis: detectedClis(["claude"]),
           capabilities: ["android-emulator"],
         });
         caps.resolve({ capabilities: ["xcode"] });
         await vi.waitFor(() =>
-          expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: ["xcode"] }),
+          expect(tracker.get("mac")).toMatchObject({
+            clis: detectedClis(["claude"]),
+            capabilities: ["xcode"],
+          }),
         );
       } finally {
         vi.useRealTimers();
@@ -403,11 +381,17 @@ describe("host agent tracker (issue #2240)", () => {
         // holds the slot, so capabilities stay unknown); only the epoch guard
         // keeps the OLD agent's late answer out of it.
         await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-        expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: null });
+        expect(tracker.get("mac")).toMatchObject({
+          clis: detectedClis(["claude"]),
+          capabilities: null,
+        });
         caps.resolve({ capabilities: ["xcode"] });
         await caps.promise;
         await vi.advanceTimersByTimeAsync(0);
-        expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: null });
+        expect(tracker.get("mac")).toMatchObject({
+          clis: detectedClis(["claude"]),
+          capabilities: null,
+        });
       } finally {
         vi.useRealTimers();
       }
@@ -448,17 +432,23 @@ describe("host agent tracker (issue #2240)", () => {
     client.detectCapabilities.mockRejectedValue(new HostRequestError("mac", 404, ""));
     client.config.read.mockResolvedValue({ version: "1" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-    expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: null });
+    expect(tracker.get("mac")).toMatchObject({
+      clis: detectedClis(["claude"]),
+      capabilities: null,
+    });
   });
 
   it("keeps the previous capabilities when a later read fails (not a 404)", async () => {
     const tracker = new HostAgentTracker();
-    tracker.record("mac", { agents: [], capabilities: ["xcode"], mullionVersion: null });
+    tracker.record("mac", { clis: [], capabilities: ["xcode"], mullionVersion: null });
     client.config.agents.mockResolvedValue([agent("claude", true)]);
     client.detectCapabilities.mockRejectedValue(new HostRequestError("mac", 502, ""));
     client.config.read.mockResolvedValue({ version: "1" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-    expect(tracker.get("mac")).toMatchObject({ agents: ["claude"], capabilities: ["xcode"] });
+    expect(tracker.get("mac")).toMatchObject({
+      clis: detectedClis(["claude"]),
+      capabilities: ["xcode"],
+    });
   });
 
   it("keeps the agent list when the capabilities read fails", async () => {
@@ -467,7 +457,7 @@ describe("host agent tracker (issue #2240)", () => {
     client.detectCapabilities.mockRejectedValue(new Error("boom"));
     client.config.read.mockResolvedValue({ version: "1" });
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
-    expect(tracker.get("mac")).toMatchObject({ agents: ["codex"], capabilities: null });
+    expect(tracker.get("mac")).toMatchObject({ clis: detectedClis(["codex"]), capabilities: null });
   });
 
   it("fills the local host's capabilities, and keeps its agents if that fails", async () => {
@@ -477,7 +467,7 @@ describe("host agent tracker (issue #2240)", () => {
     refreshLocalAgents(fakeApp(tracker));
     await vi.waitFor(() =>
       expect(tracker.get("local")).toMatchObject({
-        agents: ["claude"],
+        clis: detectedClis(["claude"]),
         capabilities: ["android-emulator"],
       }),
     );
@@ -486,7 +476,10 @@ describe("host agent tracker (issue #2240)", () => {
     getCachedCapabilities.mockRejectedValue(new Error("probe"));
     refreshLocalAgents(fakeApp(failing));
     await vi.waitFor(() =>
-      expect(failing.get("local")).toMatchObject({ agents: ["claude"], capabilities: null }),
+      expect(failing.get("local")).toMatchObject({
+        clis: detectedClis(["claude"]),
+        capabilities: null,
+      }),
     );
   });
 });
@@ -619,11 +612,52 @@ describe("protocol negotiation (issue #2248)", () => {
   });
 });
 
+describe("forced CLI read (#4881)", () => {
+  const forced = client.config.refreshAgents;
+
+  it("is not overwritten by a slower read that started before it", () => {
+    const tracker = new HostAgentTracker();
+    tracker.recordClis("mac", detectedClis(["codex"]), 2_000);
+    tracker.record("mac", {
+      clis: detectedClis([]),
+      clisReadAt: 1_000,
+      capabilities: null,
+      mullionVersion: null,
+    });
+    expect(tracker.cliList("mac").clis).toEqual(detectedClis(["codex"]));
+  });
+
+  it("shares one read between askers, and reads again for a later one", async () => {
+    let release!: (clis: DetectedAgent[]) => void;
+    forced.mockReset().mockImplementation(() => new Promise((r) => (release = r)));
+    const app = fakeApp(new HostAgentTracker());
+    const first = [forceReadHostClis(app, "mac"), forceReadHostClis(app, "mac")];
+    await vi.waitFor(() => expect(forced).toHaveBeenCalledTimes(1));
+    const later = forceReadHostClis(app, "mac");
+    release(detectedClis([]));
+    await Promise.all(first);
+    await vi.waitFor(() => expect(forced).toHaveBeenCalledTimes(2));
+    release(detectedClis(["codex"]));
+    await later;
+    expect(app.hostAgentTracker!.cliList("mac").clis).toEqual(detectedClis(["codex"]));
+  });
+
+  it("drops a list read under a credential that has since changed", async () => {
+    const tracker = new HostAgentTracker();
+    forced.mockReset().mockImplementation(async () => {
+      tracker.invalidateHost("mac");
+      return detectedClis(["codex"]);
+    });
+    await forceReadHostClis(fakeApp(tracker), "mac");
+    expect(tracker.get("mac")).toBeUndefined();
+  });
+});
+
 describe("requireOperation / requireLaunchOptions (issue #2569)", () => {
   function appWith(protocol: Record<string, unknown> | null) {
     const tracker = new HostAgentTracker();
     tracker.record("peer", {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       protocol: protocol as never,
@@ -815,7 +849,7 @@ describe("ensureRemoteHostProtocols and failure cooldown (issue #2625)", () => {
     // Recording a protocol clears it
     tracker.recordProtocolReadFailure("h1", 1000);
     tracker.record("h1", {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       protocol: { ...currentProtocol, legacy: false },

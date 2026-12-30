@@ -1,12 +1,15 @@
+import { readdir } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { createForcedRead } from "./forced-read.js";
 import { runLoginShell, runLoginShellDetailed } from "./login-shell.js";
-import type { LoginShellFailure } from "./login-shell.js";
 import {
   getUserShellEnvStatus,
   invalidateUserShellEnv,
   resolveUserShellEnv,
 } from "./user-shell-env.js";
-import { getCodexHookTrust, type CodexHookTrust } from "./hook-adapters/codex-trust.js";
-import type { HookMessageKind } from "./hook-protocol.js";
+import { buildSessionEnv } from "./session-env.js";
+import { getCodexHookTrust } from "./hook-adapters/codex-trust.js";
+import type { DetectedAgent } from "../shared/types.js";
 import { AGENT_CLIS } from "../shared/agent-clis.js";
 import { opencodeVersionWarning } from "./hook-adapters/opencode.js";
 import { getAdapterEmits, getAdapterVersionProbe } from "./hook-adapters/index.js";
@@ -21,46 +24,7 @@ import type { AgentVersionProbe } from "./hook-adapters/types.js";
 // guarantee the command will resolve at spawn time, not just an assumption
 // about what's typically installed.
 
-export type AgentKind = "shell" | "agent";
-
-export interface DetectedAgent {
-  id: string;
-  title: string;
-  command: string;
-  kind: AgentKind;
-  available: boolean;
-  /** Resolved absolute path, or null if not found on PATH. */
-  path: string | null;
-  /** Set when "not found" cannot be trusted, and no earlier good result could
-   * stand in: `available: false` then means "could not be checked", NOT "not
-   * installed". Three causes: the probe timed out (`"timeout"`), it failed to
-   * run (`"error"`), or it ran cleanly but on an unverified PATH because the
-   * interactive-PATH resolve failed transiently (also `"error"`). Omitted for
-   * a probe that ran cleanly on a verified PATH. */
-  probeError?: LoginShellFailure;
-  /** Codex's `/hooks` trust status for Mullion's merged forwarder hooks
-   * (issue #259) — "trusted" | "pending" | "not-installed". Only set for the
-   * "codex" agent; every other agent omits this field entirely. Computed
-   * per-machine (not per-session), so it belongs in this host-level probe
-   * rather than a new route — see getCodexHookTrust(). */
-  hookTrust?: CodexHookTrust;
-  /** The CLI's reported `x.y.z`, probed with its adapter's `versionProbe`
-   * (issue #3812; opencode's was the first, issue #1593). Omitted when the
-   * agent is unavailable, or when the output has no parseable version —
-   * unknown, never "older". */
-  version?: string;
-  /** Set (opencode only) when `version` is older than the adapter's minimum,
-   * so the UI can say why a hosted session would fail to launch. */
-  versionWarning?: string;
-  /** Issue: extend surfaced session statuses — the hook-protocol `kind`s
-   * this agent's launch can ever produce (see the matching HookAgentAdapter's
-   * own `emits` doc comment), so the frontend can hide status legend
-   * entries/filters this agent can never reach. Empty for shells and for a
-   * KNOWN_AGENTS binary with no hook adapter at all (pi), which
-   * reaches only the byte-heuristic working/idle/needs_input/exited
-   * states derived from PTY output, never a hook-confirmed one. */
-  emits: readonly HookMessageKind[];
-}
+export type { DetectedAgent };
 
 // A binary with no adapter (pi) still reports a version through the same
 // login-shell probe; only the invocation/parser is adapter-specific.
@@ -127,13 +91,37 @@ function interactivePathUnverified(): boolean {
   );
 }
 
+/** A CLI whose installer ships only `<bin>.cmd`, `.bat` or `.ps1` (MiniMax
+ * Code) is on a Windows session's PATH, but `command -v <bin>` in Git Bash
+ * misses it (#4886). The first such file in PATH order for each of `bins`;
+ * every directory is listed once. */
+async function findWindowsScripts(bins: readonly string[]): Promise<Map<string, string>> {
+  const scripts = new Map<string, string>();
+  for (const entry of (buildSessionEnv().PATH ?? "").split(";")) {
+    const dir = entry.replaceAll('"', "");
+    if (!isAbsolute(dir)) continue;
+    // Missing or unreadable: look further.
+    const listed = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    // Windows file names ignore case.
+    const files = new Map(
+      listed.filter((f) => !f.isDirectory()).map((f) => [f.name.toLowerCase(), f.name]),
+    );
+    for (const bin of bins) {
+      const name = [".cmd", ".bat", ".ps1"].map((ext) => files.get(bin + ext)).find(Boolean);
+      if (name && !scripts.has(bin)) scripts.set(bin, join(dir, name));
+    }
+  }
+  return scripts;
+}
+
 /** Resolve every known shell and agent CLI in one login shell, using the
  * session's PATH. If that lookup fails, keep earlier positive or failed
  * answers from `previous`. Version queries run two at a time. */
 export async function detectAgents(
   previous: readonly DetectedAgent[] = [],
+  platform: NodeJS.Platform = process.platform,
 ): Promise<DetectedAgent[]> {
-  const candidates: Array<{ bin: string; kind: AgentKind }> = [
+  const candidates: Array<{ bin: string; kind: DetectedAgent["kind"] }> = [
     ...KNOWN_SHELLS.map((bin) => ({ bin, kind: "shell" as const })),
     ...KNOWN_AGENTS.map((bin) => ({ bin, kind: "agent" as const })),
   ];
@@ -151,6 +139,13 @@ export async function detectAgents(
   };
   await Promise.all([probeVersions(), probeVersions()]);
 
+  // Only on an answer that can be trusted: otherwise it stays "couldn't check".
+  const trusted = !probed.failure && !interactivePathUnverified();
+  const scripts =
+    platform === "win32" && trusted
+      ? await findWindowsScripts(KNOWN_AGENTS.filter((bin) => !paths.has(bin)))
+      : new Map<string, string>();
+
   return candidates.map(({ bin, kind }) => {
     const resolvedPath = paths.get(bin) ?? null;
     // "Nothing found" cannot be trusted when the interactive-PATH resolve
@@ -166,6 +161,7 @@ export async function detectAgents(
     }
     const version = versions.get(bin) ?? null;
     const versionWarning = bin === "opencode" ? opencodeVersionWarning(version) : null;
+    const script = scripts.get(bin);
     return {
       id: `${kind}:${bin}`,
       title: bin,
@@ -174,6 +170,7 @@ export async function detectAgents(
       available: resolvedPath !== null,
       path: resolvedPath,
       ...(failure ? { probeError: failure } : {}),
+      ...(script ? { blocked: { path: script, reason: "windows-script" as const } } : {}),
       // Trust is a hooks.json/config.toml read, not a PATH probe — safe to
       // compute even when Codex itself isn't installed (getCodexHookTrust
       // just reports "not-installed" in that case too).
@@ -192,16 +189,12 @@ export async function detectAgents(
 // than each probing independently.
 const CACHE_TTL_MS = 60_000;
 // A result holding a failed AGENT probe (timeout/error) is not an answer, so it
-// must not be served for the full TTL: a startup burst of probes on a busy host
-// would otherwise pin "not found" for a minute (and the primary's re-read
-// cadence stretches that further). Re-probe sooner, but back off per
-// consecutive failed batch (10 s, 20 s, 40 s, then CACHE_TTL_MS): a host whose
-// probes keep failing is overloaded, and a fixed short TTL would multiply the
-// login-shell churn that caused the timeouts.
+// is re-probed sooner than that. The delay does not grow (#4882): a re-probe
+// only happens when something reads the list, though one that fails on an
+// unverified PATH still runs the version shells too.
 const FAILED_PROBE_TTL_MS = 10_000;
-let consecutiveFailedBatches = 0;
 
-let cache: { data: DetectedAgent[]; expiresAt: number } | null = null;
+let cache: { data: DetectedAgent[]; expiresAt: number; readAt: number } | null = null;
 // One shared in-flight probe batch: concurrent misses and background
 // refreshes all await the same promise instead of each spawning their own
 // set of login shells.
@@ -215,11 +208,8 @@ function refreshAgents(): Promise<DetectedAgent[]> {
     .then(() => detectAgents(cache?.data))
     .then((data) => {
       const failed = data.some((a) => a.kind === "agent" && a.probeError);
-      consecutiveFailedBatches = failed ? consecutiveFailedBatches + 1 : 0;
-      const ttl = failed
-        ? Math.min(FAILED_PROBE_TTL_MS * 2 ** (consecutiveFailedBatches - 1), CACHE_TTL_MS)
-        : CACHE_TTL_MS;
-      cache = { data, expiresAt: Date.now() + ttl };
+      const ttl = failed ? FAILED_PROBE_TTL_MS : CACHE_TTL_MS;
+      cache = { data, expiresAt: Date.now() + ttl, readAt: Date.now() };
       return data;
     })
     .finally(() => {
@@ -228,17 +218,26 @@ function refreshAgents(): Promise<DetectedAgent[]> {
   return refreshPromise;
 }
 
+let forcedRead = createForcedRead(rescanAgents);
+
+function rescanAgents(): Promise<DetectedAgent[]> {
+  // An explicit rescan: the user may just have edited their rc file.
+  invalidateUserShellEnv();
+  return refreshAgents();
+}
+
+/** When the list `getCachedAgents` currently answers with was read. */
+export function getAgentsReadAt(): number | undefined {
+  return cache?.readAt;
+}
+
 /** Stale-while-revalidate: once anything is cached, callers get it back
  * immediately and an expired entry only triggers a single background
  * re-probe. Only the very first call (nothing cached yet) or an explicit
  * `forceRefresh` waits on the login-shell probes — otherwise every palette
  * open after the 60s TTL would block on them. */
 export async function getCachedAgents(forceRefresh = false): Promise<DetectedAgent[]> {
-  if (forceRefresh) {
-    // An explicit rescan: the user may just have edited their rc file.
-    invalidateUserShellEnv();
-    return refreshAgents();
-  }
+  if (forceRefresh) return forcedRead("", refreshPromise);
   if (cache) {
     if (cache.expiresAt <= Date.now()) {
       // Best-effort — detectAgents' probes never reject, but don't let an
@@ -253,6 +252,6 @@ export async function getCachedAgents(forceRefresh = false): Promise<DetectedAge
 /** Exported for tests only — production never needs to clear this. */
 export function clearAgentsCacheForTests(): void {
   cache = null;
-  consecutiveFailedBatches = 0;
   refreshPromise = null;
+  forcedRead = createForcedRead(rescanAgents);
 }

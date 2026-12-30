@@ -14,6 +14,19 @@ import type {
 export const hostsApi = {
   listHosts: () => request<Host[]>("/api/hosts"),
 
+  // Issue #4881 — detect this host's agent CLIs again, now.
+  refreshHostAgents: (id: string) =>
+    request<Pick<Host, "clis" | "agentsCheckedAt">>(
+      `/api/hosts/${encodeURIComponent(id)}/agents/refresh`,
+      { method: "POST" },
+    ),
+
+  // Issue #4883 — re-reads the published CLI versions now.
+  refreshLatestCliVersions: () =>
+    request<{ latestCliVersions: Record<string, string> }>("/api/agents/latest/refresh", {
+      method: "POST",
+    }),
+
   // Issue #2568 — final revocation of the host's machine identity.
   revokeHost: (id: string) =>
     request<void>(`/api/hosts/${encodeURIComponent(id)}/revoke`, { method: "POST" }),

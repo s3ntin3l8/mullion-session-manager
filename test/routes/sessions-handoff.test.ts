@@ -45,6 +45,7 @@ const sessionBackend = await import("../../src/services/session-backend.js");
 const { entry, git, removeTransferRoots, seedProjectAndSource, setupTransfer } =
   await import("../helpers/handoff-transfer.js");
 import type { App } from "../helpers/handoff-transfer.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 const tmpDb = path.join(os.tmpdir(), `sessions-handoff-test-${process.pid}.db`);
 
@@ -316,7 +317,7 @@ describe("POST /api/sessions/:id/handoff", () => {
     ["offline", "offline"],
     ["parked", "parked/drained"],
     ["checkout", "the project has no checkout on a matching host"],
-    ["cli", "a matching host has no claude CLI"],
+    ["cli", "host Remote has no claude CLI, last checked "],
     ["approval", "host is awaiting approval"],
   ])("refuses a target with %s before export", async (reason, message) => {
     const {
@@ -338,7 +339,8 @@ describe("POST /api/sessions/:id/handoff", () => {
       git(sourceCwd, "remote", "add", "origin", "https://github.com/example/project.git");
       app.db.update(projects).set({ hostCwds: null }).where(eq(projects.id, project.id)).run();
     }
-    if (reason === "cli") app.hostAgentTracker?.record(remoteId, { ...agent, agents: ["codex"] });
+    if (reason === "cli")
+      app.hostAgentTracker?.record(remoteId, { ...agent, clis: detectedClis(["codex"]) });
     if (reason === "approval")
       app.db.update(hosts).set({ approvedAt: null }).where(eq(hosts.id, remoteId)).run();
     const res = await handoff(reason === "unknown" ? { targetHostId: "unknown-host" } : {});

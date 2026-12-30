@@ -7,7 +7,7 @@ import type {
   PromptFraming,
 } from "./types.js";
 import type { HookMessageKind } from "../hook-protocol.js";
-import { agentCli, type ModelFlagCli } from "../../shared/agent-clis.js";
+import { agentCli, commandHasPath, type ModelFlagCli } from "../../shared/agent-clis.js";
 import { claudeCodeAdapter } from "./claude-code.js";
 import { openCodeAdapter } from "./opencode.js";
 import { codexAdapter } from "./codex.js";
@@ -287,12 +287,18 @@ export function commandModelShortFlag(command: string): string | undefined {
 
 /**
  * The CLI binary (a `KNOWN_AGENTS` entry — `claude`, not `claude-code`) that
- * `command` launches, so placement can ask whether a host has it installed.
+ * `command` launches, with or without a path.
  * `null` for a shell, a KNOWN_AGENTS binary with no adapter (pi) and
  * anything unmatched: no CLI to require. Pure lookup, no I/O.
  */
 export function commandAgentBin(command: string): string | null {
   return agentCli(findAdapter(command)?.name)?.bin ?? null;
+}
+
+/** The CLI placement must find on a host's PATH to run `command` there: none
+ * for a command that names its program by path. */
+export function commandRequiredBin(command: string): string | null {
+  return commandHasPath(command) ? null : commandAgentBin(command);
 }
 
 /**

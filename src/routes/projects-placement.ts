@@ -5,7 +5,7 @@ import { getProjectById } from "../services/project-store.js";
 import { getHostRow } from "../services/host-registry.js";
 import { PLACEMENT_MODES, type PlacementMode } from "../shared/constants.js";
 import { previewPlacement } from "../services/placement.js";
-import { commandAgentBin } from "../services/hook-adapters/index.js";
+import { commandRequiredBin } from "../services/hook-adapters/index.js";
 
 export async function projectsPlacementRoute(app: FastifyInstance) {
   // ---------------------------------------------------------------------------
@@ -80,7 +80,7 @@ export async function projectsPlacementRoute(app: FastifyInstance) {
         requiredAgent:
           request.query.command === undefined
             ? undefined
-            : (commandAgentBin(request.query.command) ?? undefined),
+            : (commandRequiredBin(request.query.command) ?? undefined),
       });
       return { placement, ...decision };
     },

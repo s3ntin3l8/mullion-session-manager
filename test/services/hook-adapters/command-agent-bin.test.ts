@@ -5,6 +5,7 @@ import {
   commandIsOpencode,
   commandModelCli,
   commandModelShortFlag,
+  commandRequiredBin,
 } from "../../../src/services/hook-adapters/index.js";
 
 // What each launch command resolves to. The expected values are written out
@@ -35,5 +36,15 @@ describe("command lookups", () => {
     expect(commandModelShortFlag(command)).toBe(shortFlag);
     expect(commandIsOpencode(command)).toBe(bin === "opencode");
     expect(commandIsMcode(command)).toBe(bin === "mcode");
+  });
+
+  // A host's CLI list is what its PATH has.
+  it.each([
+    ["claude --add-dir /srv/x", "claude"],
+    ["/opt/x/claude", null],
+    [" ./bin/mcode -m a", null],
+    ["bash", null],
+  ])("requires on PATH for %j", (command, bin) => {
+    expect(commandRequiredBin(command)).toBe(bin);
   });
 });

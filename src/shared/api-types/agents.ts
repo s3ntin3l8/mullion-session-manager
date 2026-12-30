@@ -11,6 +11,43 @@ import type { AgentCliId } from "../agent-clis.js";
 
 export type CodexHookTrust = "trusted" | "pending" | "not-installed";
 
+/** One shell or agent CLI as detected on one host (`detectAgents`). */
+export interface DetectedAgent {
+  id: string;
+  title: string;
+  command: string;
+  kind: "shell" | "agent";
+  available: boolean;
+  /** Resolved absolute path, or null if not found on PATH. */
+  path: string | null;
+  /** Set when "not found" cannot be trusted, and no earlier good result could
+   * stand in: `available: false` then means "could not be checked", NOT "not
+   * installed". Three causes: the probe timed out (`"timeout"`), it failed to
+   * run (`"error"`), or it ran cleanly but on an unverified PATH because the
+   * interactive-PATH resolve failed transiently (also `"error"`). Omitted for
+   * a probe that ran cleanly on a verified PATH. */
+  probeError?: "timeout" | "error";
+  /** The CLI is installed but no session can start it: `available` is false.
+   * `windows-script`: only a `.cmd`, `.bat` or `.ps1` exists, which Git Bash
+   * can't start by its bare name. Absent from an older agent. */
+  blocked?: { path: string; reason: "windows-script" };
+  /** Codex's `/hooks` trust status for Mullion's merged forwarder hooks
+   * (issue #259), per machine. Only set for the "codex" agent. */
+  hookTrust?: CodexHookTrust;
+  /** The CLI's reported `x.y.z`, probed with its adapter's `versionProbe`
+   * (issue #3812). Omitted when the agent is unavailable, or when the output
+   * has no parseable version: unknown, never "older". */
+  version?: string;
+  /** Set (opencode only) when `version` is older than the adapter's minimum,
+   * so the UI can say why a hosted session would fail to launch. */
+  versionWarning?: string;
+  /** The hook-protocol `kind`s this agent's launch can ever produce (the
+   * adapter's own `emits`), so the UI can hide status legend entries and
+   * filters it can never reach. Empty for shells and for an agent with no hook
+   * adapter (pi), which reach only the states derived from PTY output. */
+  emits: readonly string[];
+}
+
 export interface BrowserDestination {
   /** Stable id of the entry: `dev-server`, `dock:<sessionId>`,
    * `compose:<stack>:<service>:<port>`, `target:<id>`, `branch:<slug>`. */

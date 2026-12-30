@@ -7,9 +7,10 @@ import {
   type HostRole,
   type PlacementMode,
 } from "../shared/constants.js";
-import { listHosts } from "./host-registry.js";
+import { getHostRow, listHosts } from "./host-registry.js";
 import { measureHostCapacity, type HostCapacity } from "./host-capacity.js";
-import { hostProtocol, isOlderVersion, refreshLocalAgents } from "./host-agents.js";
+import { hostProtocol, refreshLocalAgents, summarizeHostClis } from "./host-agents.js";
+import { isOlderVersion } from "../shared/agent-versions.js";
 import { isProtocolCompatible, localProtocolInfo } from "../shared/agent-protocol.js";
 import { appVersion } from "./app-version.js";
 import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";
@@ -130,6 +131,8 @@ export interface PlacementCandidate {
    * CLI a session needs.
    */
   agents?: string[] | null;
+  /** Installed there, but no session can start them (`DetectedAgent.blocked`). */
+  blockedAgents?: readonly string[];
   /**
    * The `PLACEMENT_CAPABILITIES` this host has (issue #2306). Null or absent =
    * UNKNOWN, like `agents`: only a host KNOWN to lack one is excluded.
@@ -752,7 +755,7 @@ function exclusionReason(candidate: PlacementCandidate, context: PlacementContex
   // Issue #2240 — a host KNOWN to lack the CLI cannot run the session. An
   // unknown list does not exclude (fail open); `chooseHost` notes it instead.
   const missing = missingAgent(candidate, context);
-  if (missing !== null) return `no ${missing} CLI on this host`;
+  if (missing !== null) return missingCliText("this host", candidate, missing);
   // Issue #2306 — same for a required capability: known-lacking excludes,
   // unknown fails open (`chooseHost` notes it).
   const lacking = missingCapability(candidate, context);
@@ -822,6 +825,22 @@ function missingCapability(
   return (
     (context.requiredCapabilities ?? []).find((c) => !candidate.capabilities!.includes(c)) ?? null
   );
+}
+
+/**
+ * The one place a missing CLI is worded, for Auto and Task Master alike.
+ * `who` lacks it, or has it `blocked`; `checkedAt` is when its list was read (ISO).
+ */
+function missingCliText(
+  who: string,
+  candidate: Pick<PlacementCandidate, "blockedAgents">,
+  bin: string,
+  checkedAt?: string | null,
+): string {
+  const checked = checkedAt ? `, last checked ${checkedAt.replace(/\.\d{3}Z$/, "Z")}` : "";
+  return candidate.blockedAgents?.includes(bin)
+    ? `${who} has the ${bin} CLI installed but can't launch it${checked}`
+    : `${who} has no ${bin} CLI${checked}`;
 }
 
 function missingAgent(
@@ -939,6 +958,7 @@ function collectCandidates(
   const candidates = listHosts(app).map((host) => {
     const isLocal = host.id === LOCAL_HOST_ID;
     const health = app.hostHeartbeatTracker?.getHealth(host.id);
+    const clis = summarizeHostClis(app.hostAgentTracker?.get(host.id)?.clis);
     return {
       hostId: host.id,
       hostName: host.name || host.id,
@@ -981,7 +1001,8 @@ function collectCandidates(
       // Issue #2239 — what the host is for (burst hosts stay out of Auto).
       role: host.role,
       // Issue #2240 — the CLIs this host has (null while unknown) and its version.
-      agents: app.hostAgentTracker?.get(host.id)?.agents ?? null,
+      agents: clis.agents,
+      blockedAgents: clis.blocked,
       // Issue #2569 — what the host negotiated. Issue #2931 — null while
       // never read. Do NOT substitute the legacy baseline here: an offline
       // host whose handshake never happened would then look permanently
@@ -1207,7 +1228,7 @@ function refuseForFlags(
       why.add("the project has no checkout on a matching host");
     }
     const bin = missingAgent(candidate, context);
-    if (bin !== null) why.add(`a matching host has no ${bin} CLI`);
+    if (bin !== null) why.add(missingCliText("a matching host", candidate, bin));
     const lacking = missingCapability(candidate, context);
     if (lacking !== null) why.add(`a matching host lacks ${lacking}`);
     if (unsupportedBy(candidate, context) !== null) {
@@ -1318,11 +1339,23 @@ export type TargetPlacementResult =
       overloaded?: string[];
       /** Issue #4351 — every host that matches is being updated. */
       updating?: string[];
+      /** Issue #4885 — the NAMED host is known to lack this CLI: the launcher
+       * offers to check again. Never set for a platform target. */
+      missingCli?: { hostId: string; cli: string };
     };
 
-/** `host <id>`, `platform <p>`, or `host <id> (platform <p>)` for a target that
- * names both. Used in refusals and the recorded placement reason. */
-export function describeTarget(target: PlacementTarget): string {
+/** A host's display name, or its id when it cannot be read. */
+function hostDisplayName(app: FastifyInstance, hostId: string): string {
+  try {
+    return getHostRow(app, hostId)?.name || hostId;
+  } catch {
+    return hostId;
+  }
+}
+
+/** `host <name>`, `platform <p>`, or `host <name> (platform <p>)` for a target
+ * that names both. Used in refusals and the recorded placement reason. */
+export function describeTarget(app: FastifyInstance, target: PlacementTarget): string {
   const caps = [...(target.capabilities ?? []), ...(target.unknownCapabilities ?? [])];
   const withCaps = (base: string) =>
     caps.length === 0
@@ -1333,11 +1366,8 @@ export function describeTarget(target: PlacementTarget): string {
   if (target.hostId === undefined) {
     return withCaps(target.platform === undefined ? "" : `platform ${target.platform}`);
   }
-  return withCaps(
-    target.platform === undefined
-      ? `host ${target.hostId}`
-      : `host ${target.hostId} (platform ${target.platform})`,
-  );
+  const host = `host ${hostDisplayName(app, target.hostId)}`;
+  return withCaps(target.platform === undefined ? host : `${host} (platform ${target.platform})`);
 }
 
 /**
@@ -1441,7 +1471,7 @@ export function resolveTargetHost(
     why: string[] = [],
   ): TargetPlacementResult => ({
     ok: false,
-    detail: `no eligible host matches ${describeTarget(opts.target)}${why.length > 0 ? ` (${why.join("; ")})` : ""}`,
+    detail: `no eligible host matches ${describeTarget(app, opts.target)}${why.length > 0 ? ` (${why.join("; ")})` : ""}`,
     transient,
     ...(unreadable ? { unreadable } : {}),
   });
@@ -1573,26 +1603,36 @@ export function resolveTargetHost(
       targeted.length > 0 && listed.length === 0
         ? []
         : refusalReasons(matching, collected.localCapacity, candidates, wantedPlatform, wantedHost);
+    // A host is named only when the caller named it (session-scoped callers
+    // must not learn the fleet from a platform target).
+    let missingCli: { hostId: string; cli: string } | undefined;
     for (const candidate of matching) {
+      const who = wantedHost === null ? "a matching host" : `host ${candidate.hostName}`;
       const bin = missingAgent(candidate, agentContext);
-      if (bin !== null) why.push(`a matching host has no ${bin} CLI`);
+      if (bin !== null) {
+        const checkedAt =
+          wantedHost === null ? null : app.hostAgentTracker?.cliList(wantedHost).agentsCheckedAt;
+        why.push(missingCliText(who, candidate, bin, checkedAt));
+        if (wantedHost !== null) missingCli = { hostId: wantedHost, cli: bin };
+      }
       const lacking = missingCapability(candidate, agentContext);
       if (lacking !== null) why.push(`a matching host lacks ${lacking}`);
       const unsupported = unsupportedBy(candidate, agentContext);
       if (unsupported !== null) {
-        why.push(`${candidate.hostId} does not support ${unsupported} (update the host)`);
+        why.push(`${who} does not support ${unsupported} (update the host)`);
       }
     }
     // The target exists but the project's flag rules it out; the caller named
     // it, so saying what the project allows leaks nothing.
     if (targeted.length > listed.length) why.push(HOST_FLAG_SUMMARY);
     if (listed.length > matching.length) why.push(describePlatformFlag(flagPlatforms));
-    return refusal(mightMatch, false, [...new Set(why)]);
+    const refused = refusal(mightMatch, false, [...new Set(why)]);
+    return missingCli && !refused.ok ? { ...refused, missingCli } : refused;
   }
 
   const decorated: PlacementDecision = {
     ...decision,
-    reason: `placed on ${describeTarget(opts.target)} at ${opts.requestedBy ?? "the caller's request"} — ${decision.reason}`,
+    reason: `placed on ${describeTarget(app, opts.target)} at ${opts.requestedBy ?? "the caller's request"} — ${decision.reason}`,
   };
   if (opts.announce !== false) {
     app.log.info(

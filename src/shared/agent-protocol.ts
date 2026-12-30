@@ -53,6 +53,8 @@ export const AGENT_OPERATIONS = [
   "capacity",
   "capabilities",
   "agent-detect",
+  // Issue #4881: `POST /internal/agents/refresh`, a forced CLI detection.
+  "agent-refresh",
   "setup",
   "scaffold",
   // Issue #4422: `POST /internal/git-setup-worktree/retire`, the check made
@@ -169,6 +171,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "session-usage",
   "file-mtime-check",
   "setup-retire",
+  "agent-refresh",
 ]);
 
 /**

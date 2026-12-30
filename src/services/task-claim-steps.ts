@@ -28,7 +28,7 @@ import {
   effectivePlacementRequirement,
   serializePlacementRequirement,
 } from "./task-placement-resolve.js";
-import { commandAgentBin } from "./hook-adapters/index.js";
+import { commandRequiredBin } from "./hook-adapters/index.js";
 import {
   commandSupportsSeed,
   resolveAgentCommand,
@@ -100,7 +100,7 @@ export function launchNeeds(app: FastifyInstance, task: Task, project: Project, 
     projectDefaultReviewAgent: project.defaultReviewAgent,
   });
   const requiredAgent = [command, reviewCommand]
-    .map((c) => (c === null ? null : commandAgentBin(c)))
+    .map((c) => (c === null ? null : commandRequiredBin(c)))
     .filter((bin, i, all): bin is string => bin !== null && all.indexOf(bin) === i);
   // Issue #1954 — the task's `Platform:` / `Host:` / `Capability:` requirement,
   // a HARD one on every path.

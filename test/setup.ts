@@ -33,6 +33,14 @@ vi.mock("../src/services/host-container.js", () => ({
   inLinuxContainer: () => false,
 }));
 
+// GET /api/hosts reads the published CLI versions from the npm registry in the
+// background (#4883). Pinned to unknown, so a suite's stubbed fetch never sees
+// those calls; cli-latest-versions.test.ts opts back in with vi.unmock.
+vi.mock("../src/services/cli-latest-versions.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  latestCliVersions: () => ({}),
+}));
+
 // Give every test file an isolated SQLite database so parallel workers never
 // contend on the default ./data/app.db file. Tests that need specific values
 // (e.g. the env defaults test) override or delete these before building the app.
@@ -242,14 +250,15 @@ afterAll(() => {
 // that genuinely talks to GitHub. Interceptions are not logged: a partially
 // mocked suite would print hundreds of lines per run.
 //
-// MiniMax's plan hosts are always offline, with no opt-out (#3726): the
+// The npm registry (#4883) and MiniMax's plan hosts are always offline, with no
+// opt-out (#3726): the
 // rate-limit park asks them for a Token Plan reset with mcode's sign-in. The
 // throwaway HOME below (and the MINIMAX_DATA_DIR/MAVIS_DATA_DIR cleanup above)
 // keep the default reader off a developer's real ~/.minimax; this keeps any
 // token that does get read (MULLION_TEST_REAL_HOME, a suite's fake sign-in)
 // from leaving the machine.
 const OFFLINE_GITHUB_HOSTS = new Set(["api.github.com", "github.com", "raw.githubusercontent.com"]);
-const OFFLINE_MINIMAX_HOSTS = new Set(["platform.minimax.io", "www.minimaxi.com"]);
+const OFFLINE_HOSTS = new Set(["platform.minimax.io", "www.minimaxi.com", "registry.npmjs.org"]);
 const allowGitHubNetwork = Boolean(process.env.MULLION_TEST_ALLOW_GITHUB_NETWORK);
 {
   const passThroughFetch = globalThis.fetch;
@@ -260,7 +269,7 @@ const allowGitHubNetwork = Boolean(process.env.MULLION_TEST_ALLOW_GITHUB_NETWORK
     const host = URL.canParse(url) ? new URL(url).hostname : null;
     const offline =
       host !== null &&
-      (OFFLINE_MINIMAX_HOSTS.has(host) || (!allowGitHubNetwork && OFFLINE_GITHUB_HOSTS.has(host)));
+      (OFFLINE_HOSTS.has(host) || (!allowGitHubNetwork && OFFLINE_GITHUB_HOSTS.has(host)));
     if (offline) {
       return Promise.resolve(
         new Response(JSON.stringify({ message: "Bad credentials", status: "401" }), {

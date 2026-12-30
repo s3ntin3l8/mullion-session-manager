@@ -418,7 +418,7 @@ describe("startHostHeartbeat: agent list refresh", () => {
     await vi.advanceTimersByTimeAsync(31_000);
     await waitForAssertion(() =>
       expect(app.hostAgentTracker?.get("h1")).toMatchObject({
-        agents: ["claude"],
+        clis: [{ command: "claude" }],
         mullionVersion: "0.3.40",
       }),
     );

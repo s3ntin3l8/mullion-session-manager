@@ -86,6 +86,8 @@ describe("internal routes (agent role, issue #26)", () => {
     const app = await buildApp();
     const res = await app.inject({ method: "GET", url: "/internal/agents" });
     expect(res.statusCode).toBe(401);
+    // Issue #4881 — the forced read `RemoteHostClient.config.refreshAgents` calls.
+    expect(app.hasRoute({ method: "POST", url: "/internal/agents/refresh" })).toBe(true);
     await app.close();
   });
 

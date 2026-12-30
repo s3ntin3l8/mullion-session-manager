@@ -73,13 +73,15 @@ describe("runShellCapture", () => {
     spawnMock.mockImplementation(() => child);
 
     const promise = runShellCapture(baseOptions);
+    // 'exit' can fire before the last chunk; only 'close' may settle.
+    handlers.exit?.();
     stdoutHandlers.data?.(Buffer.from("hello\n"));
     handlers.close?.();
 
     expect(await promise).toBe("hello");
   });
 
-  it("spawns with windowsHide so a Windows agent never flashes a console window", async () => {
+  it("spawns with windowsHide, and drops stderr so it is never left as an unread pipe", async () => {
     const { child, handlers } = fakeChild();
     spawnMock.mockImplementation(() => child);
 
@@ -90,7 +92,7 @@ describe("runShellCapture", () => {
     expect(spawnMock).toHaveBeenCalledWith(
       baseOptions.shell,
       baseOptions.args,
-      expect.objectContaining({ windowsHide: true }),
+      expect.objectContaining({ windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }),
     );
   });
 
@@ -229,6 +231,7 @@ describe("runShellCapture", () => {
     await vi.advanceTimersByTimeAsync(baseOptions.timeoutMs);
 
     expect(onTimeout).toHaveBeenCalledTimes(1);
+    expect(child.stdout.off).toHaveBeenCalledWith("data", expect.any(Function));
     await assertion;
   });
 

@@ -494,8 +494,19 @@ describe("required agent CLI (issue #2240)", () => {
       context({ requiredAgent: "claude" }),
     );
     expect(decision.hostId).toBe("b");
-    expect(decision.excluded).toEqual([{ hostId: "a", reason: "no claude CLI on this host" }]);
+    expect(decision.excluded).toEqual([{ hostId: "a", reason: "this host has no claude CLI" }]);
     expect(decision.reason).not.toContain("agent list unknown");
+  });
+
+  it("says a CLI that can't be launched is installed, and still excludes (#4886)", () => {
+    const decision = chooseHost(
+      [candidate({ hostId: "a", agents: [], blockedAgents: ["mcode"] })],
+      context({ requiredAgent: "mcode" }),
+    );
+    expect(decision.fellBack).toBe(true);
+    expect(decision.excluded).toEqual([
+      { hostId: "a", reason: "this host has the mcode CLI installed but can't launch it" },
+    ]);
   });
 
   it("fails OPEN on an unknown list and says so in the reason", () => {
@@ -519,7 +530,7 @@ describe("required agent CLI (issue #2240)", () => {
       context({ requiredAgent: ["claude", "codex"] }),
     );
     expect(decision.hostId).toBe("b");
-    expect(decision.excluded).toEqual([{ hostId: "a", reason: "no codex CLI on this host" }]);
+    expect(decision.excluded).toEqual([{ hostId: "a", reason: "this host has no codex CLI" }]);
   });
 
   it("applies no filter without a required CLI, and falls back when every host lacks it", () => {

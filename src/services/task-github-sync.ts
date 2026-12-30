@@ -55,7 +55,7 @@ import { noteFeatureBuildStopped } from "./task-feature-sub-issues.js";
 import { canTransition, recordTaskTransition, type TaskStatus } from "./task-state.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { getDiffStats, type GitDiffStats } from "./git-diff.js";
-import { LOCAL_HOST_ID } from "./host-registry.js";
+import { LOCAL_HOST_ID, withoutHostNames } from "./host-registry.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 import { cleanupTaskSessions, cleanupTaskWorktree } from "./task-cleanup.js";
@@ -277,9 +277,12 @@ async function runSync(
         owner,
         repo,
         issueNumber,
-        `Task failed: ${task.failureReason ?? "unknown reason"}${
-          task.failureDiagnostics ? trimDiagnosticsForComment(task.failureDiagnostics) : ""
-        }`,
+        withoutHostNames(
+          app,
+          `Task failed: ${task.failureReason ?? "unknown reason"}${
+            task.failureDiagnostics ? trimDiagnosticsForComment(task.failureDiagnostics) : ""
+          }`,
+        ),
       );
       lastProgressCommentAt.delete(task.id);
       break;
@@ -296,7 +299,7 @@ async function runSync(
         owner,
         repo,
         issueNumber,
-        `Task cancelled: ${task.failureReason ?? "withdrawn"}`,
+        withoutHostNames(app, `Task cancelled: ${task.failureReason ?? "withdrawn"}`),
       );
       lastProgressCommentAt.delete(task.id);
       break;

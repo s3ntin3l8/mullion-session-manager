@@ -1,3 +1,4 @@
+import { getCachedAgents } from "../services/agent-detect.js";
 import { getStoredSettings } from "../services/settings.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { listLeakedBrowserCloses } from "../services/session-browsers.js";
@@ -50,12 +51,15 @@ import {
 } from "../services/remote-host-errors.js";
 import { MAX_PROJECTS_ROOTS } from "../services/agent-projects-roots.js";
 import { buildAgentConfig } from "./internal.js";
+import { latestCliVersions } from "../services/cli-latest-versions.js";
 import { appVersion, reportedVersion } from "./server-info.js";
 import {
   protocolStatus,
   refreshLocalAgents,
   gateOperation,
-  staleAgentVersions,
+  forceReadHostClis,
+  unsupportedOperation,
+  summarizeHostClis,
 } from "../services/host-agents.js";
 import { resolveReleaseByTag, UpdateCheckError } from "../services/update-checker.js";
 import type { ReleaseByTagResult } from "../services/update-checker.js";
@@ -226,9 +230,7 @@ export async function hostsRoute(app: FastifyInstance) {
     const stillRunning = countStillRunningByHost(app);
     const recentReplacements = listRecentIdentityReplacements(app);
     const pendingEnrollmentPeers = listPendingEnrollmentPeers(app);
-    // Issue #3812 — the primary's own CLI versions are the reference for the
-    // advisory per-host skew warning. Unknown until the local list is read.
-    const primaryAgentVersions = app.hostAgentTracker?.get(LOCAL_HOST_ID)?.agentVersions ?? null;
+    const latest = latestCliVersions(app.config.MULLION_DEMO);
     return listHosts(app).map((host) => {
       const health = app.hostHeartbeatTracker?.getHealth(host.id) ?? {
         status: "pending" as const,
@@ -265,17 +267,16 @@ export async function hostsRoute(app: FastifyInstance) {
       // background rather than probed inside this request.
       if (host.id === LOCAL_HOST_ID) refreshLocalAgents(app);
       const agentEntry = app.hostAgentTracker?.get(host.id);
+      const { agents, agentVersions } = summarizeHostClis(agentEntry?.clis);
       return {
         ...host,
-        agents: agentEntry?.agents ?? null,
-        // Issue #3812 — per-CLI versions, and the advisory "older than the
-        // primary" flag. Neither gates placement; absent/nullable so an older
-        // agent or primary still reads normally.
-        agentVersions: agentEntry?.agentVersions ?? null,
-        agentVersionWarnings:
-          host.id === LOCAL_HOST_ID
-            ? []
-            : staleAgentVersions(agentEntry?.agentVersions, primaryAgentVersions),
+        ...(app.hostAgentTracker?.cliList(host.id) ?? { clis: null, agentsCheckedAt: null }),
+        agents,
+        // Issues #3812, #4883 — per-CLI versions and the latest published ones.
+        // Neither gates placement; absent/nullable so an older agent or primary
+        // still reads normally.
+        agentVersions,
+        latestCliVersions: latest,
         capabilities: agentEntry?.capabilities ?? null,
         // Issue #3156 — null = not reported (an older agent, or nothing read yet).
         sessionEnv: agentEntry?.sessionEnv ?? null,
@@ -505,6 +506,55 @@ export async function hostsRoute(app: FastifyInstance) {
         if (!isHostApproved(row)) return reply.conflict(HOST_AWAITING_APPROVAL_MESSAGE);
       }
       return autoFillHostCwds(app, { hostId: id });
+    },
+  );
+
+  // Issue #4881 — "Check again": detect this host's CLIs now. The tracker is
+  // updated before the answer, so placement sees a new CLI at once.
+  app.post<{ Params: { id: string } }>(
+    "/api/hosts/:id/agents/refresh",
+    {
+      config: {
+        rateLimit: {
+          max: 10,
+          timeWindow: "1 minute",
+          // Per host, so "Check all hosts" is not capped by the fleet's size.
+          keyGenerator: (request) => `${request.ip} ${(request.params as { id: string }).id}`,
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params;
+      if (id === LOCAL_HOST_ID) {
+        const clis = await getCachedAgents(true);
+        app.hostAgentTracker?.recordClis(id, clis);
+      } else {
+        const pending = pendingHostReply(app, id, reply);
+        if (pending) return pending;
+        // The shared texts name a host by id; a person reads these.
+        const name = getHostRow(app, id)?.name || id;
+        const named = (text: string) => text.replace(id, () => name);
+        const gate = await gateOperation(app, id, "agent-refresh");
+        if (!gate.ok) {
+          return reply
+            .code(gate.code === "unreachable" ? 503 : 501)
+            .send({ ...gate, message: named(gate.message) });
+        }
+        try {
+          await forceReadHostClis(app, id);
+        } catch (err) {
+          if (err instanceof HostRequestError) {
+            // Advertised by a build that has since been rolled back.
+            if (err.statusCode === 404) {
+              return reply.code(501).send(unsupportedOperation(name, "agent-refresh"));
+            }
+            return forwardHostRequestError(reply, err);
+          }
+          app.log.warn({ hostId: id, err }, "host unreachable, agent CLIs not re-checked");
+          return reply.serviceUnavailable(named(hostUnreachableText(id, err)));
+        }
+      }
+      return app.hostAgentTracker?.cliList(id) ?? { clis: null, agentsCheckedAt: null };
     },
   );
 

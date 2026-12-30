@@ -517,7 +517,18 @@ one host (its own plus the `hostCwds` hosts), the New session launcher shows a
 the same choice as an **On** chip). Its options are the project's own host (the
 default, "this server" when it is local — a launch you do not touch behaves as
 before), each `hostCwds` host by name, then **Auto**. A host that is offline or
-parked is listed but disabled. Choosing a host sends `targetHostId`; choosing
+parked is listed but disabled.
+
+The launcher (not the palette) also knows which host has which agent CLI
+(#4885). It offers a CLI that only another host the project can run on has
+(its `hostCwds` hosts; for an `auto` git project also a host Auto may use),
+marked "on <host>", as the bare command: that host's own project launchers are
+not offered. A host **known** to lack the chosen CLI, the project's own
+included, is disabled as "(no <cli>)" and a launch on it does not start; a host
+whose list is unknown stays selectable. The launcher says which hosts have it
+and offers **Check again**, which calls
+`POST /api/hosts/:id/agents/refresh` and repeats the same launch once if the CLI
+is there. Choosing a host sends `targetHostId`; choosing
 Auto sends `placement: "auto"` on `POST /api/sessions`, which applies Auto to
 that one launch without changing the project's stored mode (it is exclusive
 with `targetHostId`/`targetPlatform`, `400` otherwise). For Auto the chip shows
@@ -547,30 +558,55 @@ offline (`burst host (only an explicit target uses it)`, `offline`, `parked`,
 placement preview (`GET /api/projects/:id/placement-preview`,
 `POST /api/projects/placement-preview`) and in the server log. The project
 dialog's Auto preview shows it as "Not considered: …". It is never put in a
-refusal a session-scoped caller can read.
+refusal a session-scoped caller can read. Such a refusal names a host only when
+the caller named it (`targetHostId`): then by its name and, for a missing CLI,
+with when its list was last read; the `409` also carries
+`code: "agent_cli_missing"`, `hostId` and `cli`. A platform target reads "a
+matching host" and carries neither.
 
 **The agent CLI.** A session needs its own CLI (`claude`, `codex`, …) on the
 host it runs on. The primary reads each remote host's installed CLIs and Mullion
 version when the host comes online and again every `HOST_AGENTS_TTL_SECONDS`
 (its own list is read on demand, so the very first launch on the primary can
 read `agent list unknown`)
-(`agents`, `agentVersions` and `mullionVersion` in `GET /api/hosts`). A host
+(`agents`, `agentVersions` and `mullionVersion` in `GET /api/hosts`; `clis` there
+is the whole detection result they are derived from). A host
 **known** to lack
-the launch command's CLI is excluded with `no <cli> CLI on this host`; the
+the launch command's CLI is excluded with `this host has no <cli> CLI`; the
 preview takes the command as `?command=`. Task Master requires both the
 worker's and the reviewer's CLI on the host. A host whose list is **unknown**
 (an agent too old to answer, or not read yet) is never excluded — the
 placement reason says `agent list unknown`. A chosen agent running an older
 Mullion than the primary is flagged `(agent vX, older than the primary)`.
 
+The list is also re-read when a host's agent channel becomes ready, so an agent
+that restarted too quickly to be seen offline is not judged on its old list.
+`POST /api/hosts/:id/agents/refresh` (rate-limited; `local` works too) detects
+the CLIs again right now, resolving the interactive `PATH` afresh, and answers
+`{ clis, agentsCheckedAt }`. An agent without the `agent-refresh` operation is
+refused with "update this host" (501), an unreachable one with 503; both keep
+the last known list. `agentsCheckedAt` in `GET /api/hosts` is when the list was
+last read (null while unknown), and keeps that time while the host is offline.
+
 Each CLI's own version is carried beside the binary list: `agentVersions` in
 `GET /api/hosts` is keyed like `agents`, and is recorded by the same detection
-pass (`/internal/agents`) that finds the binary. The host's settings
-dialog lists it, and `agentVersionWarnings` flags a remote CLI
-whose version is older than the primary's copy of the same binary as an
-advisory warning on the host row. That warning never gates placement, and a
-missing or unparseable version is **unknown**, not older. The map is nullable,
-so a host (or a primary) that predates it still reads normally.
+pass (`/internal/agents`) that finds the binary. The host's settings dialog
+lists each CLI with its status. **Settings → Agents** has one row per CLI that
+any host reports; opening it lists every registered host with the version, the
+path, when it was checked and a **Check** button, and one of: `Can't launch`,
+`Couldn't check`, `Update available`, `Up to date`, `Latest version unknown`,
+`Not reported` (the host's list is unknown or lacks the CLI, which is never
+shown as not installed) or `Not installed`; a shell reads `Installed`. **Check all hosts** re-checks every reachable
+host and the published versions; the refresh route's limit counts per host.
+The primary reads the latest published version of each CLI that has an
+npm package (`src/shared/agent-clis.ts`) from registry.npmjs.org about once a
+day, sending nothing about the install. `GET /api/hosts` answers with what is
+cached as `latestCliVersions`, and `POST /api/agents/latest/refresh` reads again.
+The host row, "This machine" included, says which CLIs have an update. A CLI
+with no known published version (`agy`, `grok`, or a failed read with nothing
+cached) is compared with the newest version on any host instead. None of this
+gates placement, a missing or unparseable version is **unknown**, not older, and
+a host (or a primary) that predates it still reads normally.
 
 **Host roles.** Each host has a role, set in the host's settings (**Settings → Hosts**) or with
 `PATCH /api/hosts/:id` `{"role": "worker" | "burst"}`:
@@ -1544,6 +1580,25 @@ What is specific to them:
   after Git Bash's directories (its `find`/`sort` still win). No
   `~/.bash_profile` workaround is needed. A session's own `env` can still
   override the variable.
+- **A CLI that ships only a `.cmd`, `.bat` or `.ps1` file can't be launched.** Git Bash
+  finds `mcode.exe` or a script named `mcode` by the name `mcode`, but not
+  `mcode.cmd`, so a CLI installed like that (MiniMax Code 0.9.4) works in
+  PowerShell and not in a session. Settings → Agents shows it as "Can't launch"
+  with the file's path, and placement passes the host over. To fix it, save an
+  `sh` script with no extension, named after the CLI, beside that file:
+
+  ```sh
+  #!/bin/sh
+  exec "$(dirname "$0")/mcode.cmd" "$@"
+  ```
+
+  Use Unix (LF) line endings, then press **Check**. `"$@"` hands every argument
+  on as it was given, and `exec` keeps the exit code. The `.cmd` file itself
+  still runs through `cmd.exe`, which can garble quotes, `%` and newlines in a
+  prompt. If that happens, have the script `exec` what the `.cmd` file runs
+  (open it to see, for example `node` with a `.js` file) instead of the `.cmd`.
+  Mullion does not create this script.
+
 - **Folder trust for unattended Claude sessions**
   ([above](#dispatching-a-child-session-to-another-host); checked with Claude
   Code 2.1.358). Claude keys a folder by the path the session was started with:

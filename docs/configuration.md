@@ -40,9 +40,9 @@ interactive shell's `PATH` once (a throwaway `$SHELL -ilc`, bash and zsh only, 1
 timeout by default, `SESSION_ENV_RESOLVE_TIMEOUT_MS`; a timeout or other transient
 failure is retried on later agent-detection refreshes, after 1 min and then a doubling
 backoff of at most 15 min) and merges the entries your service environment lacks, added **in front** of the existing `PATH` — so a directory your rc file _appended_ (`export PATH="$PATH:/opt/tools/bin"`) takes precedence over `/usr/bin` in sessions, unlike in your terminal. A rescan
-(`GET /api/agents?refresh=1` on the host whose rc file you edited; the
-primary's **Settings → Agents → Refresh** only re-resolves the primary's own
-shell) re-resolves it after you edit your rc file. If an rc file misbehaves without a TTY, set `MULLION_RESOLVE_INTERACTIVE_ENV=0`
+(**Settings → Agents → Check** on that host's line, or **Check all hosts**;
+for the primary's own CLIs, `GET /api/agents?refresh=1` on the primary does the same)
+re-resolves it after you edit your rc file. If an rc file misbehaves without a TTY, set `MULLION_RESOLVE_INTERACTIVE_ENV=0`
 in the service environment to skip this; anything on `PATH` via `~/.zshenv` or
 `~/.profile` is always picked up regardless.
 
@@ -445,7 +445,7 @@ See [`multi-host.md`](multi-host.md) for the full design.
 | `MULLION_AGENT_ADVERTISE_URL`     | _(empty)_ | `agent`-side: `baseUrl` this agent reports at registration; unset advertises nothing (reached over the outbound channel) unless `HOST` is non-loopback, which keeps the old `http://<hostname>:<PORT>` guess                                                                                                                                                                                                                                                                                   |
 | `MULLION_AGENT_NAME`              | _(empty)_ | `agent`-side: human label for this host in the primary's Hosts list; falls back to the reported hostname                                                                                                                                                                                                                                                                                                                                                                                       |
 | `HOST_HEARTBEAT_INTERVAL_SECONDS` | `30`      | seconds between the primary's liveness sweeps of every registered remote host's `/health` route; `0` disables the poller; Settings-overridable (Settings → Hosts → Advanced)                                                                                                                                                                                                                                                                                                                   |
-| `HOST_AGENTS_TTL_SECONDS`         | `600`     | seconds a remote host's detected agent CLIs and Mullion version are cached before the heartbeat sweep re-reads them; placement excludes a host known to lack the session's CLI (minimum `30`)                                                                                                                                                                                                                                                                                                  |
+| `HOST_AGENTS_TTL_SECONDS`         | `600`     | seconds a remote host's detected agent CLIs and Mullion version are cached before the heartbeat sweep re-reads them (also re-read when the host's agent channel becomes ready, or on request with `POST /api/hosts/:id/agents/refresh`); placement excludes a host known to lack the session's CLI (minimum `30`)                                                                                                                                                                              |
 
 `deploy/install.sh --role agent` additionally reads
 `MULLION_AGENT_PROJECTS_ROOTS`/`MULLION_AGENT_PRIMARY_URL` (and a pairing

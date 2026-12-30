@@ -378,7 +378,7 @@ async function dispatchToHost(
       return holdSlotWait(hostUpdatingReason(targeted.updating.join(", ")));
     }
     if (!targeted.ok && targeted.transient) {
-      const requires = `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)})`;
+      const requires = `this task requires ${describeTarget(app, requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)})`;
       return holdClaim(
         targeted.unreadable
           ? `${requires}, but the hosts could not be checked just now. It will be tried again shortly.`
@@ -388,7 +388,7 @@ async function dispatchToHost(
     }
     if (!targeted.ok) {
       return refuseClaim(
-        `this task requires ${describeTarget(requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)}), ` +
+        `this task requires ${describeTarget(app, requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)}), ` +
           "but no eligible host matches: a host " +
           "has to be online, not parked, report its capacity, have a path for this project " +
           "(Edit project → Also lives on) or a projects root it can clone a Git project into, " +

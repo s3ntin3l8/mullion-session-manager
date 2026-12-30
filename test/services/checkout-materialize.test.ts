@@ -155,7 +155,7 @@ describe("materializing a checkout", () => {
     app.hostHeartbeatTracker?.recordSuccess(hostId);
     app.hostCapacityTracker?.record(hostId, { ...cap, platform: opts.platform ?? OTHER });
     app.hostAgentTracker?.record(hostId, {
-      agents: null,
+      clis: null,
       capabilities: null,
       mullionVersion: null,
       projectsRoots: opts.roots === undefined ? ["/srv/projects"] : opts.roots,

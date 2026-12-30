@@ -253,7 +253,7 @@ describe("legacy browser cookie jar and mixed-version closes (#2701)", () => {
       });
       const hostId = res.json().id as string;
       primary.hostAgentTracker?.record(hostId, {
-        agents: null,
+        clis: null,
         capabilities: null,
         mullionVersion: null,
         protocol: {

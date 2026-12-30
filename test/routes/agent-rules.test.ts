@@ -359,8 +359,7 @@ describe("agent-rules routes", () => {
 
       // An agent that does not advertise the check is not sent the field.
       primary.hostAgentTracker!.record(host.json().id, {
-        agents: [],
-        agentVersions: {},
+        clis: [],
         capabilities: null,
         protocol: { ...LEGACY_BASELINE, legacy: true },
       } as never);

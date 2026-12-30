@@ -7,6 +7,7 @@ import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
 import { fakeSessionBackend } from "../helpers/task-claim.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 // Same fakes as test/routes/tasks.test.ts — claimTask spawns a real
 // session via createSessionRecord, faked so this file exercises the
@@ -296,15 +297,15 @@ describe("claimTask", () => {
     it("skips the idle host that lacks the worker's CLI (#2240)", async () => {
       const { app, mac, linux, task } = await setup("cli-worker", "Agent: codex\nDo the work.");
       try {
-        app.hostAgentTracker?.record("local", { capabilities: null, agents: [], ...NO_VERSION });
+        app.hostAgentTracker?.record("local", { capabilities: null, clis: [], ...NO_VERSION });
         app.hostAgentTracker?.record(linux, {
           capabilities: null,
-          agents: ["claude"],
+          clis: detectedClis(["claude"]),
           ...NO_VERSION,
         });
         app.hostAgentTracker?.record(mac, {
           capabilities: null,
-          agents: ["claude", "codex"],
+          clis: detectedClis(["claude", "codex"]),
           ...NO_VERSION,
         });
 
@@ -325,17 +326,17 @@ describe("claimTask", () => {
       try {
         app.hostAgentTracker?.record("local", {
           capabilities: null,
-          agents: ["claude"],
+          clis: detectedClis(["claude"]),
           ...NO_VERSION,
         });
         app.hostAgentTracker?.record(linux, {
           capabilities: null,
-          agents: ["claude"],
+          clis: detectedClis(["claude"]),
           ...NO_VERSION,
         });
         app.hostAgentTracker?.record(mac, {
           capabilities: null,
-          agents: ["claude", "codex"],
+          clis: detectedClis(["claude", "codex"]),
           ...NO_VERSION,
         });
 
@@ -352,13 +353,13 @@ describe("claimTask", () => {
       const { app, mac, linux, task } = await setup("cli-unknown", "Agent: codex\nDo the work.");
       try {
         // Only the Linux box has not reported; every other host is known to lack codex.
-        app.hostAgentTracker?.record("local", { capabilities: null, agents: [], ...NO_VERSION });
+        app.hostAgentTracker?.record("local", { capabilities: null, clis: [], ...NO_VERSION });
         app.hostAgentTracker?.record(mac, {
           capabilities: null,
-          agents: ["claude"],
+          clis: detectedClis(["claude"]),
           ...NO_VERSION,
         });
-        app.hostAgentTracker?.record(linux, { capabilities: null, agents: null, ...NO_VERSION });
+        app.hostAgentTracker?.record(linux, { capabilities: null, clis: null, ...NO_VERSION });
 
         const outcome = await claimAndDispatch(app, task.id, { auto: false });
 
@@ -379,17 +380,17 @@ describe("claimTask", () => {
       try {
         app.hostAgentTracker?.record("local", {
           capabilities: null,
-          agents: ["claude"],
+          clis: detectedClis(["claude"]),
           ...NO_VERSION,
         });
         app.hostAgentTracker?.record(linux, {
           capabilities: null,
-          agents: ["claude"],
+          clis: detectedClis(["claude"]),
           ...NO_VERSION,
         });
         app.hostAgentTracker?.record(mac, {
           capabilities: null,
-          agents: ["claude", "codex"],
+          clis: detectedClis(["claude", "codex"]),
           ...NO_VERSION,
         });
 
@@ -446,7 +447,9 @@ describe("claimTask", () => {
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-refused" });
       expect(getTask(app, task.id).status).toBe("failed");
-      expect(getTask(app, task.id).failureReason).toContain(`host ${linux} (platform darwin)`);
+      expect(getTask(app, task.id).failureReason).toContain(
+        "host req-both-linux (platform darwin)",
+      );
       expect(fakeBackend.createWorktree).not.toHaveBeenCalled();
 
       await app.close();

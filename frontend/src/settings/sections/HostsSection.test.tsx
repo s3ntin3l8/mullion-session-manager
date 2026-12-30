@@ -142,28 +142,34 @@ describe("HostsSection", () => {
     expect(screen.getByText("3 stopped sessions still running")).toBeInTheDocument();
   });
 
-  it("names the agent CLIs older than this machine's (issue #3812)", () => {
+  it("names the CLIs with an update, on this machine too (issue #4883)", () => {
     stubFetch({});
+    const latestCliVersions = { codex: "0.180.0" };
     useDashboardStore.setState({
       hosts: [
         makeHost({
+          id: "local",
+          name: "This machine",
+          isLocal: true,
+          agentVersions: { codex: "0.174.0", agy: "1.6.0" },
+          latestCliVersions,
+        }),
+        makeHost({
           id: "h",
           name: "mac",
-          agentVersionWarnings: [
-            {
-              agent: "codex",
-              version: "0.170.0",
-              primaryVersion: "0.174.0",
-              message: "codex 0.170.0 on this host is older than the primary's 0.174.0",
-            },
-          ],
+          agentVersions: { codex: "0.180.0", agy: "1.5.0" },
+          latestCliVersions,
         }),
       ],
     });
     render(<HostsSection />);
-    expect(screen.getByText("older than this machine: codex")).toHaveAttribute(
+    expect(screen.getByText("CLI updates available: codex")).toHaveAttribute(
       "title",
-      expect.stringMatching(/older than the primary's 0\.174\.0/),
+      "codex 0.174.0 — 0.180.0 is the latest published version",
+    );
+    expect(screen.getByText("CLI updates available: agy")).toHaveAttribute(
+      "title",
+      "agy 1.5.0 — another host has the newer 1.6.0",
     );
   });
 

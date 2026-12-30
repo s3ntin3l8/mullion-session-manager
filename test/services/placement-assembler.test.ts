@@ -15,6 +15,7 @@ import * as listHostsModule from "../../src/services/host-registry.js";
 import type { HostCapacity } from "../../src/services/host-capacity.js";
 import { LEGACY_BASELINE } from "../../src/shared/agent-protocol.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { detectedClis } from "../helpers/detected-clis.js";
 
 // Issue #1723 / roadmap 8.9 — the assembler's half: what goes INTO the
 // candidate set. The policy's own decision table lives in
@@ -373,12 +374,19 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
     }
     app.hostAgentTracker?.record(lacking, {
       capabilities: null,
-      agents: ["claude"],
+      clis: [
+        ...detectedClis(["claude"]),
+        {
+          ...detectedClis(["mcode"])[0],
+          available: false,
+          blocked: { path: "C:\\x\\mcode.cmd", reason: "windows-script" },
+        },
+      ],
       mullionVersion: "0.1.0",
     });
     // The primary's own list is read on demand (a real login-shell probe);
     // record it so this test never launches one.
-    app.hostAgentTracker?.record("local", { capabilities: null, agents: [], mullionVersion: null });
+    app.hostAgentTracker?.record("local", { capabilities: null, clis: [], mullionVersion: null });
     const project = {
       hostId: "remote-x",
       placement: "auto" as const,
@@ -388,10 +396,14 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
     const decision = previewPlacement(app, { project, requiredAgent: "codex" });
     expect(decision.excluded).toContainEqual({
       hostId: lacking,
-      reason: "no codex CLI on this host",
+      reason: "this host has no codex CLI",
     });
     expect(decision.considered.map((c) => c.hostId)).toContain(unknown);
     expect(decision.hostId).toBe(unknown);
+    expect(previewPlacement(app, { project, requiredAgent: "mcode" }).excluded).toContainEqual({
+      hostId: lacking,
+      reason: "this host has the mcode CLI installed but can't launch it",
+    });
     expect(decision.reason).toContain("agent list unknown");
 
     // No required CLI: the same host is a candidate again.
@@ -407,7 +419,9 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
       requiredAgent: "codex",
     });
     expect(refused).toMatchObject({ ok: false, transient: false });
-    expect(refused.ok === false && refused.detail).toContain("a matching host has no codex CLI");
+    expect(refused.ok === false && refused.detail).toContain(
+      "host no-codex has no codex CLI, last checked ",
+    );
     // Without the requirement the same target places fine.
     expect(
       resolveTargetHost(app, { project, target: { hostId: lacking }, unattended: true }).ok,
@@ -453,7 +467,7 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
       // A protocol that WAS read as the legacy baseline still lacks taskId,
       // and waiting will not grow that option. That refusal stays permanent.
       app.hostAgentTracker?.record(hostId, {
-        agents: null,
+        clis: null,
         capabilities: null,
         mullionVersion: null,
         protocol: { ...LEGACY_BASELINE, legacy: true },

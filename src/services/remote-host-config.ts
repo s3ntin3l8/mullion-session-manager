@@ -29,6 +29,10 @@ import type { ComposeService } from "./docker-service-detect.js";
 // still outlast the request, in which case the primary retains its answer.
 export const AGENTS_REQUEST_TIMEOUT_MS = 40_000;
 
+// A forced read can wait out one already running on the agent, then does all of
+// the above again.
+export const AGENTS_REFRESH_REQUEST_TIMEOUT_MS = 2 * AGENTS_REQUEST_TIMEOUT_MS;
+
 // Issue #1951 follow-up — the agent validates every root with a few stat/realpath
 // calls on its own disk; a network share or a sleeping disk makes that slower
 // than the default 5 s, and a timeout here would read as "host unreachable"
@@ -312,6 +316,14 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
 
     agents(): Promise<DetectedAgent[]> {
       return request("/internal/agents", undefined, AGENTS_REQUEST_TIMEOUT_MS);
+    },
+
+    refreshAgents(): Promise<DetectedAgent[]> {
+      return request(
+        "/internal/agents/refresh",
+        { method: "POST" },
+        AGENTS_REFRESH_REQUEST_TIMEOUT_MS,
+      );
     },
 
     // Issue #432 — the client half of the skills-discovery triple; see

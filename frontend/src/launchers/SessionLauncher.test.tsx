@@ -69,6 +69,7 @@ function stubFetch(
     "GET /api/mcode/models": empty,
     "GET /api/grok/models": empty,
     "GET /api/sessions": empty,
+    "GET /api/hosts": empty,
     "GET /api/groups": () => jsonResponse(200, opts.groups ?? []),
     "POST /api/sessions": ({ init }) => {
       if (opts.failCreate) return jsonResponse(503, { message: "Host is unreachable" });
@@ -99,6 +100,7 @@ function holdActions(list: Launcher[], onCreateSession: (body: unknown) => void 
     "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
     "GET /api/codex/models": () => jsonResponse(200, []),
     "GET /api/sessions": () => jsonResponse(200, []),
+    "GET /api/hosts": () => jsonResponse(200, []),
     "POST /api/sessions": ({ init }) => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       onCreateSession(body);
@@ -842,6 +844,7 @@ describe("SessionLauncher — a fast Enter from the palette (#3054)", () => {
       "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
       "GET /api/codex/models": () => jsonResponse(200, []),
       "GET /api/sessions": () => jsonResponse(200, []),
+      "GET /api/hosts": () => jsonResponse(200, []),
       "POST /api/sessions": ({ init }) => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         onCreateSession(body);
@@ -939,6 +942,7 @@ describe("SessionLauncher — a fast Enter from the palette (#3054)", () => {
       "GET /api/codex/models": () => jsonResponse(200, ["gpt-6-astra", "gpt-6-luna"]),
       "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
       "GET /api/sessions": () => jsonResponse(200, []),
+      "GET /api/hosts": () => jsonResponse(200, []),
     });
     unexpectedCalls = result.unexpectedCalls;
     vi.stubGlobal("fetch", result.fetchMock);
@@ -1077,6 +1081,7 @@ describe("SessionLauncher — the fixed form (#3071)", () => {
       "GET /api/projects/:id/git-branches": () =>
         fail ? jsonResponse(503, { message: "Host is unreachable" }) : jsonResponse(200, BRANCHES),
       "GET /api/sessions": () => jsonResponse(200, []),
+      "GET /api/hosts": () => jsonResponse(200, []),
     });
     unexpectedCalls = result.unexpectedCalls;
     vi.stubGlobal("fetch", result.fetchMock);

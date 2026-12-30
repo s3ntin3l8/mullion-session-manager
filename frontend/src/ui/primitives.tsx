@@ -547,7 +547,9 @@ export function SecondaryButton({
   disabled,
   className,
   type = "button",
+  ariaLabel,
 }: {
+  ariaLabel?: string;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
   onBlur?: () => void;
   icon?: ReactNode;
@@ -563,6 +565,7 @@ export function SecondaryButton({
       onClick={onClick}
       onBlur={onBlur}
       disabled={disabled}
+      aria-label={ariaLabel}
     >
       {icon}
       {children}
