@@ -52,6 +52,27 @@ describe("terminalGeometryProblems", () => {
     expect(problems[0].message).toContain("76x24 cells");
   });
 
+  // The phone terminal's box: 8x18 px cells normally, 7x17 with a fallback font.
+  const phone = { ...good, canvases: [], dpr: 1, pty: { rows: 38, cols: 46 } };
+
+  it("accepts the phone's normal cells", () => {
+    const normal = { screen: { width: 368, height: 684 }, grid: { rows: 38, cols: 46 } };
+    expect(terminalGeometryProblems({ ...phone, ...normal })).toEqual([]);
+  });
+
+  it("flags smaller cells, by the shot terminal's own size rather than the PTY's", () => {
+    const small = { screen: { width: 364, height: 680 }, grid: { rows: 40, cols: 52 } };
+    expect(terminalGeometryProblems({ ...phone, ...small })).toEqual([
+      {
+        kind: "cells",
+        message: "52x40 cells in a 364x680 box (7.0x17.0 px cells at a 14 px font)",
+      },
+    ]);
+    // The same box, its columns misread from glyphs drawn in the old cells.
+    const misread = { ...small, grid: { rows: 40, cols: 46 } };
+    expect(terminalGeometryProblems({ ...phone, ...misread })).toHaveLength(1);
+  });
+
   it("flags a drawing surface out of step with the box", () => {
     const wide = { cssWidth: 2496, cssHeight: 1728, width: 4992, height: 3456 };
     const problems = terminalGeometryProblems({ ...good, canvases: [wide] });

@@ -141,5 +141,16 @@ export function attachMountSizing(bag: MountBag, deps: MountSizingDeps) {
     refit();
   };
 
-  return { refit, claim, onGeometry };
+  // xterm measures a cell on open(), and again only on a resize or a change of
+  // font. A web font that loads after that has to be asked for, or the pane
+  // keeps the fallback's cells and sends a grid computed from them.
+  const onFontLoaded = () => {
+    const { fontFamily } = term.options;
+    // Same font under another name: any change of the option measures again.
+    term.options.fontFamily = `${fontFamily}, monospace`;
+    term.options.fontFamily = fontFamily;
+    refit();
+  };
+
+  return { refit, claim, onGeometry, onFontLoaded };
 }

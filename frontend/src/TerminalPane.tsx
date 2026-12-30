@@ -317,12 +317,12 @@ export function TerminalPane(props: {
   // inside the effect below (closed over the real WS + timer), so this ref
   // is how the render's button reaches in and calls them directly.
   const retryRef = useRef<() => void>(() => {});
-  // Exposes the mount effect's `refit` (fit + send-resize-on-delta) to the
+  // Exposes the mount effect's `onFontLoaded` (re-measure + refit) to the
   // settings-sync effect below, so a font-load-triggered re-fit (fontSize/
   // fontFamily change, or the web font simply finishing its own fetch) tells
   // the backend PTY about any resulting grid-size change instead of silently
   // resizing xterm without it — see that effect's own comment.
-  const refitRef = useRef<() => void>(() => {});
+  const fontLoadedRef = useRef<() => void>(() => {});
   // Reactive: drives the settings-sync effect below whenever ANY terminal
   // pref changes — including the *first* change, which is the async
   // GET /api/settings hydration resolving after this pane has already
@@ -1075,7 +1075,7 @@ export function TerminalPane(props: {
 
     // Who sets the terminal's size, and the font that shows it — body in
     // mountSizing.ts. `claim` takes the size on a click or a key press.
-    const { refit, claim, onGeometry } = attachMountSizing(bag, {
+    const { refit, claim, onGeometry, onFontLoaded } = attachMountSizing(bag, {
       term,
       fitAddon,
       applyClampedFit,
@@ -1084,7 +1084,7 @@ export function TerminalPane(props: {
       webglAddonRef,
       setPaneTooSmall,
     });
-    refitRef.current = refit;
+    fontLoadedRef.current = onFontLoaded;
     // Not "pointerdown": a touch scroll starts with one, and must not claim.
     const onKeyDown = (event: KeyboardEvent) => {
       if (!["Shift", "Control", "Alt", "Meta"].includes(event.key)) claim();
@@ -1549,7 +1549,7 @@ export function TerminalPane(props: {
       pendingOscRef.current = null;
       setLinkTooltip(null);
       setLinkChoice(null);
-      refitRef.current = () => {};
+      fontLoadedRef.current = () => {};
       unregisterTerminalRepaint(props.params.sessionId);
       if (registersInput) unregisterTerminalInput(props.params.sessionId, inputHandle);
       // The copy/scrollback sheet shows this session's buffer — never carry
@@ -1713,7 +1713,7 @@ export function TerminalPane(props: {
     // needs a re-fit — deferred behind the web font's own load promise the
     // same way the mount effect's initial fit is, in case this is the font
     // actually finishing its fetch rather than a user-initiated change. Goes
-    // through the mount effect's own `refit` (via refitRef) rather than a
+    // through the mount effect's own `refit` (via fontLoadedRef) rather than a
     // raw `fitAddon.fit()` so that, if the font's final metrics do change the
     // grid size, the backend PTY is told about it the same way any other
     // resize is — otherwise this could silently desync xterm's grid from the
@@ -1729,14 +1729,14 @@ export function TerminalPane(props: {
     // there's nothing for any terminal to repaint (this also means a
     // fresh mount, where there's no previous key to differ from, never
     // triggers a repaint storm here).
-    // `refit` also fits the font to a grid this pane does not choose. It is
-    // deferred behind the font's own load so it measures the real metrics;
+    // `refit` also fits the font to a grid this pane does not choose. Both are
+    // deferred behind the font's own load so they measure the real metrics;
     // `term.options.fontSize` was reset to the configured size above.
     if (typeof document !== "undefined" && document.fonts) {
       document.fonts
         .load(`${terminalSettings.fontSize}px "${terminalSettings.fontFamily}"`)
         .then(() => {
-          refitRef.current();
+          fontLoadedRef.current();
           if (atlasKeyChanged) repaintAllTerminals();
         })
         .catch((err: unknown) => {
@@ -1748,7 +1748,7 @@ export function TerminalPane(props: {
           console.warn("[terminal] font load failed", err);
         });
     } else {
-      refitRef.current();
+      fontLoadedRef.current();
       if (atlasKeyChanged) repaintAllTerminals();
     }
     // `openFind` (from useTerminalSearch, used in this effect's own
