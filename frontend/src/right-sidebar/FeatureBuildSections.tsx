@@ -23,6 +23,7 @@ import { ExternalLinkIcon } from "../ui/icons.js";
 import { Markdown } from "../ui/Markdown.js";
 import { SidebarSection, StatusChip } from "../ui/sidebar/index.js";
 import { safeGithubUrl } from "../needsHuman.js";
+import { STATUS_PRESENTATION } from "../sessionStatus.js";
 
 const MAX_REPLY = 4_000;
 
@@ -156,10 +157,23 @@ function ExternalLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-function PartRow(props: { title: string; state: string; done: boolean; children: ReactNode }) {
+function PartRow(props: {
+  title: string;
+  state: string;
+  done: boolean;
+  /** The dot of the part's running session. */
+  dot?: string;
+  children: ReactNode;
+}) {
   return (
     <li className="feature-part">
       <div className="feature-part-head">
+        {props.dot && (
+          <span className="session-dot-wrap">
+            <span className={`session-dot-${props.dot}`} />
+            <span className="visually-hidden">running</span>
+          </span>
+        )}
         <span className="feature-part-title" title={props.title}>
           {props.title}
         </span>
@@ -223,12 +237,15 @@ export function FeatureParts({ task }: { task: Task }) {
   const issueBase = issueBaseOf(task);
   const row = (part: FeaturePart) => {
     const prUrl = safeGithubUrl(part.prUrl);
+    const session = sessions.find((s) => s.id === part.sessionId);
+    const running = task.workingParts?.some((p) => p.key === part.key);
     return (
       <PartRow
         key={part.key}
         title={part.title}
         state={PART_STATE_TEXT[part.state]}
         done={part.state === "merged"}
+        dot={running ? STATUS_PRESENTATION[session?.sessionStatus ?? "working"].tone : undefined}
       >
         {part.issueNumber !== null && issueBase && (
           <ExternalLink href={`${issueBase}/${part.issueNumber}`} label={`#${part.issueNumber}`} />
@@ -236,10 +253,7 @@ export function FeatureParts({ task }: { task: Task }) {
         {part.prNumber !== null && prUrl && (
           <ExternalLink href={prUrl} label={`PR #${part.prNumber}`} />
         )}
-        <PartSession
-          sessionId={part.sessionId}
-          session={sessions.find((s) => s.id === part.sessionId)}
-        />
+        <PartSession sessionId={part.sessionId} session={session} />
       </PartRow>
     );
   };

@@ -67,6 +67,15 @@ export async function stubTaskSlots(context, { patchGet, patchHosts, remoteHostI
   const onMac = { workerHostId: remoteHostId };
   // #4629 — a feature build whose orchestrator waits while two parts are built.
   const part = (sessionId, title, hostId) => ({ sessionId, key: String(sessionId), title, hostId });
+  const planned = (sessionId, title, state) => ({
+    key: String(sessionId),
+    title,
+    state,
+    issueNumber: null,
+    sessionId,
+    prNumber: null,
+    prUrl: null,
+  });
   const onLocal = (sessionId) => ({ status: "in_progress", workerHostId: "local", sessionId });
   // By title. The orbit-api row has two: the seed's, then its GitHub issue's once synced.
   const changes = {
@@ -74,6 +83,12 @@ export async function stubTaskSlots(context, { patchGet, patchHosts, remoteHostI
       ...onMac,
       featureMode: true,
       featureWorkerIdle: true,
+      // One running part in review, one idle part still being built.
+      featureParts: [
+        planned(9003, "Limit store and counters", "review"),
+        planned(9004, "Login route responses", "working"),
+        planned(9005, "Retry-After header", "working"),
+      ],
       workingParts: [
         part(9003, "Limit store and counters", remoteHostId),
         part(9004, "Login route responses", "local"),

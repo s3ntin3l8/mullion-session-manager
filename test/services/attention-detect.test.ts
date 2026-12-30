@@ -100,6 +100,8 @@ describe("classifyActivityFromTitle", () => {
   it("reads 'working' from an explicit status word", () => {
     expect(classifyActivityFromTitle("Thinking…", "claude")).toBe("working");
     expect(classifyActivityFromTitle("opencode: Generating", "opencode")).toBe("working");
+    // mcode: the task summary must not override the leading status.
+    expect(classifyActivityFromTitle("Working | Fix ready state | MCode", "mcode")).toBe("working");
   });
 
   it("reads 'working' from a trailing ellipsis", () => {
@@ -109,6 +111,7 @@ describe("classifyActivityFromTitle", () => {
   it("reads 'idle' from an explicit status word", () => {
     expect(classifyActivityFromTitle("Waiting for input", "claude")).toBe("idle");
     expect(classifyActivityFromTitle("Ready", "opencode")).toBe("idle");
+    expect(classifyActivityFromTitle("Done | Fix loading spinner… | MCode", "mcode")).toBe("idle");
   });
 
   it("returns null for a plain shell title, leaving the caller's own heuristic to decide", () => {

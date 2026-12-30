@@ -1,12 +1,12 @@
-// #4623 — a board card's lines about a feature build: its strip, the part being
-// built and the stop it waits at; on a planned one, its start button; on a
+// #4623 — a board card's lines about a feature build: its strip, the running
+// parts and the stop it waits at; on a planned one, its start button; on a
 // sub-issue one holds, the build it waits for.
 import type { MouseEvent } from "react";
 import type { Task } from "../api/index.js";
 import {
-  featureBuildingText,
   featurePartCount,
   featureProgress,
+  featureRunningText,
   featureStopText,
   heldText,
 } from "../featureBuild.js";
@@ -37,13 +37,13 @@ export function FeatureBuildCardLines({
     );
   }
   if (!task.featureMode) return <PlannedBuild task={task} />;
-  const building = featureBuildingText(task.featureParts);
+  const running = featureRunningText(task.workingParts);
   const stop = featureStopText(task);
   return (
     <>
-      {building && (
-        <div className="task-card-feature task-card-feature-building" title={building}>
-          {building}
+      {running && (
+        <div className="task-card-feature task-card-feature-running" title={running}>
+          {running}
         </div>
       )}
       {stop && (

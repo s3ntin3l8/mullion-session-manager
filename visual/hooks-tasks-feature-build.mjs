@@ -12,7 +12,10 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
   const get = async (path) => (await context.request.get(`${demoUrl}${path}`)).json();
   const orbit = (await get("/api/projects")).find((p) => p.name === "orbit-api");
   if (!orbit) throw new Error("tasks-feature-build: could not find orbit-api project");
-  const [session] = await get("/api/sessions");
+  const sessions = await get("/api/sessions");
+  const [session] = sessions;
+  // The running part's session, so its dot reads as one in a turn.
+  const busy = sessions.find((s) => s.sessionStatus === "working") ?? session;
   const createdRes = await context.request.post(`${demoUrl}/api/demo/fixtures/tasks`, {
     data: {
       projectId: orbit.id,
@@ -85,8 +88,12 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
       part("model", "Store the schedules", "merged", 41, 51, 9001),
       part("form", "Schedule form", "merged", 42, 52, 9002),
       part("runner", "Run due exports", "merged", null, 53, 9003),
-      part("email", "Send the export by email", "review", 43, 54, session?.id ?? null),
+      part("email", "Send the export by email", "review", 43, 54, busy?.id ?? null),
+      part("retention", "Prune old runs", "working", null, null),
       part("history", "List past runs", "planned", 44, null),
+    ],
+    workingParts: [
+      { sessionId: busy?.id, key: "email", title: "Send the export by email", hostId: "local" },
     ],
   };
   const held = {

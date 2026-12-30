@@ -65,6 +65,11 @@ const WORKING_TITLE_PATTERN = /working|thinking|processing|generating|running|co
 // which is a separate signal.
 const IDLE_TITLE_PATTERN = /waiting|idle|prompt|done|ready/i;
 
+// mcode's `<status> | <task summary> | MCode`: the summary is free text, so only
+// the captured status is judged. The words are mcode's own title map.
+const MCODE_TITLE =
+  /^(Ready|Working|Needs approval|Needs input|Needs login|Done|Failed|Stopped|Error) \| .* \| MCode$/;
+
 /**
  * Best-effort read of "working" / "idle" from a session's terminal title.
  * Returns null when the title doesn't match either pattern — e.g. a plain
@@ -77,11 +82,12 @@ export function classifyActivityFromTitle(
   _command: string,
 ): "working" | "idle" | null {
   if (title === null) return null;
+  const status = MCODE_TITLE.exec(title)?.[1] ?? title;
   // Idle words take precedence: WORKING_TITLE_PATTERN's trailing-ellipsis
   // check would otherwise match a title like "Waiting..." and misreport it
   // as "working" even though the word itself says idle.
-  if (IDLE_TITLE_PATTERN.test(title)) return "idle";
-  if (WORKING_TITLE_PATTERN.test(title)) return "working";
+  if (IDLE_TITLE_PATTERN.test(status)) return "idle";
+  if (WORKING_TITLE_PATTERN.test(status)) return "working";
   return null;
 }
 

@@ -808,7 +808,7 @@
 .task-card-feature-strip.is-waiting .task-card-feature-bar > span {
   background: var(--status-warn-border);
 }
-.task-card-feature-building {
+.task-card-feature-running {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
