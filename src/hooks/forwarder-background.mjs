@@ -30,6 +30,9 @@ export async function runBackgroundStop({ socketPath, token, messages, ownerPid,
   // has gone. Check during backoff AND during a socket attempt. Exiting
   // this standalone worker releases both timers and sockets immediately.
   const checkOwner = () => {
+    // Windows: the parent is the Git Bash `sh` that ran the hook shim, which
+    // is gone as soon as the hook returns. The retry bound is the only limit.
+    if (process.platform === "win32") return;
     try {
       if (!Number.isInteger(ownerPid) || ownerPid <= 1) process.exit(0);
       process.kill(ownerPid, 0);

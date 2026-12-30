@@ -1,10 +1,17 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { spawnSync } from "node:child_process";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { spawn, spawnSync } from "node:child_process";
+import net from "node:net";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { buildMcodeHooksJson } from "../../src/services/hook-adapters/mcode.js";
+import {
+  buildMcodeHookHandoff,
+  buildMcodeHooksJson,
+  buildMcodePermissionHooksJson,
+} from "../../src/services/hook-adapters/mcode.js";
+import { resolveWindowsSh } from "../../src/services/hook-adapters/forwarder-shim.js";
+import type { HookAdapterContext } from "../../src/services/hook-adapters/types.js";
 
 // The shim is a plain POSIX shell script (like forwarder-shim.sh), so it is
 // exercised by RUNNING it — with a stub forwarder standing in for Mullion's
@@ -87,58 +94,6 @@ describe("mcode-hook-shim.sh", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("resolves the socket + token from the handoff file and runs the forwarder", () => {
-    writeFileSync(
-      path.join(tmpDir, "mullion-hook.json"),
-      JSON.stringify({
-        socket: "/tmp/hooks.sock",
-        token: "tok-abc",
-        forwarderPath,
-        nodePath: process.execPath,
-      }),
-    );
-
-    const result = runShim({ env: { TMPDIR: tmpDir } });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain('"decision":"allow"');
-  });
-
-  it("runs the EXACT command the plugin declares, through sh -c", () => {
-    // The end-to-end guard for the bug class this PR hit: a hook command that
-    // cannot run fails SILENTLY (the hook is simply never delivered), so the
-    // command string is verified by EXECUTING it, the way mcode's runner does
-    // (mcode shells out to `sh -c <command>`).
-    //
-    // The first version of this plugin's command was
-    //   "<node>" "<shim>.sh" mcode <Event>
-    // which asks node to load a POSIX shell script — node rejects it with
-    // ERR_UNKNOWN_FILE_EXTENSION, and because the shim's own fail-open path
-    // never starts, EVERY mcode hook was disabled.
-    writeFileSync(
-      path.join(tmpDir, "mullion-hook.json"),
-      JSON.stringify({
-        socket: "/tmp/hooks.sock",
-        token: "tok-abc",
-        forwarderPath,
-        nodePath: process.execPath,
-      }),
-    );
-
-    const hooks = JSON.parse(buildMcodeHooksJson(SHIM_PATH));
-    const command: string = hooks.hooks.SessionStart[0].hooks[0].command;
-
-    // The declared command must not name node (the shim is not a JS module).
-    expect(command).not.toContain("node");
-
-    const result = runShim({ env: { TMPDIR: tmpDir }, commandLine: command });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain('"decision":"allow"');
-    // The forwarder must have been reached with the agent + event argv.
-    expect(result.stderr).toContain("ARGV=mcode,SessionStart");
-    expect(result.stderr).toContain("SOCKET=/tmp/hooks.sock");
-    expect(result.stderr).toContain("TOKEN=tok-abc");
-  });
-
   it("re-exports the .wt worktree-convention flag from the handoff (issue #1979)", () => {
     const write = (worktreesInDotWt?: string) =>
       writeFileSync(
@@ -172,27 +127,6 @@ describe("mcode-hook-shim.sh", () => {
     expect(result.stdout.trim()).toBe("{}");
   });
 
-  it("passes the agent + event argv through to the forwarder", () => {
-    // The plugin's command line is `<node> <shim> mcode <Event>`. The shim
-    // must forward those trailing arguments verbatim — the forwarder reads
-    // them as `<agent> <kind>` and drops the hook if either is missing.
-    writeFileSync(
-      path.join(tmpDir, "mullion-hook.json"),
-      JSON.stringify({
-        socket: "/tmp/hooks.sock",
-        token: "tok-abc",
-        forwarderPath,
-        nodePath: process.execPath,
-      }),
-    );
-    const result = runShim({ env: { TMPDIR: tmpDir }, argv: ["mcode", "PostToolUse"] });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain('"decision":"allow"');
-    expect(result.stderr).toContain("ARGV=mcode,PostToolUse");
-    expect(result.stderr).toContain("SOCKET=/tmp/hooks.sock");
-    expect(result.stderr).toContain("TOKEN=tok-abc");
-  });
-
   it("fails open when the forwarder path is missing", () => {
     writeFileSync(
       path.join(tmpDir, "mullion-hook.json"),
@@ -213,24 +147,6 @@ describe("mcode-hook-shim.sh", () => {
     const result = runShim({ env: { TMPDIR: tmpDir } });
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe("{}");
-  });
-
-  it("finds the handoff file purely through TMPDIR", () => {
-    // mcode's hook child env is a whitelist that DROPS every MULLION_* var,
-    // so TMPDIR is the ONLY channel the shim has — the file has to be at
-    // $TMPDIR/mullion-hook.json and nothing else may be consulted.
-    writeFileSync(
-      path.join(tmpDir, "mullion-hook.json"),
-      JSON.stringify({
-        socket: "/tmp/tmpdir.sock",
-        token: "tok-tmpdir",
-        forwarderPath,
-        nodePath: process.execPath,
-      }),
-    );
-    const result = runShim({ env: { TMPDIR: tmpDir } });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain('"decision":"allow"');
   });
 
   it("ignores a MULLION_MCODE_HOOK_FILE pointing elsewhere (mcode strips it)", () => {
@@ -266,3 +182,89 @@ describe("mcode-hook-shim.sh", () => {
     expect(result.stdout).toContain('"decision":"allow"');
   });
 });
+
+// mcode's two shells (issue #4897): `sh -c` for the CLAUDE-format plugin, and the
+// platform shell (`cmd.exe` on Windows) for the CODEX-format one.
+const sh = process.platform === "win32" ? resolveWindowsSh() : "sh";
+
+describe.skipIf(spawnSync(sh, ["-c", "true"]).status !== 0)(
+  "mcode hook command, end to end",
+  () => {
+    // Every event the two plugins register, with a payload the forwarder sends on.
+    const EVENTS: Record<string, object> = {
+      SessionStart: { source: "startup" },
+      UserPromptSubmit: { prompt: "hi" },
+      PreToolUse: { tool_name: "ExitPlanMode", tool_input: { plan: "p" } },
+      PostToolUse: { tool_name: "Bash", tool_input: { command: "ls" }, tool_response: {} },
+      Stop: {},
+      SessionEnd: { reason: "other" },
+      PermissionRequest: { tool_name: "Bash", tool_input: { command: "ls" } },
+    };
+
+    it.each(["win32", ...(process.platform === "win32" ? [] : ["linux"])] as NodeJS.Platform[])(
+      "delivers every registered event with the %s command",
+      async (platform) => {
+        // A space in the path, like a Windows user profile.
+        const dir = mkdtempSync(path.join(os.tmpdir(), "mcode e2e-"));
+        const socketPath =
+          process.platform === "win32"
+            ? `\\\\.\\pipe\\mcode-e2e-${process.pid}`
+            : path.join(dir, "h.sock");
+        let received = "";
+        const server = net.createServer((socket) => {
+          socket.on("error", () => {});
+          socket.on("data", (chunk) => {
+            received += chunk;
+            if (String(chunk).includes('"kind"')) {
+              socket.end(`${JSON.stringify({ type: "ack", decision: "approved" })}\n`);
+            }
+          });
+        });
+        await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+        try {
+          writeFileSync(
+            path.join(dir, "mullion-hook.json"),
+            buildMcodeHookHandoff(
+              { hookSocketPath: socketPath, hookToken: "tok-e2e" } as HookAdapterContext,
+              path.join(here, "..", "..", "src", "hooks", "forwarder.mjs"),
+              process.execPath,
+            ),
+          );
+          // What mcode's env whitelist leaves; on Windows without Git's tools.
+          const env = {
+            PATH:
+              process.platform === "win32"
+                ? `${process.env.SystemRoot}\\System32`
+                : process.env.PATH,
+            SystemRoot: process.env.SystemRoot,
+            TMPDIR: dir,
+          };
+          const claude = JSON.parse(buildMcodeHooksJson(SHIM_PATH, platform)).hooks;
+          const codex = JSON.parse(buildMcodePermissionHooksJson(SHIM_PATH, platform)).hooks;
+          expect(Object.keys({ ...claude, ...codex }).sort()).toEqual(Object.keys(EVENTS).sort());
+          for (const [event, payload] of Object.entries(EVENTS)) {
+            // The win32 Stop command has no `exec`: only on Windows does the
+            // Stop worker survive the hook shell's exit.
+            if (event === "Stop" && platform === "win32" && process.platform !== "win32") continue;
+            received = "";
+            const command: string = (claude[event] ?? codex[event])[0].hooks[0].command;
+            const child = claude[event]
+              ? spawn(sh, ["-c", command], { env })
+              : spawn(command, { env, shell: true });
+            child.stdin.end(JSON.stringify(payload));
+            await new Promise((resolve) => child.on("close", resolve));
+            // Stop is delivered by a detached worker that outlives the command.
+            await vi.waitFor(() => expect(received, event).toContain('"kind"'), {
+              timeout: 10_000,
+            });
+            expect(received, event).toContain('"token":"tok-e2e"');
+          }
+        } finally {
+          server.close();
+          rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+        }
+      },
+      120_000,
+    );
+  },
+);

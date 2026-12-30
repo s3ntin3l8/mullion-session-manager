@@ -1044,25 +1044,22 @@ directory, and in its own format, because mcode's hook-result parser only
 auto-applies an "allow" unconditionally for a CODEX-format plugin (the
 permission paragraph below has the detail).
 
-**Mullion's mcode support is POSIX-only, and is not claimed to work on
-Windows.** Its hook path is a shell script — `src/hooks/mcode-hook-shim.sh`,
-`#!/bin/sh` — and mcode runs a hook command through `sh -c` (the Claude-format
-path, pinned in-repo at `src/services/hook-adapters/mcode.ts:406`); every hook
-shim in `src/hooks/` is POSIX, and the tree has no `.cmd` or `.ps1` shim at all.
-Independently of that, mcode's **CODEX** plugin dialect runs a hook command
-through `cmd.exe` on Windows rather than a POSIX shell — read out of mcode's
-own bundle, not assumed: 0.6.13's `chunks/chunk-7ONY7WH4.js` and the same
-shape in 0.6.12's `chunks/chunk-47KWM23C.js` both resolve a hook's spawn
-shape like this. A `CLAUDE`-format plugin's command runs through `sh -c` (or
-Git Bash / PowerShell on Windows). But a **non-`CLAUDE`** `sourceFormat` —
-which is what a CODEX plugin is — falls through to `{shell: true}`, which is
-Node's "run it through the platform's default shell": `cmd.exe` on Windows. A
-CODEX plugin cannot ask for anything else: its hook schema accepts neither a
-`shell` key nor an `args` key (both are `CLAUDE`-only), so `{shell: true}` is
-the only shape it can take. So on Windows the CODEX plugin's
-`PermissionRequest` would be launched by `cmd.exe`, and mcode's plugin-format
-support is unverified there. That leaves it unsupported on Windows — a
-different claim from _known-broken_, and the honest one.
+**On Windows the hook command names Git for Windows' `sh.exe` itself** (issue
+#4897). mcode runs a `CLAUDE`-format plugin's command through Git Bash's
+`bash -c` (PowerShell when there is no Git Bash), and a CODEX-format one, which
+is where `PermissionRequest` lives, through `{shell: true}`, so `cmd.exe`. Both
+read the same `"<sh.exe>" "<shim>" mcode <Event> || echo {}`, the command agy
+gets; on POSIX the command is the shim's quoted path, run through its shebang.
+The handoff is JSON, so the shim undoes the backslash escapes of the named pipe
+and the `C:\` paths, and it adds `/usr/bin` to `PATH` because `sh.exe` started
+from `cmd.exe` does not have it. The detached `Stop` worker does not watch its
+parent on Windows, where that is the hook's own `sh`; its retry bound is the
+limit. Git for Windows is required: without it no mcode hook is delivered.
+
+What was verified: the generated commands run through `sh -c` and `cmd.exe`
+against a test named pipe (`test/hooks/mcode-hook-shim.test.ts`). The shell
+mcode picks was read from mcode 0.9.4's bundle. **A live mcode run on Windows
+is still to be done by a person.**
 
 **That makes mcode 0.6.12 the floor.** The CODEX plugin format and the
 format-aware auto-approval mapping are both present in **0.6.12**'s own bundle
