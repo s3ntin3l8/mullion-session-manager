@@ -2267,8 +2267,8 @@
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
-        { "click": "role=button[name=\"New session\"] >> nth=0" },
-        { "click": "role=radio[name=/MiniMax Code/]" },
+        { "click": ".project-add-session >> nth=0" },
+        { "click": "role=radio[name=/mcode/]" },
         { "click": "role=combobox[name=\"Host\"]" },
         { "waitFor": "role=option[name=/no mcode/]" },
         { "wait": 800 }

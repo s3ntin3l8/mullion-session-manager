@@ -6,9 +6,10 @@
 // A sibling of hooks.mjs, which is at the file-length limit.
 const CHECKED_AT = "2026-10-01T09:00:00.000Z";
 
-const agent = (bin, title) => ({
+// Titled by its binary, as detection titles it.
+const agent = (bin) => ({
   id: `agent:${bin}`,
-  title,
+  title: bin,
   command: bin,
   kind: "agent",
   available: true,
@@ -24,14 +25,14 @@ const withClis = (host, clis) => ({
 });
 
 export async function stubLauncherCli(context, { patchGet, patchHosts, remoteHostId }) {
-  const local = [agent("claude", "Claude Code"), agent("codex", "Codex")];
+  const local = [agent("claude"), agent("codex")];
   await patchHosts(context, (hosts) =>
     hosts.map((host) => {
       if (host.isLocal) return withClis(host, local);
       if (host.id !== remoteHostId) return host;
       return withClis(
         { ...host, health: "online", capacity: hosts.find((h) => h.isLocal).capacity },
-        [agent("claude", "Claude Code"), agent("mcode", "MiniMax Code")],
+        [agent("claude"), agent("mcode")],
       );
     }),
   );
