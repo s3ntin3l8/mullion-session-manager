@@ -399,6 +399,14 @@ function LauncherNewSession({
       ? defaultLaunchWorkspaceId(workspaces, activeWorkspaceId, target?.id ?? null)
       : activeWorkspaceId);
   const launchTarget = useLaunchTarget(target, sessions);
+  // Mounted once per open. The store's hosts are otherwise only as fresh as
+  // the last load, and a CLI installed since then would stay blocked here.
+  useEffect(() => {
+    void useDashboardStore
+      .getState()
+      .refreshHosts()
+      .catch(() => {});
+  }, []);
   const { launchers: ownLaunchers, loaded } = useProjectLaunchers(target?.id ?? null);
   const isRepo = useDashboardStore((s) => !!target && s.gitStatuses[target.id] != null);
   const { launchers, foundOn } = useMemo(

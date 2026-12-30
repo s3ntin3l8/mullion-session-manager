@@ -82,6 +82,7 @@ beforeEach(() => {
     "GET /api/mcode/models": empty,
     "GET /api/grok/models": empty,
     "GET /api/sessions": empty,
+    "GET /api/hosts": empty,
     "GET /api/server-info": () => jsonResponse(200, { features: { browser: true } }),
     "POST /api/sessions": ({ init }) => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;

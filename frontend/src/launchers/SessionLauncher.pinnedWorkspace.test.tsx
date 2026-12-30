@@ -104,6 +104,7 @@ describe("SessionLauncher — a project pinned to a workspace (phone)", () => {
       "GET /api/mcode/models": empty,
       "GET /api/grok/models": empty,
       "GET /api/sessions": empty,
+      "GET /api/hosts": empty,
       "GET /api/groups": empty,
       "POST /api/sessions": () =>
         jsonResponse(201, { id: 42, projectId: PROJECT.id, command: "bash", status: "active" }),

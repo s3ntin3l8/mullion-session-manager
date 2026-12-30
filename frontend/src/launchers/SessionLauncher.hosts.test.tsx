@@ -45,8 +45,8 @@ let refreshed: () => Response;
 let createSession: () => Response | null;
 let actions: Launcher[];
 
-function setup(hosts: Host[] = [LOCAL, MAC, PI_BOX], project = PROJECT) {
-  useDashboardStore.setState({ projects: [project], hosts });
+function setup(hosts: Host[] = [LOCAL, MAC, PI_BOX], project = PROJECT, stored = hosts) {
+  useDashboardStore.setState({ projects: [project], hosts: stored });
   const empty = () => jsonResponse(200, []);
   const result = mockFetch({
     "GET /api/projects/:id/actions": () => jsonResponse(200, actions),
@@ -115,6 +115,11 @@ describe("SessionLauncher — which hosts have the CLI (#4885)", () => {
     await user.click(screen.getByRole("button", { name: "Launch mcode" }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ command: "mcode", targetHostId: "mac" });
+  });
+
+  it("reads the hosts again on open, so a CLI installed since the last load is offered", async () => {
+    setup([LOCAL, MAC], PROJECT, [LOCAL, host("mac", "mac-mini", ["claude"])]);
+    expect(await screen.findByRole("radio", { name: /mcode\s*on mac-mini/ })).toBeInTheDocument();
   });
 
   it("does not ask the host's PATH for a launcher that names its program by path", async () => {

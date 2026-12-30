@@ -41,6 +41,7 @@ function stubFetch() {
     "GET /api/mcode/models": empty,
     "GET /api/grok/models": empty,
     "GET /api/sessions": empty,
+    "GET /api/hosts": empty,
     "GET /api/groups": empty,
     "POST /api/sessions": ({ init }) => {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
