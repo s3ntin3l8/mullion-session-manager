@@ -6,6 +6,7 @@ import {
   setAssignees,
   closeIssue,
   getIssueState,
+  getIssueSummary,
   getMergedClosingPullRequest,
   createPullRequest,
   findPullRequestByHead,
@@ -167,6 +168,18 @@ describe("github-write service", () => {
       labels: ["mullion-task", "bug"],
       isPullRequest: false,
     });
+  });
+
+  it("getIssueSummary reports sub-issue counts, or null without a summary", async () => {
+    const body = { title: "Epic", state: "open" };
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(200, { ...body, sub_issues_summary: { total: 3 } }))
+      .mockResolvedValueOnce(jsonResponse(200, body));
+    expect(await getIssueSummary("tok", "owner", "repo", 5)).toEqual({
+      ...body,
+      subIssues: { total: 3, completed: 0 },
+    });
+    expect((await getIssueSummary("tok", "owner", "repo", 5)).subIssues).toBeNull();
   });
 
   it("getIssueState maps a 404 to a plain GitHubApiError, not a scope error — a GET 404 means the issue doesn't exist, not a permission problem", async () => {
