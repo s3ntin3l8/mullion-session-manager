@@ -11,6 +11,10 @@ import { broadcastTaskEvent } from "./task-events.js";
 export const FEATURE_HOLD_PREFIX = "Part of the feature build of #";
 const PLANNED_PREFIX = "Planned feature build";
 
+/** Is `reason` either of this hold's two texts? */
+export const isFeatureHoldDetail = (reason: string) =>
+  reason.startsWith(FEATURE_HOLD_PREFIX) || reason.startsWith(PLANNED_PREFIX);
+
 type Db = Pick<FastifyInstance["db"], "select">;
 type Task = typeof tasks.$inferSelect;
 
@@ -120,9 +124,7 @@ export function holdQueuedForFeatureBuild(
   task: typeof tasks.$inferSelect,
 ): string | null {
   const detail = featureBuildHold(app.db, task);
-  const stale = [FEATURE_HOLD_PREFIX, PLANNED_PREFIX].some((p) =>
-    task.failureReason?.startsWith(p),
-  );
+  const stale = isFeatureHoldDetail(task.failureReason ?? "");
   if (detail === null ? !stale : task.failureReason === detail) return detail;
   const written = app.db
     .update(tasks)

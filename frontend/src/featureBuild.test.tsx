@@ -10,6 +10,7 @@ import {
   featureProgress,
   featureWaitingText,
   type FeaturePart,
+  featureControlState,
 } from "./featureBuild.js";
 import { taskNeedsYou } from "./github/taskMasterSummary.js";
 import { FeatureParts, FeatureStopReply } from "./right-sidebar/FeatureBuildSections.js";
@@ -244,6 +245,23 @@ describe("a planned feature build", () => {
     expect(canDoNext(ready)).toBe(false);
     expect(canRetry({ ...planned, status: "failed" }, true)).toBe(false);
     expect(taskNextStep(ready).lead).toContain("Build as one feature");
+  });
+
+  it("offers a cancelled build again on its card", () => {
+    const task = { ...planned, status: "cancelled" as const, branchName: null };
+    seed([task]);
+    render(<FeatureBuildCardLines task={task} onOpenEpic={() => {}} />);
+    expect(screen.getByRole("button", { name: "Build as one feature" })).toBeTruthy();
+    expect(screen.queryByText(/Planned feature build/)).toBeNull();
+  });
+
+  it("leaves a queued resume to the queue", () => {
+    const task = { ...planned, status: "ready" as const, branchName: "b", resumeQueued: true };
+    seed([task]);
+    const { container } = render(<FeatureParts task={task} />);
+    expect(container.innerHTML).toBe("");
+    expect(canClaim(task, true)).toBe(true);
+    expect(featureControlState([task], "o/r", 7).canStart).toBe(false);
   });
 
   it.each<[string, Partial<Task>, boolean, boolean]>([

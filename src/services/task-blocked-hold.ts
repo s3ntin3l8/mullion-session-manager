@@ -2,7 +2,7 @@
 // (task-claim-dispatch.ts), the board and the file-overlap hold read it.
 
 import { isSlotWaitDetail } from "../shared/constants.js";
-import { FEATURE_HOLD_PREFIX } from "./task-feature-hold.js";
+import { isFeatureHoldDetail } from "./task-feature-hold.js";
 import { isQuotaHoldDetail } from "./task-runway-hold.js";
 
 // Issue #2364 — a hold's reason starts with this, so the card and the clear
@@ -16,7 +16,7 @@ export const UNKNOWN_BLOCKERS_DETAIL = "Waiting to check this task's blockers on
 export function isBlockedHoldDetail(reason: string): boolean {
   return (
     reason === UNKNOWN_BLOCKERS_DETAIL ||
-    reason.startsWith(FEATURE_HOLD_PREFIX) ||
+    isFeatureHoldDetail(reason) ||
     (reason.startsWith(BLOCKED_HOLD_PREFIX) &&
       !isSlotWaitDetail(reason) &&
       !isQuotaHoldDetail(reason))

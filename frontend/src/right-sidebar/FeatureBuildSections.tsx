@@ -7,7 +7,6 @@ import type { Session, Task } from "../api/index.js";
 import {
   featureProgress,
   featureStopText,
-  plannedBuildText,
   PART_GROUPS,
   PART_STATE_TEXT,
   type FeaturePart,
@@ -20,7 +19,7 @@ import { ErrorText } from "../ui/ErrorText.js";
 import { ExternalLinkIcon } from "../ui/icons.js";
 import { Markdown } from "../ui/Markdown.js";
 import { SidebarSection, StatusChip } from "../ui/sidebar/index.js";
-import { FeatureBuildControl } from "../unified-board/FeatureBuildControl.js";
+import { PlannedBuild } from "../unified-board/FeatureBuildControl.js";
 import { safeGithubUrl } from "../needsHuman.js";
 
 const MAX_REPLY = 4_000;
@@ -149,18 +148,7 @@ function PartSession({
 /** The parts of the plan; before there is a build, the offer to start one. */
 export function FeatureParts({ task }: { task: Task }) {
   const sessions = useDashboardStore((s) => s.sessions);
-  const repo = task.htmlUrl?.match(/^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1] ?? null;
-  if (!task.featureMode) {
-    const planned = plannedBuildText(task);
-    if (!repo || task.issueNumber === null || (!planned && task.status !== "cancelled"))
-      return null;
-    return (
-      <div className="task-card-feature">
-        {planned && <span>{planned}</span>}
-        <FeatureBuildControl repo={repo} number={task.issueNumber} />
-      </div>
-    );
-  }
+  if (!task.featureMode) return <PlannedBuild task={task} />;
   const parts = task.featureParts ?? [];
   const progress = featureProgress(parts);
   const issueBase = task.htmlUrl?.replace(/\/\d+$/, "") ?? null;

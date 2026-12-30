@@ -9,10 +9,9 @@ import {
   featureProgress,
   featureStopText,
   heldText,
-  plannedBuildText,
 } from "../featureBuild.js";
 import { needsYouReason } from "../github/taskMasterSummary.js";
-import { FeatureBuildControl } from "./FeatureBuildControl.js";
+import { PlannedBuild } from "./FeatureBuildControl.js";
 import { epicUrl } from "./taskLanes.js";
 
 export function FeatureBuildCardLines({
@@ -37,20 +36,7 @@ export function FeatureBuildCardLines({
       </div>
     );
   }
-  const planned = plannedBuildText(task);
-  if (planned) {
-    const repo = task.htmlUrl?.match(/\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1];
-    return (
-      // The card opens on a click; the button and its dialog must not.
-      <div className="task-card-feature" onClick={(e) => e.stopPropagation()}>
-        <span>{planned}</span>
-        {repo && task.issueNumber !== null && (
-          <FeatureBuildControl repo={repo} number={task.issueNumber} />
-        )}
-      </div>
-    );
-  }
-  if (!task.featureMode) return null;
+  if (!task.featureMode) return <PlannedBuild task={task} />;
   const building = featureBuildingText(task.featureParts);
   const stop = featureStopText(task);
   return (

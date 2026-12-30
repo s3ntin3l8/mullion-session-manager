@@ -50,6 +50,7 @@ const TASK_ROW_COLUMNS = {
   // #4619 — read by the board and by deriveApprovalState.
   featureMode: tasks.featureMode,
   featureWorkerIdle: tasks.featureWorkerIdle,
+  resumeQueued: tasks.resumeQueued,
   // #4629 — raw JSON; withTaskDerived parses it.
   workingPartsRaw: sql<string>`(select json_group_array(json_object(
       'sessionId', sessions.id, 'key', task_parts.key, 'title', task_parts.title,

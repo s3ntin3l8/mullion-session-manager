@@ -16,6 +16,7 @@ import { reviewCapDetail } from "../../src/services/task-review-cap.js";
 import { workerSlotWaitDetail } from "../../src/services/task-worker-slots.js";
 import { CODEX_TRUST_HOLD_DETAIL } from "../../src/services/task-codex-trust-hold.js";
 import { describePreparing } from "../../src/services/checkout-materialize.js";
+import { isBlockedHoldDetail } from "../../src/services/task-blocked-hold.js";
 import { FEATURE_HOLD_PREFIX } from "../../src/services/task-feature-hold.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
@@ -51,6 +52,7 @@ const CASES = [
   ["limit", "the park reason", claimed(RATE_LIMIT_PARK_REASON)],
   ["other", "Codex trust", claimed(CODEX_TRUST_HOLD_DETAIL)],
   ["other", "a part held for its feature build", claimed(`${FEATURE_HOLD_PREFIX}7`)],
+  ["other", "a planned epic", claimed("Planned feature build: use Build as one feature")],
   ["other", "a checkout being prepared", claimed(describePreparing("build-1"))],
   ["other", "a failed attempt", claimed("worktree creation failed")],
   [null, "a ready task that can start", { status: "ready" }],
@@ -68,6 +70,10 @@ const CASES = [
 ] as const;
 
 describe("tasks route: waitKind", () => {
+  it("counts a planned epic's hold as a blocked hold, so it is no file writer", () => {
+    expect(isBlockedHoldDetail("Planned feature build: use Build as one feature")).toBe(true);
+  });
+
   it("names why each task waits, on the list and the detail", async () => {
     const app = await buildTestApp();
     const projectId = await createTaskProject(app, "/tmp/demo-wait-kind", "demo-wait-kind");

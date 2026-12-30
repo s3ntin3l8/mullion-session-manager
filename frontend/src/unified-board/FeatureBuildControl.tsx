@@ -3,13 +3,37 @@
 import { useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../api/index.js";
-import { featureControlState } from "../featureBuild.js";
+import type { Task } from "../api/index.js";
+import { featureControlState, plannedBuildText } from "../featureBuild.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
 import { Button } from "../ui/sidebar/Button.js";
 import { ErrorText } from "../ui/ErrorText.js";
 import { Modal } from "../ui/Modal.js";
 import { ThemedPortal } from "../ui/ThemedPortal.js";
+
+/** A planned epic's line and start button; on a cancelled one, the button alone. */
+export function PlannedBuild({ task }: { task: Task }) {
+  const repo = task.htmlUrl?.match(/\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1];
+  const number = task.issueNumber;
+  const restart = useDashboardStore(
+    (s) =>
+      task.status === "cancelled" &&
+      s.taskMasterEnabled &&
+      !!repo &&
+      number !== null &&
+      featureControlState(s.tasks, repo, number).canStart,
+  );
+  const planned = plannedBuildText(task);
+  if (!planned && !restart) return null;
+  return (
+    // A card opens on a click; the button and its dialog must not.
+    <div className="task-card-feature" onClick={(e) => e.stopPropagation()}>
+      {planned && <span>{planned}</span>}
+      {repo && number !== null && <FeatureBuildControl repo={repo} number={number} />}
+    </div>
+  );
+}
 
 export function FeatureBuildControl({
   repo,

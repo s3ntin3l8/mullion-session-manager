@@ -36,11 +36,17 @@ type EpicCounts = Pick<Task, "featureMode" | "subIssueTotal" | "subIssueComplete
 const openSubCount = (t: Omit<EpicCounts, "featureMode">) =>
   (t.subIssueTotal ?? 0) - (t.subIssueCompleted ?? 0);
 
+type QueueState = Pick<Task, "status" | "resumeQueued">;
+
+const isQueuedResume = (t: Partial<QueueState>) =>
+  !!t.resumeQueued && (t.status === "ready" || t.status === "claimed");
+
 /** An epic with open sub-issues and no build: never run as one ordinary task. */
-const isUnbuiltEpic = (t: EpicCounts) => !t.featureMode && openSubCount(t) > 0;
+const isUnbuiltEpic = (t: EpicCounts & Partial<QueueState>) =>
+  !t.featureMode && !isQueuedResume(t) && openSubCount(t) > 0;
 
 /** Not claimed or retried by itself: a sub-issue a feature build holds, or an unbuilt epic. */
-export const isFeatureHeld = (t: Pick<Task, "featureBuildOf"> & EpicCounts) =>
+export const isFeatureHeld = (t: Pick<Task, "featureBuildOf"> & EpicCounts & Partial<QueueState>) =>
   t.featureBuildOf != null || isUnbuiltEpic(t);
 
 export const heldText = (epic: number) => `Waits for the feature build of #${epic}`;
@@ -49,12 +55,13 @@ export const heldText = (epic: number) => `Waits for the feature build of #${epi
 export const heldReason = (t: Pick<Task, "featureBuildOf">) =>
   t.featureBuildOf != null ? heldText(t.featureBuildOf) : "Start it with Build as one feature";
 
-const isUnstarted = (t: Pick<Task, "status" | "sessionId">) =>
-  t.status === "backlog" || t.status === "ready" || (t.status === "claimed" && !t.sessionId);
+const isUnstarted = (t: QueueState & Pick<Task, "sessionId">) =>
+  !isQueuedResume(t) &&
+  (t.status === "backlog" || t.status === "ready" || (t.status === "claimed" && !t.sessionId));
 
 /** An epic waiting for a person to build it: "Planned feature build · …", else null. */
 export function plannedBuildText(
-  t: EpicCounts & Pick<Task, "status" | "sessionId" | "archivedAt">,
+  t: EpicCounts & QueueState & Pick<Task, "sessionId" | "archivedAt">,
 ): string | null {
   if (!isUnbuiltEpic(t) || !isUnstarted(t) || t.archivedAt) return null;
   const open = openSubCount(t);

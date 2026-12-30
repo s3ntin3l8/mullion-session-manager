@@ -17,6 +17,8 @@ export interface TaskWorkerSlot {
 export interface TaskFeatureSlots {
   /** A feature build whose orchestrator has ended its turn and holds no slot. */
   featureWorkerIdle?: boolean;
+  /** A branch a worker has been on, queued again. Stale once the task ends. */
+  resumeQueued?: boolean;
   /** #4629 — a feature build's part children that hold a slot now. */
   workingParts?: TaskWorkingPart[];
   /** #4623 — the parts of a feature build's plan, in plan order. */
