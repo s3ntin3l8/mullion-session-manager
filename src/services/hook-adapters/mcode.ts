@@ -397,8 +397,10 @@ function mcodeHookEntry(
     hooks: [
       {
         type: "command" as const,
-        // Stop hands delivery to a detached worker. Replace the hook shell
-        // so the forwarder can monitor the agent's PID across that handoff.
+        // Stop hands delivery to a detached worker. On POSIX, replace the hook
+        // shell so the forwarder can monitor the agent's PID across that
+        // handoff. The Windows command has no `exec`: the worker checks no
+        // owner there and only the retry bound stops it.
         command:
           platform === "win32"
             ? forwarderHookCommand(MCODE_ADAPTER_NAME, event, shimPath, platform)
@@ -419,8 +421,9 @@ function mcodeHookEntry(
         // Stop delivery needs the full retry bound (~97s in the worst
         // case), which this timeout cannot provide. Issue #3189 hands the
         // complete delivery to a detached worker before returning from the
-        // hook. The `exec` above keeps the agent as its monitored owner;
-        // the worker outlives this hook runner, but stops on agent exit.
+        // hook, and the worker outlives this hook runner. On POSIX the `exec`
+        // above keeps the agent as its monitored owner, so it stops on agent
+        // exit.
         timeout,
       },
     ],

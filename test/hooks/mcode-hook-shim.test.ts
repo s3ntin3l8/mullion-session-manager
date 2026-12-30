@@ -243,6 +243,9 @@ describe.skipIf(spawnSync(sh, ["-c", "true"]).status !== 0)(
           const codex = JSON.parse(buildMcodePermissionHooksJson(SHIM_PATH, platform)).hooks;
           expect(Object.keys({ ...claude, ...codex }).sort()).toEqual(Object.keys(EVENTS).sort());
           for (const [event, payload] of Object.entries(EVENTS)) {
+            // The win32 Stop command has no `exec`: only on Windows does the
+            // Stop worker survive the hook shell's exit.
+            if (event === "Stop" && platform === "win32" && process.platform !== "win32") continue;
             received = "";
             const command: string = (claude[event] ?? codex[event])[0].hooks[0].command;
             const child = claude[event]
