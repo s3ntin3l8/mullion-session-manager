@@ -564,20 +564,6 @@
 /* Settings on phone: fix the fields that overflow a 390px screen. Inline
    widths need !important to lose to. */
 :where(.app[data-tier="phone"]) {
-  .settings-launcher-table {
-    --lch-cols: 16px 9px minmax(0, 96px) minmax(0, 1fr) 36px 56px 36px;
-  }
-  .settings-launcher-head,
-  .settings-launcher-row {
-    gap: 6px;
-  }
-  .settings-launcher-head {
-    padding-left: 8px;
-    padding-right: 8px;
-  }
-  .settings-launcher-row {
-    padding: 10px 8px;
-  }
   .settings-status-matrix {
     grid-template-columns: minmax(0, 1fr) 48px 48px 48px;
   }

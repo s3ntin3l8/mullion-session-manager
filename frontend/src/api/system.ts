@@ -41,7 +41,7 @@ export function normalizeAgentId(id: string): string {
 export const systemApi = {
   listGlobalActions: () => request<Launcher[]>("/api/actions"),
 
-  listAgents: (refresh?: boolean) => request<Agent[]>(`/api/agents${refresh ? "?refresh=1" : ""}`),
+  listAgents: () => request<Agent[]>("/api/agents"),
   getSkipPermissionFlags: () =>
     request<Record<string, string>>("/api/agents/skip-permissions-flags"),
 

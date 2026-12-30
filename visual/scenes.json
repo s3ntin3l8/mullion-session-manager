@@ -2437,6 +2437,41 @@
       }
     },
     {
+      "name": "settings-agents",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop", "phone"],
+      "steps": [
+        { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
+        {
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"Appearance\")"
+        },
+        { "click": ".settings-nav-item:has-text(\"Agents\")" },
+        { "waitFor": ".cli-row >> nth=0" }
+      ],
+      "settle": 500
+    },
+    {
+      "name": "settings-agents-expanded",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop", "phone"],
+      "steps": [
+        { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
+        {
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"Appearance\")"
+        },
+        { "click": ".settings-nav-item:has-text(\"Agents\")" },
+        { "waitFor": ".cli-row >> nth=0" },
+        { "click": "[data-testid=\"cli-row-codex\"] .cli-disclosure" },
+        {
+          "click": "[data-testid=\"cli-host-codex-c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28\"] button:has-text(\"Check\")"
+        },
+        { "waitFor": "text=Check failed: travel-laptop is unreachable" }
+      ],
+      "settle": 500
+    },
+    {
       "name": "settings-hosts",
       "path": "/",
       "tags": ["check", "audit"],
@@ -2474,6 +2509,12 @@
         },
         {
           "waitFor": "text=\"mac-mini settings\""
+        },
+        {
+          "click": "summary:has-text(\"Details: folders\")"
+        },
+        {
+          "click": "text=/^codex 0.170.0: Update available/"
         }
       ],
       "settle": 500

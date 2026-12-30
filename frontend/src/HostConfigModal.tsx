@@ -17,6 +17,8 @@ import type { Host, HostConfig } from "./api/index.js";
 import type { HostStatusDisplay } from "./hostStatus.js";
 import type { DashboardState } from "./store/types.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
+import { cliNote, cliStatus, listClis } from "./settings/cliStatus.js";
+import { useDashboardStore } from "./store/index.js";
 import { parseMaxTaskWorkers } from "./settings/sections/maxTaskWorkers.js";
 import { ErrorText } from "./ui/ErrorText.js";
 import { Modal } from "./ui/Modal.js";
@@ -219,19 +221,39 @@ function ReadOnlyField({ label, children }: { label: string; children: ReactNode
   );
 }
 
+/** The host's agent CLIs, in the statuses the Agents page shows. */
+function HostClis({ host }: { host: Host }) {
+  const fleet = useDashboardStore((s) => s.hosts);
+  const clis = listClis([host]).filter((cli) => cli.kind === "agent");
+  return (
+    <ReadOnlyField label="Agent CLIs">
+      {clis.length === 0
+        ? host.clis
+          ? "Not installed"
+          : "Not reported"
+        : clis.map((cli) => {
+            const { text, entry } = cliStatus(host, cli.id, fleet);
+            const note = cliNote(entry);
+            return (
+              <span key={cli.id} style={{ display: "block" }}>
+                {[cli.title, entry?.version].filter(Boolean).join(" ")}: {text}
+                {note && ` · ${note.badge}: ${note.text}`}
+              </span>
+            );
+          })}
+    </ReadOnlyField>
+  );
+}
+
 /** What the host reported about itself. Null or absent is "unknown", never "none". */
 function HostReport({ host }: { host: Host }) {
-  const { protocol, sessionEnv: env, agentVersions: versions } = host;
+  const { protocol, sessionEnv: env } = host;
   // The wire value is runtime data: a newer agent may report an id this build
   // does not know yet, which renders as its raw id.
   const labels: Record<string, string | undefined> = CAPABILITY_LABELS;
   return (
     <>
-      <ReadOnlyField label="Agent CLIs">
-        {(host.agents ?? Object.keys(versions ?? {}))
-          .map((agent) => `${agent} ${versions?.[agent] ?? "version unknown"}`)
-          .join(", ") || "unknown"}
-      </ReadOnlyField>
+      <HostClis host={host} />
       <ReadOnlyField label="Capabilities">
         {!host.capabilities
           ? "unknown"

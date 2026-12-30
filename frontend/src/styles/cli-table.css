@@ -1,0 +1,204 @@
+/* Settings → Agents: one expandable row per CLI (#4884). Its width is the
+   settings content column, not the viewport, so the narrow layout is a
+   container query. */
+.cli-table {
+  container: cli-table / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 12px;
+}
+.cli-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.cli-empty {
+  font-size: 0.78125rem;
+  color: var(--dim);
+}
+.cli-head,
+.cli-row-head {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) 76px 44px;
+  grid-template-areas: "name summary skip show";
+  gap: 12px;
+  align-items: center;
+}
+.cli-head {
+  padding: 0 13px;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+  font-weight: 700;
+}
+.cli-head span:nth-child(n + 3) {
+  text-align: center;
+}
+.cli-row {
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+}
+/* The whole head opens the row: the button's ::after covers it, and the
+   toggles sit above that. */
+.cli-row-head {
+  position: relative;
+  padding: 10px 13px;
+}
+.cli-disclosure {
+  grid-area: name;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.cli-disclosure::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+}
+.cli-disclosure:focus-visible {
+  outline: none;
+}
+.cli-disclosure:focus-visible::after {
+  outline: 2px solid var(--accent-solid);
+}
+.cli-disclosure svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.cli-disclosure[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.cli-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cli-summary {
+  grid-area: summary;
+  font-size: 0.75rem;
+}
+.cli-table .warn {
+  color: var(--y);
+}
+.cli-table .ok {
+  color: var(--g);
+}
+.cli-table .dim {
+  color: var(--dim);
+}
+.cli-toggle {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.cli-toggle-skip {
+  grid-area: skip;
+}
+.cli-toggle-show {
+  grid-area: show;
+}
+.cli-toggle-caption {
+  display: none;
+  font-size: 0.65625rem;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.cli-hosts {
+  list-style: none;
+  margin: 0;
+  padding: 0 13px;
+}
+.cli-hosts > li {
+  border-top: 1px solid var(--border-soft);
+  padding: 9px 0;
+}
+.cli-host {
+  display: grid;
+  grid-template-columns: 150px 64px minmax(0, 1fr) auto;
+  grid-template-areas: "name version status check";
+  gap: 4px 12px;
+  align-items: start;
+  font-size: 0.75rem;
+}
+.cli-host-name {
+  grid-area: name;
+  overflow-wrap: anywhere;
+}
+.cli-host-down,
+.cli-host-note,
+.cli-host-path {
+  display: block;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.cli-host-path {
+  font-family: "Geist Mono", monospace;
+  font-size: 0.6875rem;
+}
+.cli-host-version {
+  grid-area: version;
+}
+.cli-host-status {
+  grid-area: status;
+  min-width: 0;
+}
+.cli-host-check {
+  grid-area: check;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.cli-host-age {
+  color: var(--dim);
+  white-space: nowrap;
+}
+.cli-fold button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+@container cli-table (max-width: 540px) {
+  .cli-head {
+    display: none;
+  }
+  .cli-row-head {
+    grid-template-columns: minmax(0, 1fr) auto 44px;
+    grid-template-areas:
+      "name skip show"
+      "summary summary summary";
+    row-gap: 6px;
+  }
+  .cli-toggle-caption {
+    display: block;
+  }
+  .cli-host {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name version"
+      "status status"
+      "check check";
+  }
+  .cli-host-check {
+    justify-content: space-between;
+  }
+}

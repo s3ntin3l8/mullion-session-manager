@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { DetectedAgent } from "../../src/shared/types.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -465,6 +466,17 @@ describe("HostConfigModal — settings that save as they are made", () => {
   });
 });
 
+const cli = (bin: string, over: Partial<DetectedAgent> = {}): DetectedAgent => ({
+  id: `agent:${bin}`,
+  title: bin,
+  command: bin,
+  kind: "agent",
+  available: true,
+  path: `/usr/bin/${bin}`,
+  emits: [],
+  ...over,
+});
+
 describe("HostConfigModal — what the host reported", () => {
   beforeEach(() => vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig()));
 
@@ -472,8 +484,8 @@ describe("HostConfigModal — what the host reported", () => {
     render(
       <Dialog
         id="h1"
-        agents={["claude", "codex"]}
-        agentVersions={{ claude: "2.1.331" }}
+        clis={[cli("claude", { version: "2.1.331" }), cli("codex", { hookTrust: "pending" })]}
+        latestCliVersions={{ claude: "2.1.331" }}
         // A newer agent may report an id this build has no label for.
         capabilities={["xcode", "future-cap"] as unknown as Host["capabilities"]}
         protocol={{
@@ -492,7 +504,8 @@ describe("HostConfigModal — what the host reported", () => {
         }}
       />,
     );
-    expect(screen.getByText("claude 2.1.331, codex version unknown")).toBeInTheDocument();
+    expect(screen.getByText("claude 2.1.331: Up to date")).toBeInTheDocument();
+    expect(screen.getByText(/^codex: Latest version unknown · trust pending/)).toBeInTheDocument();
     expect(screen.getByText("Xcode, future-cap")).toBeInTheDocument();
     expect(screen.getByText("v1")).toBeInTheDocument();
     expect(screen.getByText(/Interactive resolve: not applicable \(Windows\)/)).toHaveTextContent(
@@ -502,8 +515,14 @@ describe("HostConfigModal — what the host reported", () => {
   });
 
   it("reads missing reports as unknown, not as none", () => {
-    render(<Dialog id="h1" agents={undefined} capabilities={null} sessionEnv={null} />);
-    expect(screen.getAllByText("unknown")).toHaveLength(3);
+    render(<Dialog id="h1" clis={null} capabilities={null} sessionEnv={null} />);
+    expect(screen.getByText("Not reported")).toBeInTheDocument();
+    expect(screen.getAllByText("unknown")).toHaveLength(2);
     expect(screen.getByText("not reported")).toBeInTheDocument();
+  });
+
+  it("reads a host with no CLI as not installed", () => {
+    render(<Dialog id="h1" clis={[cli("claude", { available: false, path: null })]} />);
+    expect(screen.getByText("claude: Not installed")).toBeInTheDocument();
   });
 });
