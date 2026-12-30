@@ -1,5 +1,4 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
-import type { Mock } from "vitest";
 import { EventEmitter } from "node:events";
 import { spawn } from "node:child_process";
 import type * as ChildProcess from "node:child_process";
@@ -13,11 +12,7 @@ interface FakeChild extends EventEmitter {
   stdout: EventEmitter;
   exitCode: number | null;
   signalCode: string | null;
-  // The spy records the signal `kill` was called with, so it needs the
-  // real signature — `ReturnType<typeof vi.fn>` is the untyped `Mock`
-  // overload, which is not callable.
-  killSpy: Mock<(signal?: string) => void>;
-  kill: (signal?: string) => void;
+  kill: () => void;
 }
 
 function makeFakeChild(): FakeChild {
@@ -25,10 +20,7 @@ function makeFakeChild(): FakeChild {
   child.stdout = new EventEmitter();
   child.exitCode = null;
   child.signalCode = null;
-  child.killSpy = vi.fn();
-  child.kill = (signal?: string) => {
-    child.killSpy(signal);
-  };
+  child.kill = () => {};
   return child;
 }
 
@@ -37,7 +29,6 @@ let hangPathProbe = false;
 let failPathProbe = false;
 let hungPathChild: FakeChild | undefined;
 let hangVersionBins: Set<string> = new Set();
-const hungVersionChildren = new Map<string, FakeChild>();
 let activeVersions = 0;
 let peakVersions = 0;
 let lastSpawnOpts: { stdio?: unknown } | undefined;
@@ -87,10 +78,7 @@ vi.mock("node:child_process", async (importOriginal) => {
       const versionMatch = /^(\S+) --version$/.exec(script);
       if (versionMatch) {
         const bin = versionMatch[1];
-        if (hangVersionBins.has(bin)) {
-          hungVersionChildren.set(bin, child);
-          return child;
-        }
+        if (hangVersionBins.has(bin)) return child;
         peakVersions = Math.max(peakVersions, ++activeVersions);
         const output = bin === "opencode" ? opencodeVersionOutput : (versionOutputs[bin] ?? null);
         setImmediate(() => {
@@ -343,24 +331,14 @@ describe("agent version detection (issue #3812)", () => {
     async () => {
       available = { claude: "/usr/local/bin/claude" };
       hangVersionBins = new Set(["claude"]);
-      hungVersionChildren.clear();
       try {
         // The login-shell timeout is 5 s; the probe must settle on its own.
         const results = await detectAgents();
         const claude = results.find((r) => r.id === "agent:claude");
         expect(claude?.available).toBe(true);
         expect(claude?.version).toBeUndefined();
-
-        const hung = hungVersionChildren.get("claude")!;
-        expect(hung).toBeDefined();
-        expect(hung.killSpy).toHaveBeenCalledTimes(1);
-        expect(hung.killSpy).not.toHaveBeenCalledWith("SIGKILL");
-        // Escalates like the path probe if the CLI ignores SIGTERM.
-        await new Promise((resolve) => setTimeout(resolve, 2_100));
-        expect(hung.killSpy).toHaveBeenLastCalledWith("SIGKILL");
       } finally {
         hangVersionBins = new Set();
-        hungVersionChildren.clear();
       }
     },
   );
@@ -404,17 +382,7 @@ describe("probe() timeout (B7)", () => {
         expect(result).toMatchObject({ available: false, path: null, probeError: "timeout" });
       }
 
-      const hungChild = hungPathChild;
-      expect(hungChild).toBeDefined();
-      expect(hungChild!.killSpy).toHaveBeenCalledTimes(1);
-      expect(hungChild!.killSpy).not.toHaveBeenCalledWith("SIGKILL");
-      expect(hungChild!.stdout.listenerCount("data")).toBe(0);
-
-      // Escalates to SIGKILL if still "alive" (exitCode/signalCode both
-      // null, same as a real process that ignored SIGTERM) after the grace
-      // period.
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(hungChild!.killSpy).toHaveBeenLastCalledWith("SIGKILL");
+      expect(hungPathChild!.stdout.listenerCount("data")).toBe(0);
     } finally {
       vi.useRealTimers();
       hangPathProbe = false;

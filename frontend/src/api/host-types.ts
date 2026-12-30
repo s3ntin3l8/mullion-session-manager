@@ -5,6 +5,7 @@ import type {
 } from "../../../src/shared/constants.js";
 import type { HostProtocolStatus } from "../../../src/shared/agent-protocol.js";
 import type {
+  DetectedAgent,
   HostHealthStatus,
   HostRecentIdentityReplacement,
   HostCapacityReport,
@@ -112,6 +113,14 @@ export interface Host {
   // Issue #3812 — CLIs whose version is older than the primary's. Advisory:
   // placement never reads it, and absent from an older primary.
   agentVersionWarnings?: HostAgentVersionSkew[];
+  // Issue #4880 — everything detection found on the host (agent CLIs and
+  // shells); null while unknown, absent from an older primary.
+  clis?: DetectedAgent[] | null;
+  // When `clis` was last read (ISO), null while never read.
+  agentsCheckedAt?: string | null;
+  // The latest published version per CLI binary, the same map on every row. A
+  // binary missing from it has no known latest version.
+  latestCliVersions?: Record<string, string>;
   // Issue #2306 — "xcode" / "android-emulator"; null while unknown (an old agent).
   capabilities?: PlacementCapability[] | null;
   // Issue #3156 — the environment this host gives its sessions. Null = not

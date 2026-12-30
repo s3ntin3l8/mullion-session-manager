@@ -1,12 +1,11 @@
 import { runLoginShell, runLoginShellDetailed } from "./login-shell.js";
-import type { LoginShellFailure } from "./login-shell.js";
 import {
   getUserShellEnvStatus,
   invalidateUserShellEnv,
   resolveUserShellEnv,
 } from "./user-shell-env.js";
-import { getCodexHookTrust, type CodexHookTrust } from "./hook-adapters/codex-trust.js";
-import type { HookMessageKind } from "./hook-protocol.js";
+import { getCodexHookTrust } from "./hook-adapters/codex-trust.js";
+import type { DetectedAgent } from "../shared/types.js";
 import { AGENT_CLIS } from "../shared/agent-clis.js";
 import { opencodeVersionWarning } from "./hook-adapters/opencode.js";
 import { getAdapterEmits, getAdapterVersionProbe } from "./hook-adapters/index.js";
@@ -21,46 +20,7 @@ import type { AgentVersionProbe } from "./hook-adapters/types.js";
 // guarantee the command will resolve at spawn time, not just an assumption
 // about what's typically installed.
 
-export type AgentKind = "shell" | "agent";
-
-export interface DetectedAgent {
-  id: string;
-  title: string;
-  command: string;
-  kind: AgentKind;
-  available: boolean;
-  /** Resolved absolute path, or null if not found on PATH. */
-  path: string | null;
-  /** Set when "not found" cannot be trusted, and no earlier good result could
-   * stand in: `available: false` then means "could not be checked", NOT "not
-   * installed". Three causes: the probe timed out (`"timeout"`), it failed to
-   * run (`"error"`), or it ran cleanly but on an unverified PATH because the
-   * interactive-PATH resolve failed transiently (also `"error"`). Omitted for
-   * a probe that ran cleanly on a verified PATH. */
-  probeError?: LoginShellFailure;
-  /** Codex's `/hooks` trust status for Mullion's merged forwarder hooks
-   * (issue #259) — "trusted" | "pending" | "not-installed". Only set for the
-   * "codex" agent; every other agent omits this field entirely. Computed
-   * per-machine (not per-session), so it belongs in this host-level probe
-   * rather than a new route — see getCodexHookTrust(). */
-  hookTrust?: CodexHookTrust;
-  /** The CLI's reported `x.y.z`, probed with its adapter's `versionProbe`
-   * (issue #3812; opencode's was the first, issue #1593). Omitted when the
-   * agent is unavailable, or when the output has no parseable version —
-   * unknown, never "older". */
-  version?: string;
-  /** Set (opencode only) when `version` is older than the adapter's minimum,
-   * so the UI can say why a hosted session would fail to launch. */
-  versionWarning?: string;
-  /** Issue: extend surfaced session statuses — the hook-protocol `kind`s
-   * this agent's launch can ever produce (see the matching HookAgentAdapter's
-   * own `emits` doc comment), so the frontend can hide status legend
-   * entries/filters this agent can never reach. Empty for shells and for a
-   * KNOWN_AGENTS binary with no hook adapter at all (pi), which
-   * reaches only the byte-heuristic working/idle/needs_input/exited
-   * states derived from PTY output, never a hook-confirmed one. */
-  emits: readonly HookMessageKind[];
-}
+export type { DetectedAgent };
 
 // A binary with no adapter (pi) still reports a version through the same
 // login-shell probe; only the invocation/parser is adapter-specific.
@@ -133,7 +93,7 @@ function interactivePathUnverified(): boolean {
 export async function detectAgents(
   previous: readonly DetectedAgent[] = [],
 ): Promise<DetectedAgent[]> {
-  const candidates: Array<{ bin: string; kind: AgentKind }> = [
+  const candidates: Array<{ bin: string; kind: DetectedAgent["kind"] }> = [
     ...KNOWN_SHELLS.map((bin) => ({ bin, kind: "shell" as const })),
     ...KNOWN_AGENTS.map((bin) => ({ bin, kind: "agent" as const })),
   ];
