@@ -160,7 +160,7 @@ describe("New session launcher -> worktree isolation toggle", () => {
 
   // Hermes review, PR #695 — a `defaultBranch` the backend resolved (it
   // verified against a real commit) can still be absent from the flat
-  // `branches` list `listRemoteBranches` returns, e.g. a symbolic-ref
+  // `remoteBranches` list `readProjectRefs` returns, e.g. a symbolic-ref
   // target enumeration doesn't happen to include. A native <select> with a
   // `value` outside its own `<option>`s silently displays its first option
   // instead — this must not happen silently.

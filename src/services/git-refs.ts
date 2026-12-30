@@ -46,7 +46,7 @@ function runGit(cwd: string, args: string[]): Promise<string | null> {
 }
 
 /** Parses `%(upstream:track)`'s bracketed form into ahead/behind/gone —
- * shared by `listBranches` below. Verified against a real repo (see
+ * shared by `readRefs` below. Verified against a real repo (see
  * git-refs.test.ts): "[ahead 3, behind 1]", "[behind 4]", "[gone]", or
  * empty (up to date or no upstream at all). */
 function parseUpstreamTrack(
@@ -87,119 +87,106 @@ async function branchesWithUnpushedTips(cwd: string): Promise<Set<string> | null
 }
 
 /**
- * Lists local branches (`git for-each-ref refs/heads`), marking whichever one
- * HEAD points at, plus the free upstream/ahead/behind/relative-date
- * enrichment fields (issue #442 — see GitBranchInfo's own doc comment).
- * Still exactly **one** `for-each-ref` spawn regardless of `opts.detail` —
- * `store.ts`'s `refreshGitRefs` calls this for every project on every 15th
- * live-refresh tick (~60s), so cost per project per minute matters (the
- * plan's own framing). Returns `null` when `cwd` isn't a git repo or `git`
- * itself fails; never throws. Never caches — same "don't amplify a
- * transient failure" lesson as git-status.ts (#160): a caller polling this
- * on an explicit refresh should see a fresh failure resolve on its own next
- * time, not a stale cached null.
+ * Local branches, remote-tracking branches and the default branch from **one**
+ * `for-each-ref`: `store.ts`'s `refreshGitRefs` asks for every project about
+ * once a minute, and each process start blocks the server's main thread.
+ * Returns `null` when `cwd` isn't a git repo or `git` fails; never throws or
+ * caches (a transient failure must not stick, #160).
  *
- * `opts.detail` (issue #442) additionally computes `isMerged` per branch —
- * 1-3 spawns to resolve the default base ref (never `resolveDefaultBaseRef`
- * itself, which runs `git fetch origin` first; a no-fetch fallback chain is
- * shared via `resolveDefaultBaseRefNoFetch` below) plus one `git branch
- * --merged <base>` call. Set only by Source Control's explicit fetch
- * (`?detail=1` on the route), never by the unconditional poll above.
+ * `detail` (issue #442) adds `isMerged`/`mergeState` per branch, one `git
+ * branch --merged` call. Set only by Source Control's explicit fetch.
+ *
+ * Remote branches drop symbolic refs such as `origin/HEAD`, and are sliced
+ * from the full ref name (`%(refname:short)` prints that one as `origin`).
+ *
+ * `defaultBranch` (the base-ref pickers' default) is `origin/HEAD`'s target,
+ * else `origin/main`, else `origin/master`, else `null`. `for-each-ref` leaves
+ * a dangling `origin/HEAD` out, so it falls through to the next candidate.
  */
-export async function listBranches(
-  cwd: string,
-  opts?: { detail?: boolean },
-): Promise<GitBranchInfo[] | null> {
+async function readRefs(cwd: string, detail?: boolean) {
   if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
 
   const output = await runGit(cwd, [
     "for-each-ref",
-    "--format=%(HEAD)%09%(refname:short)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:relative)%09%(objectname)",
+    "--format=%(HEAD)%09%(refname)%09%(refname:short)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:relative)%09%(objectname)%09%(symref)",
     "refs/heads",
+    "refs/remotes",
   ]);
   if (output === null) return null;
 
-  const branches: GitBranchInfo[] = output
-    .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => {
-      const [head, name, upstream, track, relative, sha] = line.split("\t");
+  const branches: GitBranchInfo[] = [];
+  const remoteBranches: string[] = [];
+  const remotes = "refs/remotes/";
+  let originHead = "";
+  for (const line of output.split("\n")) {
+    const [head, ref = "", name, upstream, track, relative, sha, symref] = line.split("\t");
+    if (ref.startsWith("refs/heads/")) {
       const info: GitBranchInfo = { name: name ?? "", isCurrent: head === "*" };
       if (upstream) info.upstream = upstream;
       if (track) Object.assign(info, parseUpstreamTrack(track));
       if (relative) info.lastCommitRelative = relative;
       if (sha) info.sha = sha;
-      return info;
-    })
-    .filter((branch) => branch.name.length > 0);
+      branches.push(info);
+    } else if (ref.startsWith(remotes)) {
+      if (!symref) remoteBranches.push(ref.slice(remotes.length));
+      else if (ref === `${remotes}origin/HEAD`) originHead = symref.slice(remotes.length);
+    }
+  }
+  const defaultBranch =
+    [originHead, "origin/main", "origin/master"].find((c) => remoteBranches.includes(c)) ?? null;
 
-  if (opts?.detail) {
-    const base = await resolveDefaultBaseRefNoFetch(cwd);
-    // A chain that falls through to HEAD means no remote is configured —
-    // suppress isMerged entirely rather than report a misleading "merged
-    // into whatever branch you're standing on" (see GitBranchInfo's doc
-    // comment).
-    if (base !== "HEAD") {
-      const merged = await runGit(cwd, ["branch", "--merged", base, "--format=%(refname:short)"]);
-      if (merged !== null) {
-        const mergedNames = new Set(
-          merged
-            .split("\n")
-            .map((line) => line.trim())
-            .filter((line) => line.length > 0),
-        );
-        const defaultBranchName = base.replace(/^refs\/remotes\//, "").replace(/^origin\//, "");
-        const unpushed = branches.some((b) => b.upstreamGone && !mergedNames.has(b.name))
-          ? await branchesWithUnpushedTips(cwd)
-          : new Set<string>();
-        for (const branch of branches) {
-          branch.isMerged = branch.name !== defaultBranchName && mergedNames.has(branch.name);
-          if (branch.name === defaultBranchName) continue;
-          if (branch.isMerged) branch.mergeState = "ancestor";
-          else if (branch.upstreamGone && unpushed && !unpushed.has(branch.name)) {
-            branch.mergeState = "upstream-gone";
-          }
+  // No remote default means no isMerged at all, rather than a misleading
+  // "merged into whatever branch you're standing on".
+  if (detail && defaultBranch) {
+    const merged = await runGit(cwd, [
+      "branch",
+      "--merged",
+      defaultBranch,
+      "--format=%(refname:short)",
+    ]);
+    if (merged !== null) {
+      const mergedNames = new Set(
+        merged
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0),
+      );
+      const defaultName = defaultBranch.replace(/^origin\//, "");
+      const unpushed = branches.some((b) => b.upstreamGone && !mergedNames.has(b.name))
+        ? await branchesWithUnpushedTips(cwd)
+        : new Set<string>();
+      for (const branch of branches) {
+        branch.isMerged = branch.name !== defaultName && mergedNames.has(branch.name);
+        if (branch.name === defaultName) continue;
+        if (branch.isMerged) branch.mergeState = "ancestor";
+        else if (branch.upstreamGone && unpushed && !unpushed.has(branch.name)) {
+          branch.mergeState = "upstream-gone";
         }
       }
     }
   }
 
-  return branches;
+  return { branches, remoteBranches, defaultBranch };
 }
 
-/**
- * Lists remote-tracking branches (`git for-each-ref refs/remotes`), for the
- * base-ref picker issue #271's promote/launcher-toggle flows offer (the
- * roadmap's "not one hardcoded rule" note — a human present may want to
- * branch off a remote branch, not just a local one). Kept separate from
- * `listBranches` rather than folding into it: Source Control's own "Branches"
- * section already renders `listBranches`' result unchanged, and merging
- * remotes into that shape would silently change what it displays. Drops
- * symbolic refs such as `origin/HEAD` (which `%(refname:short)` would print
- * as a bare `origin`, hence the full ref name). Returns `null` when `cwd`
- * isn't a git repo or `git` itself fails; never throws.
- */
-export async function listRemoteBranches(cwd: string): Promise<string[] | null> {
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
+/** Local branches, with the enrichment fields of GitBranchInfo. */
+export async function listBranches(
+  cwd: string,
+  opts?: { detail?: boolean },
+): Promise<GitBranchInfo[] | null> {
+  return (await readRefs(cwd, opts?.detail))?.branches ?? null;
+}
 
-  const output = await runGit(cwd, [
-    "for-each-ref",
-    "--format=%(refname)%09%(symref)",
-    "refs/remotes",
-  ]);
-  if (output === null) return null;
-
-  return output
-    .split("\n")
-    .map((line) => line.split("\t"))
-    .filter(([ref, symref]) => ref && !symref)
-    .map(([ref]) => ref.slice("refs/remotes/".length));
+/** Everything the branch lists and base-ref pickers read for one checkout. */
+export async function readProjectRefs(cwd: string, opts?: { detail?: boolean }) {
+  const [refs, worktrees] = await Promise.all([readRefs(cwd, opts?.detail), listWorktrees(cwd)]);
+  return refs && worktrees ? { ...refs, worktrees } : null;
 }
 
 /**
  * Resolves the ref a Task Master claim (issue #216) should branch its
  * worktree from, when there's no human present to pick one via the
- * interactive base-ref picker (issue #271's `listRemoteBranches`) — the
+ * interactive base-ref picker (issue #271) — the
  * roadmap's "branch from origin/<default> for the autonomous case" rule.
  * Best-effort `git fetch origin` first so `origin/HEAD`/`origin/main` are
  * current before resolving (origin/HEAD is only written at clone time, so a
@@ -210,12 +197,11 @@ export async function listRemoteBranches(cwd: string): Promise<string[] | null> 
  * HEAD` always accepts for a repo with at least one commit).
  */
 /**
- * The fallback chain shared by `resolveDefaultBaseRef` below and
- * `listBranches`' `isMerged` enrichment (issue #442):
+ * The fallback chain of `resolveDefaultBaseRef` below (`readRefs` above reads
+ * the same one from its own `for-each-ref`):
  * `symbolic-ref refs/remotes/origin/HEAD` -> `origin/main` -> `origin/master`
  * -> `HEAD`. Deliberately does NOT fetch — see `resolveDefaultBaseRef`'s own
- * doc comment for why a network round-trip on every call would be wrong for
- * `listBranches`' on-panel-open caller. Assumes `cwd` has already been
+ * doc comment for the fetching variant. Assumes `cwd` has already been
  * validated (`isSafeAbsolutePath` + `.git` exists) by the caller.
  */
 export async function resolveDefaultBaseRefNoFetch(cwd: string): Promise<string> {
@@ -344,38 +330,6 @@ export async function resolveDefaultBaseRefWithFetch(
 
 export async function resolveDefaultBaseRef(cwd: string): Promise<string> {
   return (await resolveDefaultBaseRefWithFetch(cwd)).ref;
-}
-
-/**
- * The `/api/projects/:id/git-branches` route's variant for the promote and
- * launcher base-ref pickers (issue #271 follow-up): same no-fetch chain as
- * `resolveDefaultBaseRefNoFetch` (this route is on the sidebar's 60s
- * background poll, so a `git fetch` per call is wrong here too — see that
- * function's own doc comment), but returns `null` instead of the literal
- * `"HEAD"` fallback. `"HEAD"` is a fine worktree-creation argument (git
- * always accepts it) but a bad UI default: it isn't a real ref a human would
- * recognize, and surfacing it would prepend an unfamiliar "HEAD" entry to
- * the base-ref dropdown and preselect it. `null` lets callers fall back to
- * the current branch instead, exactly like a repo with no `origin` at all
- * (there's no meaningful way to distinguish "no remote" from "remote
- * present but nothing resolved" here, and callers don't need to).
- */
-export async function resolveDefaultBaseRefForPicker(cwd: string): Promise<string | null> {
-  // CodeQL's js/path-injection flags the existsSync call below since `cwd`
-  // traces back to request.body — the same "real mitigation, not a
-  // CodeQL-recognized sanitizer shape" situation this file's own
-  // resolveDefaultBaseRef/resolveCommitSha (and git-worktree.ts's/
-  // git-branch-delete.ts's own isSafeAbsolutePath-gated calls) already rely
-  // on for this identical query. Dismissed in GHAS as a false positive
-  // rather than reshaping already-verified-safe code to chase a query that
-  // doesn't model manual containment checks as sanitizers (this repo's
-  // codeql.yml has no follow-up step to turn an in-line `codeql[...]`
-  // suppression annotation into an actual Security-tab dismissal, so the
-  // dismissal happens via the API/UI instead — see git-worktree.ts's own
-  // note on this exact pattern).
-  if (!isSafeAbsolutePath(cwd) || !existsSync(path.join(cwd, ".git"))) return null;
-  const resolved = await resolveDefaultBaseRefNoFetch(cwd);
-  return resolved === "HEAD" ? null : resolved;
 }
 
 /**
