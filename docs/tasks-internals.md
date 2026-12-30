@@ -456,10 +456,13 @@ re-registers the hook on every connected project — accepted deferred cost,
 filed as a follow-up rather than bundled in.
 
 **Feature mode (#4619).** `tasks.featureMode` marks an epic's task as the
-build of the whole epic (`task-feature-mode.ts` starts and ends it,
-`task-feature-hold.ts` holds the sub-issues).
+build of the whole epic (`task-feature-mode.ts` starts it, cancelling the task
+ends it, `task-feature-hold.ts` holds the sub-issues).
 
-- `featureBuildHold` is the one predicate. It is read by `enqueueTask` and
+- `featureBuildHold` is the one predicate; the board's list reads the same rule
+  through `featureHolds` (one query for all rows). It also refuses a planned
+  epic itself (open sub-issues, no `featureMode`), except a queued resume of one
+  already running. It is read by `enqueueTask` and
   `enqueueRetry` inside their reservation transaction, by `markDoNext`, by
   the auto-claim loop (`task-epic-claims.ts`, only to stay quiet), and by both dispatch paths, which
   write the text on a queued task (`feature-held`: no slot, no give-up clock)

@@ -15,7 +15,7 @@ import { goSidebarBack } from "../sidebarBack.js";
 import { epicProjectId, isPlainClick } from "../lib/sidebarLinks.js";
 import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import { FeatureParts, FeatureStopReply } from "./FeatureBuildSections.js";
-import { heldText, isFeatureHeld, ORCHESTRATOR, orchestratorStatus } from "../featureBuild.js";
+import { heldText, ORCHESTRATOR, orchestratorStatus } from "../featureBuild.js";
 import { needsYouReason } from "../github/taskMasterSummary.js";
 import { api } from "../api/index.js";
 import type { Session, Task, TaskBlocker } from "../api/types.js";
@@ -479,7 +479,7 @@ export function TaskDetailView({
         }}
       />
 
-      {isFeatureHeld(task) && (
+      {task.featureBuildOf != null && (
         <div className="sc-callout" data-testid="feature-held">
           {task.parentIssueRepo ? (
             <a

@@ -1,3 +1,4 @@
+import { featureHolds, type SubIssueRef } from "./task-feature-hold.js";
 import { epicDoNextAtColumn, projectPriorityColumn } from "./task-queue-columns.js";
 import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
 import type { FastifyInstance } from "fastify";
@@ -61,20 +62,6 @@ const TASK_ROW_COLUMNS = {
       'key', key, 'title', title, 'state', state, 'issueNumber', issue_number,
       'sessionId', session_id, 'prNumber', pr_number, 'prUrl', pr_url))
     from (select * from task_parts where task_parts.task_id = ${tasks.id} order by task_parts.id))`,
-  // #4623 — `featureBuildHold` (task-feature-hold.ts) for a whole list at once.
-  // The epic may be in any project. `project_id in (…)` is always true; it is what
-  // lets SQLite use the (project_id, issue_number) index instead of a scan per row.
-  featureBuildOf: sql<number | null>`(select epic.issue_number from tasks as epic
-    where epic.project_id in (select id from projects)
-      and epic.feature_mode and epic.superseded_at is null
-      and epic.issue_number = ${tasks.parentIssueNumber}
-      and lower(substr(epic.html_url,
-            -length('/' || ${tasks.parentIssueRepo} || '/issues/' || ${tasks.parentIssueNumber})))
-          = lower('/' || ${tasks.parentIssueRepo} || '/issues/' || ${tasks.parentIssueNumber})
-      and not (epic.status = 'cancelled' or (epic.status = 'done' and (
-            epic.pr_number is null or epic.ended_superseded_at is not null
-            or (epic.merged_at is not null and epic.feature_finished_at is not null))))
-    limit 1)`,
   featureStopKind: tasks.featureStopKind,
   featureStopNote: tasks.featureStopNote,
   // #4490 — what the queue order reads beside the task's own columns.
@@ -347,13 +334,20 @@ const taskRowQuery = <T extends object>(app: FastifyInstance, overrides: T) =>
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id));
 
+// #4623 — the epic whose feature build holds each row (task-feature-hold.ts).
+function withFeatureBuildOf<T extends SubIssueRef>(app: FastifyInstance, rows: T[]) {
+  const heldBy = featureHolds(app.db);
+  return rows.map((row) => ({ ...row, featureBuildOf: heldBy(row) }));
+}
+
 /** GET /api/tasks rows: board order within each status, optionally filtered. An
  * archived task's review text is left out; GET /api/tasks/:id has it. */
 export function listTaskRows(
   app: FastifyInstance,
   { status, projectId, archived }: { status?: string; projectId?: number; archived?: boolean },
 ) {
-  return (
+  return withFeatureBuildOf(
+    app,
     taskRowQuery(app, {
       reviewFindings: sql<
         string | null
@@ -368,13 +362,13 @@ export function listTaskRows(
       )
       // boardOrder is the render/ordering tier: a deterministic order within each status.
       .orderBy(tasks.status, tasks.boardOrder, tasks.createdAt)
-      .all()
+      .all(),
   );
 }
 
 /** One task in the GET /api/tasks/:id row shape (joined with its project's name). */
 export function getTaskRowById(app: FastifyInstance, taskId: number) {
-  return taskRowQuery(app, {}).where(eq(tasks.id, taskId)).get();
+  return withFeatureBuildOf(app, taskRowQuery(app, {}).where(eq(tasks.id, taskId)).all())[0];
 }
 
 export function getTaskById(app: FastifyInstance, taskId: number): TaskRow | undefined {

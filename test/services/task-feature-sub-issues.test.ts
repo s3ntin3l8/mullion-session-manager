@@ -32,9 +32,8 @@ const { buildTestApp } = await import("../helpers/app.js");
 const { projects, sessions, tasks, taskParts } = await import("../../src/db/schema.js");
 const { createMatchingGitRepo, deliver, useWebhooksDb } =
   await import("../helpers/webhooks-routes.js");
-const { setTaskParts, listTaskParts } = await import("../../src/services/task-parts.js");
+const { setTaskParts } = await import("../../src/services/task-parts.js");
 const { settleMergedParts } = await import("../../src/services/task-part-push.js");
-const { stopFeatureBuild } = await import("../../src/services/task-feature-mode.js");
 const { syncUnlabeledIssueToLocal, FAILURE_REASON_LABEL_LOST } =
   await import("../../src/services/task-github-sync.js");
 const { reconcileIssueStatus, resetIssueStatusStateForTests } =
@@ -154,6 +153,18 @@ describe("sub-issues of a feature build", () => {
     return { app, epic, merge, plan, poll, repo: `acme/${repo}`, projectId: project.id };
   }
 
+  /** The epic's unstarted task loses its label: the build ends. */
+  async function cancel(t: Awaited<ReturnType<typeof setup>>) {
+    t.app.db
+      .update(tasks)
+      .set({ status: "ready", sessionId: null })
+      .where(eq(tasks.id, t.epic.id))
+      .run();
+    const epic = t.app.db.select().from(tasks).where(eq(tasks.id, t.epic.id)).get()!;
+    const project = t.app.db.select().from(projects).where(eq(projects.id, t.projectId)).get()!;
+    await syncUnlabeledIssueToLocal(t.app, epic, project, FAILURE_REASON_LABEL_LOST);
+  }
+
   const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
 
   it("marks the sub-issue In review once, and takes it back when the build stops", async () => {
@@ -175,10 +186,10 @@ describe("sub-issues of a feature build", () => {
     expect(t.poll()).toMatchObject({ status: "ready", githubStatusSeen: "in_review" });
 
     comments.length = 0;
-    expect(stopFeatureBuild(t.app, t.repo, 7).ok).toBe(true);
+    await cancel(t);
     await vi.waitFor(() => expect(shown.get(8)).toBe("planned"));
     await settled();
-    expect(comments).toEqual([
+    expect(comments.filter(([n]) => n !== 7)).toEqual([
       [8, "The feature build of #7 was stopped. This part is not on the default branch."],
     ]);
     expect(t.poll()).toMatchObject({ status: "ready", githubStatusSeen: "todo" });
@@ -202,9 +213,7 @@ describe("sub-issues of a feature build", () => {
     expect(comments.map(([n]) => n)).toEqual([9]);
 
     comments.length = 0;
-    const epic = t.app.db.select().from(tasks).where(eq(tasks.id, t.epic.id)).get()!;
-    const project = t.app.db.select().from(projects).where(eq(projects.id, t.projectId)).get()!;
-    await syncUnlabeledIssueToLocal(t.app, epic, project, FAILURE_REASON_LABEL_LOST);
+    await cancel(t);
     await vi.waitFor(() => expect(shown.get(9)).toBe("backlog"));
     await settled();
     // The withdrawal also comments on the epic itself.
@@ -246,15 +255,14 @@ describe("sub-issues of a feature build", () => {
       { key: "c", title: "c", issueNumber: 9 },
     ]);
     expect(cleared.ok).toBe(true);
-    expect(stopFeatureBuild(t.app, t.repo, 7).ok).toBe(true);
+    await cancel(t);
     await vi.waitFor(() => expect(shown.get(8)).toBe("planned"));
     await settled();
-    expect(comments.map(([n]) => n)).toEqual([8]);
+    expect(comments.map(([n]) => n).filter((n) => n !== 7)).toEqual([8]);
 
     comments.length = 0;
     await t.merge(42);
     await settled();
-    expect(listTaskParts(t.app.db, t.epic.id).find((p) => p.key === "c")?.state).toBe("merged");
     expect(comments).toEqual([]);
     expect(shown.has(9)).toBe(false);
   });

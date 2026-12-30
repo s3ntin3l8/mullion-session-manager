@@ -7,6 +7,7 @@ import type { Session, Task } from "../api/index.js";
 import {
   featureProgress,
   featureStopText,
+  plannedBuildText,
   PART_GROUPS,
   PART_STATE_TEXT,
   type FeaturePart,
@@ -145,13 +146,23 @@ function PartSession({
   );
 }
 
-/** The parts of the plan, and "Stop feature build" while the task is not running. */
+/** The parts of the plan; before there is a build, the offer to start one. */
 export function FeatureParts({ task }: { task: Task }) {
   const sessions = useDashboardStore((s) => s.sessions);
-  if (!task.featureMode) return null;
+  const repo = task.htmlUrl?.match(/^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1] ?? null;
+  if (!task.featureMode) {
+    const planned = plannedBuildText(task);
+    if (!repo || task.issueNumber === null || (!planned && task.status !== "cancelled"))
+      return null;
+    return (
+      <div className="task-card-feature">
+        {planned && <span>{planned}</span>}
+        <FeatureBuildControl repo={repo} number={task.issueNumber} />
+      </div>
+    );
+  }
   const parts = task.featureParts ?? [];
   const progress = featureProgress(parts);
-  const repo = task.htmlUrl?.match(/^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1] ?? null;
   const issueBase = task.htmlUrl?.replace(/\/\d+$/, "") ?? null;
   const row = (part: FeaturePart) => {
     const prUrl = safeGithubUrl(part.prUrl);
@@ -212,11 +223,6 @@ export function FeatureParts({ task }: { task: Task }) {
           </div>
         );
       })}
-      {repo && task.issueNumber !== null && (
-        <span className="epic-donext">
-          <FeatureBuildControl repo={repo} number={task.issueNumber} />
-        </span>
-      )}
     </SidebarSection>
   );
 }

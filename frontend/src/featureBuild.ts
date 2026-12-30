@@ -31,10 +31,35 @@ export const PART_STATE_TEXT: Record<FeaturePart["state"], string> = {
   dropped: "dropped",
 };
 
-/** A sub-issue of a running feature build: not claimed or dispatched by itself. */
-export const isFeatureHeld = (t: Pick<Task, "featureBuildOf">) => t.featureBuildOf != null;
+type EpicCounts = Pick<Task, "featureMode" | "subIssueTotal" | "subIssueCompleted">;
 
-export const heldText = (epic: number) => `Part of the feature build of #${epic}`;
+const openSubCount = (t: Omit<EpicCounts, "featureMode">) =>
+  (t.subIssueTotal ?? 0) - (t.subIssueCompleted ?? 0);
+
+/** An epic with open sub-issues and no build: never run as one ordinary task. */
+const isUnbuiltEpic = (t: EpicCounts) => !t.featureMode && openSubCount(t) > 0;
+
+/** Not claimed or retried by itself: a sub-issue a feature build holds, or an unbuilt epic. */
+export const isFeatureHeld = (t: Pick<Task, "featureBuildOf"> & EpicCounts) =>
+  t.featureBuildOf != null || isUnbuiltEpic(t);
+
+export const heldText = (epic: number) => `Waits for the feature build of #${epic}`;
+
+/** Why a held task offers no claim. */
+export const heldReason = (t: Pick<Task, "featureBuildOf">) =>
+  t.featureBuildOf != null ? heldText(t.featureBuildOf) : "Start it with Build as one feature";
+
+const isUnstarted = (t: Pick<Task, "status" | "sessionId">) =>
+  t.status === "backlog" || t.status === "ready" || (t.status === "claimed" && !t.sessionId);
+
+/** An epic waiting for a person to build it: "Planned feature build · …", else null. */
+export function plannedBuildText(
+  t: EpicCounts & Pick<Task, "status" | "sessionId" | "archivedAt">,
+): string | null {
+  if (!isUnbuiltEpic(t) || !isUnstarted(t) || t.archivedAt) return null;
+  const open = openSubCount(t);
+  return `Planned feature build · ${open} open ${open === 1 ? "sub-issue" : "sub-issues"}`;
+}
 
 /** What a stopped feature build asks of a person, or null when it does not wait for one. */
 export function featureStopText(
@@ -115,27 +140,17 @@ export function findFeatureTask(tasks: readonly Task[], repo: string, number: nu
   return tasks.find((t) => t.featureMode && isIssueTask(t, repo, number));
 }
 
-/** Offered only while the build's task is not running, and not once it has merged. */
-export function canStopFeature(t: Task): boolean {
-  const running =
-    t.status === "in_progress" ||
-    t.status === "reviewing" ||
-    (t.status === "claimed" && t.sessionId !== null);
-  return t.featureMode === true && !running && !(t.status === "done" && t.mergedAt !== null);
-}
-
 const CLOSED = new Set(["done", "cancelled"]);
 const BUSY = new Set(["claimed", "in_progress", "reviewing"]);
 
-/** Whether to offer a start or a stop, and how many sub-issues a start takes in. */
+/** Whether to offer a start, and how many sub-issues it takes in. */
 export function featureControlState(
   tasks: readonly Task[],
   repo: string,
   number: number,
   openSubIssues?: number,
 ) {
-  const build = findFeatureTask(tasks, repo, number);
-  if (build) return { build: true, canStop: canStopFeature(build), count: 0, canStart: false };
+  if (findFeatureTask(tasks, repo, number)) return { count: 0, canStart: false };
   const key = repo.toLowerCase();
   const children = tasks.filter(
     (t) => t.parentIssueNumber === number && t.parentIssueRepo?.toLowerCase() === key,
@@ -144,15 +159,17 @@ export function featureControlState(
   const counted = children.find((t) => t.parentSubIssueTotal != null);
   const count =
     openSubIssues ??
-    (counted
-      ? (counted.parentSubIssueTotal as number) - (counted.parentSubIssueCompleted ?? 0)
-      : children.filter((t) => !CLOSED.has(t.status)).length);
+    (epic && openSubCount(epic) > 0
+      ? openSubCount(epic)
+      : counted
+        ? (counted.parentSubIssueTotal as number) - (counted.parentSubIssueCompleted ?? 0)
+        : children.filter((t) => !CLOSED.has(t.status)).length);
   // The server's refusals that the board can see for itself (task-feature-mode.ts).
   const canStart =
     count > 0 &&
-    (!epic || epic.status === "backlog" || epic.status === "ready") &&
+    (!epic || isUnstarted(epic) || (epic.status === "cancelled" && !epic.branchName)) &&
     epic?.proposalState !== "proposed" &&
     !children.some((t) => BUSY.has(t.status)) &&
     !children.some((t) => t.parentIssueState === "closed");
-  return { build: false, canStop: false, count, canStart };
+  return { count, canStart };
 }

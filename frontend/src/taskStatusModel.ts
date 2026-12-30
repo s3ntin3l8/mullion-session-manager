@@ -1,4 +1,4 @@
-import { featureStopText, featureWaitingText, heldText, isFeatureHeld } from "./featureBuild.js";
+import { featureStopText, featureWaitingText, heldReason, isFeatureHeld } from "./featureBuild.js";
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import { supersededText } from "./unified-board/awaitingMerge.js";
 import type { Task, TaskBlocker } from "./api/types.js";
@@ -225,7 +225,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
   const unstarted =
     task.status === "backlog" || task.status === "ready" || task.status === "claimed";
   if (unstarted && isFeatureHeld(task)) {
-    return { lead: `${heldText(task.featureBuildOf as number)}. It is not claimed by itself.` };
+    return { lead: `${heldReason(task)}. It is not claimed by itself.` };
   }
   if (featureStopText(task)) return { lead: "The feature build waits for you. Reply below." };
   if (featureWaitingText(task)) {

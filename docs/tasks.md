@@ -265,16 +265,16 @@ waiting for a free concurrency slot. It never holds a session; see the
   demotes it to `backlog` on the sync that sees the directive appear (only
   while untouched: `ready`, no session), recorded as
   `github-sync-manual-added`; a human who drags it back to `ready` keeps
-  that choice. Any other `backlog` → `ready` move is a human action. An issue that
-  _gains_ open sub-issues after already being ingested `ready` is demoted
-  back to `backlog` the same way, but only while it's still untouched
-  (`ready`, no session ever attached) — a task already claimed or further
-  along keeps going regardless of what GitHub reports about its children
-  afterward, and once all of an epic's children close it stops being
-  demoted on its next re-sighting, but that's not automatic **promotion**
-  back to `ready` either — a human still drags it there. See
+  that choice. Any other `backlog` → `ready` move is a human action.
+- **An epic with the task label and open sub-issues is a planned feature
+  build.** Only a person starts it, with **Build as one feature**. Until then
+  the epic is never claimed as one ordinary task (Claim, Retry and "Do next"
+  are refused), and its direct sub-issues are held, with or without a label of
+  their own. An epic whose sub-issues should be claimed one by one stays
+  **without** the label: each labelled sub-issue is then claimed by itself, and
+  the button still starts a build. See
   [`tasks-internals.md`](tasks-internals.md#task-hierarchy-sub-issues-701)
-  for exactly how "open sub-issues" is computed.
+  for how "open sub-issues" is computed.
 - **GitHub's issue status mirrors the task** (Backlog, Todo, In progress,
   In review, Done), and moving an issue that no worker has picked up between
   **Backlog and Todo** on GitHub moves the task between `backlog` and `ready`
@@ -670,17 +670,23 @@ sessions). It labels the epic and creates its task if
 there is none (the epic's author must be trusted), sets `featureMode` on the
 task and queues it like a manual claim. It is refused (409, with the reason)
 when the epic is closed, has no open sub-issue, is already in feature mode, has
-a task outside `backlog`/`ready`, or has a sub-issue whose task is `claimed`,
-`in_progress` or `reviewing`.
+a task that has started, or has a sub-issue whose task is `claimed`,
+`in_progress` or `reviewing`. A `cancelled` epic task with no branch can be
+started again; the task label is put back if it is missing.
+
+An epic that carries the task label is **planned** before anyone starts it: its
+card and detail read "Planned feature build" with the number of open
+sub-issues and offer the button, and its sub-issues need no label of their own.
+Removing the label cancels the unstarted task and releases them. A `failed`,
+`cancelled` or archived epic task that is not being built holds nothing.
 
 - While the build is unfinished, the epic's **direct** sub-issues (later
   additions included) are not claimed or dispatched: auto-claim, "Do next",
   Claim and Retry refuse them with "Part of the feature build of #N". A failed
   build still holds them, so that it can be retried. So does an approved one
   until its pull request has merged and its sub-issues are closed.
-- Cancelling the epic's task ends the build. So does **Stop feature build**
-  (`DELETE /api/epics/feature-mode?repo=owner/name&number=N`), refused while the
-  task is running; an unstarted epic task goes back to `backlog`.
+- Cancelling the epic's task ends the build, which removing the task label does
+  while the task is not running.
 
 The orchestrator's first prompt holds the epic with its trusted comments and
 every open sub-issue in full (a sub-issue by an untrusted author by number
@@ -704,7 +710,7 @@ without text), so no terminal is needed. At a preview stop it also has **Open
 preview**: the same branch preview as "Preview this PR", of the feature pull
 request, or of the feature branch while there is none. It opens in the browser
 pane and needs a dock control that serves previews; without one, the card says so
-and links to the project's Dock settings. A held sub-issue reads "Part of the feature build of
+and links to the project's Dock settings. A held sub-issue reads "Waits for the feature build of
 #N" and offers neither Claim nor "Do next".
 
 ### Plan, parts and preview
@@ -754,7 +760,7 @@ When a part's pull request merges into the feature branch, Mullion sets its
 sub-issue to **In review** and comments with the pull request's link: the code
 is not on the default branch yet, so the issue stays open. A sub-issue that
 several parts build counts once all of them are merged or dropped. If the build
-ends without a merge (**Stop feature build**, or the epic's task is cancelled),
+ends without a merge (the epic's task is cancelled),
 those sub-issues get a second comment and leave In review, for the status of
 their own task, else Backlog. Both are best effort.
 

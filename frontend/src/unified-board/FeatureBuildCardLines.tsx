@@ -1,6 +1,6 @@
 // #4623 — a board card's lines about a feature build: its strip, the part being
-// built and the stop it waits at, or, on a sub-issue it holds, the build it is
-// part of.
+// built and the stop it waits at; on a planned one, its start button; on a
+// sub-issue one holds, the build it waits for.
 import type { MouseEvent } from "react";
 import type { Task } from "../api/index.js";
 import {
@@ -9,9 +9,10 @@ import {
   featureProgress,
   featureStopText,
   heldText,
-  isFeatureHeld,
+  plannedBuildText,
 } from "../featureBuild.js";
 import { needsYouReason } from "../github/taskMasterSummary.js";
+import { FeatureBuildControl } from "./FeatureBuildControl.js";
 import { epicUrl } from "./taskLanes.js";
 
 export function FeatureBuildCardLines({
@@ -21,7 +22,7 @@ export function FeatureBuildCardLines({
   task: Task;
   onOpenEpic: (e: MouseEvent<HTMLAnchorElement>) => void;
 }) {
-  if (isFeatureHeld(task)) {
+  if (task.featureBuildOf != null) {
     return (
       <div className="task-card-feature">
         <a
@@ -31,8 +32,21 @@ export function FeatureBuildCardLines({
           rel="noreferrer"
           onClick={onOpenEpic}
         >
-          {heldText(task.featureBuildOf as number)}
+          {heldText(task.featureBuildOf)}
         </a>
+      </div>
+    );
+  }
+  const planned = plannedBuildText(task);
+  if (planned) {
+    const repo = task.htmlUrl?.match(/\/([^/]+\/[^/]+)\/issues\/\d+$/)?.[1];
+    return (
+      // The card opens on a click; the button and its dialog must not.
+      <div className="task-card-feature" onClick={(e) => e.stopPropagation()}>
+        <span>{planned}</span>
+        {repo && task.issueNumber !== null && (
+          <FeatureBuildControl repo={repo} number={task.issueNumber} />
+        )}
       </div>
     );
   }
