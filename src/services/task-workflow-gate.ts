@@ -111,7 +111,7 @@ async function listWorkflowFiles(
     }
     // No base ref -> no branch diff to inspect (`git diff HEAD` of a clean
     // tree is empty whatever the branch holds), so that is "unknown", not "none".
-    const base = getDefaultBaseRef(cwd, { fresh: true });
+    const base = await getDefaultBaseRef(cwd, { fresh: true });
     if (base === null) return "no-base";
     const stats = await getDiffStats(cwd, base, { fresh: true });
     if (!stats?.workflowFiles) return "host";

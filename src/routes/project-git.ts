@@ -388,7 +388,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
             continue;
           }
           const effectiveBase =
-            base === "AUTO" ? (getDefaultBaseRef(target.cwd) ?? undefined) : base;
+            base === "AUTO" ? ((await getDefaultBaseRef(target.cwd)) ?? undefined) : base;
           const stats = await getDiffStats(target.cwd, effectiveBase);
           if (stats) {
             result[target.sessionId] = stats;
@@ -666,7 +666,8 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
         : filePath;
       if (resolvedPath.startsWith("..")) return { patch: null };
 
-      const effectiveBase = base === "AUTO" ? (getDefaultBaseRef(target.cwd) ?? undefined) : base;
+      const effectiveBase =
+        base === "AUTO" ? ((await getDefaultBaseRef(target.cwd)) ?? undefined) : base;
       const patch = await getFileDiff(target.cwd, resolvedPath, effectiveBase);
       return { patch };
     },

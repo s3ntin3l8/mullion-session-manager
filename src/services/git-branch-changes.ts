@@ -48,7 +48,7 @@ export async function readBranchChanges(query: BranchChangesQuery): Promise<Bran
   const key = JSON.stringify([dir, baseSha, head]);
   if (key === knownKey) return { key, files: null };
 
-  const defaultRef = getDefaultBaseRef(dir);
+  const defaultRef = await getDefaultBaseRef(dir);
   const from =
     defaultRef !== null && (await isAncestorOf(dir, baseSha, defaultRef)) ? defaultRef : baseSha;
   const files = await listBranchChangedFiles(dir, from, head);

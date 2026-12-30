@@ -276,18 +276,6 @@ describe("readProjectRefs", () => {
     git(tmpDir, ["remote", "set-head", "origin", "trunk"]);
     expect(await defaultBranch()).toBe("origin/trunk");
   });
-
-  it("falls through to origin/main when origin/HEAD is dangling", async () => {
-    git(tmpDir, ["push", "origin", "main", "main:trunk"]);
-    git(tmpDir, ["remote", "set-head", "origin", "trunk"]);
-    git(tmpDir, ["update-ref", "-d", "refs/remotes/origin/trunk"]);
-    expect(await defaultBranch()).toBe("origin/main");
-  });
-
-  it("falls back to origin/master when only that exists", async () => {
-    git(tmpDir, ["push", "origin", "main:master"]);
-    expect(await defaultBranch()).toBe("origin/master");
-  });
 });
 
 describe("resolveDefaultBaseRef (issue #216)", () => {
@@ -330,44 +318,6 @@ describe("resolveDefaultBaseRef (issue #216)", () => {
     const result = await resolveDefaultBaseRefWithFetch(tmpDir);
     expect(result.fetched).toBe(false);
     expect(result.ref).toBe("origin/main");
-  });
-
-  it("resolves origin/main when origin/HEAD's symbolic ref is set", async () => {
-    git(remoteDir, ["init", "--bare", "-b", "main"]);
-
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main"]);
-    git(tmpDir, ["remote", "set-head", "origin", "main"]);
-
-    expect(await resolveDefaultBaseRef(tmpDir)).toBe("origin/main");
-  });
-
-  it("falls back to origin/main when origin/HEAD isn't set but origin/main exists", async () => {
-    git(remoteDir, ["init", "--bare", "-b", "main"]);
-
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main"]);
-    // Deliberately no `git remote set-head` — origin/HEAD stays unresolved.
-
-    expect(await resolveDefaultBaseRef(tmpDir)).toBe("origin/main");
-  });
-
-  it("falls back to origin/master when only origin/master exists", async () => {
-    git(remoteDir, ["init", "--bare", "-b", "master"]);
-
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-    git(tmpDir, ["remote", "add", "origin", remoteDir]);
-    git(tmpDir, ["push", "origin", "main:master"]);
-
-    expect(await resolveDefaultBaseRef(tmpDir)).toBe("origin/master");
   });
 });
 

@@ -1,4 +1,4 @@
-import { spawn as spawnChild, spawnSync } from "node:child_process";
+import { spawn as spawnChild } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import path from "node:path";
 import { GIT_NO_AUTO_GC, GIT_STRICT_HISTORY, GIT_STRICT_HISTORY_ENV, gitEnv } from "./git-env.js";
@@ -7,6 +7,7 @@ import {
   isAncestorOf,
   isPlainBranchName,
   resolveCommitSha,
+  resolveDefaultBaseRefNoFetch,
   resolveTreeSha,
 } from "./git-refs.js";
 import { isGitRepo } from "./git-status.js";
@@ -152,26 +153,17 @@ export async function getUpstreamWorkflowFiles(
   return output === null ? null : parseWorkflowFiles(output);
 }
 
-/** Resolve the default base ref for a git working tree: the remote's HEAD
- * branch (`origin/main`, `origin/master`, etc), or `null` when no remote
- * tracking refs exist yet (unfetched repo, no origin remote). Never throws.
+/** The default base ref of a git working tree (`resolveDefaultBaseRefNoFetch`),
+ * or `null` when there is no remote tracking ref: never `"HEAD"`, whose diff is
+ * empty. Never throws.
  *
- * Resolution order:
- *   1. `git symbolic-ref refs/remotes/origin/HEAD` — authoritative default
- *   2. `git rev-parse --verify origin/main` — common convention fallback
- *   3. `git rev-parse --verify origin/master` — legacy convention fallback
- *   4. `null` — no remote tracking data at all
- *
- * Called on every `base=AUTO` request, BEFORE getDiffStats' own cache is
- * consulted, and it costs 1-3 synchronous git spawns that block the event
- * loop (and, on a console-less Windows agent, used to flash a window each).
- * A fast-polling primary made that ~1 req/s, so the answer is cached per cwd
- * for BASE_REF_CACHE_TTL_MS: the remote HEAD essentially never changes. */
+ * Called on every `base=AUTO` request, before getDiffStats' own cache, so the
+ * answer is cached per cwd: the remote HEAD essentially never changes. */
 const BASE_REF_CACHE_TTL_MS = 30_000;
 // A null (no origin refs yet: local-only repo, or not fetched) is cached only
 // briefly, so it still flips within seconds of a fetch landing (the workflow
 // gate reads null as "base unresolved") while a local-only project polled at
-// ~1 req/s stops paying 3 blocking spawns per request.
+// ~1 req/s stops paying a spawn per request.
 const BASE_REF_NEGATIVE_TTL_MS = 3_000;
 const BASE_REF_CACHE_MAX = 256;
 const baseRefCache = new Map<string, { ts: number; ref: string | null }>();
@@ -180,14 +172,18 @@ function baseRefTtl(ref: string | null): number {
   return ref === null ? BASE_REF_NEGATIVE_TTL_MS : BASE_REF_CACHE_TTL_MS;
 }
 
-export function getDefaultBaseRef(cwd: string, opts: { fresh?: boolean } = {}): string | null {
+export async function getDefaultBaseRef(
+  cwd: string,
+  opts: { fresh?: boolean } = {},
+): Promise<string | null> {
   const hit = baseRefCache.get(cwd);
   if (hit) {
     // `fresh` (the push/workflow gates, `?fresh=1`) never reads a cached answer.
     if (!opts.fresh && Date.now() - hit.ts < baseRefTtl(hit.ref)) return hit.ref;
     baseRefCache.delete(cwd);
   }
-  const ref = resolveDefaultBaseRef(cwd);
+  const found = isGitRepo(cwd) ? await resolveDefaultBaseRefNoFetch(cwd) : "HEAD";
+  const ref = found === "HEAD" ? null : found;
   // The key is the raw cwd, including per-task worktree paths that outlive
   // their worktrees, so bound the map: sweep expired entries, then evict the
   // oldest if still full.
@@ -203,36 +199,6 @@ export function getDefaultBaseRef(cwd: string, opts: { fresh?: boolean } = {}): 
   }
   baseRefCache.set(cwd, { ts: Date.now(), ref });
   return ref;
-}
-
-function resolveDefaultBaseRef(cwd: string): string | null {
-  if (!isGitRepo(cwd)) return null;
-
-  const tryRef = (ref: string): string | null => {
-    const result = spawnSync("git", [...GIT_NO_AUTO_GC, "-C", cwd, "rev-parse", "--verify", ref], {
-      stdio: ["ignore", "pipe", "ignore"],
-      env: gitEnv(),
-    });
-    return result.status === 0 && result.stdout ? ref : null;
-  };
-
-  // Step 1: symbolic-ref gives us the authoritative default (e.g.,
-  // "refs/remotes/origin/main" → "origin/main" after stripping prefix).
-  const sym = spawnSync(
-    "git",
-    [...GIT_NO_AUTO_GC, "-C", cwd, "symbolic-ref", "refs/remotes/origin/HEAD"],
-    {
-      stdio: ["ignore", "pipe", "ignore"],
-      env: gitEnv(),
-    },
-  );
-  if (sym.status === 0 && sym.stdout) {
-    const match = sym.stdout.toString("utf8").match(/^refs\/remotes\/(.+)$/m);
-    if (match) return match[1];
-  }
-
-  // Steps 2-3: fallback checks for common branch names.
-  return tryRef("origin/main") ?? tryRef("origin/master") ?? null;
 }
 
 /** In-memory `{ cwd → { ts, result } }` cache — same shape and TTL as

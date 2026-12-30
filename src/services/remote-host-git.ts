@@ -140,8 +140,8 @@ const GIT_HEALTH_REQUEST_TIMEOUT_MS = 75_000;
 // a second fsck; several 30s calls' worth.
 const GIT_REPAIR_REQUEST_TIMEOUT_MS = 180_000;
 // #4317 — git-branch-changes.ts's read runs in sequence: resolveCommitSha and
-// isAncestorOf (10 s each), getDefaultBaseRef's up to 3 lookups (10 s each
-// allowed for them) and the 15 s diff: 65 s, plus headroom. A shorter budget
+// isAncestorOf (10 s each), getDefaultBaseRef's lookup (10 s) and the 15 s
+// diff: 45 s, plus headroom for an agent on an older release. A shorter budget
 // reports a slow host as unreachable, which drops its branch files from the hold.
 const GIT_CHANGED_FILES_REQUEST_TIMEOUT_MS = 80_000;
 // #484 — the four task-git proxy calls each wrap an agent-side git
