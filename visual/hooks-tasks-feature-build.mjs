@@ -121,6 +121,23 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
         })
         .catch(() => {}),
   );
+  // The planned task exists only in the list above, so the demo's backend would
+  // answer its detail's placement preview with a 404.
+  await context.route(
+    (url) => url.pathname === "/api/tasks/906/placement-preview",
+    (route) =>
+      route
+        .fulfill({
+          json: {
+            hostId: "local",
+            reason: "the project's host",
+            source: "project",
+            placement: "pinned",
+            requirement: null,
+          },
+        })
+        .catch(() => {}),
+  );
   // The orchestrator and the three merged parts.
   const round = (sessionId, roundReason, model, newInput) => ({
     sessionId,
