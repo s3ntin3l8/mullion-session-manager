@@ -303,7 +303,10 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   { section: "sessions", text: "auto reconcile interval" },
   { section: "sessions", text: "stale error busy timeout" },
   { section: "sessions", text: "event history persistence retention days cap rate limit" },
-  { section: "launchers", text: "detected clis shells agents refresh" },
+  {
+    section: "launchers",
+    text: "detected clis shells agents check all hosts version update refresh",
+  },
   { section: "launchers", text: "ai agents skip permissions status show hide" },
   { section: "launchers", text: "default shell" },
   { section: "launchers", text: "default agent" },

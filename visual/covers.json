@@ -309,8 +309,23 @@
     "frontend/src/ProjectTaskSettingsFields.tsx",
     "frontend/src/sidebar/ProjectEditModal.tsx"
   ],
+  "settings-agents": [
+    "visual/hooks-cli-status.mjs",
+    "frontend/src/settings/sections/LaunchersSection.tsx",
+    "frontend/src/settings/sections/CliTable.tsx",
+    "frontend/src/settings/cliStatus.ts",
+    "frontend/src/styles/cli-table.css"
+  ],
+  "settings-agents-expanded": [
+    "visual/hooks-cli-status.mjs",
+    "frontend/src/settings/sections/LaunchersSection.tsx",
+    "frontend/src/settings/sections/CliTable.tsx",
+    "frontend/src/settings/cliStatus.ts",
+    "frontend/src/styles/cli-table.css"
+  ],
   "settings-host-dialog": [
     "frontend/src/HostConfigModal.tsx",
+    "frontend/src/settings/cliStatus.ts",
     "frontend/src/settings/sections/HostsSection.tsx"
   ],
   "settings-hosts": [

@@ -132,6 +132,14 @@ describe("POST /api/hosts/:id/agents/refresh", () => {
     });
   });
 
+  it("counts the rate limit per host, not for all hosts together", async () => {
+    const app = await open();
+    const id = await remoteHostId(app, "other");
+    for (let i = 0; i < 10; i++) expect((await refresh(app, "local")).statusCode).toBe(200);
+    expect((await refresh(app, "local")).statusCode).toBe(429);
+    expect((await refresh(app, id)).statusCode).toBe(503);
+  });
+
   it("answers 404 for an unknown host", async () => {
     const app = await open();
     expect((await refresh(app, "nope")).statusCode).toBe(404);
