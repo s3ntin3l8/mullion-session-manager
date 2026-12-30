@@ -4,7 +4,7 @@
 // to the live Session, so that last read has to come before terminate).
 import type { FastifyInstance } from "fastify";
 import { asc, eq } from "drizzle-orm";
-import { sessions, sessionUsage, tasks } from "../db/schema.js";
+import { sessions, sessionUsage, taskParts, tasks } from "../db/schema.js";
 import type { NotificationEvent } from "./pty-manager.js";
 import { createKeyedLock } from "./keyed-lock.js";
 import { resolveBackend } from "./session-backend.js";
@@ -76,13 +76,14 @@ function isUsageTrigger(event: NotificationEvent): boolean {
 /** A task's usage, per session and totalled by what spawned each one. */
 export function getTaskUsage(app: FastifyInstance, taskId: number): TaskUsage {
   const rows = app.db
-    .select({ usage: sessionUsage, startedAt: sessions.createdAt })
+    .select({ usage: sessionUsage, startedAt: sessions.createdAt, partTitle: taskParts.title })
     .from(sessionUsage)
     .innerJoin(sessions, eq(sessions.id, sessionUsage.sessionId))
+    .leftJoin(taskParts, eq(taskParts.id, sessionUsage.partId))
     .where(eq(sessionUsage.taskId, taskId))
     .orderBy(asc(sessionUsage.sessionId))
     .all()
-    .map(({ usage, startedAt }) => ({ ...usage, startedAt }));
+    .map(({ usage, ...joined }) => ({ ...usage, ...joined }));
   const byRoundReason: Partial<Record<UsageRoundReason, UsageTotals>> = {};
   for (const row of rows) {
     const sum = byRoundReason[row.roundReason];
@@ -95,12 +96,14 @@ export function getTaskUsage(app: FastifyInstance, taskId: number): TaskUsage {
     byRoundReason[row.roundReason] = sum ? addUsage(sum, own) : own;
   }
   return {
-    sessions: rows.map(({ cursor: _cursor, updatedAt, startedAt, endedAt, ...row }) => ({
-      ...row,
-      updatedAt: updatedAt?.toISOString() ?? null,
-      startedAt: startedAt.toISOString(),
-      endedAt: endedAt?.toISOString() ?? null,
-    })),
+    sessions: rows.map(
+      ({ cursor: _cursor, partId: _part, updatedAt, startedAt, endedAt, ...row }) => ({
+        ...row,
+        updatedAt: updatedAt?.toISOString() ?? null,
+        startedAt: startedAt.toISOString(),
+        endedAt: endedAt?.toISOString() ?? null,
+      }),
+    ),
     externalReviews: externalReviews(app, taskId),
     byRoundReason,
   };

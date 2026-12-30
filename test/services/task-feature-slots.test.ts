@@ -274,6 +274,24 @@ describe("worker slots of a feature build (#4629)", () => {
     ]);
   });
 
+  it("names the part of every child, also after it was started again (#4873)", async () => {
+    const ctx = await setup();
+    const { id } = addPart(ctx, "Schedule form");
+    expect(await spawn(ctx, id)).toMatchObject({ ok: true });
+    app.db
+      .update(taskParts)
+      .set({ state: "planned", sessionId: null, branch: null })
+      .where(eq(taskParts.id, id))
+      .run();
+    expect(await spawn(ctx, id)).toMatchObject({ ok: true });
+    const res = await app.inject({ url: `/api/tasks/${ctx.task.id}/usage` });
+    expect(res.json().sessions).toMatchObject([
+      { partTitle: "Schedule form" },
+      { partTitle: "Schedule form" },
+    ]);
+    expect(res.json().sessions[0]).not.toHaveProperty("partId");
+  });
+
   it("starts the fifth child on a second host", async () => {
     const ctx = await setup({ aLimit: 4, withB: true });
     const results = [];

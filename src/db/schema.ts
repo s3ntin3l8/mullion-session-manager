@@ -2908,6 +2908,8 @@ export const sessionUsage = sqliteTable(
         "part",
       ],
     }).notNull(),
+    // #4873 — the part a feature build's child built.
+    partId: integer("part_id"),
     agent: text("agent").notNull(),
     model: text("model"),
     inputTokens: integer("input_tokens").notNull().default(0),

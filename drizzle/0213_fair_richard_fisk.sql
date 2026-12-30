@@ -1,0 +1,1 @@
+ALTER TABLE `session_usage` ADD `part_id` integer;

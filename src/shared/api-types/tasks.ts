@@ -69,6 +69,8 @@ export interface TaskSessionUsage {
   taskId: number | null;
   role: "worker" | "reviewer" | "other";
   roundReason: UsageRoundReason;
+  /** The part a feature build's child built; null if none was recorded. */
+  partTitle: string | null;
   agent: string;
   model: string | null;
   inputTokens: number;

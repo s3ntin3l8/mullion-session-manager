@@ -24,6 +24,7 @@ function row(overrides: Partial<TaskSessionUsage>): TaskSessionUsage {
     taskId: 1,
     role: "worker",
     roundReason: "claim",
+    partTitle: null,
     agent: "claude",
     model: "claude-opus",
     inputTokens: 800_000,
@@ -107,21 +108,11 @@ describe("TaskRounds", () => {
       usage([
         row({ sessionId: 3 }),
         row({ sessionId: 11, roundReason: "part" }),
-        row({ sessionId: 12, roundReason: "part" }),
-        row({ sessionId: 13, roundReason: "part", updatedAt: null }),
+        row({ sessionId: 12, roundReason: "part", partTitle: "Schedule form" }),
+        row({ sessionId: 13, roundReason: "part", partTitle: "Run due exports", updatedAt: null }),
       ]),
     );
-    const part = (sessionId: number, title: string) => ({
-      key: title,
-      title,
-      state: "merged" as const,
-      issueNumber: null,
-      sessionId,
-      prNumber: null,
-      prUrl: null,
-    });
-    const featureParts = [part(12, "Schedule form"), part(13, "Run due exports")];
-    render(<TaskRounds task={task({ featureMode: true, featureParts })} />);
+    render(<TaskRounds task={task({ featureMode: true })} />);
     await screen.findByText("Orchestrator");
 
     const [orchestrator, parts, first, second] = roundTexts();

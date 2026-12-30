@@ -103,8 +103,6 @@ function RoundLine({ task, name, rows }: { task: Task; name: string; rows: TaskS
 
 /** A feature build's part children, summed; opens to one line per child. */
 function PartsLine({ task, rows }: { task: Task; rows: TaskSessionUsage[] }) {
-  const title = (sessionId: number) =>
-    task.featureParts?.find((part) => part.sessionId === sessionId)?.title;
   return (
     <li className="task-round">
       <details>
@@ -120,8 +118,7 @@ function PartsLine({ task, rows }: { task: Task; rows: TaskSessionUsage[] }) {
             <RoundLine
               key={row.sessionId}
               task={task}
-              // A part started again no longer names its earlier child.
-              name={title(row.sessionId) ?? roundLabel(row.roundReason)}
+              name={row.partTitle ?? roundLabel(row.roundReason)}
               rows={[row]}
             />
           ))}
