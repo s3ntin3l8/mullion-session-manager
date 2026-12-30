@@ -1,3 +1,4 @@
+import { getCachedAgents } from "../services/agent-detect.js";
 import { getStoredSettings } from "../services/settings.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { listLeakedBrowserCloses } from "../services/session-browsers.js";
@@ -55,6 +56,8 @@ import {
   protocolStatus,
   refreshLocalAgents,
   gateOperation,
+  forceReadHostClis,
+  unsupportedOperation,
   staleAgentVersions,
   summarizeHostClis,
 } from "../services/host-agents.js";
@@ -269,7 +272,7 @@ export async function hostsRoute(app: FastifyInstance) {
       const { agents, agentVersions } = summarizeHostClis(agentEntry?.clis);
       return {
         ...host,
-        clis: agentEntry?.clis ?? null,
+        ...(app.hostAgentTracker?.cliList(host.id) ?? { clis: null, agentsCheckedAt: null }),
         agents,
         // Issue #3812 — per-CLI versions, and the advisory "older than the
         // primary" flag. Neither gates placement; absent/nullable so an older
@@ -506,6 +509,41 @@ export async function hostsRoute(app: FastifyInstance) {
         if (!isHostApproved(row)) return reply.conflict(HOST_AWAITING_APPROVAL_MESSAGE);
       }
       return autoFillHostCwds(app, { hostId: id });
+    },
+  );
+
+  // Issue #4881 — "Check again": detect this host's CLIs now. The tracker is
+  // updated before the answer, so placement sees a new CLI at once.
+  app.post<{ Params: { id: string } }>(
+    "/api/hosts/:id/agents/refresh",
+    { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
+    async (request, reply) => {
+      const { id } = request.params;
+      if (id === LOCAL_HOST_ID) {
+        const clis = await getCachedAgents(true);
+        app.hostAgentTracker?.recordClis(id, clis);
+      } else {
+        const pending = pendingHostReply(app, id, reply);
+        if (pending) return pending;
+        const gate = await gateOperation(app, id, "agent-refresh");
+        if (!gate.ok) {
+          return reply.code(gate.code === "unreachable" ? 503 : 501).send(gate);
+        }
+        try {
+          await forceReadHostClis(app, id);
+        } catch (err) {
+          if (err instanceof HostRequestError) {
+            // Advertised by a build that has since been rolled back.
+            if (err.statusCode === 404) {
+              return reply.code(501).send(unsupportedOperation(id, "agent-refresh"));
+            }
+            return forwardHostRequestError(reply, err);
+          }
+          app.log.warn({ hostId: id, err }, "host unreachable, agent CLIs not re-checked");
+          return reply.serviceUnavailable(hostUnreachableText(id, err));
+        }
+      }
+      return app.hostAgentTracker?.cliList(id) ?? { clis: null, agentsCheckedAt: null };
     },
   );
 

@@ -271,6 +271,19 @@ describe("getCachedAgents", () => {
     expect(runPathProbe).toHaveBeenCalledTimes(2);
   });
 
+  it("answers a forced read with a probe started after it was asked, shared by both askers", async () => {
+    let release!: () => void;
+    resolveUserShellEnvImpl = () => new Promise<void>((r) => (release = r));
+    const running = getCachedAgents();
+    const forced = [getCachedAgents(true), getCachedAgents(true)];
+    resolveUserShellEnvImpl = () => Promise.resolve();
+    release();
+    const [first, a, b] = await Promise.all([running, ...forced]);
+    expect(a).not.toBe(first);
+    expect(b).toBe(a);
+    expect(runPathProbe).toHaveBeenCalledTimes(2);
+  });
+
   it("serves an expired cache at once and re-probes once in the background", async () => {
     const first = await getCachedAgents();
     vi.useFakeTimers({ toFake: ["Date"] });

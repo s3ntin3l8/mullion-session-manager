@@ -6,6 +6,12 @@
 // the caller is well-behaved.
 export const INTERNAL_RATE_LIMIT = { config: { rateLimit: { max: 1000, timeWindow: "1 minute" } } };
 
+// Issue #4881 — a forced CLI detection runs a login shell and version probes,
+// so it gets the limit of the primary's own POST /api/hosts/:id/agents/refresh.
+export const AGENTS_REFRESH_RATE_LIMIT = {
+  config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+};
+
 // Issue #1101 — mirrors routes/project-setup.ts's own GENERATE_RATE_LIMIT
 // reasoning: POST /internal/run-generation-turn spawns a real, costly agent
 // CLI turn on THIS agent's own filesystem, a different cost class than the

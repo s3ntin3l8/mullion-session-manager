@@ -15,12 +15,13 @@ vi.mock("../../src/services/host-capabilities.js", async (importOriginal) => ({
 }));
 vi.mock("../../src/services/agent-detect.js", () => ({
   getCachedAgents: (...args: unknown[]) => getCachedAgents(...args),
+  getAgentsReadAt: () => undefined,
 }));
 const client = {
   detectCapabilities: vi.fn(),
   detectSessionEnv: vi.fn(),
   detectProtocol: vi.fn(),
-  config: { agents: vi.fn(), read: vi.fn() },
+  config: { agents: vi.fn(), read: vi.fn(), refreshAgents: vi.fn() },
 };
 vi.mock("../../src/services/remote-host-client.js", async () => {
   class HostRequestError extends Error {
@@ -48,6 +49,7 @@ const {
   PROTOCOL_READ_FAILURE_TTL_MS,
   protocolStatus,
   refreshHostProtocolSoon,
+  forceReadHostClis,
   refreshLocalAgents,
   refreshRemoteHostAgents,
   requireLaunchOptions,
@@ -632,6 +634,47 @@ describe("protocol negotiation (issue #2248)", () => {
     expect(tracker.get("mac")?.protocolStale).toBe(true);
     expect(tracker.isStale("mac", 60_000)).toBe(true);
     await vi.waitFor(() => expect(hostSupports(app, "mac", "browser")).toBe(true));
+  });
+});
+
+describe("forced CLI read (#4881)", () => {
+  const forced = client.config.refreshAgents;
+
+  it("is not overwritten by a slower read that started before it", () => {
+    const tracker = new HostAgentTracker();
+    tracker.recordClis("mac", detectedClis(["codex"]), 2_000);
+    tracker.record("mac", {
+      clis: detectedClis([]),
+      clisReadAt: 1_000,
+      capabilities: null,
+      mullionVersion: null,
+    });
+    expect(tracker.cliList("mac").clis).toEqual(detectedClis(["codex"]));
+  });
+
+  it("shares one read between askers, and reads again for a later one", async () => {
+    let release!: (clis: DetectedAgent[]) => void;
+    forced.mockReset().mockImplementation(() => new Promise((r) => (release = r)));
+    const app = fakeApp(new HostAgentTracker());
+    const first = [forceReadHostClis(app, "mac"), forceReadHostClis(app, "mac")];
+    await vi.waitFor(() => expect(forced).toHaveBeenCalledTimes(1));
+    const later = forceReadHostClis(app, "mac");
+    release(detectedClis([]));
+    await Promise.all(first);
+    await vi.waitFor(() => expect(forced).toHaveBeenCalledTimes(2));
+    release(detectedClis(["codex"]));
+    await later;
+    expect(app.hostAgentTracker!.cliList("mac").clis).toEqual(detectedClis(["codex"]));
+  });
+
+  it("drops a list read under a credential that has since changed", async () => {
+    const tracker = new HostAgentTracker();
+    forced.mockReset().mockImplementation(async () => {
+      tracker.invalidateHost("mac");
+      return detectedClis(["codex"]);
+    });
+    await forceReadHostClis(fakeApp(tracker), "mac");
+    expect(tracker.get("mac")).toBeUndefined();
   });
 });
 
