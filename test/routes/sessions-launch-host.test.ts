@@ -160,6 +160,10 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
         "(host mac-agent has no mcode CLI, last checked 2026-01-02T03:04:00Z)",
     );
 
+    // A program named by path does not have to be on the host's PATH.
+    const byPath = { ...body, command: "/opt/x/mcode" };
+    expect((await POST(app, "/api/sessions", byPath)).statusCode).toBe(201);
+
     app.hostAgentTracker?.recordClis(hostId, detectedClis(["claude", "mcode"]));
     expect((await POST(app, "/api/sessions", body)).statusCode).toBe(201);
   });

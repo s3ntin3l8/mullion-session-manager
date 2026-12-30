@@ -3,7 +3,7 @@
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { taskParts, tasks } from "../db/schema.js";
-import { commandAgentBin } from "./hook-adapters/index.js";
+import { commandRequiredBin } from "./hook-adapters/index.js";
 import type { LaunchNeeds } from "./placement.js";
 import { resolveSessionPlacement } from "./session-lifecycle-placement.js";
 import type { CreateSessionParams, ProjectRow } from "./session-lifecycle-types.js";
@@ -43,7 +43,7 @@ export function refuseForSlot(app: FastifyInstance, params: CreateSessionParams,
   const { requiredOperations, requiredLaunchOptions } = launchNeeds.get(params) ?? {};
   recordSlotWait(app, partId, {
     target: params.target,
-    requiredAgent: commandAgentBin(params.command) ?? undefined,
+    requiredAgent: commandRequiredBin(params.command) ?? undefined,
     requiredOperations,
     requiredLaunchOptions,
   });

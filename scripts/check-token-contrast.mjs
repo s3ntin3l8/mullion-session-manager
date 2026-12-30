@@ -162,7 +162,7 @@ function surfaces(theme) {
  * blocked-task copy and host status words (#1981) — so a lighter gold that
  * still works as a 3:1 status dot fails AA the moment it is used as copy.
  */
-const TEXT_ROLE_TOKENS = ["fg", "muted", "dim", "accent-solid", "y"];
+const TEXT_ROLE_TOKENS = ["fg", "muted", "dim", "accent-solid", "y", "status-success-fg"];
 
 /**
  * Tokens whose value is used as the BACKGROUND of a badge or button that

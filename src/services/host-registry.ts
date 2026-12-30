@@ -399,6 +399,28 @@ export function getHostRow(app: FastifyInstance, id: string): HostRow | undefine
   return row;
 }
 
+/**
+ * `text` with every registered host's name taken out, for text that leaves
+ * Mullion (a GitHub comment can be public). "Local", the primary's default
+ * name, says nothing about the machine and stays.
+ */
+export function withoutHostNames(app: FastifyInstance, text: string): string {
+  const names = app.db
+    .select({ id: hosts.id, name: hosts.name })
+    .from(hosts)
+    .all()
+    .filter((h) => h.name.trim() !== "" && !(h.id === LOCAL_HOST_ID && h.name === "Local"))
+    // Longest first, so "mac" does not break up "mac mini".
+    .sort((a, b) => b.name.length - a.name.length)
+    .map((h) => h.name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"));
+  if (names.length === 0) return text;
+  const word = "[\\p{L}\\p{N}_-]";
+  return text.replace(
+    new RegExp(`(?<!${word})(?:[Hh]ost )?(?:${names.join("|")})(?!${word})`, "gu"),
+    "a host",
+  );
+}
+
 export function updateHost(
   app: FastifyInstance,
   id: string,

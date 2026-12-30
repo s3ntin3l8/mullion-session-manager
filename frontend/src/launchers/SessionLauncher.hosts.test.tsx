@@ -43,12 +43,13 @@ let unexpectedCalls: string[] = [];
 let posted: Record<string, unknown>[] = [];
 let refreshed: () => Response;
 let createSession: () => Response | null;
+let actions: Launcher[];
 
 function setup(hosts: Host[] = [LOCAL, MAC, PI_BOX], project = PROJECT) {
   useDashboardStore.setState({ projects: [project], hosts });
   const empty = () => jsonResponse(200, []);
   const result = mockFetch({
-    "GET /api/projects/:id/actions": () => jsonResponse(200, [agent("claude")]),
+    "GET /api/projects/:id/actions": () => jsonResponse(200, actions),
     "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
     "GET /api/projects/discover": empty,
     "GET /api/mcode/models": empty,
@@ -77,6 +78,7 @@ beforeEach(() => {
   __resetRateLimitBreakerForTests();
   posted = [];
   createSession = () => null;
+  actions = [agent("claude")];
   refreshed = found(["claude"]);
   resetStore({ sessions: [], settings: DEFAULT_SETTINGS, viewMode: "list", activePanelId: null });
 });
@@ -113,6 +115,16 @@ describe("SessionLauncher — which hosts have the CLI (#4885)", () => {
     await user.click(screen.getByRole("button", { name: "Launch mcode" }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ command: "mcode", targetHostId: "mac" });
+  });
+
+  it("does not ask the host's PATH for a launcher that names its program by path", async () => {
+    actions = [{ ...agent("mcode"), id: "custom:mcode", command: "/opt/x/mcode" }];
+    const user = setup();
+    await user.click(await screen.findByRole("radio", { name: /mcode/ }));
+    await user.click(screen.getByRole("button", { name: "Launch mcode" }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ command: "/opt/x/mcode" });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("Check again launches once when the CLI is there now", async () => {

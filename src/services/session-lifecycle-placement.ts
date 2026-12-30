@@ -28,7 +28,7 @@ import { buildHandoffSeed } from "./session-handoff.js";
 import { projectRootOnHost } from "./session-host.js";
 import { resolveHostBaseRef } from "./host-git.js";
 import { worktreeIncludeAllowed } from "./worktree-include-policy.js";
-import { commandAgentBin } from "./hook-adapters/index.js";
+import { commandRequiredBin } from "./hook-adapters/index.js";
 import {
   parseHostCwds,
   projectCwdOnHost,
@@ -234,7 +234,7 @@ export function resolveSessionPlacement(
       },
       target: params.target,
       unattended: params.unattended === true,
-      requiredAgent: commandAgentBin(params.command) ?? undefined,
+      requiredAgent: commandRequiredBin(params.command) ?? undefined,
       ...needs,
       // Issue #2241 — a Task Master directive, which overrides them, does not come here.
       checkProjectFlags: true,
@@ -309,7 +309,7 @@ export function resolveSessionPlacement(
       placementConstraints: project.placementConstraints,
     },
     unattended: params.unattended === true,
-    requiredAgent: commandAgentBin(params.command) ?? undefined,
+    requiredAgent: commandRequiredBin(params.command) ?? undefined,
     ...needs,
   });
 

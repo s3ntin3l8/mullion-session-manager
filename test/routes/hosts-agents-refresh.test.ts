@@ -97,7 +97,9 @@ describe("POST /api/hosts/:id/agents/refresh", () => {
     const { app, id } = await connectedHost("older", fakeAgent([], operations));
     const res = await refresh(app, id);
     expect(res.statusCode).toBe(501);
-    expect(res.json().message).toContain("update this host");
+    expect(res.json().message).toMatch(
+      /^host older does not support agent-refresh — .*update this host/,
+    );
   });
 
   it("says to update an agent that advertises the operation but lacks the route", async () => {
@@ -106,7 +108,7 @@ describe("POST /api/hosts/:id/agents/refresh", () => {
     const { app, id } = await connectedHost("rolled-back", agent);
     const res = await refresh(app, id);
     expect(res.statusCode).toBe(501);
-    expect(res.json().message).toContain("update this host");
+    expect(res.json().message).toMatch(/^host rolled-back does not support .*update this host/);
   });
 
   it("refuses an unreachable host and keeps its last list", async () => {
@@ -126,6 +128,7 @@ describe("POST /api/hosts/:id/agents/refresh", () => {
     app.hostAgentTracker?.markProtocolStale(id);
     const res = await refresh(app, id);
     expect(res.statusCode).toBe(503);
+    expect(res.json().message).toBe("Host gone is unreachable");
     expect(app.hostAgentTracker?.cliList(id)).toEqual({
       clis: detectedClis(["claude"]),
       agentsCheckedAt: new Date(1_000).toISOString(),

@@ -2484,7 +2484,7 @@
         {
           "click": "[data-testid=\"cli-host-codex-c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28\"] button:has-text(\"Check\")"
         },
-        { "waitFor": "text=Check failed: travel-laptop is unreachable" }
+        { "waitFor": "text=Check failed: Host travel-laptop is unreachable" }
       ],
       "settle": 500,
       "emphasis": {

@@ -1,4 +1,4 @@
-import { AGENT_CLIS } from "../../../src/shared/agent-clis.js";
+import { AGENT_CLIS, commandHasPath } from "../../../src/shared/agent-clis.js";
 import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import type { Host, Launcher, Project } from "../api/index.js";
 import { commandToBinary } from "../cliLogos.js";
@@ -6,8 +6,10 @@ import { placementFlagNote } from "../command-palette/hostTarget.js";
 
 // Issue #4885 — what the launcher knows about which host has which agent CLI.
 
-/** The agent CLI a launcher runs, or null for a shell or anything else. */
+/** The agent CLI a launcher needs on the host's PATH: null for a shell, anything
+ * else, or a command that names its program by path. */
 export function launcherCli(launcher: Launcher): string | null {
+  if (commandHasPath(launcher.command)) return null;
   const bin = commandToBinary(launcher.command);
   return bin === "pi" || AGENT_CLIS.some((cli) => cli.bin === bin) ? bin : null;
 }

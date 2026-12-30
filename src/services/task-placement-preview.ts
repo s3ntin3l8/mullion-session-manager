@@ -23,7 +23,7 @@ import type { FastifyInstance } from "fastify";
 import type { PlacementMode } from "../shared/constants.js";
 import type { TaskPlacementPreview } from "../shared/types.js";
 import { describeTarget, previewPlacement, resolveTargetHost } from "./placement.js";
-import { commandAgentBin } from "./hook-adapters/index.js";
+import { commandRequiredBin } from "./hook-adapters/index.js";
 import { resolveAgentCommand, resolveReviewAgentCommand } from "./task-agent-resolve.js";
 import { TASK_LAUNCH_NEEDS } from "./task-claim.js";
 import { overloadWaitDetail, workerSlotWaitDetail } from "./task-worker-slots.js";
@@ -83,7 +83,7 @@ export function previewTaskPlacement(
     projectDefaultReviewAgent: project.defaultReviewAgent,
   });
   const requiredAgent = [command, reviewCommand]
-    .map((c) => (c === null ? null : commandAgentBin(c)))
+    .map((c) => (c === null ? null : commandRequiredBin(c)))
     .filter((bin, i, all): bin is string => bin !== null && all.indexOf(bin) === i);
   const placementProject = {
     hostId: project.hostId,

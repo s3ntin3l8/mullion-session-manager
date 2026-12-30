@@ -58,7 +58,7 @@ flags the same way) inspects and rewrites the launch command at spawn time.
 Alongside that, the pure lookups exported by `hook-adapters/index.ts` and
 `hook-adapters/shared.ts` are the sanctioned way for code elsewhere to ask about
 a command's shape: the `commandIs*` predicates (`commandIsOpencode`,
-`commandIsMcode`), `commandModelCli`, `commandAgentBin`, `buildModelFlag`,
+`commandIsMcode`), `commandModelCli`, `commandAgentBin`, `commandRequiredBin`, `buildModelFlag`,
 `getAdapterPromptFraming` (what `sessions.prompt` in
 `plugins/control-socket.ts` uses to frame input for the child's agent family),
 `getAdapterEmits`, `getAdapterTranscriptFormat`,

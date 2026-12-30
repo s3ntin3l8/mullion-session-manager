@@ -94,7 +94,7 @@
   color: var(--y);
 }
 .cli-table .ok {
-  color: var(--g);
+  color: var(--status-success-fg);
 }
 .cli-table .dim {
   color: var(--dim);

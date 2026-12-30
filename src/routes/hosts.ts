@@ -531,9 +531,14 @@ export async function hostsRoute(app: FastifyInstance) {
       } else {
         const pending = pendingHostReply(app, id, reply);
         if (pending) return pending;
+        // The shared texts name a host by id; a person reads these.
+        const name = getHostRow(app, id)?.name || id;
+        const named = (text: string) => text.replace(id, () => name);
         const gate = await gateOperation(app, id, "agent-refresh");
         if (!gate.ok) {
-          return reply.code(gate.code === "unreachable" ? 503 : 501).send(gate);
+          return reply
+            .code(gate.code === "unreachable" ? 503 : 501)
+            .send({ ...gate, message: named(gate.message) });
         }
         try {
           await forceReadHostClis(app, id);
@@ -541,12 +546,12 @@ export async function hostsRoute(app: FastifyInstance) {
           if (err instanceof HostRequestError) {
             // Advertised by a build that has since been rolled back.
             if (err.statusCode === 404) {
-              return reply.code(501).send(unsupportedOperation(id, "agent-refresh"));
+              return reply.code(501).send(unsupportedOperation(name, "agent-refresh"));
             }
             return forwardHostRequestError(reply, err);
           }
           app.log.warn({ hostId: id, err }, "host unreachable, agent CLIs not re-checked");
-          return reply.serviceUnavailable(hostUnreachableText(id, err));
+          return reply.serviceUnavailable(named(hostUnreachableText(id, err)));
         }
       }
       return app.hostAgentTracker?.cliList(id) ?? { clis: null, agentsCheckedAt: null };

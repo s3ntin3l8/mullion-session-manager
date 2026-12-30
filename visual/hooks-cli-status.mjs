@@ -99,6 +99,7 @@ export async function stubCliStatus(context, { patchHosts, remoteHostId }) {
   });
   await context.route(
     (url) => url.pathname === `/api/hosts/${TRAVEL_LAPTOP_ID}/agents/refresh`,
-    (route) => route.fulfill({ status: 503, json: { message: "travel-laptop is unreachable" } }),
+    (route) =>
+      route.fulfill({ status: 503, json: { message: "Host travel-laptop is unreachable" } }),
   );
 }

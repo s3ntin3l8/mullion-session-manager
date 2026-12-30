@@ -46,6 +46,12 @@ export function agentCli(id: AgentCliId | undefined): AgentCli | undefined {
   return AGENT_CLIS.find((cli) => cli.id === id);
 }
 
+/** Does the command name its program by path (`/opt/x/claude`)? A host's CLI
+ * list says what is on its PATH, so it says nothing about such a program. */
+export function commandHasPath(command: string): boolean {
+  return /^\s*\S*\//.test(command);
+}
+
 /** npm package per binary. `pi` has no hook adapter, so it is not in the table above. */
 export const NPM_PACKAGES: Readonly<Record<string, string>> = {
   ...Object.fromEntries(
