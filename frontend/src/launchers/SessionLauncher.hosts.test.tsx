@@ -31,7 +31,7 @@ const host = (id: string, name: string, agents: string[] | null, over: Partial<H
     capacity: {} as Host["capacity"],
     agents,
     clis: agents && detectedClis(agents),
-    agentsCheckedAt: agents && "2026-01-02T03:04:00.000Z",
+    agentsCheckedAt: agents && new Date(Date.now() - 4 * 60_000).toISOString(),
     ...over,
   });
 const LOCAL = host("local", "local", ["claude"], { isLocal: true });
@@ -93,7 +93,7 @@ describe("SessionLauncher — which hosts have the CLI (#4885)", () => {
     await user.click(await screen.findByRole("radio", { name: /mcode\s*on mac-mini/ }));
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "This server has no mcode CLI, last checked 2026-01-02T03:04:00Z. " +
+      "This server has no mcode CLI, last checked 4m ago. " +
         "Choose a host that has it: mac-mini.",
     );
     expect(screen.getByRole("button", { name: "Launch mcode" })).toBeDisabled();
@@ -157,7 +157,7 @@ describe("SessionLauncher — which hosts have the CLI (#4885)", () => {
     await user.click(screen.getByRole("button", { name: "Launch claude" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "no eligible host matches host old-box.",
+      "old-box has no claude CLI. Choose a host that has it: this server, mac-mini.",
     );
     await user.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(posted).toHaveLength(2));

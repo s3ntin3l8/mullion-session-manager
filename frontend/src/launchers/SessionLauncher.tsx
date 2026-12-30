@@ -643,17 +643,12 @@ function LauncherNewSession({
   const hostOptions = target ? buildHostTargetOptions(target, hosts, cli) : [];
 
   // What the notice says, and what "Check again" repeats.
-  let missing: { hostId: string; cli: string; message: string; retry: () => void } | null =
+  let missing: { hostId: string; cli: string; retry: () => void } | null =
     refusal?.cli === cli ? refusal : null;
   if (!missing && blocked && primary) {
-    const name = hostLabel(blocked.host.id, hosts);
-    const checked = blocked.host.agentsCheckedAt?.replace(/\.\d{3}Z$/, "Z");
     missing = {
       hostId: blocked.host.id,
       cli: blocked.cli,
-      message:
-        `${name.charAt(0).toUpperCase()}${name.slice(1)} has no ${blocked.cli} CLI` +
-        `${checked ? `, last checked ${checked}` : ""}.`,
       retry: () => (primary.kind === "agent" ? sendAgent(primary) : sendRow(primary)),
     };
   }
@@ -925,7 +920,7 @@ function LauncherNewSession({
           hostId={missing.hostId}
           hostName={hostLabel(missing.hostId, hosts)}
           cli={missing.cli}
-          message={missing.message}
+          checkedAt={hosts.find((h) => h.id === missing.hostId)?.agentsCheckedAt}
           hint={hint}
           onFound={missing.retry}
         />

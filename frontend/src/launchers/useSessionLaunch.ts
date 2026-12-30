@@ -245,7 +245,6 @@ export function useLaunchModel(activeCommand: string | null) {
 export interface CliRefusal {
   hostId: string;
   cli: string;
-  message: string;
   retry: () => void;
   projectId: number;
   hostChoice: string | null;
@@ -328,7 +327,6 @@ export function useLaunchSession({
             setRefused({
               hostId: String(err.body?.hostId),
               cli: String(err.body?.cli),
-              message: `${err.message}.`,
               retry: send,
               projectId,
               hostChoice,
