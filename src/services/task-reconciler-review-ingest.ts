@@ -122,32 +122,16 @@ const REVIEW_FINDINGS_GRACE_MS = 30 * 60_000;
  *    (`postReviewFindingsComment`, task-github-sync.ts).
  *  - appends it to `tasks.reviewFindings` under a "## Round N" header —
  *    never replaces, so an earlier round survives a later one.
- *  - if the verdict is "changes-requested" AND this task hasn't already spent
- *    its round budget (`task.autoReturnRounds` vs. the resolved per-project
- *    cap — `resolveMaxAutoReturnRounds`, default
- *    `DEFAULT_MAX_AUTO_RETURN_ROUNDS`; #756 replaced the original hardcoded
- *    single round) AND Task Master is enabled: hands off to `autoReturnTask`
- *    (`reason: "review"`), the mechanism shared by every automatic
- *    "reviewing -> in_progress" trigger — flips the task back to
- *    "in_progress", increments `autoReturnRounds` (a compare-and-swap write,
- *    same as every other transition in this file — a concurrent
- *    approve/reject/give-up simply wins the race and this loop no-ops), and
- *    re-seeds the worker (`reseedTaskIfSessionExited`, task-reseed.ts,
- *    shared with reject's own re-seed but called with `force: true` here —
- *    see that function's own doc comment on why: nobody is watching to type
- *    into a still-alive worker session the way a human reviewing a reject
- *    is) with the findings as its prompt. A "clean" verdict never
- *    auto-returns — that's the whole reason file-existence stopped being
- *    the signal (see `parseReviewFindings`'s doc comment). A task that
- *    wanted another round but had none left gets one extra sentence folded
- *    into its posted comment instead, naming the cap, so a human can tell
- *    a capped task apart from one that was never going to auto-return.
+ *  - if the verdict is "changes-requested", stores the findings as
+ *    `openReviewPoints`. This sweep returns nothing to the worker itself: the
+ *    auto-approve sweep decides on every open point together, round cap
+ *    included (task-next-step.ts). What it may not send (an unfinished review,
+ *    a worker that cannot take a prompt, a loop that stopped converging) parks
+ *    the task for a person, with a sentence saying so in the posted comment.
  *
- * Gated on `resolveTaskMasterConfig(app).enabled` for the auto-return step
- * only (same reasoning as the claimed/in_progress loop's own "enabled"
- * gates below) — reading and posting the findings themselves is pure
- * visibility, ungated, so a disabled install still surfaces "review
- * finished" instead of going silent.
+ * `resolveTaskMasterConfig(app).enabled` gates that park only — reading and
+ * posting the findings themselves is pure visibility, ungated, so a disabled
+ * install still surfaces "review finished" instead of going silent.
  */
 
 // unlinkFindingsFileIfPresent is imported from ./task-review-spawn.js
@@ -517,8 +501,9 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
  * `parsed` is null when the reviewer produced nothing usable (the verdict is
  * then `inconclusive`, worded with `noFindingsReason`). `finished` says the
  * review ended deliberately — a finished turn, not a crash or a timeout — and
- * gates both auto-return paths. `latch` names the review this outcome belongs
- * to — a local session or a run on an external reviewer — and must be the
+ * the findings of one that did not are not sent back to the worker. `latch`
+ * names the review this outcome belongs to — a local session or a run on an
+ * external reviewer — and must be the
  * task's CURRENT one, since it becomes the ingest marker
  * `hasIngestedCurrentReview` compares against (a mismatch would never latch,
  * and every tick would ingest and comment again). For a run the durable write

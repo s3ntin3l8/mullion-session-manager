@@ -1679,6 +1679,9 @@ button.sb-chip--label[aria-pressed="true"] {
 .task-round-name {
   font-weight: 600;
 }
+.task-round-tokens {
+  display: block;
+}
 .task-rounds-parts {
   margin-top: 8px;
   padding-left: 12px;

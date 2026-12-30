@@ -116,10 +116,15 @@ describe("listLabeledIssues", () => {
       expect(result.subIssues).toEqual({ total: 4, completed: 1 });
     });
 
-    it("leaves subIssues undefined when sub_issues_summary is absent", async () => {
-      fetchMock.mockResolvedValue(jsonResponse(200, [ISSUE]));
+    it.each([
+      ["a total alone", { total: 4 }, { total: 4, completed: 0 }],
+      ["no total", { completed: 1 }, undefined],
+      ["a null summary", null, undefined],
+      ["no summary", undefined, undefined],
+    ])("reads %s", async (_, summary, expected) => {
+      fetchMock.mockResolvedValue(jsonResponse(200, [{ ...ISSUE, sub_issues_summary: summary }]));
       const [result] = await listLabeledIssues("tok", "owner", "repo", "mullion-task");
-      expect(result.subIssues).toBeUndefined();
+      expect(result.subIssues).toEqual(expected);
     });
   });
 

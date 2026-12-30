@@ -671,8 +671,8 @@ there is none (the epic's author must be trusted), sets `featureMode` on the
 task and queues it like a manual claim. It is refused (409, with the reason)
 when the epic is closed, has no open sub-issue, is already in feature mode, has
 a task that has started, or has a sub-issue whose task is `claimed`,
-`in_progress` or `reviewing`. A `cancelled` epic task with no branch can be
-started again; the task label is put back if it is missing.
+`in_progress` or `reviewing`. A `cancelled` or `failed` epic task with no
+branch can be started again; the task label is put back if it is missing.
 
 An epic that carries the task label is **planned** before anyone starts it: its
 card and detail read "Planned feature build" with the number of open
@@ -1112,7 +1112,8 @@ The strip is on every layout, phone included.
   is titled `#N title` with a link to the issue and a progress bar — the epic's
   fetched `n/m closed` sub-issue counts (the same figure as the epic filter),
   else the epic task's own counts when that task is on the board, else the done
-  share of its child tasks — and a final "No epic" lane. A
+  share of its child tasks (no bar while the epic's task is a feature build, whose
+  card counts its parts instead) — and a final "No epic" lane. A
   card can be dragged as "Drag rules" says inside its lane, never into
   another lane (that would change its parent or project). The phone board stays
   flat. **Card density** (`crs.taskDensity`): Compact (default) or Comfortable.
@@ -1335,8 +1336,9 @@ round is a task session (or, in a feature build, a part's child), and `session_u
   open, and again when the task's sessions, status or Hermes run change.
   A feature build has one line for the orchestrator (all its worker rounds
   summed) and one line that sums the part children and opens to one line per
-  child, by part title; an earlier child of a part that was started again reads
-  "Part". The parts are not task sessions, so they have no card strip.
+  child, by part title, also for an earlier child of a part that was started again
+  (one recorded before the title was stored reads "Part"). The parts are not task
+  sessions, so they have no card strip.
 - **Tokens** are new input (input plus cache writes), cache reads and output.
   They read "not recorded", never 0, when the transcript was never read or the
   agent is not Claude Code or Codex.
@@ -1824,7 +1826,7 @@ than 5 tasks the page shows the task count instead of a median.
 | First start to merge       | First session to `merged_at`                                          | tasks with no session                                                                           |
 | Last review start to merge | `reviewing_at` to `merged_at`                                         | tasks never reviewed                                                                            |
 | Merged with no fix round   | Share whose automatic round counter is 0                              | —                                                                                               |
-| Tokens per merged task     | Median of each task's sum over its sessions                           | tasks with no session, or with a session that has no usage record or whose usage was never read |
+| Tokens per merged task     | Median of each task's sum over its sessions and part children         | tasks with no session, or with a session that has no usage record or whose usage was never read |
 
 The first start is the earliest session of the task, because `claimed_at` is
 set again every time a task goes back to a worker.

@@ -392,14 +392,15 @@ epic whose sub-issues later all close stops being gated the next time it's
 re-sighted, since the same `total - completed` expression then reads `0`;
 there's no separate "un-park" transition needed. Neither column alone fails
 closed the way an unresolved `dependencyCount` does: `subIssueTotal ===
-null` ("not yet observed" — a webhook-sourced sighting) simply defers the
-epic check to the next poll sweep, which always carries a real
-`sub_issues_summary`.
+null` ("not yet observed") simply defers the epic check to the next sighting that
+has a `sub_issues_summary`: a poll, or an `issues` webhook delivery, which carries
+it too.
 
 `parentIssueNumber`/`parentIssueRepo`/`subIssueTotal`/`subIssueCompleted`
 follow the same three-state write lockstep `dependencyCount` established in
-`upsertIssueTask`: `undefined` (a webhook-built `TaskIssue`, which has no
-summary to read) leaves a stored value alone; a poll-sourced value —
+`upsertIssueTask`: `undefined` (the sighting lacks the field, as a webhook-built
+`TaskIssue` does for the parent, or a delivery without `sub_issues_summary` for
+the counts) leaves a stored value alone; a value that is there —
 including an explicit `null` parent — overwrites it. The `null` case matters
 here in a way it doesn't for `dependencyCount`: a parent can be removed, and
 a poll-sourced `null` must actively clear a stale one rather than merely
@@ -2156,7 +2157,10 @@ it in the same transaction as the session, with the task, the role and the
 auto-return reason). A feature build's child that builds one part gets a row too, in
 the transaction that links it to its part: `role` `worker`, `roundReason` `part`,
 and the part's task, while `sessions.taskId` stays empty (the sweeps for a task's
-own sessions read it). The token columns are summed from the CLI's own transcript by
+own sessions read it). The row also keeps the part's id (`part_id`), and
+`GET /api/tasks/:id/usage` returns that part's title as `partTitle` (`null` for any
+other row), so a child of a part that was started again is still named. The token
+columns are summed from the CLI's own transcript by
 `services/session-usage.ts`, on the host that holds the file
 (`POST /internal/sessions/:id/usage` for a remote one), from a stored byte offset.
 Claude repeats one call's `usage` on every line of its message, so it is counted
@@ -2895,8 +2899,8 @@ folders changed, else at `debug`.
 
 A `reviewing` task whose PR ends on GitHub is ended by `endReviewingOnPrState`
 (`task-review-end.ts`), from three observers: the auto-approve sweep (every
-tick, `autoApprove` projects), the slow sweep `processReviewingPrState` (every
-10 minutes per task, the other projects) and the `pull_request` `closed`
+tick), the slow sweep `processReviewingPrState` (every
+10 minutes per task, projects without `autoApprove`) and the `pull_request` `closed`
 webhook. A **merged** PR ends `done` and a closed PR whose branch holds nothing
 beyond the base ends `done` (superseded), both at once (the diff is read when
 a window opens and when it expires, not in between, so a branch that empties
@@ -2940,9 +2944,10 @@ differently from other `done` tasks.
 
 ### Blocked pull requests nobody would merge (#4636)
 
-With auto-approve and merge-on-approve both off, neither the auto-approve sweep
-nor the merge sweep reads a task's checks. `processBlockedPrs`
-(`task-pr-blocked.ts`) covers exactly what they do not select: a task with a PR,
+With auto-approve and merge-on-approve both off, nothing records what blocks a
+task's pull request: the auto-approve sweep reads a reviewing task's check runs
+only to decide its next step, and the merge sweep does not select the task.
+`processBlockedPrs` (`task-pr-blocked.ts`) covers that case: a task with a PR,
 no `mergedAt` and no `endedSupersededAt` that is `reviewing` in a project whose
 `autoApprove` is false or null, or `done` with `mergeRequestedAt` null. It is
 display only: it writes nothing to GitHub and never touches a task's status,

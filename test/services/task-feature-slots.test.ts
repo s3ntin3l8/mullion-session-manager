@@ -5,6 +5,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
+import type { NotificationEvent } from "../../src/shared/types.js";
 import { eq, ne } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
 import { fakeSessionBackend } from "../helpers/task-claim.js";
@@ -46,7 +47,7 @@ const { closeDb, getDb } = await import("../../src/db/client.js");
 const { createSessionRecord } = await import("../../src/services/session-lifecycle.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
-const { getTaskUsage, refreshSessionUsage } = await import("../../src/services/task-usage.js");
+const { getTaskUsage, refreshUsageForEvent } = await import("../../src/services/task-usage.js");
 const { getTaskStats } = await import("../../src/services/task-stats-query.js");
 const { countOccupiedSlots } = await import("../../src/services/task-watcher.js");
 const { countSlots, SLOT_OFFER_MS } = await import("../../src/services/task-slot-usage.js");
@@ -264,8 +265,13 @@ describe("worker slots of a feature build (#4629)", () => {
         }),
       }),
     );
-    await refreshSessionUsage(app, childId);
-    expect(getTaskUsage(app, ctx.task.id).byRoundReason.part).toEqual(used);
+    // The event path: the child's row has no `sessions.taskId` to go by.
+    refreshUsageForEvent(app, {
+      kind: "status_change",
+      sessionId: String(childId),
+      payload: { turnCompleted: true },
+    } as unknown as NotificationEvent);
+    await vi.waitFor(() => expect(getTaskUsage(app, ctx.task.id).byRoundReason.part).toEqual(used));
 
     app.db.update(tasks).set({ mergedAt: new Date() }).where(eq(tasks.id, ctx.task.id)).run();
     const { tokens } = getTaskStats(app, { days: 7, timeZone: "UTC" }).current;

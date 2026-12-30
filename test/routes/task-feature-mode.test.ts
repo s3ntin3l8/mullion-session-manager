@@ -346,9 +346,9 @@ describe("feature mode (#4619)", () => {
     expect((await enqueueTask(app, part, { auto: false })).ok).toBe(true);
   });
 
-  it("starts a cancelled build again and puts the label back", async () => {
+  it.each(["cancelled", "failed"] as const)("starts a %s build again", async (status) => {
     const id = add(7, {
-      status: "cancelled",
+      status,
       failureReason: "label lost",
       completedAt: new Date(),
       archivedAt: new Date(),
