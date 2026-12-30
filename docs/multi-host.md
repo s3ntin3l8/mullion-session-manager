@@ -1580,7 +1580,7 @@ What is specific to them:
   after Git Bash's directories (its `find`/`sort` still win). No
   `~/.bash_profile` workaround is needed. A session's own `env` can still
   override the variable.
-- **A CLI that ships only a `.cmd` or `.ps1` file can't be launched.** Git Bash
+- **A CLI that ships only a `.cmd`, `.bat` or `.ps1` file can't be launched.** Git Bash
   finds `mcode.exe` or a script named `mcode` by the name `mcode`, but not
   `mcode.cmd`, so a CLI installed like that (MiniMax Code 0.9.4) works in
   PowerShell and not in a session. Settings → Agents shows it as "Can't launch"

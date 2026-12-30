@@ -286,9 +286,9 @@ describe("a CLI that ships only a Windows script (#4886)", () => {
     });
   });
 
-  it("prefers .cmd over .bat and .ps1 within one directory", async () => {
-    sessionPath = dirWith("mcode.ps1", "mcode.bat", "mcode.cmd");
-    expect((await mcode()).blocked?.path).toBe(join(sessionPath, "mcode.cmd"));
+  it("prefers .cmd over .bat and .ps1 within one directory, whatever the case", async () => {
+    sessionPath = dirWith("mcode.ps1", "mcode.bat", "MCode.CMD");
+    expect((await mcode()).blocked?.path).toBe(join(sessionPath, "MCode.CMD"));
   });
 
   it("is not blocked when command -v finds it, or when there is no script at all", async () => {

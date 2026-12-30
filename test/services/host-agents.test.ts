@@ -145,7 +145,7 @@ describe("host agent tracker (issue #2240)", () => {
       {},
     ],
   ])("summarizeHostClis: %s", (_name, clis, agents, agentVersions) => {
-    expect(summarizeHostClis(clis)).toMatchObject({ agents, agentVersions });
+    expect(summarizeHostClis(clis)).toEqual({ agents, agentVersions, blocked: [] });
   });
 
   it("lists a CLI that can't be launched apart from the usable ones (#4886)", () => {

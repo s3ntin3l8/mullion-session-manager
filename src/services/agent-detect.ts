@@ -1,4 +1,4 @@
-import { stat } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createForcedRead } from "./forced-read.js";
 import { runLoginShell, runLoginShellDetailed } from "./login-shell.js";
@@ -91,20 +91,27 @@ function interactivePathUnverified(): boolean {
   );
 }
 
-/** A CLI whose installer ships only `<bin>.cmd` or `.ps1` (MiniMax Code) is on
- * a Windows session's PATH, but `command -v <bin>` in Git Bash misses it
- * (#4886). The first such file in PATH order, if there is one. */
-async function findWindowsScript(bin: string): Promise<string | undefined> {
+/** A CLI whose installer ships only `<bin>.cmd`, `.bat` or `.ps1` (MiniMax
+ * Code) is on a Windows session's PATH, but `command -v <bin>` in Git Bash
+ * misses it (#4886). The first such file in PATH order for each of `bins`;
+ * every directory is listed once. */
+async function findWindowsScripts(bins: readonly string[]): Promise<Map<string, string>> {
+  const scripts = new Map<string, string>();
   for (const entry of (buildSessionEnv().PATH ?? "").split(";")) {
     const dir = entry.replaceAll('"', "");
     if (!isAbsolute(dir)) continue;
-    for (const extension of [".cmd", ".bat", ".ps1"]) {
-      const candidate = join(dir, bin + extension);
-      // Missing or unreadable: look further.
-      const found = await stat(candidate).catch(() => null);
-      if (found?.isFile()) return candidate;
+    // Missing or unreadable: look further.
+    const listed = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    // Windows file names ignore case.
+    const files = new Map(
+      listed.filter((f) => !f.isDirectory()).map((f) => [f.name.toLowerCase(), f.name]),
+    );
+    for (const bin of bins) {
+      const name = [".cmd", ".bat", ".ps1"].map((ext) => files.get(bin + ext)).find(Boolean);
+      if (name && !scripts.has(bin)) scripts.set(bin, join(dir, name));
     }
   }
+  return scripts;
 }
 
 /** Resolve every known shell and agent CLI in one login shell, using the
@@ -132,14 +139,12 @@ export async function detectAgents(
   };
   await Promise.all([probeVersions(), probeVersions()]);
 
-  const scripts = new Map<string, string>();
   // Only on an answer that can be trusted: otherwise it stays "couldn't check".
-  if (platform === "win32" && !probed.failure && !interactivePathUnverified()) {
-    for (const bin of KNOWN_AGENTS) {
-      const script = paths.has(bin) ? undefined : await findWindowsScript(bin);
-      if (script) scripts.set(bin, script);
-    }
-  }
+  const trusted = !probed.failure && !interactivePathUnverified();
+  const scripts =
+    platform === "win32" && trusted
+      ? await findWindowsScripts(KNOWN_AGENTS.filter((bin) => !paths.has(bin)))
+      : new Map<string, string>();
 
   return candidates.map(({ bin, kind }) => {
     const resolvedPath = paths.get(bin) ?? null;
