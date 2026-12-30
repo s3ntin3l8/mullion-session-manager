@@ -697,9 +697,8 @@ export interface TaskIssue {
   // REMOVED, so a poll-sourced `null` has to actively clear the stored
   // column, not just leave it alone. See task-watcher.ts's upsertIssueTask.
   parent?: { repo: string; number: number } | null;
-  // Also free on the same response (item.sub_issues_summary). Present only
-  // when the poll sourced this TaskIssue; a webhook-built one omits it,
-  // same as dependencyCount.
+  // From `sub_issues_summary`, which the poll response and the `issues` webhook
+  // both carry. `undefined` when absent, so stored counts are left alone.
   subIssues?: { total: number; completed: number };
   // GitHub's issue status (task-issue-status.ts). `null`: the issue has no
   // status yet. `undefined`: the response didn't carry the field at all.
@@ -726,6 +725,10 @@ export function parseParentIssueUrl(
   const [, owner, repo, numberStr] = match;
   return { repo: `${owner}/${repo}`, number: Number(numberStr) };
 }
+
+/** A raw `sub_issues_summary` as `{ total, completed }`, or `undefined` without a total. */
+export const parseSubIssues = (s?: { total?: number; completed?: number } | null) =>
+  typeof s?.total === "number" ? { total: s.total, completed: s.completed ?? 0 } : undefined;
 
 /**
  * Fetches open issues carrying `label` — server-side label filtering via
@@ -785,11 +788,7 @@ export async function listLabeledIssues(
       // response — parseParentIssueUrl's `undefined` handling only matters
       // for a webhook-built item that omits the field entirely.
       parent: parseParentIssueUrl(item.parent_issue_url),
-      subIssues:
-        item.sub_issues_summary?.total !== undefined &&
-        item.sub_issues_summary.completed !== undefined
-          ? { total: item.sub_issues_summary.total, completed: item.sub_issues_summary.completed }
-          : undefined,
+      subIssues: parseSubIssues(item.sub_issues_summary),
       planningStatus:
         item.status === undefined
           ? undefined

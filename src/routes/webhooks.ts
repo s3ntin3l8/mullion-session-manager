@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import { broadcastToProject } from "../services/github-ws-broadcast.js";
 import { getWebhookSecret } from "../services/github-webhook.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
+import { parseSubIssues } from "../services/github.js";
 import {
   findReviewingTaskByPr,
   findTaskBlockerStateByIssue,
@@ -66,6 +67,7 @@ interface GitHubIssuePayload {
   // object (verified live during planning); read only for the
   // blocker-close push below (`blocking`), on a `closed` delivery.
   issue_dependencies_summary?: { blocking?: number };
+  sub_issues_summary?: { total?: number; completed?: number } | null;
 }
 
 // #667 — the `issue_dependencies` event's own two issue references.
@@ -466,6 +468,7 @@ export async function webhookRoutes(app: FastifyInstance) {
                     htmlUrl: issue.html_url,
                     authorLogin: issue.user?.login ?? null,
                     authorAssociation: issue.author_association,
+                    subIssues: parseSubIssues(issue.sub_issues_summary),
                   });
                 } else if (action === "closed" || action === "unlabeled") {
                   // "unlabeled" only proceeds when the label GitHub reports

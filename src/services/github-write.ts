@@ -14,7 +14,7 @@
 // them through `github-write.js` — and this module's own test file — keeps
 // working unchanged.
 
-import { GitHubApiError, validateGitHubRepoRef } from "./github.js";
+import { GitHubApiError, parseSubIssues, validateGitHubRepoRef } from "./github.js";
 import { githubGraphQL } from "./github-graphql.js";
 import { stripBotSuffix } from "./github-review-threads.js";
 import { GitHubWriteScopeError, githubRequest } from "./github-request.js";
@@ -1572,13 +1572,9 @@ export async function getIssueSummary(
     state: string;
     sub_issues_summary?: { total?: number; completed?: number } | null;
   }>(token, owner, repo, "GET", `/issues/${issueNumber}`);
-  const s = result.sub_issues_summary;
   return {
     title: result.title,
     state: result.state,
-    subIssues:
-      s && typeof s.total === "number"
-        ? { total: s.total, completed: typeof s.completed === "number" ? s.completed : 0 }
-        : null,
+    subIssues: parseSubIssues(result.sub_issues_summary) ?? null,
   };
 }

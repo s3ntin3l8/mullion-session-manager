@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { eq, and } from "drizzle-orm";
 import { buildTestApp } from "../helpers/app.js";
 import { projects, tasks } from "../../src/db/schema.js";
+import { enqueueTask } from "../../src/services/task-claim.js";
 import {
   subscribeToTaskEvents,
   clearTaskEventSubscribersForTests,
@@ -79,7 +80,7 @@ describe("webhook routes", () => {
       expect(rows.some((r) => r.projectId === younger.id)).toBe(false);
     });
 
-    it("ingests a labeled issue carrying the task label into a ready task", async () => {
+    it("ingests a labeled issue into a ready task, and an epic into an unclaimable backlog one", async () => {
       const cwd = createMatchingGitRepo("acme", "widgets");
       const app = await buildTestApp();
       const [project] = app.db
@@ -100,6 +101,32 @@ describe("webhook routes", () => {
       expect(task).toBeDefined();
       expect(task.status).toBe("ready");
       expect(task.title).toBe("Fix the thing");
+
+      const epic = {
+        number: 41,
+        title: "Epic",
+        html_url: "https://github.com/acme/widgets/issues/41",
+        author_association: "OWNER",
+        labels: [{ name: "mullion-task" }],
+      };
+      const stored = () => app.db.select().from(tasks).where(eq(tasks.issueNumber, 41)).get()!;
+      const counts = { subIssueTotal: 10, subIssueCompleted: 0 };
+      const summary = { total: 10, completed: 0, percent_completed: 0 };
+      await deliver(
+        app,
+        "issues",
+        issuesPayload({ issue: { ...epic, sub_issues_summary: summary } }),
+      );
+      expect(stored()).toMatchObject({ ...counts, status: "backlog" });
+
+      app.db.update(tasks).set({ status: "ready" }).where(eq(tasks.id, stored().id)).run();
+      expect(await enqueueTask(app, stored().id, { auto: true })).toMatchObject({
+        ok: false,
+        detail: expect.stringContaining("Planned feature build"),
+      });
+
+      await deliver(app, "issues", issuesPayload({ issue: epic }));
+      expect(stored()).toMatchObject({ ...counts, status: "ready" });
     });
 
     it("ignores a labeled issue opened by an untrusted author", async () => {
