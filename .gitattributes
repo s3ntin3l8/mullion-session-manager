@@ -6,3 +6,6 @@ deploy/macos/launcher.cdhash -text
 # Git Bash runs these on Windows, where a CRLF checkout breaks them.
 src/hooks/bin/gh text eol=lf
 src/hooks/windows/gh-entry.sh text eol=lf
+# The host-microphone recorder, run by sh on Linux.
+src/hooks/mic-bin/arecord text eol=lf
+src/hooks/mic-bin/pw-record text eol=lf

@@ -1,0 +1,19 @@
+#!/bin/sh
+# Mullion's stand-in for `arecord` and `pw-record` (issue #1117): the recorder
+# Claude Code's and agy's own dictation start, fed by the microphone of the
+# browser that is sharing it with this session. It answers exactly the calls
+# those two CLIs make; only a recording call contacts Mullion.
+case "$*" in
+  --version) echo "arecord: version 1.2 (Mullion)" ;;
+  --help) echo "Usage: arecord|pw-record [--raw] (Mullion's browser microphone)" ;;
+  # Claude Code's probe: runs until it is killed, like a real recorder.
+  "-f S16_LE -r 16000 -c 1 -t raw /dev/null") exec sleep 1 ;;
+  "-f S16_LE -r 16000 -c 1 -t raw -q -" | "--rate=16000 --channels=1 --format=s16 --raw -")
+    # exec, so the CLI's SIGTERM/SIGINT/SIGHUP end the Node process itself.
+    exec "${MULLION_FORWARDER_NODE:-node}" "$(dirname -- "$0")/microphone-recorder.mjs"
+    ;;
+  *)
+    echo "mullion: unsupported recorder call: $*. This recorder only feeds Claude Code and agy dictation from the browser microphone (setting terminal.voice.hostMicrophone)." >&2
+    exit 1
+    ;;
+esac

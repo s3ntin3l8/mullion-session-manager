@@ -4,7 +4,8 @@
  */
 import { resolveAndAttach } from "../routes/terminal.js";
 import { SPAWN_REQUEST_ID_MAX, spawnRequestLedger } from "../services/spawn-request-ledger.js";
-import { SocketChannel } from "../services/socket-channel.js";
+import { isAuthEnabled } from "../services/auth.js";
+import { microphoneOrAsk } from "../services/microphone.js";
 import { parseChildrenQuery } from "../services/session-children-view.js";
 import { and, eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
@@ -30,7 +31,6 @@ import {
 } from "../services/internal-request.js";
 import type { OpSpec, ReplyPayload } from "./control-socket-core.js";
 import {
-  STREAM_UNAVAILABLE,
   bad,
   buildAuthHeaders,
   buildQueryUrl,
@@ -41,7 +41,8 @@ import {
   pinned,
   requireChannel,
   routeOp,
-  streamSlotError,
+  newStreamChannel,
+  trackStreamChannel,
   MAX_WAITS_PER_CONNECTION,
 } from "./control-socket-core.js";
 import type { WaitBodyOpts } from "./control-socket-support.js";
@@ -828,18 +829,9 @@ export const sessionOps: Record<string, OpSpec> = {
   "sessions.attach": {
     scopes: ["full", "session"],
     handler: ({ app, conn, id, body, reply }) => {
-      if (conn.socket === null) {
-        reply(STREAM_UNAVAILABLE);
-        return;
-      }
       const target = resolveTargetSessionId(conn, body);
       if (!target.ok) {
         reply(target.reply);
-        return;
-      }
-      const slotError = streamSlotError(conn, id);
-      if (slotError) {
-        reply(slotError);
         return;
       }
       // Same fallback shape as /ws/terminal's own query-param defaults
@@ -859,24 +851,42 @@ export const sessionOps: Record<string, OpSpec> = {
       // session has actually produced any real output yet — it IS the
       // success signal, matching the wire protocol's own documented shape
       // (docs/socket-api.md): only a failure gets a `reply()`.
-      const channel = new SocketChannel(conn.socket, id);
+      const channel = newStreamChannel(conn, id, reply);
+      if (!channel) return;
       const result = resolveAndAttach(app, channel, { sessionId: Number(target.id), cols, rows });
       if (!result.ok) {
         reply({ ok: false, status: result.status, error: result.error });
         return;
       }
-      conn.openChannels.set(id, channel);
-      // The stream can end WITHOUT going through sessions.detach below —
-      // most importantly, proxyToRemoteAttach (terminal.ts) calls this
-      // channel's close() on any upstream (remote-host) failure, with no
-      // request/response op involved at all. Without this listener,
-      // conn.openChannels would keep the dead entry forever: a fresh
-      // sessions.attach on this same id would 400 "already open" forever,
-      // and sessions.input/resize would keep silently reaching a channel
-      // whose message listeners already stopped forwarding anywhere.
-      channel.on("close", () => {
-        conn.openChannels.delete(id);
-      });
+      trackStreamChannel(conn, id, channel);
+    },
+  },
+  // Issue #1117 — the audio a browser shares with this session, for the
+  // recorder its CLI started (src/hooks/mic-bin/). Own session only; a full
+  // scope connection may name one only where auth is off, which is the only
+  // way a session's own token arrives as full scope.
+  "sessions.microphone": {
+    scopes: ["full", "session"],
+    handler: ({ app, conn, id, body, reply }) => {
+      if (conn.scope === "full" && isAuthEnabled(app.config)) {
+        reply(bad(403, "only a session may record its own microphone"));
+        return;
+      }
+      const target = resolveTargetSessionId(conn, body);
+      if (!target.ok) {
+        reply(target.reply);
+        return;
+      }
+      const channel = newStreamChannel(conn, id, reply);
+      if (!channel) return;
+      const microphone = microphoneOrAsk(app, Number(target.id));
+      if (!microphone) {
+        reply(bad(409, "no browser is sharing a microphone with this session"));
+        return;
+      }
+      trackStreamChannel(conn, id, channel);
+      reply({ ok: true, status: 200 });
+      microphone.record(channel);
     },
   },
   // Client→server keystrokes for an already-open sessions.attach stream —

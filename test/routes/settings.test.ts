@@ -398,24 +398,21 @@ describe("settings route", () => {
       terminal: { voice: { enabled: false, hotkeyEnabled: false, lang: "de-DE" } },
     });
     expect(patched.statusCode).toBe(200);
-    expect(patched.json().terminal.voice).toEqual({
+    const voice = {
       enabled: false,
       hotkeyEnabled: false,
       lang: "de-DE",
       // Untouched by this PATCH — a leaf-level merge, not a whole-object
-      // replace, so the sibling leaf keeps its default (#1119).
+      // replace, so the sibling leaves keep their defaults (#1119).
       hotkey: DEFAULT_SETTINGS.terminal.voice.hotkey,
-    });
+      hostMicrophone: false,
+    };
+    expect(patched.json().terminal.voice).toEqual(voice);
     // Siblings of `voice` inside `terminal` must survive untouched.
     expect(patched.json().terminal.clipboardKeys).toEqual(DEFAULT_SETTINGS.terminal.clipboardKeys);
 
     const fetched = await getSettings(app);
-    expect(fetched.json().terminal.voice).toEqual({
-      enabled: false,
-      hotkeyEnabled: false,
-      lang: "de-DE",
-      hotkey: DEFAULT_SETTINGS.terminal.voice.hotkey,
-    });
+    expect(fetched.json().terminal.voice).toEqual(voice);
 
     await app.close();
   });

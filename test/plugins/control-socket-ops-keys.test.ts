@@ -86,6 +86,7 @@ const OPS_KEYS_BEFORE_SPLIT = [
   "sessions.list",
   "sessions.message",
   "sessions.message_status",
+  "sessions.microphone",
   "sessions.prompt",
   "sessions.rename",
   "sessions.resize",

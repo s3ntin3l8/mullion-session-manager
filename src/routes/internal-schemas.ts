@@ -313,7 +313,8 @@ export const spawnSessionSchema = {
       projectId: { type: "integer" },
       env: {
         type: "object",
-        maxProperties: MAX_SESSION_ENV_ENTRIES,
+        // +1: the primary adds HOST_MICROPHONE_ENV_KEY on top of a full caller env.
+        maxProperties: MAX_SESSION_ENV_ENTRIES + 1,
         additionalProperties: { type: "string", maxLength: MAX_SESSION_ENV_VALUE_LENGTH },
       },
       // Issue: per-project briefing storage / #942 (pinned note) — unlike

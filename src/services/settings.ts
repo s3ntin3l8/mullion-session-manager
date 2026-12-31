@@ -90,6 +90,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       hotkeyEnabled: true,
       lang: "",
       hotkey: "Ctrl+Shift+Space",
+      hostMicrophone: false,
     },
   },
   sidebarDensity: "comfortable",

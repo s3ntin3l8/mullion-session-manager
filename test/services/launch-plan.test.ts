@@ -897,6 +897,16 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
       expect(buildLaunchPlan(baseSession()).env.GIT_CONFIG_COUNT).toBe("1");
     });
 
+    // Issue #1117 — the recorder stand-in, on the same PATH mechanism.
+    it("leaves PATH alone without the host-microphone env", () => {
+      expect(buildLaunchPlan(baseSession()).env.PATH).not.toContain("mic-bin");
+    });
+
+    it.skipIf(process.platform !== "linux")("puts the recorder dir first on PATH", () => {
+      const env = buildLaunchPlan(baseSession({ env: { MULLION_HOST_MICROPHONE: "1" } })).env;
+      expect(env.PATH?.split(path.delimiter)[0]).toMatch(/hooks\/mic-bin$/);
+    });
+
     it("never puts a token in the env, and a caller's env cannot take the helper slots", () => {
       // The session's token sits in the store; nothing in the plan may carry it.
       setSessionGithubAuth("42", { mode: "manual", token: "ghs_SENTINEL_never_in_env" });

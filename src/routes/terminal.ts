@@ -5,6 +5,7 @@ import { resolveSessionHostId } from "../services/session-live-info.js";
 import { attachParamsFromRow, type AttachSessionParams } from "../services/session-adopt.js";
 import { getRemoteHostClient } from "../services/remote-host-client.js";
 import { SocketChannel, type SocketLike } from "../services/socket-channel.js";
+import { joinMicrophonePane, parseMicrophoneFrame } from "../services/microphone.js";
 // The attach core and its backpressure bounds live in a service: the
 // agent-side `/internal/ws/attach` path (services/internal-streams.ts) needs
 // them too, and a service importing a route inverts the layering (issue
@@ -105,6 +106,8 @@ export function proxyToRemoteAttach(
   const queued: Array<{ data: Parameters<typeof upstream.send>[0]; isBinary: boolean }> = [];
   let queuedBytes = 0;
   browserSocket.on("message", (data, isBinary) => {
+    // Microphone frames end on the primary (services/microphone.ts).
+    if (parseMicrophoneFrame(data, isBinary)) return;
     if (upstream.readyState === upstream.CONNECTING) {
       queuedBytes += frameBytes(data);
       if (queuedBytes <= INPUT_QUEUE_MAX_BYTES) queued.push({ data, isBinary });
@@ -232,56 +235,47 @@ export interface AttachResult {
   error?: string;
 }
 
+/** The row of a session that can be attached to, or why it cannot. */
+function findAttachableSession(app: FastifyInstance, sessionId: number) {
+  // control-socket.ts's `sessions.attach` has no upgrade step to check this
+  // first: a non-numeric id would otherwise 404 as "No session NaN".
+  if (!Number.isInteger(sessionId)) {
+    return { ok: false, status: 400, error: "sessionId must be an integer" } as const;
+  }
+  const row = getSessionRow(app.db, sessionId);
+  if (!row) return { ok: false, status: 404, error: `No session ${sessionId}` } as const;
+  if (row.status === "killed") {
+    return { ok: false, status: 400, error: `Session ${sessionId} was killed` } as const;
+  }
+  // "exited" (session-reconciler.ts) means the program already ended on its
+  // own and the master is gone — same reasoning as "killed": there
+  // is no program left to connect to.
+  if (row.status === "exited") {
+    return { ok: false, status: 400, error: `Session ${sessionId} exited` } as const;
+  }
+  const pending = pendingLaunch(app, sessionId);
+  if (pending) return { ok: false, status: 409, error: pending } as const;
+  return { ok: true, row } as const;
+}
+
 /**
  * Phase 4 (#186) — the DB-aware counterpart to attachSocketToSession: does
  * the row/status lookup, `lastAttachedAt` write, and local-vs-remote host
  * dispatch in one call, returning a typed failure instead of throwing.
  *
- * /ws/terminal's own `preValidation` hook (below) intentionally does the
- * SAME status checks itself, ahead of this function — that's not
- * duplication to remove, it's what lets an invalid sessionId fail the WS
- * *upgrade* with a real HTTP 400/404 (the whole reason preValidation exists:
- * "before the upgrade completes... instead of an upgrade that immediately
- * closes"), which this function has no way to do since it runs after the
- * fact either way. /ws/terminal's connection handler still calls this
- * function for the actual attach dispatch, so preValidation's checks and
- * this function's checks can never drift apart into two different sets of
- * rules — they're the same code, just reached from two different points in
- * two different callers' lifecycles:
- *  - /ws/terminal: preValidation gates the upgrade; by the time this runs,
- *    success is already guaranteed (barring an extremely narrow TOCTOU
- *    window no more likely than before this refactor).
- *  - control-socket.ts's `sessions.attach` op: has no upgrade step to gate
- *    at all — this function's own return value IS the op's only chance to
- *    reply with a real error for an invalid/killed/exited session id.
+ * Used by /ws/terminal's connection handler (after `preValidation` has
+ * already run the same check, so a bad id fails the *upgrade* with a real HTTP
+ * status) and by control-socket.ts's `sessions.attach`, for which this return
+ * value is the only chance to report one.
  */
 export function resolveAndAttach(
   app: FastifyInstance,
   socket: SocketLike,
   { sessionId, cols, rows }: { sessionId: number; cols: number; rows: number },
 ): AttachResult {
-  // /ws/terminal's preValidation already guarantees this (see the doc
-  // comment above), but control-socket.ts's `sessions.attach` op has no
-  // upgrade step to gate at — without this, a non-numeric sessionId over
-  // the socket becomes NaN and falls through to the DB lookup below,
-  // surfacing as a confusing 404 "No session NaN" instead of a clean 400.
-  if (!Number.isInteger(sessionId)) {
-    return { ok: false, status: 400, error: "sessionId must be an integer" };
-  }
-  const row = getSessionRow(app.db, sessionId);
-  if (!row) return { ok: false, status: 404, error: `No session ${sessionId}` };
-  if (row.status === "killed") {
-    return { ok: false, status: 400, error: `Session ${sessionId} was killed` };
-  }
-  // "exited" (session-reconciler.ts) means the program already ended on its
-  // own and the master is gone — same reasoning as "killed": there
-  // is no program left to connect to.
-  if (row.status === "exited") {
-    return { ok: false, status: 400, error: `Session ${sessionId} exited` };
-  }
-
-  const pending = pendingLaunch(app, sessionId);
-  if (pending) return { ok: false, status: 409, error: pending };
+  const found = findAttachableSession(app, sessionId);
+  if (!found.ok) return found;
+  const { row } = found;
 
   const project = getProjectRow(app.db, row.projectId);
   // B9 — currently unreachable given the DB's notNull FK + `foreign_keys =
@@ -331,18 +325,8 @@ export async function terminalRoute(app: FastifyInstance) {
           return reply.badRequest("sessionId query param is required");
         }
 
-        const row = getSessionRow(app.db, sessionId);
-        if (!row) return reply.notFound(`No session ${sessionId}`);
-        if (row.status === "killed") {
-          return reply.badRequest(`Session ${sessionId} was killed`);
-        }
-        // "exited" (session-reconciler.ts) means the program already ended
-        // on its own and the master is gone — same reasoning as "killed".
-        if (row.status === "exited") {
-          return reply.badRequest(`Session ${sessionId} exited`);
-        }
-        const pending = pendingLaunch(app, sessionId);
-        if (pending) return reply.conflict(pending);
+        const found = findAttachableSession(app, sessionId);
+        if (!found.ok) return reply.getHttpError(found.status, found.error);
       },
     },
     (socket, req) => {
@@ -351,15 +335,8 @@ export async function terminalRoute(app: FastifyInstance) {
       const cols = Number(query.cols) || 80;
       const rows = Number(query.rows) || 24;
 
-      // preValidation above already confirmed this session and its project
-      // exist and are attachable — resolveAndAttach re-checks the same
-      // status rules (see its own doc comment for why that's by design, not
-      // duplication) and does the actual row/project lookup + attach
-      // dispatch. The upgrade has already completed by this point, so a
-      // failure here (only reachable via a narrow TOCTOU race with
-      // preValidation — e.g. the session was killed in between) can't be
-      // reported as an HTTP error anymore; close the socket rather than
-      // leaving it open with nothing ever wired up to it.
+      // The upgrade has already completed, so a failure here (a race with
+      // preValidation, e.g. a kill in between) can only close the socket.
       const result = resolveAndAttach(app, socket, { sessionId, cols, rows });
       if (!result.ok) {
         app.log.warn(
@@ -367,7 +344,11 @@ export async function terminalRoute(app: FastifyInstance) {
           "terminal ws attach failed after upgrade, closing",
         );
         socket.close();
+        return;
       }
+      // Here, not in resolveAndAttach: a control-socket client must not be
+      // able to send audio.
+      joinMicrophonePane(app, sessionId, socket);
     },
   );
 }

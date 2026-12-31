@@ -91,6 +91,11 @@ export function hasRoomForPreviewPort(
  * (dock-preview-port.ts); `MULLION_` keys are reserved, so no caller can. */
 export const PICKED_PORT_ENV_KEY = "MULLION_PICKED_PORT";
 
+/** Set for a new session while `terminal.voice.hostMicrophone` is on; the host
+ * that launches it (launch-plan.ts, a remote agent included) then puts the
+ * recorder on its PATH. */
+export const HOST_MICROPHONE_ENV_KEY = "MULLION_HOST_MICROPHONE";
+
 /**
  * The env a session create launches with (issue #3555): the caller's `env`,
  * refused if it carries a reserved key, plus — only AFTER that check — a
