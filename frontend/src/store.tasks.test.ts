@@ -74,7 +74,8 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
         return jsonResponse(200, tasksResponse);
       }
       if (url === "/api/tasks/1/claim") {
-        return jsonResponse(201, { id: 99, projectId: 1, command: "claude", seedDelivered: true });
+        const session = { id: 99, projectId: 1, command: "claude", seedDelivered: true };
+        return jsonResponse(201, { ...session, waitingForSlot: true });
       }
       if (url === "/api/tasks/1/approve") {
         return jsonResponse(200, { ...TASK, status: "done" });
@@ -266,6 +267,9 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
     tasksResponse = []; // simulates the claimed task dropping out of the ready column
     const session = await useDashboardStore.getState().claimTask(1);
     expect(session).toMatchObject({ id: 99, projectId: 1 });
+    expect(useDashboardStore.getState().toasts.map((t) => t.message)).toContain(
+      "Queued. It starts when a slot is free.",
+    );
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/tasks/1/claim",
       expect.objectContaining({ method: "POST" }),

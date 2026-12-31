@@ -1373,9 +1373,7 @@ export async function tasksRoute(app: FastifyInstance) {
       reply.code(202);
       const row = selectTaskRow(taskId);
       // The board says so when the claimed task has to wait for a slot.
-      return row?.startQueue && claimFindsNoSlot(app, row)
-        ? { ...row, waitKind: row.waitKind ?? "slot" }
-        : row;
+      return row && { ...row, waitingForSlot: row.startQueue && claimFindsNoSlot(app, row) };
     },
   );
 

@@ -302,13 +302,16 @@ describe("Queue and Not queued (#4919)", () => {
     expect(headings("ready")[0]).toBe("Queue 2 Paused");
   });
 
-  it("badges continued work and marks a claimed task that cannot start yet", () => {
+  it("badges continued work and marks a claimed task that cannot start yet", async () => {
     tasks = [
       ready(1, "again", { resumeQueued: true }),
       { ...blocked(2, "held"), queuedAt: claimedAt },
     ];
     render(board());
     expect(within(card("again")).getByText("Continues")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Task actions: again" }));
+    expect(screen.queryByRole("menuitem", { name: "Claim" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
     fireEvent.click(heading("Blocked"));
     expect(within(card("held")).getByText("Starts by itself once clear")).toBeInTheDocument();
   });

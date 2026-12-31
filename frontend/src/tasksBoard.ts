@@ -4,13 +4,17 @@
 // only-export-components reason kanban.ts documents, and so it's directly
 // unit-testable without mounting anything.
 import { isFeatureHeld } from "./featureBuild.js";
-import { isSlotWaitDetail, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
+// From shared/, not api/: a root test imports this module without frontend's dependencies.
+import {
+  isSlotWaitDetail,
+  RATE_LIMIT_PARK_REASON,
+  TASK_STATUSES,
+} from "../../src/shared/constants.js";
 import type { SavedViewSortBy, SavedViewSortDir } from "../../src/shared/saved-task-views.js";
 import { resolveTaskPriority } from "../../src/shared/task-priority.js";
 import { queueOrder, type QueuePlace } from "../../src/shared/task-queue-order.js";
 import { computeReorder } from "./reorder.js";
 import type { ReorderItem } from "./reorder.js";
-import { TASK_STATUSES } from "./api/index.js";
 import type { Task, TaskStatus } from "./api/index.js";
 import { isFileOverlapHeld } from "./taskStatusModel.js";
 

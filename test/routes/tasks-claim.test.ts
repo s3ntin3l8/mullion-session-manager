@@ -106,15 +106,17 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
     expect(loser.statusCode).toBe(409);
   });
 
-  it("says a claim waits for a slot when its project is full (#4919)", async () => {
+  it("says whether a claim has to wait for a slot (#4919)", async () => {
     const { app, cwd, projectId, task } = await claimSetup(41);
     await PATCH(app, `/api/projects/${projectId}`, { maxConcurrentTasks: 1 });
-    const running = await insertTask(app, projectId, 42);
-    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, running.id)).run();
     app.db.update(tasks).set({ dependencyCount: 0 }).where(eq(tasks.id, task.id)).run();
+    const claimed = async (id: number) => (await POST(app, `/api/tasks/${id}/claim`, {})).json();
 
-    const res = await POST(app, `/api/tasks/${task.id}/claim`, {});
-    expect(res.json()).toMatchObject({ startQueue: true, waitKind: "slot" });
+    expect(await claimed(task.id)).toMatchObject({ startQueue: true, waitingForSlot: false });
+    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, task.id)).run();
+    const next = await insertTask(app, projectId, 42);
+    app.db.update(tasks).set({ dependencyCount: 0 }).where(eq(tasks.id, next.id)).run();
+    expect(await claimed(next.id)).toMatchObject({ waitingForSlot: true });
 
     fs.rmSync(cwd, { recursive: true, force: true });
     await app.close();

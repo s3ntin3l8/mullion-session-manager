@@ -180,7 +180,7 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       // the queue write already succeeded.
       void Promise.all([get().refreshSessions(), get().refreshTasks()]).catch(() => {});
       // Said here so the drags and the buttons all say it.
-      if (task.waitKind === "slot") {
+      if (task.waitingForSlot) {
         get().pushToast({ kind: "info", message: "Queued. It starts when a slot is free." });
       }
       return task;

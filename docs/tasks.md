@@ -1057,7 +1057,7 @@ The strip is on every layout, phone included.
   take, because it is off for the project or paused for all; while it is paused
   the Queue heading says "Paused". **On hold** and **Blocked** cannot start
   yet; a claimed task there says it starts by itself once clear. Queue and Not
-  queued are shown while empty. Dragging from Not queued into Queue claims the
+  queued are each shown while empty if the other holds a task. Dragging from Not queued into Queue claims the
   task at the dropped place; dragging a claimed task to Not queued unclaims it.
   A card's ⋯ menu has **Claim** and **Unclaim**.
 
@@ -1066,8 +1066,8 @@ The strip is on every layout, phone included.
   have their groups too (In progress drops its groups, and the "Queued"
   heading, under "Sort by" and "Unblocks others", where the cards are not in
   queue order); Failed and Cancelled have none. A heading shows the
-  count after filters and folds its group. A group without tasks is not shown,
-  (Queue and Not queued apart) and a column with one group has no heading (except "Needs you", "Merge failed
+  count after filters and folds its group. A group without tasks is not shown
+  (except Queue or Not queued while the other holds one), and a column with one group has no heading (except "Needs you", "Merge failed
   or needs you" and "Proposed by Mullion"), so its cards always show. "Waiting
   for CI or merge", "On hold" and "Blocked" start folded; "Needs you" and
   "Merge failed or needs you" cannot fold. The choice is saved per browser and
