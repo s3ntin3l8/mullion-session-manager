@@ -133,8 +133,8 @@ build, provider quota, global limit, project limit, review limit (fresh starts
 only), blockers (`task-blocker-check.ts`; not for a retry or resume), file
 overlap (`createOverlapGate`), then the host: placement for a first start, and
 `hostWait` (updating, overloaded, full) plus, for a first start, a host that is
-not online (with the heartbeat off, a never-pinged host is not held). On the sweep's path the host part reads only the database and
-in-memory host readings; a start also first reads any unread host protocol, and
+not online (with the heartbeat off, no host is held for that). On the sweep's
+path the host part reads only the database and in-memory host readings; a start also first reads any unread host protocol, and
 placement may start a background origin read for a remote-hosted project.
 
 - **The sweep counts its own claims.** It starts from the slots in use

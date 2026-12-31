@@ -343,9 +343,8 @@ export async function startCheck(
     return busy.limit === undefined ? full(busy.detail!) : wait("slot", busy);
   }
   const health = app.hostHeartbeatTracker?.getHealth(hostId).status ?? "online";
-  // With the heartbeat off every remote host stays "pending": unknown, not down.
-  const unchecked = health === "pending" && app.hostCapacityTracker?.heartbeatSeconds === 0;
-  if (health !== "online" && !unchecked) {
+  // With the heartbeat off a status never changes again, so it holds nothing.
+  if (health !== "online" && app.hostCapacityTracker?.heartbeatSeconds !== 0) {
     const detail = `host ${hostLabel(app, hostId)} is not online. It will start once it is online.`;
     return wait("host", { ok: false, reason: "placement-held", detail });
   }

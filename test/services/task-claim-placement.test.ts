@@ -843,20 +843,29 @@ describe("claimTask", () => {
       },
     );
 
-    it("does not hold a never-pinged host while the heartbeat is off", async () => {
-      const { app, mac, task } = await setup("some details");
-      app.db
-        .update(projects)
-        .set({ placement: "pinned", hostId: mac, cwd: MAC_CWD })
-        .where(eq(projects.id, task.projectId))
-        .run();
-      app.reconfigureHostHeartbeat!(0);
+    // "degraded" is what a sweep still in flight can record after the switch-off.
+    it.each(["pending", "degraded"] as const)(
+      "does not hold a %s host while the heartbeat is off",
+      async (status) => {
+        const { app, mac, task } = await setup("some details");
+        app.db
+          .update(projects)
+          .set({ placement: "pinned", hostId: mac, cwd: MAC_CWD })
+          .where(eq(projects.id, task.projectId))
+          .run();
+        app.reconfigureHostHeartbeat!(0);
+        vi.spyOn(app.hostHeartbeatTracker!, "getHealth").mockReturnValue({
+          status,
+          lastSeenAt: null,
+          lastCheckedAt: null,
+        });
 
-      await expect(claimAndDispatch(app, task.id, { auto: false })).resolves.toMatchObject({
-        ok: true,
-      });
-      await app.close();
-    });
+        await expect(claimAndDispatch(app, task.id, { auto: false })).resolves.toMatchObject({
+          ok: true,
+        });
+        await app.close();
+      },
+    );
 
     it("words the hold honestly when the hosts could not be checked at all", async () => {
       const { app, task } = await setup("Platform: darwin");
