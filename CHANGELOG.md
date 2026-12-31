@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.107](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.106...v0.3.107) (2026-12-31)
+
+
+### Features
+
+* **settings:** set a model per tier and a tier per step ([9083df0](https://github.com/s3ntin3l8/mullion-session-manager/commit/9083df0a13580c8061dc68226dbf919add873b12))
+* **tasks:** choose a tier for each part of a feature build ([13c44a7](https://github.com/s3ntin3l8/mullion-session-manager/commit/13c44a737de82468e7d4355ffd411e4909d0dd83))
+* **tasks:** choose a tier for one task ([4455b2b](https://github.com/s3ntin3l8/mullion-session-manager/commit/4455b2b63493bf160d6439b2b64e4f20eaad1be7))
+* **tasks:** show the Ready column as the queue ([203f399](https://github.com/s3ntin3l8/mullion-session-manager/commit/203f399423fe63f9fa17331bb811a03a3420376c))
+* **voice:** let Claude Code and agy dictation use the browser's microphone ([32e0215](https://github.com/s3ntin3l8/mullion-session-manager/commit/32e02151814b46fc0dda7bba0ac31f13cd646ff3))
+* **voice:** share the browser's microphone with a session ([7c6b957](https://github.com/s3ntin3l8/mullion-session-manager/commit/7c6b957749d7b7be3ab0abe1c9ff1b485147c272))
+* **voice:** show the whole dictation in a floating card ([#4954](https://github.com/s3ntin3l8/mullion-session-manager/issues/4954)) ([1036e54](https://github.com/s3ntin3l8/mullion-session-manager/commit/1036e543b6af8ef0d368207c4b7ffc331c26b934))
+
+
+### Bug Fixes
+
+* **windows:** investigate the job-pool test finding the first outer-job session outside its slot ([3967fa4](https://github.com/s3ntin3l8/mullion-session-manager/commit/3967fa45aace144af565529247cff5fd83c46abd))
+
 ## [0.3.106](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.105...v0.3.106) (2026-12-31)
 
 

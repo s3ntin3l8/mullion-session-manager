@@ -513,7 +513,7 @@
           "waitFor": ".task-card"
         },
         {
-          "click": ".task-card:has-text(\"Paginate the orders export\")"
+          "click": ".task-card:has-text(\"Publish the session policy page\")"
         },
         {
           "click": "[data-testid=\"task-detail-view\"] button:text-is(\"Claim\")"
