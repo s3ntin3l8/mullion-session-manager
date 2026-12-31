@@ -2,7 +2,8 @@
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { ShareMicButton, VoiceMicButton } from "./VoiceMicButton.js";
-import type { VoiceMicButtonProps } from "./VoiceMicButton.js";
+import { fakeVoiceController } from "../test/voiceController.js";
+import type { VoiceDictationController } from "../voice/useVoiceDictation.js";
 
 // jsdom doesn't implement the Pointer Capture APIs at all — stub them once
 // on Element.prototype so the component's own setPointerCapture/
@@ -15,31 +16,25 @@ beforeAll(() => {
   Element.prototype.releasePointerCapture = vi.fn();
 });
 
-function renderButton(overrides: Partial<VoiceMicButtonProps> = {}) {
-  const props: VoiceMicButtonProps = {
-    phase: "idle",
-    interimText: "",
-    disabled: false,
-    variant: "overlay",
-    onPress: vi.fn(),
-    onRelease: vi.fn(),
-    onCancel: vi.fn(),
-    ...overrides,
-  };
-  render(<VoiceMicButton {...props} />);
-  return props;
+function renderButton(
+  overrides: Partial<VoiceDictationController> = {},
+  variant: "overlay" | "keyBar" = "overlay",
+) {
+  const voice = fakeVoiceController(overrides);
+  render(<VoiceMicButton voice={voice} variant={variant} />);
+  return voice;
 }
 
 describe("VoiceMicButton", () => {
-  it("calls onPress on pointerdown and onRelease on pointerup", () => {
+  it("calls press on pointerdown and release on pointerup", () => {
     const props = renderButton();
     const button = screen.getByRole("button", { name: "Start dictation" });
 
     fireEvent.pointerDown(button, { pointerId: 1 });
-    expect(props.onPress).toHaveBeenCalledTimes(1);
+    expect(props.press).toHaveBeenCalledTimes(1);
 
     fireEvent.pointerUp(button, { pointerId: 1 });
-    expect(props.onRelease).toHaveBeenCalledTimes(1);
+    expect(props.release).toHaveBeenCalledTimes(1);
   });
 
   it("preventDefault()s pointerdown so the terminal keeps focus", () => {
@@ -65,44 +60,48 @@ describe("VoiceMicButton", () => {
     expect(button.releasePointerCapture).toHaveBeenCalledWith(7);
   });
 
-  it("calls onCancel (not onRelease) on pointercancel — an interrupted gesture discards, never inserts", () => {
+  it("calls cancel (not release) on pointercancel — an interrupted gesture discards, never inserts", () => {
     const props = renderButton();
     const button = screen.getByRole("button", { name: "Start dictation" });
 
     fireEvent.pointerDown(button, { pointerId: 1 });
     fireEvent.pointerCancel(button, { pointerId: 1 });
 
-    expect(props.onCancel).toHaveBeenCalledTimes(1);
-    expect(props.onRelease).not.toHaveBeenCalled();
+    expect(props.cancel).toHaveBeenCalledTimes(1);
+    expect(props.release).not.toHaveBeenCalled();
   });
 
   it("does nothing on any pointer event when disabled", () => {
-    const props = renderButton({ disabled: true });
+    const props = renderButton({ isSecureContext: false });
     const button = screen.getByRole("button", { name: "Start dictation" });
 
     fireEvent.pointerDown(button, { pointerId: 1 });
     fireEvent.pointerUp(button, { pointerId: 1 });
 
-    expect(props.onPress).not.toHaveBeenCalled();
-    expect(props.onRelease).not.toHaveBeenCalled();
+    expect(props.press).not.toHaveBeenCalled();
+    expect(props.release).not.toHaveBeenCalled();
     expect(button).toBeDisabled();
   });
 
-  it("shows 'Stop dictation' and the interim chip while listening", () => {
-    renderButton({ phase: "listening", interimText: "hello wor" });
+  it.each([
+    ["listening", "Release to insert"],
+    ["latched", "Tap again to insert"],
+    ["stopping", "Stopping…"],
+  ] as const)("shows the whole dictation and what to do next while %s", (phase, hint) => {
+    renderButton({ phase, finalText: "Add a test.", interimText: "and ren" });
     expect(screen.getByRole("button", { name: "Stop dictation" })).toBeInTheDocument();
-    expect(screen.getByText("hello wor")).toBeInTheDocument();
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    expect(screen.getByText("Add a test.")).toBeInTheDocument();
+    expect(screen.getByText("and ren")).toBeInTheDocument();
   });
 
-  it("hides the interim chip when there is no interim text yet", () => {
-    renderButton({ phase: "listening", interimText: "" });
-    expect(
-      screen.queryByText(/./, { selector: ".terminal-voice-interim" }),
-    ).not.toBeInTheDocument();
+  it("shows that it is listening before anything was recognised", () => {
+    renderButton({ phase: "listening" });
+    expect(screen.getByText("Say something…")).toBeInTheDocument();
   });
 
   it("renders as a key-bar key in the keyBar variant", () => {
-    renderButton({ variant: "keyBar" });
+    renderButton({}, "keyBar");
     const btn = screen.getByRole("button", { name: "Start dictation" });
     expect(btn).toHaveClass("mobile-key-bar-btn");
     expect(btn).not.toHaveClass("terminal-voice-btn");

@@ -213,17 +213,7 @@ export function MobileKeyBar({ sessionId }: MobileKeyBarProps) {
           Ctrl
         </button>
         {ROW1_AFTER_CTRL.map(renderKey)}
-        {voice && (
-          <VoiceMicButton
-            variant="keyBar"
-            phase={voice.phase}
-            interimText={voice.interimText}
-            disabled={voice.disabled}
-            onPress={voice.press}
-            onRelease={voice.release}
-            onCancel={voice.cancel}
-          />
-        )}
+        {voice && <VoiceMicButton voice={voice} variant="keyBar" />}
         <button
           type="button"
           className={`mobile-key-bar-btn${pressedKey === ATTACH_KEY ? " pressed" : ""}`}

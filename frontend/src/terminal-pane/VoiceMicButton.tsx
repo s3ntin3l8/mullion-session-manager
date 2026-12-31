@@ -1,45 +1,36 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { MicIcon } from "../ui/icons.js";
 import type { HostMicrophoneState } from "../voice/useHostMicrophone.js";
-import type { VoiceDictationPhase } from "../voice/useVoiceDictation.js";
+import type { VoiceDictationController } from "../voice/useVoiceDictation.js";
 
 // Push-to-talk mic button for TerminalPane, next to the "attach image"
 // button (see that file's own overlay-collision comment: top-right is
-// shared by both on a fine pointer; coarse pointers get a bottom-right FAB
-// instead, since the interim chip below already claims bottom-centre).
+// shared by both on a fine pointer; coarse pointers get a key in the key
+// bar instead).
 //
 // This component owns only the gesture -> press()/release()/cancel() wiring
-// and the interim-text chip's render; all dictation state and logic lives
+// and the dictation card's render; all dictation state and logic lives
 // in useVoiceDictation.ts (TerminalPane owns that hook instance, since the
 // actual insertion — pasteToTerminal — needs the mount effect's closures).
 export interface VoiceMicButtonProps {
-  phase: VoiceDictationPhase;
-  interimText: string;
-  /** True when the button should render disabled rather than not at all —
-   * e.g. an insecure-context origin, where the API is present but calling
-   * it can only fail. TerminalPane omits the button entirely (not just
-   * disables it) when isSpeechDictationSupported() is false — see that
-   * file's render. */
-  disabled: boolean;
+  voice: VoiceDictationController;
   /** "overlay": the fine-pointer top-right slot over the terminal.
    * "keyBar": a key in MobileKeyBar (coarse pointers) — the floating
    * bottom-right FAB it replaced covered the terminal's prompt. */
   variant: "overlay" | "keyBar";
-  onPress: () => void;
-  onRelease: () => void;
-  onCancel: () => void;
 }
 
-export function VoiceMicButton({
-  phase,
-  interimText,
-  disabled,
-  variant,
-  onPress,
-  onRelease,
-  onCancel,
-}: VoiceMicButtonProps) {
+const VOICE_CARD_HEAD = {
+  listening: ["Listening", "Release to insert"],
+  latched: ["Listening", "Tap again to insert"],
+  stopping: ["Stopping…", ""],
+} as const;
+
+export function VoiceMicButton({ voice, variant }: VoiceMicButtonProps) {
+  const { phase, finalText, interimText } = voice;
   const listening = phase !== "idle";
+  // An insecure origin has the API, but calling it can only fail.
+  const disabled = !voice.isSecureContext;
 
   // preventDefault on pointerdown (not just onClick) is what keeps the
   // terminal's own focus — and, on mobile, its on-screen keyboard — from
@@ -56,13 +47,13 @@ export function VoiceMicButton({
     // without this, a hold that drifts off a 44px touch target during
     // speech would silently leave the mic listening forever.
     event.currentTarget.setPointerCapture(event.pointerId);
-    onPress();
+    voice.press();
   }
 
   function handlePointerUp(event: ReactPointerEvent<HTMLButtonElement>) {
     if (disabled) return;
     event.currentTarget.releasePointerCapture(event.pointerId);
-    onRelease();
+    voice.release();
   }
 
   function handlePointerCancel(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -73,7 +64,7 @@ export function VoiceMicButton({
     // deliberate release. Discarding rather than inserting matches the
     // principle that a misheard/interrupted dictation should never
     // surprise-insert text into the CLI's prompt.
-    onCancel();
+    voice.cancel();
   }
 
   return (
@@ -91,9 +82,9 @@ export function VoiceMicButton({
         title={
           disabled
             ? "Dictation needs an https:// origin"
-            : listening
-              ? "Listening… release or tap again to insert"
-              : "Hold or tap to dictate"
+            : phase === "idle"
+              ? "Hold or tap to dictate"
+              : VOICE_CARD_HEAD[phase][1] || VOICE_CARD_HEAD[phase][0]
         }
         aria-label={listening ? "Stop dictation" : "Start dictation"}
         aria-pressed={listening}
@@ -105,9 +96,21 @@ export function VoiceMicButton({
       >
         <MicIcon size={variant === "keyBar" ? 16 : 14} />
       </button>
-      {listening && interimText && (
-        <div className="terminal-voice-interim" aria-live="polite">
-          {interimText}
+      {listening && (
+        <div className="terminal-voice-card">
+          <div className="terminal-voice-card-head">
+            {VOICE_CARD_HEAD[phase][0]}
+            <span>{VOICE_CARD_HEAD[phase][1]}</span>
+          </div>
+          <div className="terminal-voice-card-text">
+            <div>
+              {finalText}{" "}
+              {/* Only this is live: the final text would be read out whole again on
+                  every phrase. */}
+              <em aria-live="polite">{interimText}</em>
+              {!finalText && !interimText && phase !== "stopping" && <em>Say something…</em>}
+            </div>
+          </div>
         </div>
       )}
     </>

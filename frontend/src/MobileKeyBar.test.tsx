@@ -15,7 +15,7 @@ import { MobileKeyBar } from "./MobileKeyBar.js";
 import { registerTerminalInput, unregisterTerminalInput } from "./terminalInputRegistry.js";
 import type { TerminalInputHandle } from "./terminalInputRegistry.js";
 import { publishVoiceControls, unpublishVoiceControls } from "./lib/terminalVoiceRegistry.js";
-import type { TerminalVoiceControls } from "./lib/terminalVoiceRegistry.js";
+import { fakeVoiceController } from "./test/voiceController.js";
 import {
   fakeWsSend,
   getLatestTermInstance,
@@ -341,14 +341,7 @@ describe("MobileKeyBar", () => {
   });
 
   it("shows the dictation mic as a key when the terminal publishes voice controls", async () => {
-    const voice: TerminalVoiceControls = {
-      phase: "idle",
-      interimText: "",
-      disabled: false,
-      press: vi.fn(),
-      release: vi.fn(),
-      cancel: vi.fn(),
-    };
+    const voice = fakeVoiceController();
     Element.prototype.setPointerCapture = vi.fn();
     Element.prototype.releasePointerCapture = vi.fn();
     render(<MobileKeyBar sessionId={SESSION_ID} />);

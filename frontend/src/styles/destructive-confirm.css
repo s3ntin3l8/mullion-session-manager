@@ -246,7 +246,7 @@
   z-index: 10;
 }
 .terminal-voice-btn.listening {
-  color: var(--r);
+  color: var(--ring);
   animation: cmuxAttn 1.4s ease-out infinite;
 }
 .terminal-voice-btn:disabled {
@@ -287,28 +287,60 @@
   font-size: 0.71875rem;
   color: var(--fg);
 }
-/* Live interim transcript while dictating — bottom-centre, so it never
-   competes with the top-anchored toasts/find-bar above. (In the key bar
-   it's repositioned above the bar — tablet.css.) */
-.terminal-voice-interim {
+/* What was dictated so far, not yet in the prompt. It floats at the
+   bottom-centre, so it never competes with the top-anchored toasts/find-bar
+   above. (In the key bar it's repositioned above the bar — tablet.css.) */
+.terminal-voice-card {
   position: absolute;
-  bottom: 12px;
+  bottom: 16px;
   left: 50%;
   translate: -50% 0;
-  max-width: 80%;
-  padding: 4px 12px;
-  background: color-mix(in srgb, var(--term) 82%, transparent);
-  backdrop-filter: blur(1px);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 0.71875rem;
-  color: var(--dim);
-  font-style: italic;
+  width: min(560px, calc(100% - 20px));
+  padding: 10px 14px 12px;
+  background: color-mix(in srgb, var(--ring) 16%, var(--term));
+  border: 2px solid var(--ring);
+  border-radius: 14px;
+  box-shadow:
+    0 12px 32px rgb(0 0 0 / 0.45),
+    0 2px 8px rgb(0 0 0 / 0.3);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--fg);
   z-index: 10;
   pointer-events: none;
-  white-space: nowrap;
+}
+.terminal-voice-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.terminal-voice-card-head::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ring);
+  animation: cmuxAttn 1.4s ease-out infinite;
+}
+.terminal-voice-card-head span {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--muted);
+}
+/* Five lines at most; bottom-aligned, so the newest ones stay in view. */
+.terminal-voice-card-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: calc(5 * 1.45em);
+  margin-top: 4px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+.terminal-voice-card-text em {
+  color: var(--muted);
 }
 
 /* Scrollback find bar (U1) — top-left, so it never collides with the

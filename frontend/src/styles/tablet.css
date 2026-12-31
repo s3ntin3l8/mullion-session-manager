@@ -213,15 +213,15 @@
     background: var(--accent-fill);
   }
   .mobile-key-bar-mic.listening {
-    color: var(--r);
-    animation: cmuxAttn 1.4s ease-out infinite;
+    color: #fff;
+    background: var(--accent-fill);
   }
   .mobile-key-bar-mic:disabled {
     opacity: 0.4;
   }
-  /* The live transcript chip floats just above the bar instead of over the
+  /* The dictation card floats just above the bar instead of over the
      terminal's bottom rows. */
-  .mobile-key-bar .terminal-voice-interim {
+  .mobile-key-bar .terminal-voice-card {
     bottom: calc(100% + 8px);
   }
 

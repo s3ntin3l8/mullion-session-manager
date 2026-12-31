@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { VoiceDictationPhase } from "../voice/useVoiceDictation.js";
+import type { VoiceDictationController } from "../voice/useVoiceDictation.js";
 
 // On a coarse pointer the dictation mic lives in the key bar (MobileKeyBar),
 // not floating over the terminal where it covered the prompt — but the
@@ -7,21 +7,13 @@ import type { VoiceDictationPhase } from "../voice/useVoiceDictation.js";
 // Terminal to insert into). TerminalPane publishes its controls here per
 // session; the key bar subscribes. Same per-session keying as
 // terminalInputRegistry.ts.
-export interface TerminalVoiceControls {
-  phase: VoiceDictationPhase;
-  interimText: string;
-  disabled: boolean;
-  press: () => void;
-  release: () => void;
-  cancel: () => void;
-}
-
+//
 // A stack per session, like terminalInputRegistry.ts: the latest publisher
 // wins, and removing it falls back to the previous one still mounted.
-const controlsBySession = new Map<number, TerminalVoiceControls[]>();
+const controlsBySession = new Map<number, VoiceDictationController[]>();
 const listeners = new Set<() => void>();
 
-export function publishVoiceControls(sessionId: number, controls: TerminalVoiceControls): void {
+export function publishVoiceControls(sessionId: number, controls: VoiceDictationController): void {
   const stack = controlsBySession.get(sessionId);
   if (stack) stack.push(controls);
   else controlsBySession.set(sessionId, [controls]);
@@ -30,7 +22,10 @@ export function publishVoiceControls(sessionId: number, controls: TerminalVoiceC
 
 /** Removes exactly `controls` (by identity), wherever it sits in the
  * session's stack — a stale cleanup never removes another publisher. */
-export function unpublishVoiceControls(sessionId: number, controls: TerminalVoiceControls): void {
+export function unpublishVoiceControls(
+  sessionId: number,
+  controls: VoiceDictationController,
+): void {
   const stack = controlsBySession.get(sessionId);
   const index = stack?.indexOf(controls) ?? -1;
   if (!stack || index === -1) return;
@@ -39,7 +34,7 @@ export function unpublishVoiceControls(sessionId: number, controls: TerminalVoic
   listeners.forEach((l) => l());
 }
 
-function currentControls(sessionId: number): TerminalVoiceControls | undefined {
+function currentControls(sessionId: number): VoiceDictationController | undefined {
   const stack = controlsBySession.get(sessionId);
   return stack?.[stack.length - 1];
 }
@@ -49,6 +44,6 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function useVoiceControls(sessionId: number): TerminalVoiceControls | undefined {
+export function useVoiceControls(sessionId: number): VoiceDictationController | undefined {
   return useSyncExternalStore(subscribe, () => currentControls(sessionId));
 }
