@@ -64,14 +64,14 @@ export class AttentionTracker {
   turnEndHandled = false;
   // Who authored the current turn, as Claude Code's `UserPromptSubmit` reports it (`user`,
   // `sdk`, `system`, `loop_wakeup`, `schedule_wakeup`, `poll_event`). A turn end from a machine
-  // wake looks identical to a human's, so this decides whether the work is done (#1735). `null`
-  // is unknown, and counts as done.
+  // wake looks identical to a human's, so turnEndMeansWorkFinished() needs this to tell whether
+  // the work is done (#1735). `null` is unknown: done unless a wakeup is pending.
   turnPromptSource: string | null = null;
 
   // The last turn end that meant the agent's work is done (#1735). Unlike `lastTurnEndedAt` it
-  // skips a machine-woken turn (a `/loop` wake, a scheduled fire), because the session is about
-  // to continue. The reconciler's `in_progress -> reviewing` gate reads this one, so a looping
-  // worker is not reviewed mid-work.
+  // skips a machine-woken turn (a `/loop` wake, a scheduled fire) while another wakeup is
+  // pending, because the session is about to continue. The reconciler's
+  // `in_progress -> reviewing` gate reads this one, so a looping worker is not reviewed mid-work.
   workFinishedAt: number | null = null;
   backgroundTasks: BackgroundTask[] = [];
   backgroundTasksAt: number | null = null;

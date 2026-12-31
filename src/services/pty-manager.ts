@@ -55,7 +55,7 @@ import { type EventListener } from "./session-event-bus.js";
 export * from "./terminal-size.js";
 
 // Fallback for a caller that passes no threshold. Deliberately not the user's
-// idleThresholdSeconds setting; every caller that reads `activity` passes that one.
+// idleThresholdSeconds setting: pass that one wherever `activity` matters.
 const IDLE_THRESHOLD_MS = 2_000;
 
 // How often every session's tick() runs. Confirming a signal and noticing silence are
