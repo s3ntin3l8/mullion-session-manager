@@ -2103,13 +2103,16 @@ export class SessionRuntime {
       this.lastActivityAt !== null && now - this.lastActivityAt >= requiredSilenceMs;
 
     // Issue #4197 — a running tool call can be silent for minutes: that is
-    // work, not a dead hook pipeline. Nor is silence after a turn end the hook
-    // already reported: the agent is done, or waits for its background tasks.
-    // Only a CLI that reports turn starts (agy does not) can end that state.
+    // work, not a dead hook pipeline. So can a background task. Nor does silence
+    // after a reported turn end mean anything: the agent is done. Only a CLI
+    // that reports turn starts (agy does not) can end that state.
+    const backgroundBusy =
+      filterOutstandingBackgroundTasks(this.attention.backgroundTasks).length > 0;
     const betweenTurns = this.attention.turnEndHandled && this.hookEmits.includes("turn_start");
     if (
       this.attention.state.state === "idle" &&
       this.toolInFlight === null &&
+      !backgroundBusy &&
       !betweenTurns &&
       hadSustainedStreak &&
       silentLongEnough

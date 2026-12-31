@@ -432,10 +432,16 @@ describe("PtyManager", () => {
 
     it("keeps the silence watchdog after a turn end for a CLI that reports no turn start", async () => {
       const session: ClaudeSession = await spawnSession(manager, { command: "agy" });
-      session.emitHookEvent({ kind: "progress", phase: "done" });
+      const task = { id: "t1", type: "background", status: "running", description: "tests" };
+      session.emitHookEvent({ kind: "progress", phase: "done", backgroundTasks: [task] });
+      let lastOutput = emitStreak();
+      session.tick(lastOutput + 60_000);
+      expect(session.toInfo().attention).toBe(false); // busy, not waiting
+
+      session.emitHookEvent({ kind: "progress", phase: "done", backgroundTasks: [] });
       session.tick(Date.now() + 3_000); // the turn end's own ping settles
       session.write("y"); // clears the turn end's own attention and `finished`
-      const lastOutput = emitStreak();
+      lastOutput = emitStreak();
       session.tick(lastOutput + 60_000);
       expect(session.toInfo().attentionKind).toBe("silence");
     });

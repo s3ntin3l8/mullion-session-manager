@@ -747,11 +747,11 @@ slot: with parallel calls, the first one to end releases it, and the usual
 60-second silence watchdog applies again. Other agent CLIs do not report a
 tool start.
 
-The watchdog covers a turn whose end was never reported. Once a turn end has
-arrived, it stays off until the next turn starts, so a session waiting for a
-background test run reads as `background`, not `needs_input`. agy reports no
-turn starts, so for agy the watchdog stays on; the status still reads as
-`background` while its tasks run.
+The watchdog covers a turn whose end was never reported. It stays off while a
+background task runs, so a session waiting for a background test run reads as
+`background`, not `needs_input`. Once a turn end has arrived, it also stays off
+until the next turn starts. agy reports no turn starts, so for agy it comes back
+as soon as no background task is running.
 
 ## Surviving a restart, and a reboot
 
