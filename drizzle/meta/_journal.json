@@ -1527,6 +1527,13 @@
       "when": 1798743619891,
       "tag": "0217_young_amazoness",
       "breakpoints": true
+    },
+    {
+      "idx": 218,
+      "version": "6",
+      "when": 1798745132566,
+      "tag": "0218_handy_black_tom",
+      "breakpoints": true
     }
   ]
 }

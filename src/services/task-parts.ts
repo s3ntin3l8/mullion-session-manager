@@ -16,6 +16,8 @@ export interface PlannedPart {
   key: string;
   title: string;
   issueNumber?: number | null;
+  /** A tier or an exact model name; empty means the Tasks step's. */
+  model?: string | null;
   /** Gives the part up. Only for one that has not merged. */
   dropped?: boolean;
 }
@@ -43,8 +45,8 @@ export function announcePartsOf(app: FastifyInstance, partId: number): void {
 
 /** What the orchestrator (and the board) is told about a part. */
 export function describePart(part: TaskPart) {
-  const { key, title, issueNumber, state, sessionId, branch, prNumber, prUrl } = part;
-  return { key, title, issueNumber, state, sessionId, branch, prNumber, prUrl };
+  const { key, title, issueNumber, model, state, sessionId, branch, prNumber, prUrl } = part;
+  return { key, title, issueNumber, model, state, sessionId, branch, prNumber, prUrl };
 }
 
 export function listTaskParts(db: Pick<Db, "select">, taskId: number): TaskPart[] {
@@ -115,17 +117,17 @@ export function setTaskParts(
     const known = new Map(listTaskParts(tx, taskId).map((part) => [part.key, part]));
     const merged = plan.find((p) => p.dropped && known.get(p.key)?.state === "merged");
     if (merged) return { ok: false as const, detail: `Part ${merged.key} is already merged` };
-    for (const { key, title, issueNumber = null, dropped = false } of plan) {
+    for (const { key, title, issueNumber = null, model = null, dropped = false } of plan) {
       const part = known.get(key);
       if (!part) {
         const state = dropped ? "dropped" : "planned";
-        tx.insert(taskParts).values({ taskId, key, title, issueNumber, state }).run();
+        tx.insert(taskParts).values({ taskId, key, title, issueNumber, model, state }).run();
         continue;
       }
       const revived = part.state === "dropped" && part.branch === null;
       const state = dropped ? "dropped" : revived ? "planned" : part.state;
       tx.update(taskParts)
-        .set({ title, issueNumber, state })
+        .set({ title, issueNumber, model, state })
         .where(eq(taskParts.id, part.id))
         .run();
     }

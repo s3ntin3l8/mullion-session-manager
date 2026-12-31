@@ -27,7 +27,13 @@ interface FakePr {
   state: "open" | "closed";
   merged: boolean;
 }
-const gh = vi.hoisted(() => ({ prs: [] as unknown[], loseAnswer: false, deleted: [] as string[] }));
+const gh = vi.hoisted(() => ({
+  prs: [] as unknown[],
+  loseAnswer: false,
+  deleted: [] as string[],
+  // The epic's sub-issues, or null while GitHub cannot be read.
+  subIssues: [] as unknown[] | null,
+}));
 const prs = gh.prs as FakePr[];
 
 const ptyMock = createControlSocketPtyMock();
@@ -43,6 +49,13 @@ vi.mock("node:child_process", async (importOriginal) => {
 vi.mock("../../src/services/host-git.js", async (io) => ({
   ...(await io<object>()),
   resolveRepoRef: async () => ({ owner: "o", repo: "r" }),
+}));
+vi.mock("../../src/services/github-request.js", async (io) => ({
+  ...(await io<object>()),
+  githubRequest: async () => {
+    if (gh.subIssues === null) throw new Error("GitHub is down");
+    return gh.subIssues;
+  },
 }));
 vi.mock("../../src/services/github-integration.js", async (io) => ({
   ...(await io<object>()),
@@ -84,8 +97,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { sessionMessages, sessions, sessionUsage, taskParts, tasks } =
   await import("../../src/db/schema.js");
-const { resolveFeatureChild, notePartPrMerged, processTaskParts } =
-  await import("../../src/services/task-part-push.js");
+const { notePartPrMerged, processTaskParts } = await import("../../src/services/task-part-push.js");
 const { restartParts } = await import("../../src/services/task-parts.js");
 
 const FEATURE = "mullion/task-1-feature";
@@ -177,6 +189,7 @@ describe("parts of a feature build (#4621)", () => {
     gh.prs.length = 0;
     gh.deleted.length = 0;
     gh.loseAnswer = false;
+    gh.subIssues = [];
   });
   afterAll(async () => {
     await app.close();
@@ -242,32 +255,63 @@ describe("parts of a feature build (#4621)", () => {
     expect(late.ok).toBe(false);
   });
 
-  it("starts a part's child on the Tasks tier model", async () => {
-    const launch = (model?: string) =>
-      resolveFeatureChild(app, {
-        parentSessionId: orchestrator,
-        projectId,
-        part: "api",
-        command: "claude",
-        model,
-      });
-    const model = (result: ReturnType<typeof launch>) => result.ok && result.extra.model;
-    // The teardown deletes the feature branch on origin, which nothing here pushes.
+  const subIssue = (number: number, body: string, author = "OWNER") => ({
+    number,
+    title: `Sub ${number}`,
+    body,
+    html_url: `https://github.com/o/r/issues/${number}`,
+    state: "open",
+    user: { login: "someone" },
+    author_association: author,
+  });
+  const store = (parts: object[]) => op(orchestrator, "tasks.parts_set", { parts });
+  const tiers = (claude: object) =>
+    app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { models: { tiers: { claude } } },
+      headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    });
+  const spawn = (part: string, extra: object = {}) =>
+    op(orchestrator, "sessions.spawn_child", { command: "claude", part, ...extra });
+  const modelOf = (id: number) =>
+    app.db.select().from(sessions).where(eq(sessions.id, id)).get()!.model;
+
+  it("starts each part's child on its model, a sub-issue's Model: line first", async () => {
+    // The teardown deletes the feature branch on origin, which may not be there.
     git(worktree, "push", "-q", "origin", FEATURE);
-    await plan("api");
-    const tiers = async (claude: object) =>
-      app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { models: { tiers: { claude } } },
-        headers: { authorization: `Bearer ${TEST_TOKEN}` },
-      });
-    expect(model(launch())).toBeUndefined();
-    // The Tasks step: a part is task work.
-    await tiers({ medium: "opus", low: "sonnet" });
-    expect(model(launch())).toBe("opus");
-    expect(model(launch("haiku"))).toBe("haiku");
+    await tiers({ high: "opus", medium: "sonnet", low: "haiku" });
+    gh.subIssues = [subIssue(1, "Model: low"), subIssue(2, "Model: max", "NONE")];
+    const parts = [
+      { key: "api", title: "api", issueNumber: 1, model: "max" },
+      // An untrusted author's line has no effect.
+      { key: "ui", title: "ui", issueNumber: 2 },
+    ];
+    expect((await store(parts)).result.parts).toMatchObject([{ model: "low" }, { model: null }]);
+    // A line added while the plan waited counts once it is stored again.
+    gh.subIssues = [subIssue(1, "Model: HIGH"), subIssue(2, "```\nModel: low\n```")];
+    expect((await store(parts)).result.parts).toMatchObject([{ model: "high" }, { model: null }]);
+
+    for (const extra of [{ model: "low" }, { command: "claude --model haiku" }]) {
+      expect((await spawn("api", extra)).error).toContain("set it in the plan");
+    }
+    const api = await spawn("api");
+    const ui = await spawn("ui");
+    expect([modelOf(api.result.id), modelOf(ui.result.id)]).toEqual(["opus", "sonnet"]);
     await tiers({});
+  });
+
+  it("refuses a plan it cannot read or whose model does not fit", async () => {
+    git(worktree, "push", "-q", "origin", FEATURE);
+    app.db.update(sessions).set({ command: "claude" }).where(eq(sessions.id, orchestrator)).run();
+    const part = { key: "api", title: "api", issueNumber: 1 };
+    gh.subIssues = [subIssue(1, "Model: $(id)")];
+    expect((await store([part])).error).toContain("the Model: line of #1");
+    gh.subIssues = [];
+    expect((await store([{ ...part, model: "-x" }])).error).toContain("not a model of your CLI");
+    gh.subIssues = null;
+    expect((await store([part])).error).toContain("Store the plan again");
+    expect(app.db.select().from(taskParts).all()).toEqual([]);
   });
 
   it("opens no second pull request after a lost answer", async () => {

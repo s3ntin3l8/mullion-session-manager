@@ -61,6 +61,12 @@ const setFeatureParts = {
             key: { type: "string", description: "Short unique name, e.g. 'api'." },
             title: { type: "string" },
             issueNumber: { type: "integer", description: "The sub-issue it builds, if any." },
+            model: {
+              type: "string",
+              description:
+                "max, high, medium, low or an exact model name. Empty: the Tasks step's tier. " +
+                "A sub-issue's Model: line wins.",
+            },
             dropped: { type: "boolean", description: "Give this part up." },
           },
           required: ["key", "title"],

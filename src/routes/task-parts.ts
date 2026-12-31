@@ -16,6 +16,7 @@ import {
   type PlannedPart,
 } from "../services/task-parts.js";
 import { noteBuiltSubIssues } from "../services/task-feature-sub-issues.js";
+import { resolvePlanModels } from "../services/task-feature-context.js";
 
 /** A list right after a merge should show it; one in a loop must not poll. */
 const LIST_CHECK_MS = 15_000;
@@ -86,6 +87,7 @@ export async function taskPartsRoutes(app: FastifyInstance) {
                   key: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
                   title: { type: "string", minLength: 1, maxLength: 256 },
                   issueNumber: { type: ["integer", "null"], minimum: 1 },
+                  model: { type: ["string", "null"], maxLength: 128 },
                   dropped: { type: "boolean" },
                 },
               },
@@ -97,8 +99,12 @@ export async function taskPartsRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const task = findBuild(reply, request.params.id);
       if (!task) return reply;
+      const models = await resolvePlanModels(app, task, request.body.parts);
+      if (!models.ok) {
+        return models.unread ? reply.badGateway(models.detail) : reply.badRequest(models.detail);
+      }
       const before = listTaskParts(app.db, task.id);
-      const result = setTaskParts(app, task.id, request.body.parts);
+      const result = setTaskParts(app, task.id, models.plan);
       if (!result.ok) return reply.conflict(result.detail);
       announceParts(task);
       // Dropping the last unmerged part of a sub-issue can complete it.

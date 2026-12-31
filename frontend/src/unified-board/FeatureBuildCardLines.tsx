@@ -9,7 +9,9 @@ import {
   featureRunningText,
   featureStopText,
   heldText,
+  taskStepOf,
 } from "../featureBuild.js";
+import { useDashboardStore } from "../store/index.js";
 import { needsYouReason } from "../github/taskMasterSummary.js";
 import { PlannedBuild } from "./FeatureBuildControl.js";
 import { epicUrl } from "./taskLanes.js";
@@ -21,6 +23,7 @@ export function FeatureBuildCardLines({
   task: Task;
   onOpenEpic: (e: MouseEvent<HTMLAnchorElement>) => void;
 }) {
+  const taskStep = useDashboardStore(taskStepOf);
   if (task.featureBuildOf != null) {
     return (
       <div className="task-card-feature">
@@ -37,7 +40,7 @@ export function FeatureBuildCardLines({
     );
   }
   if (!task.featureMode) return <PlannedBuild task={task} />;
-  const running = featureRunningText(task.workingParts);
+  const running = featureRunningText(task, taskStep);
   const stop = featureStopText(task);
   return (
     <>

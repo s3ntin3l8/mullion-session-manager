@@ -312,6 +312,11 @@ Matching rules, all eight:
   config edit). An exact name is `provider/model` for opencode and a bare
   `--model` value (`sonnet`, `gpt-5`) for the others; one in the wrong shape is
   logged and falls through.
+- **In a feature build, set the tier on the sub-issue.** A `Model:` line in a
+  sub-issue decides the model of the part that builds it (read when the plan is
+  stored, trusted authors only; a name that is no model of the orchestrator's
+  CLI refuses the plan). A `Model:` line in the epic applies to the orchestrator
+  only, never to a part.
 - **`Platform:` / `Host:` are hard requirements, unlike every other
   directive.** A task that needs Xcode or the iOS Simulator should say
   `Platform: darwin`: it then runs only on an online, un-parked host of that

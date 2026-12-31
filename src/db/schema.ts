@@ -2991,6 +2991,8 @@ export const taskParts = sqliteTable(
     key: text("key").notNull(),
     title: text("title").notNull(),
     issueNumber: integer("issue_number"),
+    // A tier or an exact model name for the part's child; null: the Tasks step's.
+    model: text("model"),
     state: text("state", { enum: TASK_PART_STATES }).notNull().default("planned"),
     sessionId: integer("session_id").references(() => sessions.id, { onDelete: "set null" }),
     // The branch Mullion cut for the child, never one the child named.

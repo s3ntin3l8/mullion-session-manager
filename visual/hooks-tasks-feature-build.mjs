@@ -88,7 +88,10 @@ export async function seedTasksFeatureBuild(context, demoUrl, patchGet) {
       part("model", "Store the schedules", "merged", 41, 51, 9001),
       part("form", "Schedule form", "merged", 42, 52, 9002),
       part("runner", "Run due exports", "merged", null, 53, 9003),
-      part("email", "Send the export by email", "review", 43, 54, busy?.id ?? null),
+      {
+        ...part("email", "Send the export by email", "review", 43, 54, busy?.id ?? null),
+        model: "high",
+      },
       part("retention", "Prune old runs", "working", null, null),
       part("history", "List past runs", "planned", 44, null),
     ],

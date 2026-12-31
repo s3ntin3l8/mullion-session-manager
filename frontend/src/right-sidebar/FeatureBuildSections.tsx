@@ -10,8 +10,10 @@ import {
   featureStopText,
   PART_GROUPS,
   PART_STATE_TEXT,
+  partTierText,
   plannedBuildText,
   type FeaturePart,
+  taskStepOf,
 } from "../featureBuild.js";
 import { INSTALLING_LABEL, targetKey, useBranchPreview } from "../hooks/useBranchPreview.js";
 import type { BranchPreviewTarget } from "../hooks/useBranchPreview.js";
@@ -161,6 +163,8 @@ function PartRow(props: {
   title: string;
   state: string;
   done: boolean;
+  /** The part's own tier, when it differs from the Tasks step's. */
+  tier?: string | null;
   /** The dot of the part's running session. */
   dot?: string;
   children: ReactNode;
@@ -177,6 +181,7 @@ function PartRow(props: {
         <span className="feature-part-title" title={props.title}>
           {props.title}
         </span>
+        {props.tier && <StatusChip tone="info">{props.tier}</StatusChip>}
         <StatusChip tone={props.done ? "success" : "neutral"}>{props.state}</StatusChip>
       </div>
       <div className="feature-part-links">{props.children}</div>
@@ -228,6 +233,7 @@ function PlannedParts({ task, heading }: { task: Task; heading: string }) {
 /** The parts of the plan; before there is a build, the sub-issues it would take in. */
 export function FeatureParts({ task }: { task: Task }) {
   const sessions = useDashboardStore((s) => s.sessions);
+  const taskStep = useDashboardStore(taskStepOf);
   if (!task.featureMode) {
     const heading = plannedBuildText(task);
     return heading && <PlannedParts task={task} heading={heading} />;
@@ -244,6 +250,7 @@ export function FeatureParts({ task }: { task: Task }) {
         key={part.key}
         title={part.title}
         state={PART_STATE_TEXT[part.state]}
+        tier={partTierText(part.model, taskStep)}
         done={part.state === "merged"}
         dot={running ? STATUS_PRESENTATION[session?.sessionStatus ?? "working"].tone : undefined}
       >
