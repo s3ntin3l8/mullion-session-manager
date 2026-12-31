@@ -44,7 +44,8 @@ process that created it; the process-wide hook-token registry
 restart, every hook handshake a surviving session's agent makes is refused —
 "hook connection presented an unknown or invalid token" — including the final
 `Stop`, which is how a Task Master worker reports that it finished. On the
-primary, `adoptActiveTaskSessions` (#2945) covers the local task sessions,
+primary, `adoptActiveTaskSessions` (#2945) covers the local task sessions and
+the part children of running feature builds (#4920),
 because rebuilding a `Session` re-reads the token file — but that path reads
 the `sessions`/`projects` TABLES, and an agent-role host has no database at
 all (see `src/app.ts`'s role branch). `src/services/hook-token-adopt.ts` is

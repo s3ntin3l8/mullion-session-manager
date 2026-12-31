@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
-import { projects, sessions, tasks } from "../db/schema.js";
+import { projects, sessions, taskParts, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { resolveSessionHostId } from "./session-live-info.js";
 import { sessionCwdOnHost } from "./session-host.js";
@@ -214,6 +214,9 @@ const ADOPT_BOOT_CONCURRENCY = 4;
  * never sees "finished". Adopt those active local sessions at boot.
  * `adoptSurvivingSession` already refuses a non-local, non-active, or dead
  * scope, and never respawns one.
+ *
+ * #4920 — the same for the part children of a running feature build: their
+ * turn end is what wakes the orchestrator.
  */
 export async function adoptActiveTaskSessions(app: FastifyInstance): Promise<void> {
   const rows = app.db
@@ -221,8 +224,15 @@ export async function adoptActiveTaskSessions(app: FastifyInstance): Promise<voi
     .from(tasks)
     .where(inArray(tasks.status, [...TASK_SESSION_STATUSES]))
     .all();
+  const children = app.db
+    .select({ sessionId: taskParts.sessionId })
+    .from(taskParts)
+    .innerJoin(tasks, eq(taskParts.taskId, tasks.id))
+    .where(inArray(tasks.status, [...TASK_SESSION_STATUSES]))
+    .all()
+    .map((part) => ({ ...part, reviewSessionId: null }));
   const ids = new Set<number>();
-  for (const row of rows) {
+  for (const row of [...rows, ...children]) {
     if (row.sessionId !== null) ids.add(row.sessionId);
     if (row.reviewSessionId !== null) ids.add(row.reviewSessionId);
   }
