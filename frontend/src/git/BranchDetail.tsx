@@ -109,7 +109,7 @@ export function BranchDetail({
 
   const detail = state.kind === "ready" ? state.detail : null;
   const taskId = detail?.taskId ?? task?.id ?? null;
-  const owningTask = task ?? (taskId != null ? { id: taskId, status: "claimed" } : null);
+  const owningTask = task ?? (taskId != null ? { id: taskId, status: "in_progress" } : null);
   const prNumber = pr?.number ?? detail?.pr?.number ?? null;
   const blocked = detail?.isCurrent
     ? "Cannot delete the current branch"

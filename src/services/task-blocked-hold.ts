@@ -1,4 +1,4 @@
-// The text of the blocker hold on a `claimed` task (#2364): dispatch writes it
+// The text of the blocker hold on a queued task (#2364): dispatch writes it
 // (task-claim-dispatch.ts), the board and the file-overlap hold read it.
 
 import { isSlotWaitDetail } from "../shared/constants.js";

@@ -30,8 +30,7 @@ import {
 
 // Statuses a worker session can still be pushing in: a review-fix or CI-fix
 // round (back in `in_progress`), and the auto-rebase worker, which runs against
-// a `reviewing` or `done` task. (`claimed` never has a PR yet, so it could only
-// ever be refused below.)
+// a `reviewing` or `done` task.
 const PUSHABLE_STATUSES = ["in_progress", "reviewing", "done"] as const;
 
 /** What the agent should do next, per failure reason. */

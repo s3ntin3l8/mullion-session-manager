@@ -1,4 +1,4 @@
-// Issue #4408 — a dispatch commits its `claimed -> in_progress` reservation
+// Issue #4408 — a dispatch commits its `ready -> in_progress` reservation
 // before the slow worktree and spawn work, and only the in-process `release()`
 // undoes it. A server that stops in between leaves an `in_progress` row with no
 // `sessionId`, which no sweep or operator action reaches. This re-queues it.

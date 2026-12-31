@@ -1,7 +1,7 @@
 // Issue #3194 — the "waiting retry" hold.
 //
 // A queued retry that cannot start yet (its original host is offline and the
-// preserved branch is not on origin) stays `claimed` with the reason on the
+// preserved branch is not on origin) stays `ready` with the reason on the
 // row: the board card and the task sidebar show it, and the "Start fresh"
 // action is offered against the host it waits for.
 //

@@ -210,7 +210,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       </Row>
       <Row
         label="Max concurrent claims"
-        desc={`The most tasks that can run at the same time, across all hosts. Claimed tasks wait until a slot frees up. To also limit a single host, set its Max task workers in Settings → Hosts. Server default: ${env.maxConcurrent}.`}
+        desc={`The most tasks that can run at the same time, across all hosts. Queued tasks wait until a slot frees up. To also limit a single host, set its Max task workers in Settings → Hosts. Server default: ${env.maxConcurrent}.`}
       >
         <NumberField
           value={maxConcurrentDraft ?? resolved.maxConcurrent}

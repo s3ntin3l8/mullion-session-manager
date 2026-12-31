@@ -12,7 +12,7 @@ export const CODEX_TRUST_HOLD_DETAIL =
 
 /**
  * Issue #3341 — the Codex `/hooks` trust gate for a task that is already
- * `claimed`. Returns a "codex-trust-held" outcome while the resolved agent is
+ * `ready`. Returns a "codex-trust-held" outcome while the resolved agent is
  * local codex and `getCodexHookTrust()` is `"pending"`, else null (dispatch
  * proceeds). Fails open (logs a warning and dispatches) if the trust check
  * throws.

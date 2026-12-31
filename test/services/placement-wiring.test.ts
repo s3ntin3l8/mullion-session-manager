@@ -316,7 +316,7 @@ describe("a task's sessions share one host (issue #1724)", () => {
 
     const [taskWithWorkers] = app.db
       .insert(tasks)
-      .values({ projectId, title: "retried", status: "claimed" })
+      .values({ projectId, title: "retried", status: "ready" })
       .returning()
       .all();
 

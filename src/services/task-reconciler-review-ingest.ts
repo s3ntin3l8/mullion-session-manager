@@ -91,7 +91,7 @@ import { isParkedWithoutCommit, isSameCommit } from "./task-unchanged-round.js";
 const REVIEW_FINDINGS_GRACE_MS = 30 * 60_000;
 
 /**
- * The review-findings loop — a SEPARATE poll from the claimed/in_progress
+ * The review-findings loop — a SEPARATE poll from the in_progress
  * one below (see reconcileTasks's own doc comment for why a "reviewing"
  * task otherwise has no liveness/budget dependency here at all: this is the
  * one narrow exception, scoped to reading a finished review session's

@@ -571,7 +571,7 @@ export async function webhookRoutes(app: FastifyInstance) {
                   token,
                 });
               })
-              // #2364 — a claimed task held on this blocker starts now.
+              // #2364 — a queued task held on this blocker starts now.
               .then(() => dispatchQueuedTasks(app))
               // Not awaited, same "stay under GitHub's ~10s delivery
               // timeout" posture as the closed/unlabeled sync above —
@@ -655,7 +655,7 @@ export async function webhookRoutes(app: FastifyInstance) {
               });
             }
           }
-          // #2364 — a claimed task held on this blocker starts now.
+          // #2364 — a queued task held on this blocker starts now.
           await dispatchQueuedTasks(app);
         })().catch((err) => {
           app.log.warn(

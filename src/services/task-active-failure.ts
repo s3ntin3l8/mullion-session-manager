@@ -1,5 +1,5 @@
 import { onTaskHost } from "./session-live-info.js";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks, type projects, type sessions } from "../db/schema.js";
 import { killSession } from "./session-lifecycle.js";
@@ -11,7 +11,7 @@ import { preserveTaskBranchOnFailure } from "./task-failure-push.js";
 import { workerNotStartedFailure } from "./task-worker-start.js";
 
 /**
- * Shared failure-cleanup path for active (`claimed` / `in_progress`) tasks
+ * Shared failure-cleanup path for active (`in_progress`) tasks
  * failed by the reconciler (`budget-exceeded` or `worker-stalled`). Captures
  * diagnostics before killing the session, transitions the row via CAS, records
  * the transition, syncs GitHub, and removes a clean failed worktree.
@@ -70,11 +70,7 @@ async function failOnHost(
       completedAt: now,
     })
     .where(
-      and(
-        eq(tasks.id, task.id),
-        eq(tasks.sessionId, session.id),
-        inArray(tasks.status, ["claimed", "in_progress"]),
-      ),
+      and(eq(tasks.id, task.id), eq(tasks.sessionId, session.id), eq(tasks.status, "in_progress")),
     )
     .run();
   if (updated.changes === 0) {
@@ -86,14 +82,13 @@ async function failOnHost(
   recordTaskTransition(app, {
     taskId: task.id,
     projectId: project.id,
-    // Narrowed by the WHERE clause above (`inArray(..., ["claimed", "in_progress"])`).
-    from: task.status as "claimed" | "in_progress",
+    from: "in_progress",
     to: "failed",
     via,
     context: notStarted ? { ...params.context, workerNotStarted: true } : params.context,
   });
   // killSession, not a bare backend.terminate — same reasoning as failReviewingGate:
-  // this task just left claimed/in_progress for good, and a bare terminate would
+  // this task just left in_progress for good, and a bare terminate would
   // leave the session "active" until the 30s reconciler notices, never "killed."
   await killSession(app, session.id).catch((err) => {
     app.log.warn(

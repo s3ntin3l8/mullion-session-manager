@@ -17,7 +17,7 @@ import { namedHostStatus } from "../lib/hostStatusWords.js";
 import { orderTasksForColumn } from "../tasksBoard.js";
 import { coresText, taskShareTexts } from "./taskShares.js";
 
-/** What a claimed task with no stored reason is waiting for. */
+/** What a queued task with no stored reason is waiting for. */
 export const DEFAULT_WAIT_REASON = "Waiting for a free slot";
 
 /** One meter: how full it is drawn, and what it says. */
@@ -59,7 +59,7 @@ export interface SlotCounts {
   used: number;
   max: number;
   waiting: number;
-  /** A claimed task is held because every host it may run on is full. */
+  /** A queued task is held because every host it may run on is full. */
   waitingForHost: boolean;
 }
 

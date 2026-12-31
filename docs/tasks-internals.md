@@ -749,15 +749,9 @@ summarizes the outward behavior; this is the mechanism behind it.
 are still running) **and** that finish postdates this `in_progress` spell
 (`task.claimedAt`) **and** the branch has at least one commit past its
 recorded `baseSha` (`task-reconciler.ts`'s `checkReviewingGate`, `#722`).
-The transition table still lists `claimed → reviewing` as legal
-(`task-state.ts`'s `canTransition` stays advisory, bypassed in several
-places already), but it is no longer reachable: a start always
-flips `ready → in_progress` synchronously, inside its own reservation
-transaction, before a session ever exists — so by the time any session
-could report "finished," the task is already `in_progress`. (Historically
-this WAS a reachable edge, when a single-phase `claimTask` reserved and
-spawned in one step and the reconciler polled for activity afterward — see
-task-claim queueing, rate-limit-storm fix, for why that changed.)
+A start flips `ready → in_progress` synchronously, inside its own reservation
+transaction, before a session ever exists, so by the time any session could
+report "finished" the task is already `in_progress`.
 
 Two extra conditions close real gaps a plain "finished" signal left open:
 
@@ -846,7 +840,7 @@ Two extra conditions close real gaps a plain "finished" signal left open:
   straight back to `reviewing` before the human ever got a chance to type
   — pushing again and spawning a second review agent that clobbers
   `reviewSessionId`. `claimedAt` is reset on every fresh entry into
-  `claimed`/`in_progress` — a new claim, Retry, a human Reject, **and an
+  `in_progress` — a new claim, Retry, a human Reject, **and an
   automatic auto-return round** (`autoReturnTask`, issue `#1357`) —
   covering all four without a new column. A rolled-back auto-return (its
   own re-seed attempt failed) restores the original `claimedAt` too, for
@@ -1185,7 +1179,7 @@ reviewing` transition itself — `task-reconciler.ts`'s
   `processPendingReviewSpawns` is a separate pass, run every reconcile tick
   (gated on `settings.taskMaster.enabled`, same as the transition it used to
   ride along inside — a review-agent spawn is new autonomous work, not the
-  "already claimed/in_progress" progression the reconcile tick stays ungated
+  "already in_progress" progression the reconcile tick stays ungated
   for), that spawns the review agent for any `reviewing` task with no
   `reviewSessionId` yet. This exists because the transition and the draft PR
   open aren't atomic: a reviewer spawned inline at the transition would run
@@ -1633,7 +1627,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   or `POST /api/tasks/:id/merge` (`clearedFor`), or the next review ingest
   overwriting the column; **every path that records a merge** clears it too
   (the webhook, `markTaskMerged`, the reviewing-task ending, archive-merged, the
-  closing-PR backfill and the claimed/in_progress branch). They all build their
+  closing-PR backfill and the in_progress branch). They all build their
   `.set()` through `mergeRecordedSet` (`task-merge-human.ts`), which pairs
   `mergedAt` with the reason release and the marker clear, since a merged PR has
   nothing left to hold; a test fails a site that assigns `mergedAt` without it. `deriveApprovalState` reports `awaiting-human` for
@@ -1656,7 +1650,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
     `githubSyncError` — nothing is held.
 
   A non-approving verdict just clears the marker in each case. A marker on a task that is merged (`mergedAt` set, whatever its
-  status) or no longer claimed/in-progress/reviewing/done is dropped, so a
+  status) or no longer in-progress/reviewing/done is dropped, so a
   late 24 h give-up can never re-set the hold on a merged task. A thread-resolution failure
   (rate limit) keeps the marker with `posted: true`, so only the resolution is
   retried; a project on another host whose repo ref can't be resolved
@@ -1983,8 +1977,8 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   to apply likewise stays put until the CI / auto-approve gates move it.
 
 `processReviewingTasks` is a genuinely separate poll from the
-claimed/in_progress reconcile loop: it never touches session liveness or the
-time budget, and it must run even on a tick with zero claimed/in_progress
+in_progress reconcile loop: it never touches session liveness or the
+time budget, and it must run even on a tick with zero in_progress
 tasks.
 
 **The reconcile loop contains errors** (`#4442`). The tick runs its sweeps in
@@ -2194,7 +2188,7 @@ return as `additionalContext`, the mechanism this used before.
 `additionalContext` injects context into the agent's conversation but
 never submits a turn, so an unattended agent spawned that way sat at an
 empty prompt forever (never observed as anything other than `idle`, so the
-reconciler could never advance it past `claimed`) — this is what "seed"
+reconciler could never advance it past its starting state) — this is what "seed"
 means throughout this doc and the API's `seedDelivered`/
 `reviewSeedDelivered` fields: the initial prompt, however it's actually
 delivered, not literally a stashed SessionStart seed. (The
@@ -2314,7 +2308,7 @@ above, which are unchanged.
 | ------------------------- | ------------------------------ |
 | `backlog`                 | Backlog                        |
 | `ready`                   | Todo                           |
-| `claimed`, `in_progress`  | In progress                    |
+| `in_progress`             | In progress                    |
 | `reviewing`               | In review                      |
 | `done`, PR awaiting merge | In review (left as it was)     |
 | `done`, issue closed      | Done (GitHub sets it on close) |
@@ -2583,7 +2577,7 @@ runs on the **placement host** — the one that cuts the worktree, which may not
 be the project's own — and the diff-stat computation proxies to the worker's
 host). If the placement host cannot answer — unreachable, or an agent too
 old to resolve a base ref — the claim does not fall back to a bare `HEAD`: the
-task is released back to `claimed` with the reason recorded
+task is released back to `ready` with the reason recorded
 (`tasks.failureReason`, and the dispatch warning in the server log), and the
 dispatch backoff retries it, so it recovers by itself once the host is back or
 upgraded. A clone that answers but has no resolvable origin default still
@@ -2606,7 +2600,7 @@ detail regardless of the task's status (see
 [`tasks.md`](tasks.md#the-task-board)). If claiming a task never actually
 labels/comments on its GitHub issue, the task itself will now say why —
 `githubSyncError` is not `failureReason`: the latter is rendered for a
-`failed` task (and, as the last dispatch error, for a `claimed` one — see
+`failed` task (and, as the last dispatch error, for a queued one — see
 `dispatchFailingSince` above) and also carries reject feedback, so a sync problem
 never overwrites it.
 
@@ -2851,7 +2845,7 @@ checkout of every project: on the project's own host, and on each registered
 host in `hostCwds`, at that host's path. A folder is **kept** when:
 
 - the task id in its name, or a task recording exactly that path, still needs
-  it: `claimed`, `in_progress`, `reviewing`, a queued retry in `ready`, or a
+  it: `in_progress`, `reviewing`, a queued retry in `ready`, or a
   `done` task inside its rebase window. The id matters because a task placed on
   another host has the project's own path on its row until its dispatch ends.
 - its task is held as `off-branch`: the folder may hold the only reference to a

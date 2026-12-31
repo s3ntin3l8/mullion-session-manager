@@ -41,7 +41,7 @@ interface RawIssue {
   issue_dependencies_summary?: { total_blocked_by?: number } | null;
 }
 
-const BUSY_STATUSES = ["claimed", "in_progress", "reviewing"];
+const BUSY_STATUSES = ["in_progress", "reviewing"];
 /** A `ready` task a person started, or one that continues earlier work. */
 const QUEUED = and(
   eq(tasks.status, "ready"),

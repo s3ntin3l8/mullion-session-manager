@@ -154,7 +154,7 @@ describe("upsertIssueTask (#490a)", () => {
     });
     app.db
       .update(tasks)
-      .set({ status: "claimed" })
+      .set({ status: "in_progress" })
       .where(and(eq(tasks.projectId, projectId), eq(tasks.issueNumber, 903)))
       .run();
     mockBroadcastTaskEvent.mockClear();
@@ -173,7 +173,7 @@ describe("upsertIssueTask (#490a)", () => {
       .from(tasks)
       .where(and(eq(tasks.projectId, projectId), eq(tasks.issueNumber, 903)))
       .all();
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("in_progress");
   });
 
   // #701 — the CASE WHEN title-invalidation logic in upsertIssueTask relies
@@ -617,7 +617,7 @@ describe("upsertIssueTask (#490a)", () => {
       });
       app.db
         .update(tasks)
-        .set({ status: "claimed" })
+        .set({ status: "in_progress" })
         .where(and(eq(tasks.projectId, projectId), eq(tasks.issueNumber, 955)))
         .run();
       mockBroadcastTaskEvent.mockClear();
@@ -630,7 +630,7 @@ describe("upsertIssueTask (#490a)", () => {
         authorAssociation: "OWNER",
       });
 
-      expect(rowFor(955).status).toBe("claimed");
+      expect(rowFor(955).status).toBe("in_progress");
       expect(mockBroadcastTaskEvent).not.toHaveBeenCalled();
     });
   });
@@ -686,14 +686,14 @@ describe("upsertIssueTask (#490a)", () => {
       upsertIssueTask(app, projectId, issue(982, "Spec.\n"));
       app.db
         .update(tasks)
-        .set({ status: "claimed" })
+        .set({ status: "in_progress" })
         .where(eq(tasks.id, rowFor(982).id))
         .run();
       mockBroadcastTaskEvent.mockClear();
 
       upsertIssueTask(app, projectId, issue(982, "Spec.\nManual: true\n"));
 
-      expect(rowFor(982).status).toBe("claimed");
+      expect(rowFor(982).status).toBe("in_progress");
       expect(transitions()).toEqual([]);
     });
 
@@ -780,14 +780,14 @@ describe("upsertIssueTask (#490a)", () => {
       upsertIssueTask(app, projectId, issue(973, MANUAL));
       app.db
         .update(tasks)
-        .set({ status: "claimed" })
+        .set({ status: "in_progress" })
         .where(eq(tasks.id, rowFor(973).id))
         .run();
       mockBroadcastTaskEvent.mockClear();
 
       upsertIssueTask(app, projectId, issue(973, "Spec.\n"));
 
-      expect(rowFor(973).status).toBe("claimed");
+      expect(rowFor(973).status).toBe("in_progress");
       expect(transitions()).toEqual([]);
     });
 

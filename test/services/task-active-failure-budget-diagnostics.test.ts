@@ -61,7 +61,7 @@ describe("budget failure keeps the worker's scrollback tail", () => {
       .values({
         projectId: project.json().id,
         title: "t",
-        status: "claimed",
+        status: "in_progress",
         sessionId,
         claimedAt,
         budgetUsedMs: 2 * 60 * 60 * 1000 + 1,
@@ -161,7 +161,7 @@ describe("budget failure keeps the worker's scrollback tail", () => {
       .values({
         projectId,
         title: "t",
-        status: "claimed",
+        status: "in_progress",
         sessionId: session.id,
         claimedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
         budgetUsedMs: 2 * 60 * 60 * 1000 + 1,

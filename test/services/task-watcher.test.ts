@@ -899,10 +899,10 @@ describe("startTaskWatcher", () => {
       vi.useRealTimers();
     });
 
-    it("never checks a claimed/in_progress task for label loss — no GitHub call, no sync", async () => {
+    it("never checks an in_progress task for label loss — no GitHub call, no sync", async () => {
       mockResolveGitHubToken.mockReturnValue("ghp_token");
       mockListLabeledIssues.mockResolvedValue([]);
-      const app = mockApp(rows, [], [], [], [{ id: 8, issueNumber: 103, status: "claimed" }]);
+      const app = mockApp(rows, [], [], [], [{ id: 8, issueNumber: 103, status: "in_progress" }]);
       vi.useFakeTimers();
       const cleanup = startTaskWatcher(app);
 

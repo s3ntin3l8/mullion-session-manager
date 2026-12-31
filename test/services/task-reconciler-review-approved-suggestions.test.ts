@@ -338,7 +338,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
   // auto-returned worker session immediately killed by the SAME
   // reconcileTasks() tick's own budget-exceeded check
   // (reconcileTasks runs processReviewingTasks, which calls
-  // before its own claimed/in_progress budget-check pass
+  // before its own in_progress budget-check pass
   // further down — both in one call, confirmed by reading
   // reconcileTasks's own body). autoReturnTask must reset claimedAt so
   // this doesn't happen.

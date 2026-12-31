@@ -83,7 +83,7 @@ export type TaskSyncEvent =
   | "cancelled"
   | "rejected"
   | "rate_limited"
-  // claimed -> ready (task-unclaim.ts): the issue is no longer claimed.
+  // A queued task left the queue (task-unclaim.ts): no longer claimed.
   | "unclaimed"
   // done -> reviewing (task-post-approve-ci-fix.ts): unlike "reviewing", it
   // must take back the `mullion-done` label approve just added.
@@ -558,7 +558,7 @@ export async function postTrackingEpicWarning(
  * Read-back half (6.4/#217, building on PR1's watcher insert-or-update):
  * a task's issue closing on GitHub is reflected into the local row as
  * "done" — but ONLY when the task is legally allowed there (canTransition
- * gates this, not just "the issue looks closed"). A "claimed"/"in_progress"
+ * gates this, not just "the issue looks closed"). An "in_progress"
  * task whose issue someone closed out-of-band still has a real agent
  * running in a live worktree; forcing it straight to "done" would silently
  * abandon that work mid-flight. Left alone (logged) in that case — a human
@@ -700,10 +700,10 @@ async function findMergedClosingPr(
  * one is reversible: `cancelled` legally transitions back to `backlog`/`ready`
  * via the existing Retry path (`task-claim.ts`), so a mistaken unlabel (or
  * a since-reopened issue) costs one click to undo, not data loss. A task
- * that already has real work behind it (`claimed`/`in_progress`/
+ * that already has real work behind it (`in_progress`/
  * `reviewing`) is left strictly alone — silently cancelling it out from under
  * a label removal or closure would be destructive — matching this file's
- * existing "closed while claimed" precedent in `syncClosedIssueToLocal`
+ * existing "closed while running" precedent in `syncClosedIssueToLocal`
  * above. `failed`/`done`/`cancelled` tasks never reach here at all (excluded upstream
  * by both callers).
  *

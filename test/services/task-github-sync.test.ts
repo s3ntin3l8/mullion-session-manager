@@ -77,7 +77,7 @@ function baseTask(overrides: Partial<typeof tasks.$inferSelect> = {}) {
     title: "Some task",
     body: null,
     htmlUrl: null,
-    status: "claimed",
+    status: "in_progress",
     boardOrder: 0,
     sessionId: null,
     reviewSessionId: null,
@@ -415,7 +415,7 @@ describe("task-github-sync", () => {
     function insertTaskForTransition(issueNumber: number) {
       const [row] = app.db
         .insert(tasks)
-        .values({ projectId, issueNumber, title: "t", status: "claimed" })
+        .values({ projectId, issueNumber, title: "t", status: "in_progress" })
         .returning()
         .all();
       return row;
@@ -588,11 +588,11 @@ describe("task-github-sync", () => {
     });
 
     it("does not check GitHub when the task can't legally reach 'done' from its current status", async () => {
-      const task = insertTask("claimed", 101);
+      const task = insertTask("in_progress", 101);
       await syncClosedIssueToLocal(app, task, project);
       expect(mockGetIssueState).not.toHaveBeenCalled();
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("in_progress");
     });
 
     it("leaves the task alone when the issue is still open", async () => {
@@ -768,7 +768,6 @@ describe("task-github-sync", () => {
     });
 
     it.each<[string, number]>([
-      ["claimed", 411],
       ["in_progress", 412],
       ["reviewing", 413],
     ])("leaves a %s task untouched — it has real work behind it", async (status, issueNumber) => {
@@ -785,12 +784,12 @@ describe("task-github-sync", () => {
       const task = insertTask("ready", 420);
       // Simulate a status change landing between the caller's snapshot and
       // this function's own UPDATE (same guard syncClosedIssueToLocal uses).
-      app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, task.id)).run();
+      app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, task.id)).run();
 
       await syncUnlabeledIssueToLocal(app, task, project);
 
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("in_progress");
       expect(mockCreateComment).not.toHaveBeenCalled();
     });
 
@@ -883,7 +882,7 @@ describe("task-github-sync", () => {
       expect(mockGetMergedClosingPullRequest).not.toHaveBeenCalled();
     });
 
-    it.each(["claimed", "in_progress", "reviewing"])(
+    it.each(["in_progress", "reviewing"])(
       "leaves a %s task untouched even with a merged closing PR",
       async (status) => {
         const task = insertTask(status, 710 + status.length);
@@ -1399,7 +1398,7 @@ describe("task-github-sync", () => {
     function insertPlainTask(issueNumber: number) {
       const [row] = app.db
         .insert(tasks)
-        .values({ projectId, issueNumber, title: "t", status: "claimed" })
+        .values({ projectId, issueNumber, title: "t", status: "in_progress" })
         .returning()
         .all();
       return row;

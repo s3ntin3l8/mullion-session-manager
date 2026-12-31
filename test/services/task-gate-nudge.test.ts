@@ -27,7 +27,6 @@ describe("failReviewingGate and the continuation nudge", () => {
         untouched as never,
         untouched as never,
         untouched as never,
-        "in_progress",
         "agent ended its turn with no commits",
         new Date(),
         null,

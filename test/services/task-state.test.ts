@@ -13,15 +13,10 @@ const LEGAL: [TaskStatus, TaskStatus][] = [
   ["backlog", "ready"],
   ["backlog", "failed"],
   ["backlog", "cancelled"],
-  ["ready", "claimed"],
   ["ready", "in_progress"],
   ["ready", "backlog"],
   ["ready", "failed"],
   ["ready", "cancelled"],
-  ["claimed", "in_progress"],
-  ["claimed", "reviewing"],
-  ["claimed", "failed"],
-  ["claimed", "ready"],
   ["in_progress", "reviewing"],
   ["in_progress", "failed"],
   ["in_progress", "ready"],
@@ -32,10 +27,8 @@ const LEGAL: [TaskStatus, TaskStatus][] = [
   ["done", "reviewing"],
   ["failed", "backlog"],
   ["failed", "ready"],
-  ["failed", "claimed"],
   ["cancelled", "backlog"],
   ["cancelled", "ready"],
-  ["cancelled", "claimed"],
 ];
 
 describe("task-state canTransition", () => {
@@ -62,18 +55,13 @@ describe("task-state canTransition", () => {
     }
   });
 
-  it("does not allow reviewing -> claimed or backlog/ready (session death doesn't fail a reviewing task automatically, but it also can't jump backwards)", () => {
-    expect(canTransition("reviewing", "claimed")).toBe(false);
+  it("does not allow reviewing -> backlog/ready (session death doesn't fail a reviewing task automatically, but it also can't jump backwards)", () => {
     expect(canTransition("reviewing", "backlog")).toBe(false);
     expect(canTransition("reviewing", "ready")).toBe(false);
   });
 });
 
 describe("task-state status sets", () => {
-  // Task-claim queueing (rate-limit-storm fix) — "claimed" was removed:
-  // it's now the queue state (task-claim.ts's enqueueTask/
-  // dispatchClaimedTask split), and must never reject a human's claim
-  // click with a 429. See this constant's own doc comment in task-state.ts.
   it("CONCURRENCY_CAPPED_STATUSES is exactly in_progress", () => {
     expect(CONCURRENCY_CAPPED_STATUSES).toEqual(["in_progress"]);
   });

@@ -138,7 +138,7 @@ async function processAheadHolds(app: FastifyInstance): Promise<void> {
 // call sites below). If that attempt fails — the tree was still dirty right
 // after the worker's last turn, the host was briefly unreachable, the push
 // itself failed transiently — nothing ever retries it: the main sweep below
-// only selects "claimed"/"in_progress" rows, and processReviewingTasks is
+// only selects "in_progress" rows, and processReviewingTasks is
 // joined on the REVIEW session, not the worker, so a "reviewing" task with
 // no review agent (task 213765 had none) is invisible to it too. A worker
 // that later cleans up its own worktree and ends its turn again, believing
@@ -232,13 +232,13 @@ async function retryStrandedDraftPRs(app: FastifyInstance): Promise<void> {
   if (rows.length === 0) return;
 
   // Grouped by host and run concurrently (independent review, PR #725) —
-  // same shape as the claimed/in_progress sweep and processReviewingTasks
+  // same shape as the in_progress sweep and processReviewingTasks
   // below. Each `maybeOpenDraftPR` call can now legitimately take up to
   // GIT_TIMEOUT_MS (120s, git-push.ts) for a single push; a flat sequential
   // loop over every stranded task regardless of host would let one slow or
   // unreachable host serialize into a multi-minute stall of this sweep,
   // ahead of (and inside the same taskReconcileRunning-guarded tick as) the
-  // budget force-fail for unrelated claimed/in_progress tasks on OTHER
+  // budget force-fail for unrelated in_progress tasks on OTHER
   // hosts — the kind of "hard backstop, not a negotiation" that sweep's own
   // doc comment describes.
   // Grouped by the host that HOLDS the task's worktree — see the CI-wait

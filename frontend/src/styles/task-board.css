@@ -225,7 +225,7 @@
   border-radius: 50%;
   background: var(--task-epic-colour, var(--dim));
 }
-/* A queued (Claimed) task shares In progress with running ones: say so at a glance. */
+/* A queued task carries a badge: say so at a glance. */
 .task-card-queued {
   align-self: flex-start;
   padding: 0 7px;

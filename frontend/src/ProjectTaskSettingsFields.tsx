@@ -66,8 +66,8 @@ export function ProjectTaskSettingsFields({
         checked={autoClaim}
         onChange={onAutoClaimChange}
       >
-        Off: ready tasks wait until you start them. Tasks already claimed or running, reviews and
-        fix rounds are unchanged.
+        Off: ready tasks wait until you start them. Tasks already queued or running, reviews and fix
+        rounds are unchanged.
       </ProjectTaskCheckbox>
       <label className="create-modal-field">
         <span className="create-modal-field-label">Max tasks at once</span>

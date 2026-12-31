@@ -1,4 +1,4 @@
-// #4354 — a claimed task waits in the queue while a started task holds a file
+// #4354 — a queued task waits in the queue while a started task holds a file
 // its issue names.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {

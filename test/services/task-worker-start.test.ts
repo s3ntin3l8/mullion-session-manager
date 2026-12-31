@@ -154,14 +154,14 @@ describe("reconcileTasks — worker never started", () => {
     const { app, taskId } = await setup();
     await reconcileTasks(app);
     const row = await getTask(app, taskId);
-    const move = async (from: "in_progress" | "failed", to: "failed" | "claimed") => {
+    const move = async (from: "in_progress" | "failed", to: "failed" | "ready") => {
       await setTask(app, taskId, { status: to });
       recordTaskTransition(app, { taskId, projectId: row.projectId, from, to, via: "test" });
     };
     await move("in_progress", "failed");
     await reconcileTasks(app);
     expect((await getTask(app, taskId)).needsHumanReason).toBe("worker-not-started");
-    await move("failed", "claimed");
+    await move("failed", "ready");
     expect((await getTask(app, taskId)).needsHumanReason).toBeNull();
     await setTask(app, taskId, { status: "reviewing", needsHumanReason: "worker-not-started" });
     await reconcileTasks(app);

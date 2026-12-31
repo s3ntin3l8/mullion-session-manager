@@ -88,9 +88,6 @@ setupReconcilerTestLifecycle("task-reconciler-review-spawn");
 
 describe("reconcileTasks — review agent", () => {
   describe("review agent (this phase's binding design)", () => {
-    // "in_progress", not "claimed" — task-claim queueing (rate-limit-storm
-    // fix) removed the claimed -> reviewing edge, so the in_progress ->
-    // reviewing path is the only one left to reach.
     async function finishedWorker(agent: string) {
       const app = await openApp();
       const ids = await createSessionAndTaskWithReviewAgent(app, "in_progress", agent);
@@ -202,7 +199,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         payload: { taskMaster: { reviewDuringCi } },
       });
 
-    // "in_progress", not "claimed" (see above). Targeted, not a blanket
+    // Targeted, not a blanket
     // "every session is finished" mock: once a review session spawns, a
     // blanket mock would make IT look "finished" too on the very next tick,
     // dragging processReviewingTasks into ingesting it — and a REAL
@@ -523,7 +520,7 @@ describe("reconcileTasks — review-findings loop", () => {
     // Only the given session ids report "finished" — every other id (in
     // particular a worker session freshly re-spawned by THIS SAME
     // reconcileTasks() call's own processReviewingTasks pass, before the
-    // claimed/in_progress loop's own SELECT runs) reports plain idle
+    // in_progress loop's own SELECT runs) reports plain idle
     // silence. A blanket "everyone is finished" mock would make that
     // brand-new session look already-finished too the claimed/
     // in_progress loop — which reads its rows AFTER processReviewingTasks

@@ -562,8 +562,8 @@ describe("TaskDetailView", () => {
     expect(screen.getAllByText("budget exceeded").length).toBeGreaterThan(0);
   });
 
-  it("marks the current step and folds Claimed into In progress", () => {
-    const t = task({ status: "claimed", sessionId: 3 });
+  it("marks the current step", () => {
+    const t = task({ status: "in_progress", sessionId: 3 });
     setTasks([t]);
     renderDetail(t.id);
     const steps = screen.getByRole("list", { name: "Progress" });
@@ -762,7 +762,7 @@ describe("TaskDetailView delete / abandon", () => {
 describe("TaskDetailView's abandoned branch (#3229)", () => {
   it("names the branch and the host it was left on", () => {
     const t = task({
-      status: "claimed",
+      status: "ready",
       abandonedBranches: JSON.stringify([
         { hostId: "macbook", branch: "mullion/task-1-start-fresh" },
       ]),
@@ -773,7 +773,7 @@ describe("TaskDetailView's abandoned branch (#3229)", () => {
   });
 
   it("says nothing about an abandoned branch when there is none", () => {
-    const t = task({ status: "claimed" });
+    const t = task({ status: "ready" });
     setTasks([t]);
     renderDetail(t.id);
     expect(screen.queryByText(/Abandoned branch/)).toBeNull();

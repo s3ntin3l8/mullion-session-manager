@@ -9,7 +9,7 @@
 //
 // Two consumers share the count:
 //   - the dispatch reservation (`hostSlotRefusal`, inside the same transaction
-//     that flips claimed -> in_progress) — the AUTHORITY, because placement
+//     that flips ready -> in_progress) — the AUTHORITY, because placement
 //     reads outside any transaction;
 //   - placement (`countWorkersByHost`) — advisory, so the policy steers a task
 //     to a host with room instead of colliding with the reservation.
@@ -73,7 +73,7 @@ export function hostSlotRefusal(
 }
 
 /**
- * Holds a still-`claimed` task for a worker slot: it waits in the queue with
+ * Holds a queued task for a worker slot: it waits in the queue with
  * the reason on the row, and the sweep looks again every tick.
  *
  * It is a CAPACITY wait, like the global cap — not an unreachable host — so it

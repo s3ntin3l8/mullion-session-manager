@@ -89,11 +89,11 @@ describe("MullionClient (issue #271)", () => {
           expect(msg.op).toBe("tasks.start");
           expect(msg.body).toEqual({ taskId: "42" });
           socket.write(
-            `${JSON.stringify({ id: msg.id, ok: true, result: { id: 42, status: "claimed" } })}\n`,
+            `${JSON.stringify({ id: msg.id, ok: true, result: { id: 42, status: "in_progress" } })}\n`,
           );
         });
         const client = new MullionClient({ MULLION_SOCKET_PATH: socketPath });
-        expect(await client.startTask("42")).toEqual({ id: 42, status: "claimed" });
+        expect(await client.startTask("42")).toEqual({ id: 42, status: "in_progress" });
       });
 
       it("closeTask sends tasks.close with taskId and optional reason", async () => {

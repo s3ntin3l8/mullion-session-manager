@@ -748,7 +748,7 @@ export async function seedDemo({
           lastNudgedAt: ago(4),
         },
         {
-          // Claimed, waiting for the one worker slot (tasks-queued scene).
+          // Queued, waiting for the one worker slot (tasks-queued scene).
           title: "feat(auth): Expire idle sessions after a week",
           status: "ready",
           queuedAt: ago(2),

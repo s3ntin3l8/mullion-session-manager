@@ -136,14 +136,14 @@ describe("local task CRUD (6.9/#233)", () => {
     const app = (await buildTestApp()) as TestApp;
     const { created } = await projectWithTask(app, "/tmp/local-crud-4", "t");
 
-    const res = await PATCH(app, `/api/tasks/${created.id}`, { status: "claimed" });
+    const res = await PATCH(app, `/api/tasks/${created.id}`, { status: "reviewing" });
     expect(res.statusCode).toBe(400);
   });
 
   it("PATCH /api/tasks/:id 409s attempting to edit status once a task is already past backlog/ready", async () => {
     const app = (await buildTestApp()) as TestApp;
     const projectId = await createProject(app, "/tmp/local-crud-5");
-    const row = insertTask(app, { projectId, title: "already claimed", status: "claimed" });
+    const row = insertTask(app, { projectId, title: "already running", status: "in_progress" });
 
     const res = await PATCH(app, `/api/tasks/${row.id}`, { status: "backlog" });
     expect(res.statusCode).toBe(409);

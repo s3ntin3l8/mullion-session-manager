@@ -132,7 +132,7 @@ describe("task worktree sweep", () => {
     const preview = await checkoutBranchWorktree(cwd, "main");
     if (isCheckoutFailure(preview)) throw new Error(preview.detail);
     const projectId = addProject(app, { cwd });
-    addTask(app, projectId, { status: "claimed", worktreePath: active });
+    addTask(app, projectId, { status: "in_progress", worktreePath: active });
     addTask(app, projectId, { status: "ready", resumeQueued: true, worktreePath: retry });
 
     await sweep();
@@ -191,7 +191,7 @@ describe("task worktree sweep", () => {
     });
     addTask(app, projectId, {
       id: 7,
-      status: "claimed",
+      status: "in_progress",
       worktreePath: path.join(cwd, ".mullion-worktrees", "mullion-task-7-x"),
     });
 

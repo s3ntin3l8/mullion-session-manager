@@ -57,10 +57,9 @@ function task(over: Partial<Task> = {}): Task {
 }
 
 describe("taskStepIndex", () => {
-  it("folds claimed into In progress and hides the tracker for failed", () => {
+  it("maps each status to its step and hides the tracker for failed", () => {
     expect(TASK_STEPS).toEqual(["Backlog", "Ready", "In progress", "Reviewing", "Done"]);
     expect(taskStepIndex({ status: "backlog" })).toBe(0);
-    expect(taskStepIndex({ status: "claimed" })).toBe(2);
     expect(taskStepIndex({ status: "in_progress" })).toBe(2);
     expect(taskStepIndex({ status: "reviewing" })).toBe(3);
     expect(taskStepIndex({ status: "done" })).toBe(4);

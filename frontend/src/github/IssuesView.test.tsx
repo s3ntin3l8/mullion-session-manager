@@ -788,11 +788,11 @@ describe("Issues with a queued Task Master task but no session", () => {
     expect(openRightSidebarTask).toHaveBeenCalledWith(4);
   });
 
-  it("row has no Claim for a claimed task", async () => {
+  it("row has no Claim for a running task", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, LIST)));
     useDashboardStore.setState({
       projects: [makeProject({ id: 1 })],
-      tasks: [makeTask({ id: 4, projectId: 1, issueNumber: 7, status: "claimed" })],
+      tasks: [makeTask({ id: 4, projectId: 1, issueNumber: 7, status: "in_progress" })],
     });
     render(
       <IssuesSection projectId={1} openIssues={1} issuesHidden={false} onOpenIssue={vi.fn()} />,

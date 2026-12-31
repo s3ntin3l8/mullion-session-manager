@@ -14,13 +14,7 @@ import { resolveBackend } from "./session-backend.js";
 // `worktreePath` forever, so it must not count). `cancelled` counts: Retry resumes
 // a cancelled task's preserved branch. Shared with the branch-delete and
 // worktree-removal guards, so they can't drift.
-export const RESUMABLE_TASK_STATUSES = [
-  "claimed",
-  "in_progress",
-  "reviewing",
-  "failed",
-  "cancelled",
-] as const;
+export const RESUMABLE_TASK_STATUSES = ["in_progress", "reviewing", "failed", "cancelled"] as const;
 
 /** A sweep can abandon a host whose read-only path comparison never returns. */
 export class WorktreeComparisonTimeout extends Error {}

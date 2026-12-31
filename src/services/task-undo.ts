@@ -48,9 +48,7 @@ function snapshot(db: Db, ids: readonly number[] | "open") {
     .select(SNAPSHOT_COLUMNS)
     .from(tasks)
     .where(
-      ids === "open"
-        ? inArray(tasks.status, ["backlog", "ready", "claimed"])
-        : inArray(tasks.id, [...ids]),
+      ids === "open" ? inArray(tasks.status, ["backlog", "ready"]) : inArray(tasks.id, [...ids]),
     )
     .all();
 }

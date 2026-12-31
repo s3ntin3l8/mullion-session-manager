@@ -52,7 +52,7 @@ import {
  * #483 — retries a `failed` task by resuming on its preserved
  * `mullion/task-<id>-<slug>` branch (git-worktree.ts's `resumeTaskWorktree`)
  * rather than starting over from `baseRef`. Every task that ever reaches
- * "failed" got there from "claimed"/"in_progress" (session-reconciler.ts's
+ * "failed" got there from "in_progress" (session-reconciler.ts's
  * session-died hook, or task-reconciler.ts's budget force-fail) — both
  * paths only run once a worktree/branch already exist, and neither nulls
  * `worktreePath`/`branchName` on the failing write, so `task.branchName` is

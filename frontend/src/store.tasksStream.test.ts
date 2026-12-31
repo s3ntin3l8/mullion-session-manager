@@ -101,7 +101,7 @@ describe("store /ws/tasks integration (#488)", () => {
         projectId: 1,
         kind: "transition",
         from: "ready",
-        to: "claimed",
+        to: "in_progress",
         ts: 1,
       }),
     );
@@ -110,7 +110,7 @@ describe("store /ws/tasks integration (#488)", () => {
         taskId: 2,
         projectId: 1,
         kind: "transition",
-        from: "claimed",
+        from: "in_progress",
         to: "reviewing",
         ts: 2,
       }),

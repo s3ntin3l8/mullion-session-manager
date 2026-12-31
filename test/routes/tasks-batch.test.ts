@@ -43,7 +43,7 @@ describe("task batch routes", () => {
     return { app, add };
   }
 
-  const order = (app: TestApp, status: "ready" | "backlog" | "claimed") =>
+  const order = (app: TestApp, status: "ready" | "backlog") =>
     app.db
       .select({ id: tasks.id })
       .from(tasks)

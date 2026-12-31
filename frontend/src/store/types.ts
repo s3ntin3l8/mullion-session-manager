@@ -506,7 +506,7 @@ export interface TasksSlice {
     deleteBranches?: boolean;
   }) => Promise<ClearDoneResult>;
   // Task-claim queueing (rate-limit-storm fix) — queues a ready task
-  // (status -> "claimed") and returns the updated Task row. Dispatch (the
+  // (status stays `ready`, `queuedAt` set) and returns the updated Task row. Dispatch (the
   // actual worktree/session spawn) happens asynchronously; watch the task's
   // status via refreshTasks()/the /ws/tasks channel for when it starts.
   claimTask: (
@@ -521,7 +521,7 @@ export interface TasksSlice {
     list: TaskPrerequisiteList | null,
     loadError: string | null,
   ) => Promise<number[] | null>;
-  // claimed -> ready: takes a queued task out of the queue.
+  // Takes a queued task out of the queue.
   unclaimTask: (id: number, undo?: string) => Promise<Task>;
   // A drop in Ready or among the queued cards; resolves to why the card did not
   // land where it was dropped, else null.
@@ -546,7 +546,7 @@ export interface TasksSlice {
   // reviewing -> in_progress: optional feedback, re-seeds the worker if its
   // session already exited.
   rejectTask: (id: number, feedback?: string) => Promise<Task>;
-  // #483 — failed -> claimed: queues a resume on the preserved branch; it
+  // #483 — failed -> ready: queues a resume on the preserved branch; it
   // starts when a slot is free. Same return shape as claimTask.
   retryTask: (
     id: number,

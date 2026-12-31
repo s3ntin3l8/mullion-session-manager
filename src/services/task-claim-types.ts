@@ -17,7 +17,7 @@ export type DispatchTaskOutcome =
         | "not-found"
         | "cap"
         // Issue #4016 — the chosen host is at its per-host worker limit; the
-        // task stays `claimed` with a capacity wait on it (`hostId`, `limit`).
+        // task stays `ready` with a capacity wait on it (`hostId`, `limit`).
         | "host-cap"
         // Issue #4332 — another dispatch is still creating a worktree there.
         | "host-busy"
@@ -25,26 +25,26 @@ export type DispatchTaskOutcome =
         // `maxInReview`; a fresh start waits.
         | "review-cap"
         // Issue #4215 — the task's project is at its task limit; the task
-        // stays `claimed` with a capacity wait on it (`limit`).
+        // stays `ready` with a capacity wait on it (`limit`).
         | "project-cap"
         | "worktree-failed"
         | "spawn-failed"
         | "placement-refused"
         // Issue #2006 — the task's required host exists but is not eligible
-        // right now; the task stays `claimed` and is looked at again.
+        // right now; the task stays `ready` and is looked at again.
         | "placement-held"
         // Issue #2364 — an open GitHub `blocked_by` dependency; the task
-        // stays `claimed` until the blocker closes.
+        // stays `ready` until the blocker closes.
         | "blocked-held"
         // #4619 — a part of a running feature build.
         | "feature-held"
         // #4354 — a started task is changing a file this task's issue names.
         | "file-overlap-held"
         // Issue #3341 — local Codex `/hooks` trust is pending; the task
-        // stays `claimed` until the user approves Mullion's hooks in codex.
+        // stays `ready` until the user approves Mullion's hooks in codex.
         | "codex-trust-held"
         // Issue #4020 — the agent's Runway quota ran out after the task was
-        // queued; the task stays `claimed` until the quarantine lifts.
+        // queued; the task stays `ready` until the quarantine lifts.
         | "quota-held"
         // Issue #4351 — retry only: its host is being updated, a capacity wait.
         | "host-updating"
@@ -53,12 +53,12 @@ export type DispatchTaskOutcome =
         | "remote-not-supported"
         // Issue #3194 — the retry is waiting for its original host (the
         // preserved branch lives there and is not on origin). The task stays
-        // `claimed` and is looked at again on the next sweep; it is NOT failed
+        // `ready` and is looked at again on the next sweep; it is NOT failed
         // after 6h (the give-up does not apply to this wait).
         | "retry-waiting"
         // Issue #3194 — a RE-PLACED retry whose checkout could not be prepared
         // on the replacement host (the clone failed). This is the ONE such
-        // failure that does NOT fail the row: the retry stays `claimed` and the
+        // failure that does NOT fail the row: the retry stays `ready` and the
         // next sweep tries the clone again, so the 6-hour give-up ends it (the
         // branch is on origin, so failing the task frees something). Its own
         // reason, not "worktree-failed", which comes from the RESUME and always

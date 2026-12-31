@@ -172,7 +172,6 @@ describe("failReviewingGate — failure diagnostics", () => {
         session,
         project,
         backend as never,
-        "in_progress",
         "agent ended its turn with no commits on mullion/task-999",
         new Date(),
       );
@@ -249,7 +248,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "agent ended its turn with no commits",
       new Date(),
     );
@@ -311,7 +309,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "infrastructure failure: Could not reach GitHub: The operation was aborte… (no commits on mullion/task-999)",
       new Date(),
     );
@@ -352,7 +349,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
       new Date(),
     );
@@ -383,7 +379,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
       new Date(),
     );
@@ -413,7 +408,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
       new Date(),
     );
@@ -455,7 +449,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
       new Date(),
     );
@@ -486,7 +479,6 @@ describe("failReviewingGate — failure diagnostics", () => {
         session,
         project,
         backend as never,
-        "in_progress",
         "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
         new Date(),
       );
@@ -529,7 +521,6 @@ describe("failReviewingGate — failure diagnostics", () => {
         session,
         project,
         backend as never,
-        "in_progress",
         "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
         new Date(),
       );
@@ -583,7 +574,6 @@ describe("failReviewingGate — failure diagnostics", () => {
         session,
         project,
         backend as never,
-        "in_progress",
         "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
         new Date(),
       );
@@ -622,7 +612,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
       new Date(),
     );
@@ -653,7 +642,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
       new Date(),
     );
@@ -693,7 +681,6 @@ describe("failReviewingGate — failure diagnostics", () => {
       session,
       project,
       backend as never,
-      "in_progress",
       "infrastructure failure: Could not reach GitHub: ECONNRESET (no commits on mullion/task-999)",
       new Date(),
     );

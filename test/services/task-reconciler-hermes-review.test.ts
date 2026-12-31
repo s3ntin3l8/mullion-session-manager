@@ -69,7 +69,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
   });
   const TWO_HOURS_AGO = () => new Date(Date.now() - 2 * 60 * 60 * 1000);
   async function workerTask(
-    status: "claimed" | "in_progress",
+    status: "in_progress",
     info?: Parameters<typeof mockSessionInfo>[1],
     claimedAt?: Date,
   ) {
@@ -166,7 +166,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
   });
 
   it("skips a task whose session already exited — that's #282's job, not this pass's", async () => {
-    const { app, taskId } = await workerTask("claimed", { endedReason: "crashed" });
+    const { app, taskId } = await workerTask("in_progress", { endedReason: "crashed" });
     // Flip the underlying session row itself to "exited" (independent of
     // liveness info) so dbStatus feeds "exited" into deriveSessionStatus —
     // the exact case reconcileTasks must not race #282 on.
@@ -176,13 +176,13 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
     await reconcileTasks(app);
 
     const row = await getTask(app, taskId);
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("in_progress");
   });
 
   // A one-minute budget, and a worker claimed two hours ago that is still working.
   async function overBudgetWorker() {
     process.env.MULLION_TASK_BUDGET_MINUTES = "1";
-    const worker = await workerTask("claimed", { activity: "working" }, TWO_HOURS_AGO());
+    const worker = await workerTask("in_progress", { activity: "working" }, TWO_HOURS_AGO());
     const terminateSpy = vi.spyOn(worker.app.pty, "terminate").mockResolvedValue(undefined);
     return { ...worker, terminateSpy };
   }
@@ -218,7 +218,7 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
       });
     try {
       await setBudget(1);
-      const { taskId, sessionId } = await createSessionAndTask(app, "claimed", TWO_HOURS_AGO());
+      const { taskId, sessionId } = await createSessionAndTask(app, "in_progress", TWO_HOURS_AGO());
       const terminateSpy = vi.spyOn(app.pty, "terminate").mockResolvedValue(undefined);
       mockSessionInfo(app, { activity: "working" });
 
@@ -263,12 +263,12 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
 
   it("never fails a task on budget when MULLION_TASK_BUDGET_MINUTES is 0 (unlimited)", async () => {
     process.env.MULLION_TASK_BUDGET_MINUTES = "0";
-    const { app, taskId } = await workerTask("claimed", {}, TWO_HOURS_AGO());
+    const { app, taskId } = await workerTask("in_progress", {}, TWO_HOURS_AGO());
 
     await reconcileTasks(app);
 
     const row = await getTask(app, taskId);
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("in_progress");
   });
 
   it("does not advance an untracked session whose scope is gone (#2929)", async () => {
@@ -282,13 +282,13 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
     // `info === undefined` guard exists for that case, mirroring
     // session-reconciler.ts's `alive === undefined` rule, but isn't
     // reachable through a local-only test setup like this one.)
-    const { app, taskId } = await workerTask("claimed");
+    const { app, taskId } = await workerTask("in_progress");
     vi.spyOn(app.pty, "get").mockReturnValue(undefined);
     vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("dead");
 
     await reconcileTasks(app);
 
-    expect((await getTask(app, taskId)).status).toBe("claimed");
+    expect((await getTask(app, taskId)).status).toBe("in_progress");
   });
 
   describe("Hermes as the review agent (#2369)", () => {

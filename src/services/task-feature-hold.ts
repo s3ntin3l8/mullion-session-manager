@@ -47,12 +47,11 @@ const hasOpenSubIssues = (t: Pick<Task, "subIssueTotal" | "subIssueCompleted">) 
  * park, which waits in `ready`). `resumeQueued` is stale on a finished task.
  */
 const isQueuedResume = (t: Pick<Task, "status" | "resumeQueued">) =>
-  t.resumeQueued && (t.status === "ready" || t.status === "claimed");
+  t.resumeQueued && t.status === "ready";
 
-/** Not started yet: in Backlog or Ready, or queued with no worker so far. */
-export function isUnstarted(t: Pick<Task, "status" | "sessionId" | "resumeQueued">): boolean {
+/** Not started yet: in Backlog or Ready. */
+export function isUnstarted(t: Pick<Task, "status" | "resumeQueued">): boolean {
   if (isQueuedResume(t)) return false;
-  if (t.status === "claimed") return t.sessionId === null;
   return t.status === "backlog" || t.status === "ready";
 }
 

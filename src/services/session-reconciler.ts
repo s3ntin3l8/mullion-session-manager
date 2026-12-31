@@ -2,7 +2,7 @@ import { isHostHeld } from "./host-holds.js";
 import { captureDockExitReport, isDevServerSession } from "./dock-exit-report.js";
 import { refreshSessionUsage } from "./task-usage.js";
 import type { FastifyInstance } from "fastify";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { unsettledHandoffSessionIds } from "./session-handoff-recovery.js";
@@ -405,19 +405,8 @@ async function reconcileRow(
   // always flips to "exited" on this same pass, there is no future
   // retry pass to desync against, so gating this on worktree-removal
   // success would just mean a session whose worktree happened to fail
-  // to remove leaves its task stuck at "claimed"/"in_progress"
+  // to remove leaves its task stuck at "in_progress"
   // forever, with nothing left to ever revisit it.
-  //
-  // Captured before the UPDATE below, purely so the transition event
-  // can report an accurate `from` — `.returning()` only gives back
-  // the row's NEW values, not what it was before this write.
-  const [taskBeforeExit] = app.db
-    .select({ id: tasks.id, status: tasks.status })
-    .from(tasks)
-    .where(
-      and(eq(tasks.sessionId, row.session.id), inArray(tasks.status, ["claimed", "in_progress"])),
-    )
-    .all();
   const [updatedTask] = app.db
     .update(tasks)
     .set({
@@ -425,16 +414,14 @@ async function reconcileRow(
       failureReason: "session exited before the task reached reviewing",
       completedAt: new Date(),
     })
-    .where(
-      and(eq(tasks.sessionId, row.session.id), inArray(tasks.status, ["claimed", "in_progress"])),
-    )
+    .where(and(eq(tasks.sessionId, row.session.id), eq(tasks.status, "in_progress")))
     .returning()
     .all();
   if (updatedTask) {
     recordTaskTransition(app, {
       taskId: updatedTask.id,
       projectId: updatedTask.projectId,
-      from: (taskBeforeExit?.status as "claimed" | "in_progress" | undefined) ?? "claimed",
+      from: "in_progress",
       to: "failed",
       via: "session-death",
       context: { sessionId: row.session.id },

@@ -625,7 +625,7 @@ review`; **empty = the ledger is off**, like `hermes-review-ledger: off`), and
   (if it is empty the relay derives no base and reviews the whole diff). A
   repeat request for the **same commit** inside the configured cooldown exits
   non-zero with a 409 as well. A session that works an **active Task Master
-  task** (claimed, in progress or reviewing) is refused with a 409 for that
+  task** (in progress or reviewing) is refused with a 409 for that
   task's own pull request — Task Master runs the task's review; a request
   naming a different pull request, or one made after the task is done or
   failed, is not affected. A request for a

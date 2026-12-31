@@ -324,7 +324,7 @@ describe("batch claim with prerequisites", () => {
       refreshTasks: vi.fn(async () => {
         const { tasks } = useDashboardStore.getState();
         if (claim.mock.calls.length > 0 && !tasks.some((t) => t.id === 70)) {
-          useDashboardStore.setState({ tasks: [...tasks, ready(70, { status: "claimed" })] });
+          useDashboardStore.setState({ tasks: [...tasks, ready(70, { status: "in_progress" })] });
         }
       }),
     });

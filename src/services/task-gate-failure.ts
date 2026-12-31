@@ -193,7 +193,7 @@ export async function removeFailedTaskWorktree(
  * Executes the #722 "no commits ahead of base" failure found by
  * `checkReviewingGate`: probes `commitHostWipChanges` FIRST (issue #1100),
  * THEN — only if that probe succeeds — claims the task via the same CAS
- * `.where(status = fromStatus)` every other automatic transition in this
+ * `.where(status = 'in_progress')` every other automatic transition in this
  * file uses, then cleans up exactly like the budget-exceeded branch above:
  * terminate the session, sync the failure to GitHub, remove the worktree if
  * (now) clean. This is what makes Retry able to recover the work — before
@@ -236,7 +236,6 @@ export async function failReviewingGate(
   session: typeof sessions.$inferSelect,
   project: typeof projects.$inferSelect,
   backend: SessionBackend,
-  fromStatus: "claimed" | "in_progress",
   failureReason: string,
   now: Date,
   info: SessionInfo | null = null,
@@ -246,7 +245,7 @@ export async function failReviewingGate(
 ): Promise<void> {
   // A worker that ended its turn with nothing committed gets a continuation
   // before the task fails (task-nudge.ts); only an unattended in_progress spell.
-  if (fromStatus === "in_progress" && (await nudgeInsteadOfFailing(app, task, info, now))) return;
+  if (await nudgeInsteadOfFailing(app, task, info, now)) return;
   // Diagnostic snapshot — gathered BEFORE the salvage commit (which would
   // empty `git status`) and before the session/worktree are cleaned up.
   // Best-effort: every piece swallows its own error, and the whole thing is
@@ -357,20 +356,20 @@ export async function failReviewingGate(
       completedAt: now,
       ...extraFields,
     })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, fromStatus)))
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "in_progress")))
     .run();
   if (updated.changes === 0) return;
 
   recordTaskTransition(app, {
     taskId: task.id,
     projectId: project.id,
-    from: fromStatus,
+    from: "in_progress",
     to: "failed",
     via: "reconcile",
     context: { sessionId: session.id, reason: failureReason },
   });
   // killSession, not a bare backend.terminate — this task just left
-  // claimed/in_progress for good, and nothing else will ever flip this
+  // in_progress for good, and nothing else will ever flip this
   // session's row to "killed." A bare terminate leaves it "active" until
   // the 30s exited-session reconciler notices and marks it "exited" —
   // never "killed", the one status the sidebar and the Unified Board's
@@ -558,15 +557,5 @@ export async function gateFailOrNudge(
       await nudgeShellTailWorker(app, task, info, now);
     return;
   }
-  await failReviewingGate(
-    app,
-    task,
-    session,
-    project,
-    backend,
-    "in_progress",
-    failureReason,
-    now,
-    info,
-  );
+  await failReviewingGate(app, task, session, project, backend, failureReason, now, info);
 }

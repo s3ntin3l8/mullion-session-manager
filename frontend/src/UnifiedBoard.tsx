@@ -5,15 +5,12 @@ import { useOpenTask } from "./hooks/useOpenTask.js";
 import { useDashboardStore } from "./store/index.js";
 import { useShallow } from "zustand/react/shallow";
 import {
-  BOARD_COLUMNS,
   TASK_COLUMNS,
-  boardColumnOf,
   boardColumnTasks,
   dropAction,
   computeTaskReorder,
   dropIndex,
   PHONE_SEGMENTS,
-  foldClaimedCounts,
   openingPhoneSegment,
   queuePositions,
   withQueuePlaces,
@@ -359,7 +356,7 @@ export function UnifiedBoard({
   }, [statusJump, stacked, phone]);
   const selectedTask =
     selectedTaskId !== null ? (tasks.find((t) => t.id === selectedTaskId) ?? null) : null;
-  const selectedStatus = selectedTask ? boardColumnOf(selectedTask.status) : null;
+  const selectedStatus = selectedTask?.status ?? null;
 
   // The selected card stays in view when the layout changes under it, and
   // travels there (docs/motion.md: layout changes carry their content).
@@ -532,8 +529,7 @@ export function UnifiedBoard({
       number
     >;
     for (const task of visibleTasks) counts[task.status] += 1;
-    // Queued tasks are listed under In progress (tasksBoard.ts BOARD_COLUMNS).
-    return foldClaimedCounts(counts);
+    return counts;
   }, [visibleTasks]);
   // The phone shows four lanes, one at a time (#3014).
   const [phoneSegmentChoice, setPhoneSegmentChoice] = useState<PhoneSegmentId | null>(null);
@@ -866,8 +862,8 @@ export function UnifiedBoard({
                       )}
                       <div className="kanban-board tasks-board kanban-unified-columns">
                         {(phone
-                          ? BOARD_COLUMNS.filter((c) => visibleColumnIds.includes(c.id))
-                          : BOARD_COLUMNS
+                          ? TASK_COLUMNS.filter((c) => visibleColumnIds.includes(c.id))
+                          : TASK_COLUMNS
                         ).map((column) => {
                           const columnTasks = boardColumnTasks(
                             lane.tasks,

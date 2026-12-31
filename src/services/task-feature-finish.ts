@@ -29,7 +29,7 @@ type ProjectRow = typeof projects.$inferSelect;
 // back cannot match anything else.
 const CLOCK_SKEW_MS = 60 * 60_000;
 
-const UNSTARTED: TaskStatus[] = ["backlog", "ready", "claimed", "failed"];
+const UNSTARTED: TaskStatus[] = ["backlog", "ready", "failed"];
 
 /** The sub-issue's own task, unless a worker holds it, which the hold rules out. */
 function finishSubIssueTasks(app: FastifyInstance, repo: string, number: number): void {

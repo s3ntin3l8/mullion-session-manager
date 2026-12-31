@@ -2,7 +2,7 @@
 // GitHub (mergeability, head SHA, check runs) no longer matches the hold.
 //
 // Runs from `reconcileTasks` on every tick, before the worker-status loop so
-// tasks in `reviewing`/`done` are checked even when nothing is claimed or in
+// tasks in `reviewing`/`done` are checked even when nothing is in
 // progress. Every failure (rate limit, 502, unreadable worktree, missing
 // token/repo) leaves the recorded reason untouched.
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";

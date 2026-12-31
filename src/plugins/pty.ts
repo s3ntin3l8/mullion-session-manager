@@ -906,7 +906,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // shape as task-watcher.ts's own `running` guard. Each reconciler's own
   // DB writes are already status-guarded against a stacked call actually
   // double-applying (session-reconciler.ts's #282 write is
-  // `WHERE status IN ('claimed','in_progress')`, so a losing overlapped
+  // `WHERE status = 'in_progress'`, so a losing overlapped
   // call's UPDATE just matches zero rows) — these guards are the
   // network-request-volume backstop on top of that, not the correctness
   // mechanism itself.
@@ -970,14 +970,14 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
       //
       // Deliberately UNGATED on Task Master's enabled state (independent
       // review, PR #480) — reconcileTasks is a safety-NET for tasks that
-      // are ALREADY claimed/in_progress (budget force-fail, claimed ->
+      // are ALREADY in_progress (budget force-fail, the
       // in_progress -> reviewing progression), not new autonomous work the
       // "enabled" toggle is meant to gate (that's the watcher's auto-claim
       // and this route's own claim endpoint). Gating it on "enabled" used
       // to mean: flip the toggle off while a task is running (now a
       // one-click Settings action, not just a restart-time env edit) and
       // its time budget stops being enforced, it never progresses past
-      // claimed/in_progress, and it permanently occupies a concurrency-cap
+      // in_progress, and it permanently occupies a concurrency-cap
       // slot — the exact opposite of what a safety toggle should do.
       // `reconcileTasks` itself still checks "enabled" per-pass wherever a
       // pass would do new autonomous work (the → reviewing transition,

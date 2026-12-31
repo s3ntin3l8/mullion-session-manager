@@ -179,7 +179,7 @@ export async function finishTaskForMergedPr(
       mergedAt: mergedAt ?? null,
     });
   } else {
-    // A claimed/in_progress task can hold a live worktree (a follow-up
+    // An in_progress task can hold a live worktree (a follow-up
     // round), so only record the merge here. Its own end-of-task path removes
     // the worktree, but NOT the branch: mergedAt is already set, so
     // markTaskMerged's CAS will lose later. That branch lingers until

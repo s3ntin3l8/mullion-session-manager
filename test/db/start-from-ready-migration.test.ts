@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 
 // drizzle/0214 moves queued rows from `claimed` to `ready` with the start mark,
-// and adds the trigger that drops a stale mark.
+// and adds the trigger that drops a stale mark. 0215 moves any written since.
 const FOLDER = path.resolve("drizzle");
 
 describe("start from Ready migration (0214)", () => {
@@ -16,8 +16,8 @@ describe("start from Ready migration (0214)", () => {
     for (const p of paths.splice(0)) fs.rmSync(p, { recursive: true, force: true });
   });
 
-  /** A migrations folder that stops just before 0214. */
-  function folderBefore(): string {
+  /** A migrations folder that stops just before `tag`. */
+  function folderBefore(tag: string): string {
     const before = fs.mkdtempSync(path.join(os.tmpdir(), "mig-before-"));
     paths.push(before);
     fs.cpSync(FOLDER, before, { recursive: true });
@@ -25,7 +25,7 @@ describe("start from Ready migration (0214)", () => {
     const journal = JSON.parse(fs.readFileSync(file, "utf8")) as {
       entries: { tag: string }[];
     };
-    const at = journal.entries.findIndex((e) => e.tag === "0214_start_from_ready");
+    const at = journal.entries.findIndex((e) => e.tag === tag);
     expect(at).toBeGreaterThan(0);
     fs.writeFileSync(file, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
     return before;
@@ -35,7 +35,7 @@ describe("start from Ready migration (0214)", () => {
     const sqlite = new Database(":memory:");
     try {
       const db = drizzle(sqlite);
-      migrate(db, { migrationsFolder: folderBefore() });
+      migrate(db, { migrationsFolder: folderBefore("0214_start_from_ready") });
       sqlite
         .prepare("INSERT INTO projects (id, name, cwd, created_at) VALUES (1, 'p', '/srv/p', 0)")
         .run();
@@ -78,6 +78,33 @@ describe("start from Ready migration (0214)", () => {
       sqlite.exec("UPDATE tasks SET status = 'ready' WHERE id IN (1, 5)");
       expect(rows()[0].mark).toBe(5);
       expect(rows()[4].mark).toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("moves a row an older build left `claimed`, keeping its start mark (0215)", () => {
+    const sqlite = new Database(":memory:");
+    try {
+      const db = drizzle(sqlite);
+      migrate(db, { migrationsFolder: folderBefore("0215_drop_claimed_status") });
+      sqlite.exec(
+        `INSERT INTO projects (id, name, cwd, created_at) VALUES (1, 'p', '/srv/p', 0);
+         INSERT INTO sessions (id, project_id, command, created_at) VALUES (9, 1, 'claude', 0);
+         INSERT INTO tasks (id, project_id, title, status, created_at, updated_at, queued_at, session_id)
+         VALUES (1, 1, 't', 'claimed', 0, 0, 5, NULL), (2, 1, 't', 'claimed', 0, 0, NULL, NULL),
+                (3, 1, 't', 'claimed', 0, 0, 8, 9);`,
+      );
+
+      migrate(db, { migrationsFolder: FOLDER });
+
+      expect(
+        sqlite.prepare("SELECT status, queued_at AS mark FROM tasks ORDER BY id").all(),
+      ).toEqual([
+        { status: "ready", mark: 6 },
+        { status: "ready", mark: expect.any(Number) },
+        { status: "in_progress", mark: 8 },
+      ]);
     } finally {
       sqlite.close();
     }

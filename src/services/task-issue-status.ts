@@ -80,7 +80,6 @@ export function desiredIssueStatusKey(status: TaskStatus): IssueStatusKey | null
       return "backlog";
     case "ready":
       return "todo";
-    case "claimed":
     case "in_progress":
       return "in_progress";
     case "reviewing":

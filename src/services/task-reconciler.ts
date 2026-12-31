@@ -162,7 +162,7 @@ export async function checkReviewingGate(
 /**
  * Phase 6 Task Master (6.2/#215) — the automatic-transition half of the
  * state machine (task-state.ts owns the legal-transition table; this is
- * what actually walks it). Polls every task in "claimed"/"in_progress" and:
+ * what actually walks it). Polls every task in "in_progress" and:
  *
  *  - flips it to "reviewing" once its worker session's derived status is
  *    "finished" (the same "turn is over" signal session-status.ts already
@@ -172,19 +172,9 @@ export async function checkReviewingGate(
  *    resolve a "reviewing" task, and both are gated on the same "enabled"
  *    flag, so entering "reviewing" while disabled would strand the task
  *    with no way out short of re-enabling. A finished session while
- *    disabled is left in claimed/in_progress instead — still reachable by
+ *    disabled is left in_progress instead — still reachable by
  *    the budget force-fail below, and it transitions normally on the next
  *    tick once re-enabled.
- *  - does NOT flip "claimed" to "in_progress" — that transition used to
- *    live here (on the session showing any signal beyond pure idle
- *    silence), but task-claim queueing (the rate-limit-storm fix) moved it
- *    into dispatch's own reservation transaction, synchronous with the
- *    claim itself. A "claimed" row therefore never has a session by the
- *    time this loop's own query (an INNER JOIN on `sessions`) could
- *    observe one — see this loop's own comment further down, at its
- *    former call site, for the detail (also why task-state.ts's
- *    `claimed -> reviewing` edge, while still legal for the type system,
- *    is unreachable via this path today).
  *  - flips it to "failed" (and terminates the session) once
  *    MULLION_TASK_BUDGET_MINUTES of counted time (task-budget.ts: only time in
  *    which the worker's host answered) is used up, regardless of
@@ -204,7 +194,7 @@ export async function checkReviewingGate(
  * distinction: a reviewing task's session exiting doesn't fail it (the turn
  * is over, the work is committed on its branch, still promotable), so
  * reviewing tasks have no liveness/budget dependency here. That's #282's
- * job for claimed/in_progress specifically (session-reconciler.ts), and
+ * job for in_progress specifically (session-reconciler.ts), and
  * approve/reject/give-up's job for reviewing. `processReviewingTasks`
  * (task-reconciler-review-ingest.ts) is the one narrow exception — it reads
  * a finished REVIEW session's output, never the worker session's, and
@@ -238,9 +228,9 @@ async function sweep(
 }
 
 async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
-  // Independent of the claimed/in_progress pass below — must not sit behind
+  // Independent of the in_progress pass below — must not sit behind
   // its own `rows.length === 0` early return, or a reviewing task's
-  // findings would never be processed on a tick with no claimed/in_progress
+  // findings would never be processed on a tick with no in_progress
   // work at all.
   await sweep(app, "hermesRuns", processHermesRuns);
   // #4629 — who of each feature build is working, then the parts that wait.
@@ -270,7 +260,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   await sweep(app, "approvalNotices", notifyApprovalsAwaitingHuman);
   // Same independence reasoning — a stranded "reviewing" task with no PR
   // needs to keep being retried regardless of whether anything is currently
-  // claimed/in_progress.
+  // in_progress.
   await sweep(app, "strandedDraftPrs", retryStrandedDraftPRs);
   // #3385 — a reviewing task that already has a PR, once a session review is
   // attached or its Hermes run has ended, is invisible to the sweep above and
@@ -283,7 +273,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   );
   // Same independence reasoning again — a "done" task with a merge
   // outstanding needs to keep being retried regardless of what's currently
-  // claimed/in_progress.
+  // in_progress.
   await sweep(app, "mergeRequests", processMergeRequests);
   // Right after the merges, so a push held for one of them goes out this tick
   // and its review is dispatched below.
@@ -293,7 +283,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   await sweep(app, "mergeRepoll", () => repollUnmergedDoneTasks(app, finishMergedDoneTask));
   // #744 — runs right after processMergeRequests, same tick and same
   // independence reasoning: a project with tasks awaiting autorelease needs
-  // to keep being retried regardless of what's currently claimed/in_progress.
+  // to keep being retried regardless of what's currently in_progress.
   await sweep(app, "releaseRequests", processReleaseRequests);
   // #4621 — a feature build's merged parts, and a conflict of its own PR.
   await sweep(app, "taskParts", processTaskParts);
@@ -308,7 +298,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   void sweepTaskSessions(app);
   // Task 409707 — same independence reasoning as the sweeps above: a task
   // stuck on a silently-stalled, never-capped inconclusive review needs to
-  // keep being retried regardless of what's currently claimed/in_progress.
+  // keep being retried regardless of what's currently in_progress.
   await sweep(app, "inconclusiveReviews", reannounceInconclusiveReviewsAfterGrace);
   await sweep(app, "conventionalTitles", processConventionalTitlesAutoEnable);
 
@@ -317,7 +307,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
 
   // Deliberately LAST, not alongside processReviewingTasks/
   // retryStrandedDraftPRs above: this needs to see tasks that transitioned
-  // into "reviewing" during the claimed/in_progress loop just above, in
+  // into "reviewing" during the in_progress loop just above, in
   // THIS SAME tick — the exact "freshly re-spawned session, not yet visible
   // to an earlier pass in the same call" ordering hazard
   // processReviewingTasks's own mockFinishedSessionIds doc comment
@@ -332,7 +322,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   await sweep(app, "hermesDispatch", processHermesDispatch);
 }
 
-/** The claimed/in_progress pass of the sweep above. */
+/** The in_progress pass of the sweep above. */
 async function processWorkerTasks(app: FastifyInstance): Promise<void> {
   const rows = app.db
     .select({ task: tasks, session: sessions, project: projects })
@@ -425,7 +415,7 @@ async function processWorkerTasks(app: FastifyInstance): Promise<void> {
               if (spent && task.featureMode) {
                 const liveInfo = liveMap[String(session.id)];
                 salvage = hasDeclaredDone(task) && !!liveInfo && liveInfo.workFinishedAt !== null;
-              } else if (spent && task.status === "in_progress") {
+              } else if (spent) {
                 const liveInfo = liveMap[String(session.id)];
                 if (liveInfo) {
                   // Shell-tail / finished salvage, including the commits read.
@@ -530,20 +520,6 @@ async function processWorkerTasks(app: FastifyInstance): Promise<void> {
               return;
             }
 
-            // A "claimed" task's own reconciliation (both "-> reviewing" on a
-            // fast-finishing first turn, and "-> in_progress" on any other
-            // real activity) used to live here. Task-claim queueing
-            // (rate-limit-storm fix) removed it as dead code: "claimed" is now
-            // the queue state (task-claim.ts's claimTask/dispatchClaimedTask
-            // split), so a "claimed" row never has a session — `rows`/
-            // `hostRows` above are built from an INNER JOIN on `sessions`,
-            // which such a row can never satisfy. Dispatch itself now flips
-            // "claimed" -> "in_progress" synchronously (inside its own
-            // reservation transaction, task-claim.ts), so a task with a live
-            // session is always already "in_progress" by the time this sweep
-            // could ever observe it — the "claimed -> reviewing" direct edge
-            // (task-state.ts's transition table) stays legal for the type
-            // system but is unreachable via this path now.
             // #4570 — a job still using the processor is waited for, unless the
             // task's time budget is spent.
             const shellTail = isShellTailHandoff(

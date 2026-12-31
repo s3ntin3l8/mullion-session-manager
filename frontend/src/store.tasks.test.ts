@@ -84,7 +84,7 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
       }
       if (url === "/api/tasks/1/retry") {
         // Queued, not started: the response is the task row (202, like claim).
-        return jsonResponse(202, { ...TASK, status: "claimed" });
+        return jsonResponse(202, { ...TASK, status: "ready" });
       }
       if (url === "/api/tasks/1/give-up") {
         return jsonResponse(200, { ...TASK, status: "failed" });
@@ -92,7 +92,7 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
       if (url === "/api/tasks/1/start-fresh") {
         // #3194 — the task is re-queued as a new claim; only the task list
         // changes now.
-        return jsonResponse(202, { ...TASK, status: "claimed", retryHostId: null });
+        return jsonResponse(202, { ...TASK, status: "ready", retryHostId: null });
       }
       if (url === "/api/sessions") {
         return jsonResponse(200, []);
@@ -298,7 +298,7 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
   it("retryTask returns the queued task and refreshes the task list", async () => {
     tasksResponse = []; // simulates the retried task dropping out of the failed column
     const task = await useDashboardStore.getState().retryTask(1);
-    expect(task).toMatchObject({ id: 1, status: "claimed" });
+    expect(task).toMatchObject({ id: 1, status: "ready" });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/tasks/1/retry",
       expect.objectContaining({ method: "POST" }),
@@ -310,7 +310,7 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
   it("startFreshTask re-queues the task and refreshes the task list", async () => {
     tasksResponse = []; // the re-queued task is a new claim, not a failed one
     const task = await useDashboardStore.getState().startFreshTask(1);
-    expect(task).toMatchObject({ id: 1, status: "claimed" });
+    expect(task).toMatchObject({ id: 1, status: "ready" });
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/tasks/1/start-fresh",
       expect.objectContaining({ method: "POST" }),

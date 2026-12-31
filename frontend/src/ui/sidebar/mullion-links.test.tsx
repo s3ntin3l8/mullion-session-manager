@@ -202,7 +202,7 @@ describe("LinkedActions", () => {
   it("defers an issue with a not-yet-started task to the task, else keeps today's behaviour", () => {
     const withTask = (status: string, sessions: unknown[] = []) =>
       ({ ...entryFor([]), task: makeTask({ id: 9, status: status as never }), sessions }) as never;
-    for (const status of ["pending", "ready", "claimed", "backlog"]) {
+    for (const status of ["pending", "ready", "backlog"]) {
       expect(decideIssueSessionAction(withTask(status))).toEqual({
         kind: "task",
         taskId: 9,
@@ -212,7 +212,7 @@ describe("LinkedActions", () => {
     expect(decideIssueSessionAction(withTask("in_progress"))).toEqual({ kind: "start" });
     expect(decideIssueSessionAction(entryFor([]) as never)).toEqual({ kind: "start" });
     expect(decideIssueSessionAction(undefined)).toEqual({ kind: "start" });
-    const live = { ...(withTask("claimed") as object), sessions: entryFor().sessions };
+    const live = { ...(withTask("ready") as object), sessions: entryFor().sessions };
     expect(decideIssueSessionAction(live as never)).toEqual({
       kind: "open-existing",
       sessionId: 1,

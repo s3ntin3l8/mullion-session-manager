@@ -79,7 +79,7 @@ label"` vs. `"GitHub issue was closed"` — even though both route
   recorded as merged and archived (no "needs merge" badge)
   (transition `via: "github-sync-closed-manually"`), with no GitHub comment
   or label write-back. A closing-PR lookup that finds nothing or errors
-  falls back to `cancelled`. A task that's already `claimed`/`in_progress`/`reviewing` —
+  falls back to `cancelled`. A task that's already `in_progress`/`reviewing` —
   real work behind it, a worktree, maybe a branch — is left strictly
   alone either way; silently failing it out from under a label removal
   would be destructive. Both the webhook `unlabeled`/`closed` handlers (for `backlog`/`ready` tasks)
@@ -224,28 +224,28 @@ remaining }`) is modeled on `git-worktree.ts`'s own
   lost-label paragraph above), and force-deleting via Abandon (see "Board
   actions" below), which additionally allows a local `failed` task and a
   GitHub-linked `failed`/`done` task regardless of what its issue reports.
-  Once a task is claimed, or once it reaches a status past `ready` (outside
+  Once a task has started, or once it reaches a status past `ready` (outside
   those exceptions), the state machine below drives it instead.
 
 ## Lifecycle
 
-Eight states:
+Seven states:
 
 ```
 backlog     → ready, failed, cancelled
-ready       → in_progress, claimed, backlog, failed, cancelled
-claimed     → in_progress, reviewing, failed, ready
+ready       → in_progress, backlog, failed, cancelled
+
 in_progress → reviewing, failed
 reviewing   → done, in_progress, failed
 done        → reviewing   (only for a check that first went red after approve)
 failed      → backlog, ready
-cancelled   → backlog, ready, claimed   (Retry, or the label coming back)
+cancelled   → backlog, ready            (Retry, or the label coming back)
 ```
 
 There is one queue, and it is `ready` (`#4917`): a task stays there until a
 worker starts, then goes to `in_progress`. **Claim** marks a `ready` task as
 started by a person, so it starts even while auto-claim is paused or off for
-its project. `claimed` is no longer written.
+its project.
 
 - **A locally-created task** starts in `backlog`; dragging it to `ready` on
   the board is the interactive "make this claimable" trigger.
@@ -426,8 +426,8 @@ its project. `claimed` is no longer written.
   same target status; `recordTaskTransition`'s `via` tag (`"reject"` vs.
   `"review-feedback"`/`"ci-feedback"`/`"pr-comment-feedback"`) is what tells
   them apart in the transition log and the `/ws/tasks` stream.
-- **`* → failed`** fires automatically on session exit (a `claimed`/
-  `in_progress` task whose session dies is failed, not left pointing at a
+- **`* → failed`** fires automatically on session exit (an `in_progress` task
+  whose session dies is failed, not left pointing at a
   dead session forever), on exceeding the per-task time budget (see Safety
   envelope below), on a mid-turn stall (`worker stalled: no output for <N> minutes`
   when a live worker produces no output for 45 minutes and stays silent 10 minutes
@@ -665,7 +665,7 @@ sessions). It labels the epic and creates its task if
 there is none (the epic's author must be trusted), sets `featureMode` on the
 task and queues it like a manual claim. It is refused (409, with the reason)
 when the epic is closed, has no open sub-issue, is already in feature mode, has
-a task that has started, or has a sub-issue whose task is `claimed`,
+a task that has started, or has a sub-issue whose task is queued,
 `in_progress` or `reviewing`. A `cancelled` or `failed` epic task with no
 branch can be started again; the task label is put back if it is missing.
 
@@ -863,11 +863,11 @@ The strip is on every layout, phone included.
   approval and not parked by a usage limit. Those are the Ready cards that show a
   queue number, except in a project with auto-claim off: its tasks are listed
   (they can be started by hand) but have no number. **Waiting for** filters on the server's `waitKind`
-  (`services/task-wait-kind.ts`), listing the kinds that occur, each with a count: **Blocker** (a Ready or
-  Claimed task with an open blocker), **Blocker check** (its blockers are not
-  known yet), **Free slot** (Claimed and waiting for a global, host or project
+  (`services/task-wait-kind.ts`), listing the kinds that occur, each with a count: **Blocker** (a queued
+  task with an open blocker), **Blocker check** (its blockers are not
+  known yet), **Free slot** (queued and waiting for a global, host or project
   slot, or for the review limit), **Usage limit** (a provider quota or usage limit) and **Other** (any
-  other hold or failed dispatch of a Claimed task). **Type** and **Area** come
+  other hold or failed dispatch of a queued task). **Type** and **Area** come
   from a Conventional Commits title (`type(scope)!: summary`, case ignored): the
   types and scopes present, most used first, plus "None". **Unblocks others**
   keeps only the tasks that are a direct open blocker of another unfinished,
@@ -957,7 +957,7 @@ The strip is on every layout, phone included.
   (the local one as "This machine") with its used slots and its own limit
   ("no own limit" when it has none), its state (unreachable, parked, burst),
   its CPU usage and free memory, its cores for tasks, and its running tasks;
-  then the claimed tasks under **Waiting**, each with the reason stored on it. A running task whose
+  then the queued tasks under **Waiting**, each with the reason stored on it. A running task whose
   host is not recorded, or no longer registered, is listed under "Unknown
   host", so the rows always add up to the total. "CPU" is the busy cores over
   about the last minute divided by the core count. Below it, "Load" is the load
@@ -999,26 +999,21 @@ The strip is on every layout, phone included.
   the hosts are refreshed when it appears and every 60 seconds, not in a hidden
   page, not while the sheet is open (which has its own 15-second refresh) and
   not under a covering view.
-- **Queue order** (`#4148`): top is next. A Ready or Claimed (queued) card
-  carries its place in line, "Next up" then "Queue #2" and so on. Claimed tasks
-  come first, then Ready ones, each in the order above ("Ready tasks are
-  claimed"), which the board and the server share; "Do next" tasks, queued or
-  Ready, lead both. Dragging a card within Ready, or among the queued cards in In
-  progress, puts it exactly there: it and the cards above it in its group (same
+- **Queue order** (`#4148`): top is next. A Ready card
+  carries its place in line, "Next up" then "Queue #2" and so on, in the order
+  above ("Ready tasks are claimed"), which the board and the server share; "Do
+  next" tasks lead. Dragging a card within Ready puts it exactly there: it and the cards above it in its group (same
   `Priority:`, not "Do next") are stored as placed by hand
   (`POST /api/tasks/:id/place`, by neighbouring card, so cards a filter hides
   keep their order). The group is also limited to projects of the same
   priority. A drop outside that group lands at the nearest place inside
   it, and the board says why; "Do next" cards keep the order they were marked in.
-  Claiming (by hand, by auto-claim or by Retry)
-  puts a task at the back of the Claimed queue with an automatic position, and
-  any change of status drops a hand-placed one. **Bottom of queue** drops it too
+  Any change of
+  status drops a hand-placed position. **Bottom of queue** drops it too
   and puts the task last in its group.
   A new task, typed in or ingested from an issue, lands at
   the bottom of its column. Running tasks have no place in the queue and cannot
-  be reordered; a claimed card dropped on the "Queued" divider goes to the front.
-  A Ready card claimed by dropping it on In progress takes the place it was
-  dropped at instead (see "Drag rules").
+  be reordered.
   Blocked, rate-limit-parked, held and dispatch-failing tasks (and Ready ones whose
   blockers are not checked yet) are
   skipped: they show no number and do not hold a place. The exception is a
@@ -1026,12 +1021,9 @@ The strip is on every layout, phone included.
   though a later task that fits another host can start before it. The number
   is the queue's order only: it does not account for free slots, a paused
   auto-claim or Task Master being off.
-- **Columns** (`#2841`): Backlog, Ready, In progress, Reviewing, Done, Failed.
-  `claimed` (the queue state) is **not** a column: a queued task is listed in
-  In progress after the running ones, with its "Queued — waiting for a free
-  slot" hint, so the column holds everything a worker has been given. This is
-  display only — the status, the drag rules and every server transition are
-  unchanged. A queued task's actions include **Back to Ready** (task detail, and
+- **Columns** (`#2841`): Backlog, Ready, In progress, Reviewing, Done, Failed,
+  Cancelled. A queued task stays in Ready, with its "Queued — waiting for a free
+  slot" hint. A queued task's actions include **Back to Ready** (task detail, and
   the GitHub sidebar's row actions). A column with no tasks shrinks to a narrow rail (its name and a
   zero count) and opens again while a card that can land there is dragged. Cards
   that are blocked by the same task(s) collapse into one "N blocked by #B"
@@ -1255,7 +1247,7 @@ approval` (generic on purpose, no title: a notification tray is outside the
   keep it out.
 
   `boardOrder` has no GitHub representation, so it's editable regardless of
-  status; for `ready` and `claimed` it is the queue order (see "Queue order"
+  status; for `ready` it is the queue order (see "Queue order"
   above). The phone shows one lane at a time, so a drag there moves a card within
   what is on screen; use the buttons to move it to another lane.
 
@@ -1506,8 +1498,8 @@ back on the next load once Task Master is on again.
 The detail reads, top to bottom:
 
 1. **Status**: the status badge, how long the task has been there, what waits
-   on you, a step tracker (Backlog, Ready, In progress, Reviewing, Done;
-   Claimed is shown as In progress) and one "Next:" sentence. A blocked task
+   on you, a step tracker (Backlog, Ready, In progress, Reviewing, Done)
+   and one "Next:" sentence. A blocked task
    names its blocker there as a link.
 2. **Review**: the latest verdict and finding counts, the round and
    auto-return count, the review phase, the approval mode, and the worker and
@@ -1549,8 +1541,7 @@ runs at all" in the Safety envelope below for exactly which routes are
 gated and why. The board and local CRUD (create/edit/drag/delete a
 non-Abandon-path task) are not gated either way.
 
-- **Claim** (`ready → claimed`) — a human clicking Claim, or auto-claim
-  picking up a `ready` task, queues it; see "Lifecycle" above for how the
+- **Claim** — a human clicking Claim marks a `ready` task, which queues it; see "Lifecycle" above for how the
   queue and dispatch actually work.
 - **Approve** (`reviewing → done`) — pushes the branch if needed, marks the
   draft PR ready for review (or opens one directly if no draft exists),
@@ -1616,7 +1607,7 @@ non-Abandon-path task) are not gated either way.
   changing nothing, for a merged task, while a live auto-rebase owns the
   worktree, when the worktree cannot be recreated, or when the task's agent
   takes no seed prompt.
-- **Retry** (`failed`/`cancelled → claimed → in_progress`) — queues a resume of a failed or cancelled task's preserved
+- **Retry** (`failed`/`cancelled → ready → in_progress`) — queues a resume of a failed or cancelled task's preserved
   branch into a fresh worktree and spawns a new worker; see "Lifecycle"
   above for its own reservation mechanics. Only available when the task
   has a preserved branch (a task that failed before ever committing
@@ -1751,10 +1742,10 @@ prerequisite could not be queued is not claimed.
 
 **Bottom of queue** sends `POST /api/tasks/move`
 (`{ taskIds, to: "bottom" }`, 1 to 500 ids): in one transaction the tasks move to
-the bottom of their own status, keeping their relative order. In `ready` and
-`claimed` they lose a hand-placed position and go last within their group (see
+the bottom of their own status, keeping their relative order. In `ready`
+they lose a hand-placed position and go last within their group (see
 "Queue order"). The queue is one over all projects, whatever the filters show.
-Only `ready`, `backlog` and `claimed` tasks move; others come back as skipped.
+Only `ready` and `backlog` tasks move; others come back as skipped.
 **Do next** and **Remove Do next** send one `do-next` request per task, one at a
 time in the shown order. None of these routes is gated on Task Master.
 
@@ -1764,7 +1755,7 @@ When a duplicate project is merged into its same-repo survivor (issue #2232, see
 [`multi-host.md`](multi-host.md)), its tasks move with it and the `(projectId, issueNumber)`
 unique index decides what happens on a clash:
 
-- a **live** duplicate task (`claimed`, `in_progress`, `reviewing`) moves and **replaces** the
+- a **live** duplicate task (`in_progress`, `reviewing`) moves and **replaces** the
   survivor's copy of that issue; the survivor's copy is archived with its `issueNumber` cleared
   (NULLs do not collide, and its history survives), and `failureReason` notes the replacement;
 - any other duplicate task whose issue the survivor already tracks is archived the same way;
@@ -1895,7 +1886,7 @@ Two independent choices are resolved per task, most-specific tier wins:
 
    **Changing the reviewer after the claim.** A claim locks the task's worker
    agent, worker models and host, but not its reviewer: the reviewer is resolved
-   again at every review start. While a task is `claimed`, `in_progress` or
+   again at every review start. While a task is `in_progress` or
    `reviewing`, `PATCH /api/tasks/:id` accepts `reviewAgent` and
    `reviewerModel` (a request that also names a locked choice is refused whole),
    the task detail's **Edit** opens the Reviewer part alone, and the board's
@@ -2004,7 +1995,7 @@ project setting, or global default could all have changed since).
 
 ## A queued task that cannot dispatch
 
-A claimed task waits in the queue (`claimed`) until a worker slot is free and a
+A queued task waits in `ready` until a worker slot is free and a
 dispatch attempt succeeds. When an attempt fails — the placement host is
 unreachable (`could not resolve the base ref on host X: …`), git cannot cut the
 worktree (`worktree creation failed on host X: …`), or a required host is not
@@ -2105,7 +2096,7 @@ Host: 3f2a9c1e-…
   - A host that _could_ match exists — it is registered and has the project's
     path (or can clone it), but is offline, parked, or has not reported its capacity yet (a Mac
     that is rebooting or asleep) — so the task **waits**: it stays queued
-    (`claimed`), the card shows "Not dispatched yet: …" with the reason, and it
+    (in `ready`), the card shows "Not dispatched yet: …" with the reason, and it
     starts within one poll tick of the host becoming eligible. If it has been
     waiting **6 hours** it is failed with that reason (see
     [A queued task that cannot dispatch](#a-queued-task-that-cannot-dispatch)).
@@ -2275,7 +2266,7 @@ When Task Master is wired to a [Runway](https://github.com/s3ntin3l8/mullion-ses
 quota tracker, the quota gate applies at both **claim** and **dispatch**: it
 skips auto-claiming a task whose agent's provider is out of quota, and if the
 provider runs out of quota while a queued task (including a queued Retry) waits
-in `claimed`, dispatch holds it there without taking a concurrency slot or
+in `ready`, dispatch holds it there without taking a concurrency slot or
 failing it (quota waits do not count toward the 6 h dispatch give-up). Once the
 quarantine lifts, the next sweep dispatches the held task and clears its
 waiting reason. A task claimed by hand onto an already exhausted agent still
@@ -2366,7 +2357,7 @@ death alone — and only when `getGitStatus` reports the tree clean; a
 refusal leaves the path on the task row rather than destroying anything
 with uncommitted work. There is no periodic retry of a refused removal,
 though — the reconciler's main sweep only polls `in_progress` tasks (a
-`claimed` row is queued, session-less, and invisible to it by
+queued `ready` row is session-less and invisible to it by
 construction — see Lifecycle above), not `done`/`failed` ones. The only
 two paths that revisit a refused-but-now-clean worktree are a boot-time
 sweep (below) and a re-claim of the same task.
@@ -2530,7 +2521,7 @@ extensive design comments.
 - **A task branch in a resumable state refuses manual deletion from the
   GitPanel.** [#442](https://github.com/s3ntin3l8/mullion-session-manager/issues/442)'s
   branch-delete route refuses (`reason: "task-branch"`) a `mullion/task-<N>`
-  branch belonging to a task whose status is `claimed`/`in_progress`/
+  branch belonging to a task whose status is `in_progress`/
   `reviewing`/`failed`/`cancelled` — the same set `resumeTaskWorktree` (`#483`) checks
   out for Retry. Force overrides the refusal and **will break Retry**: once
   the branch is gone, `resumeTaskWorktree`'s `git worktree add` has nothing

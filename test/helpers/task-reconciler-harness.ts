@@ -591,7 +591,7 @@ export function fakeInfo(overrides: Partial<Record<string, unknown>> = {}) {
 
 export async function createSessionAndTask(
   app: TestApp,
-  status: "claimed" | "in_progress",
+  status: "in_progress",
   claimedAt: Date = new Date(),
 ) {
   const { tasks } = await import("../../src/db/schema.js");
@@ -631,7 +631,7 @@ export async function getTask(app: TestApp, taskId: number) {
 
 export async function createSessionAndTaskWithReviewAgent(
   app: TestApp,
-  status: "claimed" | "in_progress",
+  status: "in_progress",
   reviewAgent: string,
 ) {
   const { tasks } = await import("../../src/db/schema.js");
@@ -672,7 +672,7 @@ const HARNESS_BASE_SHA = "0000000111122223333444455556666777788889";
 
 export async function createSessionAndTaskWithBase(
   app: TestApp,
-  status: "claimed" | "in_progress",
+  status: "in_progress",
   claimedAt: Date = new Date(),
 ) {
   const { tasks } = await import("../../src/db/schema.js");

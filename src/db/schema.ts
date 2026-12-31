@@ -1174,7 +1174,7 @@ export const browserCookies = sqliteTable(
 // task can be created locally with no GitHub issue at all (issueNumber/
 // htmlUrl nullable — see below) or ingested from a labeled issue by the
 // watcher (src/services/task-watcher.ts). `status` gained a full lifecycle
-// in 6.2 (backlog -> ready -> claimed -> in_progress -> reviewing ->
+// in 6.2 (backlog -> ready -> in_progress -> reviewing ->
 // done/failed — see TASK_STATUSES/task-state.ts); render/ordering
 // (boardOrder) and runtime state (worktreePath/branchName/sessionId/
 // reviewSessionId) are local-only tiers with no GitHub representation, per
@@ -1200,7 +1200,7 @@ export const tasks = sqliteTable(
     // TypeScript union route/service code validates against
     // (task-state.ts's canTransition). A DB-level enum would need a
     // migration every time a state is added; this column already survived
-    // one vocabulary change (pending/claimed -> the full lifecycle) without
+    // one vocabulary change (the thin slice's two values -> the full lifecycle) without
     // one, by design.
     status: text("status").notNull().default("backlog"),
     // Local-only render/ordering tier (roadmap's Task Model & Task Board
@@ -2167,12 +2167,11 @@ export const tasks = sqliteTable(
     // attempt that failed. Set by holdClaim; cleared with every other write of
     // the failing run (a failed attempt, a successful dispatch, enqueue,
     // retry, the give-up). A real flag rather than a reading of
-    // `failureReason`'s wording, because three behaviours hang off it: the
-    // auto-claim pacing (a held task is waiting for a HOST, not a slot), the
-    // give-up's worktree clear, and dropping a stale hold.
+    // `failureReason`'s wording, because behaviour hangs off it: the give-up's
+    // text and worktree clear, and dropping a stale hold.
     dispatchHeld: integer("dispatch_held", { mode: "boolean" }).notNull().default(false),
     // Issue #4016 — the host whose per-host worker cap this `in_progress` task
-    // occupies. Written in the SAME transaction as the claimed -> in_progress
+    // occupies. Written in the SAME transaction as the ready -> in_progress
     // reservation (the session row does not exist yet then, so it cannot be
     // derived from `sessions.host_id`) and cleared whenever the task leaves
     // `in_progress` (task-state.ts's recordTaskTransition). Null = holds no

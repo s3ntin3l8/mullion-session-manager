@@ -560,7 +560,7 @@ describe("reconcileExitedSessions", () => {
     /** A session and a task in `status` on it (with `worktreePath`, when given). */
     async function sessionWithTask(
       app: App,
-      status: "claimed" | "in_progress" | "reviewing",
+      status: "in_progress" | "reviewing",
       {
         issueNumber = null,
         worktreePath,
@@ -586,9 +586,9 @@ describe("reconcileExitedSessions", () => {
       );
     }
 
-    it("flips a claimed task to failed when its session exits before completion", async () => {
+    it("flips an in_progress task to failed when its session exits before completion", async () => {
       const app = await openTestApp();
-      const { taskId } = await sessionWithTask(app, "claimed");
+      const { taskId } = await sessionWithTask(app, "in_progress");
       mockMasterAlive(app, false);
 
       await reconcileExitedSessions(app);
@@ -607,9 +607,9 @@ describe("reconcileExitedSessions", () => {
     // systemctl `--state` widening); this pins the consequence one layer up
     // — the reconciler must not race that window and flip the task to
     // failed / delete the worktree out from under an in-flight re-seed.
-    it("does not fail a claimed task or touch its worktree while its scope is deactivating (issue #973/#988)", async () => {
+    it("does not fail an in_progress task or touch its worktree while its scope is deactivating (issue #973/#988)", async () => {
       const app = await openTestApp();
-      const { sessionId, taskId } = await sessionWithTask(app, "claimed", {
+      const { sessionId, taskId } = await sessionWithTask(app, "in_progress", {
         worktreePath: "/tmp/.mullion-worktrees/mullion-task-988",
       });
       // Mimics what isMasterAliveStateBatch() itself now reports for a
@@ -625,10 +625,10 @@ describe("reconcileExitedSessions", () => {
 
       await reconcileExitedSessions(app);
 
-      expect((await taskRow(app, taskId))?.status).toBe("claimed");
+      expect((await taskRow(app, taskId))?.status).toBe("in_progress");
       expect(removeWorktreeIfCleanMock).not.toHaveBeenCalled();
       // Unlike every other test in this describe block, this one
-      // deliberately leaves the session "active" and the task "claimed" —
+      // deliberately leaves the session "active" and the task "in_progress" —
       // that's the whole point. reconcileExitedSessions() scans the shared
       // on-disk test DB for ALL "active" sessions, not just ones the current
       // test created, so left as-is this row would still be a live
@@ -693,7 +693,7 @@ describe("reconcileExitedSessions", () => {
 
     it("syncs the failed transition to GitHub for a linked task, with the freshly-updated row and its project", async () => {
       const app = await openTestApp();
-      const { projectId, taskId } = await sessionWithTask(app, "claimed", {
+      const { projectId, taskId } = await sessionWithTask(app, "in_progress", {
         issueNumber: 77,
       });
       mockMasterAlive(app, false);
@@ -708,9 +708,9 @@ describe("reconcileExitedSessions", () => {
       expect(syncedProject).toMatchObject({ id: projectId });
     });
 
-    it("cleans up the worktree once a claimed task's session-death flips it to failed (6.8/#283), only when one was recorded", async () => {
+    it("cleans up the worktree once an in_progress task's session-death flips it to failed (6.8/#283), only when one was recorded", async () => {
       const app = await openTestApp();
-      const { projectId } = await sessionWithTask(app, "claimed", {
+      const { projectId } = await sessionWithTask(app, "in_progress", {
         worktreePath: "/tmp/.mullion-worktrees/mullion-task-1",
       });
       mockMasterAlive(app, false);
@@ -742,7 +742,7 @@ describe("reconcileExitedSessions", () => {
     // agent does not have.
     it("removes a task's worktree with the worker host's mapped project path, not the primary's cwd (#3193)", async () => {
       const app = await openTestApp();
-      const { sessionId, projectId, taskId } = await sessionWithTask(app, "claimed");
+      const { sessionId, projectId, taskId } = await sessionWithTask(app, "in_progress");
       const remoteHostId = "remote-cwd-mapped";
       const remoteCwd = "/Users/bjoern/Projects/branchdam-mobile";
       const worktreePath = `${remoteCwd}/.mullion-worktrees/mullion-task-1`;
@@ -780,7 +780,7 @@ describe("reconcileExitedSessions", () => {
     // a guessed path the agent there will reject (the #3193 incident).
     it("skips the worktree removal with a warning when the worker host has no mapped project path (#3193)", async () => {
       const app = await openTestApp();
-      const { sessionId, taskId } = await sessionWithTask(app, "claimed");
+      const { sessionId, taskId } = await sessionWithTask(app, "in_progress");
       const remoteHostId = "remote-cwd-unmapped";
       const worktreePath = `/Users/bjoern/Projects/unknown/.mullion-worktrees/mullion-task-2`;
       app.db.insert(hosts).values({ id: remoteHostId, name: remoteHostId }).run();
@@ -813,7 +813,7 @@ describe("reconcileExitedSessions", () => {
 
     it("still calls syncTaskTransition for a local task (no issueNumber) — the local/GitHub-linked distinction is syncTaskTransition's own job, not duplicated here", async () => {
       const app = await openTestApp();
-      const { taskId } = await sessionWithTask(app, "claimed");
+      const { taskId } = await sessionWithTask(app, "in_progress");
       mockMasterAlive(app, false);
 
       await reconcileExitedSessions(app);
@@ -833,11 +833,11 @@ describe("reconcileExitedSessions", () => {
     // git-worktree.ts) is what retries the directory removal instead. If
     // the task transition were still gated on `cleaned`, a session whose
     // worktree happened to fail removal would leave its task stuck at
-    // "claimed"/"in_progress" forever, since nothing would ever revisit it
+    // "in_progress" forever, since nothing would ever revisit it
     // again. This is the regression guard for that.
     it("still flips the task to failed even when cleanupPreviewWorktree fails (A9 — no longer gated on cleanup success)", async () => {
       const app = await openTestApp();
-      const { sessionId, taskId } = await sessionWithTask(app, "claimed");
+      const { sessionId, taskId } = await sessionWithTask(app, "in_progress");
       mockMasterAlive(app, false);
       vi.spyOn(gitWorktreeModule, "cleanupPreviewWorktree").mockResolvedValue(false);
 
@@ -848,15 +848,19 @@ describe("reconcileExitedSessions", () => {
       expect((await taskRow(app, taskId))?.status).toBe("failed");
     });
 
-    it.each<[string, "claimed" | "in_progress" | "reviewing", boolean, string]>([
-      ["flips an in_progress task to failed the same way", "in_progress", false, "failed"],
+    it.each<[string, "in_progress" | "reviewing", boolean, string]>([
       [
         "does not fail a reviewing task whose session exits — the turn is already over",
         "reviewing",
         false,
         "reviewing",
       ],
-      ["does not fail the task when the session is still alive", "claimed", true, "claimed"],
+      [
+        "does not fail the task when the session is still alive",
+        "in_progress",
+        true,
+        "in_progress",
+      ],
     ])("%s", async (_title, status, alive, expected) => {
       const app = await openTestApp();
       const { taskId } = await sessionWithTask(app, status);

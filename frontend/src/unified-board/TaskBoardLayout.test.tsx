@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The Task Master board's cards and columns (epic #2847, #2841): Claimed folded into
-// In progress, the compact card (linked issue / PR, project, epic tag, session pills),
+// The Task Master board's cards and columns (epic #2847, #2841): the compact card (linked issue / PR, project, epic tag, session pills),
 // blocked stacks, empty-column rails, and grouping into epic / project lanes. Mounts the
 // full `<UnifiedBoard>` because the invariants worth testing (a drop translating through
 // `dropIndex`, a lane refusing a foreign card) are properties of the board, its

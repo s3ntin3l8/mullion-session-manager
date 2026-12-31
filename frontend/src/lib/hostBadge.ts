@@ -175,7 +175,7 @@ export function describeTaskHost(
       : { label: "on this machine", detailsLabel: "this machine", title: "Runs on this machine" };
   }
 
-  // A claimed task's missing session cannot tell us where it ran. Do not
+  // A queued task's missing session cannot tell us where it ran. Do not
   // present the pre-claim plan as its actual host after the session is reaped.
   if (task.sessionId != null && sessionsLoaded) {
     return { label: "unknown (session ended)", title: "The worker session is no longer known" };

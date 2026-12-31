@@ -69,7 +69,7 @@ afterEach(() => {
 });
 
 // Every test in this file shares one database file (the repo's pattern), so
-// the previous test's rows are cleared first: a task left `claimed` by an
+// the previous test's rows are cleared first: a task left queued by an
 // earlier test would otherwise be picked up by this app's dispatch sweep and
 // answered against THIS test's fakes.
 function clearTables(app: TestApp) {

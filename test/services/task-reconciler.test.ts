@@ -69,48 +69,11 @@ describe("reconcileTasks", () => {
     });
     return project.json().id;
   }
-  it("is a no-op when there are no claimed/in_progress tasks", async () => {
+  it("is a no-op when there are no in_progress tasks", async () => {
     const app = await openApp();
     const getSpy = vi.spyOn(app.pty, "get");
     await expect(reconcileTasks(app)).resolves.toBeUndefined();
     expect(getSpy).not.toHaveBeenCalled();
-  });
-
-  // Task-claim queueing (rate-limit-storm fix) — a "claimed" row with a
-  // live session should never occur in production anymore (dispatch flips
-  // status to "in_progress" INSIDE the same reservation transaction that
-  // reserves the slot, before the session is spawned — see
-  // task-claim.ts's dispatchClaimedTask). This test constructs that state
-  // directly anyway (bypassing enqueueTask/dispatchClaimedTask, same as
-  // this file's own createSessionAndTask helper always has) purely as a
-  // defensive check: reconcileTasks must leave a "claimed" row alone no
-  // matter what its session is doing, regardless of how it got there — the
-  // "claimed -> in_progress" and "claimed -> reviewing" promotions this
-  // used to test were removed as dead code (dispatchClaimedTask now owns
-  // both edges; task-reconciler.ts's own comment where the old "claimed"
-  // bucket used to live explains why).
-  it("leaves claimed alone regardless of session activity — dispatchClaimedTask, not this pass, owns claimed -> in_progress/reviewing now", async () => {
-    const app = await openApp();
-    const working = await createSessionAndTask(app, "claimed");
-    const idle = await createSessionAndTask(app, "claimed");
-    const finished = await createSessionAndTask(app, "claimed");
-    vi.spyOn(app.pty, "get").mockImplementation((id) => {
-      if (id === String(working.sessionId)) {
-        return { toInfo: () => fakeInfo({ activity: "working" }) } as never;
-      }
-      if (id === String(finished.sessionId)) {
-        return { toInfo: () => fakeInfo({ lastTurnEndedAt: Date.now() }) } as never;
-      }
-      return { toInfo: () => fakeInfo() } as never;
-    });
-
-    await reconcileTasks(app);
-
-    for (const { taskId } of [working, idle, finished]) {
-      const row = await getTask(app, taskId);
-      expect(row.status).toBe("claimed");
-      expect(row.startedAt).toBeNull();
-    }
   });
 
   it("flips in_progress -> reviewing once the session's turn is finished", async () => {
@@ -337,11 +300,6 @@ describe("reconcileTasks", () => {
   // handle has to be cleared, or the next round would read as already reviewed.
 
   describe("draft PR on entering reviewing (Hermes review, PR #574, finding #2)", () => {
-    // The former "claimed -> reviewing edge" sibling of this test was
-    // deleted (task-claim queueing, rate-limit-storm fix) — that edge no
-    // longer exists (dispatchClaimedTask now flips claimed -> in_progress
-    // BEFORE a session ever spawns), so in_progress -> reviewing is the
-    // only edge left to exercise this behavior through.
     it("calls openDraftPRForTask on the in_progress -> reviewing edge, and persists its result", async () => {
       const { app, taskId } = await finishedWorker();
       mockOpenDraftPRForTask.mockResolvedValue({
@@ -377,7 +335,7 @@ describe("reconcileTasks", () => {
   // RC2/#722's investigation (task 213765) — a "reviewing" task whose ONE
   // draft-PR attempt (above) failed (dirty tree right after the worker's
   // last turn, a transient host/push failure) previously had no way back
-  // into promotion: the claimed/in_progress SELECT excludes it
+  // into promotion: the in_progress SELECT excludes it
   // processReviewingTasks is joined on the review session, not the worker,
   // so a task with no review agent is invisible to it too. This sweep
   // (retryStrandedDraftPRs) is the fix.

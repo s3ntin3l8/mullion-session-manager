@@ -720,10 +720,10 @@ describe("session/project/preview tool handlers (issue #134 part 2)", () => {
     expect(retryTask).toHaveBeenCalledWith("1", { agent: "codex", reviewAgent: undefined });
 
     const start = TOOLS.find((t) => t.name === "start_task")!;
-    const startTask = vi.fn().mockResolvedValue({ id: 2, status: "claimed" });
+    const startTask = vi.fn().mockResolvedValue({ id: 2, status: "in_progress" });
     expect(JSON.parse(await start.handler({ taskId: "2" }, { startTask }))).toEqual({
       id: 2,
-      status: "claimed",
+      status: "in_progress",
     });
     expect(startTask).toHaveBeenCalledWith("2", { agent: undefined, reviewAgent: undefined });
 
