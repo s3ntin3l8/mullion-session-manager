@@ -29,7 +29,7 @@ async function taskWith(values: TaskValues) {
   const sessionId = await createSessionId(app, { projectId, command: "bash" });
   const task = await insertTaskRow(app, {
     projectId,
-    title: "claimed task",
+    title: "started task",
     agent: "claude",
     agentCommand: "claude",
     reviewAgent: "codex",
@@ -42,21 +42,18 @@ const patch = (app: TestApp, id: number, payload: Record<string, unknown>) =>
   PATCH(app, `/api/tasks/${id}`, payload);
 
 describe("PATCH /api/tasks/:id reviewer after the claim (#4624)", () => {
-  it.each(["claimed", "in_progress", "reviewing"])(
-    "stores the reviewer while %s",
-    async (status) => {
-      const { app, task } = await taskWith({ status, reviewerModel: "gpt-5" });
+  it.each(["in_progress", "reviewing"])("stores the reviewer while %s", async (status) => {
+    const { app, task } = await taskWith({ status, reviewerModel: "gpt-5" });
 
-      const res = await patch(app, task.id, { reviewAgent: "claude" });
+    const res = await patch(app, task.id, { reviewAgent: "claude" });
 
-      expect(res.statusCode).toBe(200);
-      const row = await readTaskRow(app, task.id);
-      expect(row.reviewAgent).toBe("claude");
-      // Another agent family: the stored model no longer applies.
-      expect(row.reviewerModel).toBeNull();
-      expect(row.agent).toBe("claude");
-    },
-  );
+    expect(res.statusCode).toBe(200);
+    const row = await readTaskRow(app, task.id);
+    expect(row.reviewAgent).toBe("claude");
+    // Another agent family: the stored model no longer applies.
+    expect(row.reviewerModel).toBeNull();
+    expect(row.agent).toBe("claude");
+  });
 
   it("stores a reviewer model on its own", async () => {
     const { app, task } = await taskWith({ status: "in_progress" });

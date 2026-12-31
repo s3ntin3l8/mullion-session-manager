@@ -10,8 +10,8 @@ when a review sends a task back to its worker. Verified against `origin/main`
 (verdict ingest), `processAutoApprovals`, `processReviewingPrState`,
 `notifyApprovalsAwaitingHuman`, `retryStrandedDraftPRs`, `processMergeRequests`
 and so on; `processPendingReviewSpawns` and `processHermesDispatch` run after
-the claimed/in_progress pass. Several sweeps (ingest, spawns, merge) must run on a
-tick where nothing is claimed or in progress, so they sit before that pass's
+the in_progress pass. Several sweeps (ingest, spawns, merge) must run on a
+tick where nothing is in progress, so they sit before that pass's
 `rows.length` early return. A sweep that turns state into a user-visible nudge
 must run after the sweeps that can close or take the task.
 

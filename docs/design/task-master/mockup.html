@@ -1123,10 +1123,10 @@
         Approval gate before any implementation. Static HTML; tokens are the real
         <code>tokens.css</code> values. Every view renders in dark + light. The data mirrors the
         shapes that hurt today: <b>21 projects</b>, 7 tasks all blocked by <b>#2418</b> stacked in
-        Ready, two cards parked in Claimed as "queued", empty Done/Failed columns at full width, 20
-        ad-hoc sessions, and a task detail that lives in two unrelated places. Decided already: the
+        Ready, two queued cards, empty Done/Failed columns at full width, 20 ad-hoc sessions, and a
+        task detail that lives in two unrelated places. Decided already: the
         <b>right sidebar becomes the one task detail surface</b>. Open: which filter variant (1a /
-        1b / 1c) and Claimed as a column vs a badge.
+        1b / 1c).
       </p>
       <div class="nav" id="nav"></div>
       <div class="note" id="note"></div>
@@ -1309,17 +1309,12 @@
         T(310, "ready", "feat(helper): sync the per-host config on connect", null, "1h", {
           p: "mullion-helper",
         }),
-        T(
-          2402,
-          "claimed",
-          "refactor(sessions): split the control-socket operations",
-          "sess",
-          "5m",
-          { q: true },
-        ),
+        T(2402, "ready", "refactor(sessions): split the control-socket operations", "sess", "5m", {
+          q: true,
+        }),
         T(
           2404,
-          "claimed",
+          "ready",
           "refactor(hosts): move the remote host client's git builders",
           "proj",
           "5m",
@@ -1381,8 +1376,8 @@
         ready: TASKS.filter((t) => t.st === "ready").length,
         review: TASKS.filter((t) => t.st === "review").length,
         backlog: TASKS.filter((t) => t.st === "backlog").length,
-        active: TASKS.filter((t) => ["claimed", "doing", "review"].includes(t.st)).length,
-        list: TASKS.filter((t) => ["claimed", "doing", "review", "ready"].includes(t.st)).length,
+        active: TASKS.filter((t) => ["doing", "review"].includes(t.st)).length,
+        list: TASKS.filter((t) => ["doing", "review", "ready"].includes(t.st)).length,
         helper: TASKS.filter((t) => t.p === "mullion-helper").length,
         skills: TASKS.filter((t) => t.p === "ai-agent-skills").length,
         noEpic: TASKS.filter((t) => !t.ep).length,
@@ -1393,7 +1388,6 @@
       const COLS = [
         ["backlog", "Backlog"],
         ["ready", "Ready"],
-        ["claimed", "Claimed"],
         ["doing", "In progress"],
         ["review", "Reviewing"],
         ["done", "Done"],
@@ -1427,18 +1421,14 @@
         return `<div class="col"><div class="col-h">${name}<span class="n">${items.length}</span></div><div class="col-b">${body}</div></div>`;
       };
       const boardCols = (tasks, o = {}) =>
-        COLS.filter(([k]) => !(o.mergeQueued && k === "claimed"))
-          .map(([k, n]) =>
-            col(
-              k,
-              n,
-              tasks.filter(
-                (t) => t.st === k || (o.mergeQueued && k === "doing" && t.st === "claimed"),
-              ),
-              o,
-            ),
-          )
-          .join("");
+        COLS.map(([k, n]) =>
+          col(
+            k,
+            n,
+            tasks.filter((t) => t.st === k),
+            o,
+          ),
+        ).join("");
       const board = (tasks, o = {}) => `<div class="board">${boardCols(tasks, o)}</div>`;
       const ADHOC = [
         ["fix flaky windows socket test", "run", "claude", "3m"],
@@ -1506,21 +1496,20 @@
             .join("")}${checkRow("No epic", 0, '<span class="n">2</span>')}
           <div class="h">Agent</div>${checkRow("claude", 1, '<span class="n">19</span>')}${checkRow("auto", 0, '<span class="n">5</span>')}
           <div class="h">Text</div><div class="it" style="color:var(--dim)">search title, issue #, PR #</div></div>`;
-      const popDisplay = `<div class="pop" style="left:560px;top:44px;width:290px"><div class="h">Columns</div>${switchRow("Hide Done &amp; Failed", 0)}${switchRow("Show archived", 0)}${switchRow("Claimed as its own column", 0)}
+      const popDisplay = `<div class="pop" style="left:560px;top:44px;width:290px"><div class="h">Columns</div>${switchRow("Hide Done &amp; Failed", 0)}${switchRow("Show archived", 0)}
           <div class="h">Layout</div><div class="it">Group by <span class="n">None · <b style="color:var(--fg)">Epic</b> · Project</span></div><div class="it">Card density <span class="n"><b style="color:var(--fg)">Compact</b> · Comfortable</span></div><div class="it">Facets panel <span class="n">Off · <b style="color:var(--fg)">On</b> · Auto</span></div>
           <div class="h">Maintenance</div><div class="it">Clear done tasks <span class="n">12</span></div></div>`;
       const vA =
-        () => `<p class="cap">Facets off (default): one filter row, full board width</p><div class="app">${barA()}${board(TASKS, { stack: true, mergeQueued: true })}${adhoc(false)}</div>
-        <p class="cap" style="margin-top:14px">Facets on (the 1c rail, one click on the bar; remembered; “Auto” opens it above ~1440px or &gt;8 projects). Claimed is merged into In progress everywhere (decided).</p><div class="app" style="width:1280px">${barA({ rail: 1 })}<div style="display:flex">${facets()}<div style="flex:1;min-width:0">${board(TASKS, { stack: true, mergeQueued: true })}</div></div>${adhoc(false)}</div>
+        () => `<p class="cap">Facets off (default): one filter row, full board width</p><div class="app">${barA()}${board(TASKS, { stack: true })}${adhoc(false)}</div>
+        <p class="cap" style="margin-top:14px">Facets on (the 1c rail, one click on the bar; remembered; “Auto” opens it above ~1440px or &gt;8 projects).</p><div class="app" style="width:1280px">${barA({ rail: 1 })}<div style="display:flex">${facets()}<div style="flex:1;min-width:0">${board(TASKS, { stack: true, mergeQueued: true })}</div></div>${adhoc(false)}</div>
         <div class="row" style="margin-top:14px"><div><p class="cap">Project picker open</p><div class="app" style="height:330px;overflow:hidden;width:1100px">${barA()}${popProject}</div></div><div><p class="cap">Filter menu open (epic is filtered here, shown as a token)</p><div class="app" style="height:380px;overflow:hidden;width:1100px">${barA({ epicTok: 1 })}${popFilter}</div></div><div><p class="cap">Display menu open</p><div class="app" style="height:330px;overflow:hidden;width:1100px">${barA()}${popDisplay}</div></div></div>`;
 
       /* ───────── 2 · Cards & columns ───────── */
-      const vBoard = (
-        merged,
-      ) => `<p class="cap">${merged ? "Claimed merged into In progress as a “Queued” badge" : "Claimed kept as its own column (today)"} · three projects in scope · ad-hoc lane expanded</p>
+      const vBoard =
+        () => `<p class="cap">Queued cards carry a “Queued” badge · three projects in scope · ad-hoc lane expanded</p>
         <div class="app">${barA()}${board(
           TASKS.filter((t) => t.ep !== "ui"),
-          { stack: true, mergeQueued: merged, sel: 2822 },
+          { stack: true, sel: 2822 },
         )}${adhoc(true)}</div>
         <div class="note" style="margin-top:12px;border-left-color:var(--y)"><b>Kept from today:</b> issue and PR numbers on every card, as links (↗ opens GitHub); the project name, always shown (it is the only thing telling a #310 from a #2310 across projects); the worker and reviewer session pills, clickable to open that session; the ad-hoc overview. <b>Changed:</b> the truncated “↳ feat(projects): projects, worktre…” line becomes the epic's colour edge plus a <code>↳ #2400</code> tag (hover = full title); the 7 cards blocked by #2418 collapse into one stack; empty Done/Failed (and any empty column) shrink to a 34px rail; a card that needs you carries one amber chip.</div>`;
       const vEpic = () => {
@@ -1544,7 +1533,7 @@
       };
 
       /* ───────── 3 · Sidebar (status first, then details) ───────── */
-      const STEPS = ["Backlog", "Ready", "Claimed", "In progress", "Reviewing", "Done"];
+      const STEPS = ["Backlog", "Ready", "In progress", "Reviewing", "Done"];
       const steps = (at) =>
         `<div class="steps">${STEPS.map((s, i) => `<span class="step ${i < at ? "d" : i === at ? "c" : ""}">${i < at ? "✓" : i === at ? "●" : "○"}<em>${s}</em></span>`).join("")}</div>`;
       const sbList = (
@@ -1552,7 +1541,7 @@
         sel,
       ) => `<div class="sbf" style="width:${w}px"><div class="vh"><span class="title">Tasks<span class="sub">${N.list} active · ${DEF}</span></span><span class="ibtn">${I("popout")}</span></div>
         <div class="chips">${chip("on", `All ${N.list}`)}${chip("warn", `${N.needs} needs you`)}${chip("info", `${N.review} reviewing`)}${chip("ok", `${N.running} running`)}${chip("", `${N.ready} ready`)}</div>
-        ${["review", "doing", "claimed", "ready"]
+        ${["review", "doing", "ready"]
           .flatMap((k) => TASKS.filter((t) => t.st === k))
           .slice(0, 9)
           .map(
@@ -1561,7 +1550,7 @@
           )
           .join("")}</div>`;
       const detailReview =
-        () => `<div class="stat"><div class="r1"><span class="big info">REVIEWING</span><span class="cap" style="margin:0">for 2m</span><span class="sp"></span><span class="chip warn">Awaiting your approval</span></div>${steps(4)}
+        () => `<div class="stat"><div class="r1"><span class="big info">REVIEWING</span><span class="cap" style="margin:0">for 2m</span><span class="sp"></span><span class="chip warn">Awaiting your approval</span></div>${steps(3)}
           <div class="next"><b>Next:</b> the reviewer session has not started yet. Approve to merge, or Reject to send it back.</div></div>
         <div class="sec"><div class="sec-h">Review <span class="sp"></span><span class="chip">round 1 of 3</span></div>
           <dl class="kv0"><dt>Verdict</dt><dd><span class="chip">pending</span> <span class="cap" style="margin:0">no previous round</span></dd><dt>Reviewer</dt><dd>${sess("reviewer", "Waiting to start")}</dd><dt>Worker</dt><dd>${sess("worker", "Finished")}</dd><dt>Approval</dt><dd>human — auto-return 0/3</dd></dl></div>
@@ -1600,7 +1589,7 @@
         <h2>Board + sidebar together (no drawer, no horizontal scroll)</h2>
         <div class="row"><div class="app narrow" style="width:760px">${barA()}${board(
           TASKS.filter((t) => t.ep !== "ui" && t.ep !== "dock" && t.st !== "backlog"),
-          { stack: true, mergeQueued: true, sel: 2418 },
+          { stack: true, sel: 2418 },
         )}</div>${sbDetail(340)}</div>
         <div class="note" style="margin-top:12px;border-left-color:var(--y)"><b>Status first, details second.</b> The detail opens on a status block: the big status, a step tracker, one “Next:” sentence, and the single thing waiting on you. Then Review (round, verdict, reviewer and worker sessions), then the pull request (CI, mergeability), then the actions, and only then details, hierarchy and the timeline. The list rows carry the same hints (“Awaiting approval”, “review: reviewing”). Clicking a card selects it and opens this view; detail does <b>not</b> depend on the list's scope, so a Backlog, Done, archived or other-project task opens too. Pop-out keeps today's docked panel.</div>`;
 
@@ -1650,18 +1639,18 @@
           .map((t) => card(t))
           .join("")}</div>${adhoc(false)}</div>
         <div class="phone"><div class="bar"><b>Tasks · Active</b><span class="sp"></span>${btn(`Needs me <span class='n'>${N.needs}</span>`)}</div><div class="cards">${TASKS.filter(
-          (t) => ["claimed", "doing", "review"].includes(t.st),
+          (t) => ["doing", "review"].includes(t.st),
         )
           .slice(0, 4)
           .map((t) => card(t, { sel: 2418 }))
           .join("")}</div></div>
         <div class="phone">${detailHead()}${detailBody()}</div></div>
-        <div class="note" style="margin-top:12px;border-left-color:var(--y)">Phone applies the desktop decisions unchanged: the same card (linked #issue / PR, project, session pills, epic tag), the same 1a filter controls (project picker, quick views, one Filter sheet with a count badge, Display in the overflow), Claimed merged into In progress, and the ad-hoc strip. The “single rail” is the full-screen sheet: tapping a card opens the same status-first detail as the sidebar, with a back arrow in place of the rail's; pop-out does not exist on phone.</div>`;
+        <div class="note" style="margin-top:12px;border-left-color:var(--y)">Phone applies the desktop decisions unchanged: the same card (linked #issue / PR, project, session pills, epic tag), the same 1a filter controls (project picker, quick views, one Filter sheet with a count badge, Display in the overflow), and the ad-hoc strip. The “single rail” is the full-screen sheet: tapping a card opens the same status-first detail as the sidebar, with a back arrow in place of the rail's; pop-out does not exist on phone.</div>`;
 
       /* ───────── nav ───────── */
       /* ───────── 4b · Overlap with the GitHub sidebar ───────── */
       const taskStrip = (compact) =>
-        `<div class="stat" style="border:1px solid var(--status-info-border);border-radius:8px;margin:8px 10px;padding:8px"><div class="r1"><span class="cap" style="margin:0">Task ${lnk("#2418 ↗")}</span><span class="big info">REVIEWING</span><span class="sp"></span><span class="chip warn">Awaiting your approval</span></div>${compact ? "" : steps(4)}<div class="next"><b>Next:</b> reviewer has not started. Approve to merge, or Reject.</div><div style="display:flex;gap:6px;flex-wrap:wrap">${btn("Approve task", "primary")}${btn("Reject")}${btn("⋯")}<span class="sp"></span>${lnk("Open task →")}</div></div>`;
+        `<div class="stat" style="border:1px solid var(--status-info-border);border-radius:8px;margin:8px 10px;padding:8px"><div class="r1"><span class="cap" style="margin:0">Task ${lnk("#2418 ↗")}</span><span class="big info">REVIEWING</span><span class="sp"></span><span class="chip warn">Awaiting your approval</span></div>${compact ? "" : steps(3)}<div class="next"><b>Next:</b> reviewer has not started. Approve to merge, or Reject.</div><div style="display:flex;gap:6px;flex-wrap:wrap">${btn("Approve task", "primary")}${btn("Reject")}${btn("⋯")}<span class="sp"></span>${lnk("Open task →")}</div></div>`;
       const prDetail = (
         w,
       ) => `<div class="sbf" style="width:${w}px"><div class="vh"><span class="ibtn">${I("back")}</span><span class="title">#2833 forbid new route → db imports<span class="sub">OPEN</span></span><span class="ibtn">${I("gh")}</span></div>
@@ -1690,14 +1679,13 @@
           "a",
           "1 · Filter bar (1a) + facets ★",
           vA,
-          "<b>Decided: 1a, with 1c as an optional panel.</b> One row: <ul><li><b>Facets</b> → toggle for the 1c rail (state, projects, epics with progress); off by default so the board keeps full width</li><li><b>Project</b> → searchable picker (counts, defaults to the sidebar's project)</li><li><b>Blocked / Awaiting merge</b> → quick-view tabs with counts</li><li><b>Epic / agent / text</b> → Filter ▾, shown as removable tokens (“Phase” renamed Epic)</li><li><b>Hide done / archived / group by / Claimed</b> → Display ▾</li></ul>",
+          "<b>Decided: 1a, with 1c as an optional panel.</b> One row: <ul><li><b>Facets</b> → toggle for the 1c rail (state, projects, epics with progress); off by default so the board keeps full width</li><li><b>Project</b> → searchable picker (counts, defaults to the sidebar's project)</li><li><b>Blocked / Awaiting merge</b> → quick-view tabs with counts</li><li><b>Epic / agent / text</b> → Filter ▾, shown as removable tokens (“Phase” renamed Epic)</li><li><b>Hide done / archived / group by</b> → Display ▾</li></ul>",
         ],
         [
           "board",
           "2 · Cards & columns",
-          () => vBoard(false),
-          "<b>Cards, blocked stack, empty-column rails, ad-hoc lane.</b> <b>Decided:</b> Claimed is merged into In progress; queued cards carry a “Queued” badge. The toggle shows the old separate column for comparison.",
-          true,
+          () => vBoard(),
+          "<b>Cards, blocked stack, empty-column rails, ad-hoc lane.</b> Queued cards carry a “Queued” badge.",
         ],
         ["epic", "3 · Group by epic", vEpic, "<b>Epic swimlanes titled with the epic number.</b>"],
         [
@@ -1727,18 +1715,13 @@
       ];
 
       let cur = location.hash.slice(1) || "a";
-      let merged = true;
       function render() {
         const v = VIEWS.find((x) => x[0] === cur) || VIEWS[1];
         document.getElementById("nav").innerHTML = VIEWS.map(
           (x) => `<button class="${x[0] === cur ? "on" : ""}" data-k="${x[0]}">${x[1]}</button>`,
         ).join("");
-        document.getElementById("note").innerHTML =
-          v[3] +
-          (v[4]
-            ? ` <label style="margin-left:10px"><input type="checkbox" id="mg" ${merged ? "checked" : ""}> merge Claimed into In progress</label>`
-            : "");
-        const html = v[4] ? vBoard(merged) : v[2]();
+        document.getElementById("note").innerHTML = v[3];
+        const html = v[2]();
         document.getElementById("stage").innerHTML = ["dark", "light"]
           .map((t) => `<div class="pane t-${t}"><div class="lbl">${t}</div>${html}</div>`)
           .join("");
@@ -1750,12 +1733,6 @@
               render();
             }),
         );
-        const mg = document.getElementById("mg");
-        if (mg)
-          mg.onchange = () => {
-            merged = mg.checked;
-            render();
-          };
       }
       render();
     </script>

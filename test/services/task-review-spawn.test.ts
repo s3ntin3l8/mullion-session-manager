@@ -57,8 +57,6 @@ async function tick(app: TestApp, taskId: number) {
   return getTask(app, taskId);
 }
 
-// "in_progress", not "claimed" — task-claim queueing (rate-limit-storm fix)
-// removed the claimed -> reviewing edge.
 async function finishedWorker(agent: string) {
   const app = await openApp();
   const ids = await createSessionAndTaskWithReviewAgent(app, "in_progress", agent);

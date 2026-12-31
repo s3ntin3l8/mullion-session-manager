@@ -34,7 +34,6 @@ export const AUTO_APPROVED_FOLLOW_UP = "auto-approved-follow-up";
 export const TASK_STATUSES = [
   "backlog",
   "ready",
-  "claimed",
   "in_progress",
   "reviewing",
   "done",
@@ -361,9 +360,8 @@ export const RATE_LIMIT_PARK_REASON = "rate limited; held until the provider res
 // ---------------------------------------------------------------------------
 //
 // Starts the failureReason of a task held because another task is changing a
-// file its issue names: a `ready` task that auto-claim holds, or a `claimed`
-// one that dispatch holds (#4354). The card shows it, and the board gives such a
-// task no queue number. One string, both sides.
+// file its issue names: a `ready` task that the start sweep holds (#4354). The
+// card shows it, and the board gives such a task no queue number. One string, both sides.
 export const FILE_OVERLAP_HOLD_PREFIX = "Held for file overlap: ";
 
 // ---------------------------------------------------------------------------

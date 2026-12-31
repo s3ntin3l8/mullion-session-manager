@@ -95,7 +95,7 @@ export default tseslint.config(
     // class of directory — Mullion's OWN product feature
     // (git-worktree.ts, AGENTS.md's "two worktree concepts" invariant), also full separate
     // checkouts, also gitignored via `.git/info/exclude`, and also missing
-    // here until now: a live Task Master worktree (e.g. a `claimed` task)
+    // here until now: a live Task Master worktree (e.g. an `in_progress` task)
     // hits this exact same failure the moment `eslint .`/`make lint` runs
     // from the primary checkout.
     ignores: [

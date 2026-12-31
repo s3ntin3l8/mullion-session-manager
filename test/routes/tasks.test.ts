@@ -185,7 +185,7 @@ describe("tasks.retryHostId on the GET paths (#3194)", () => {
       "demo-retry-host",
       {
         title: "waits for its host",
-        status: "claimed",
+        status: "ready",
         resumeQueued: true,
         retryHostId: "macbook-host-id",
       },

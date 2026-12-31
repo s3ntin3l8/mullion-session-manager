@@ -189,7 +189,6 @@ async function failBeyondCap(
     row,
     project,
     resolveBackend(app, resolveSessionHostId(app, row)),
-    "in_progress",
     failureReason,
     new Date(),
     null,

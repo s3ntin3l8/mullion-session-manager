@@ -40,7 +40,7 @@ export const coverageConfig: CoverageOptions = {
 //   invariant), also
 //   full separate checkouts, also gitignored via `.git/info/exclude`: a live
 //   Task Master worktree (`.mullion-worktrees/mullion-task-<id>`, e.g. while
-//   a task sits `claimed`) hits the exact same failure mode the other two
+//   a task sits `in_progress`) hits the exact same failure mode the other two
 //   entries exist to prevent, the moment `npm test`/`make test` runs from
 //   the primary checkout.
 //

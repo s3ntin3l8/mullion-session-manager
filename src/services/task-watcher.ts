@@ -848,11 +848,11 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       //
       // Filtered BEFORE the cap below (independent review, PR #474) — not
       // just before the network call. A task whose status can't possibly
-      // be acted on for either check (claimed/in_progress: not
+      // be acted on for either check (in_progress: not
       // canTransition(status,"done"), and not backlog/ready either) is
       // excluded up front rather than costing a GitHub request purely to
       // produce a log line — the same "leave it alone, don't even check"
-      // posture the pre-#490a code already had for closed-while-claimed.
+      // posture the pre-#490a code already had for closed-while-running.
       const trackedNonTerminal = app.db
         .select()
         .from(tasks)
@@ -955,7 +955,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   // own comment for why) — resolves blockers for the sake of the board's
   // badge, independent of the start sweep' own claim-gate check. Any
   // status a task can sit in pre-`done`/`failed` is a candidate, not just
-  // `ready`: a task sitting in `claimed`/`in_progress`/`reviewing` is past the
+  // `ready`: a task sitting in `in_progress`/`reviewing` is past the
   // claim-gate check above (see docs/tasks-internals.md's "Dependency-aware
   // claiming" section), so it can have a never-resolved dependency state and
   // the board has no other path to ever check it.

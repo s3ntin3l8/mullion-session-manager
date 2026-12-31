@@ -89,7 +89,7 @@ const REVIEW_AGENT_ENUM = [...KNOWN_AGENTS, HERMES_REVIEW_AGENT, "none", null];
 // Phase 6 (6.9/#233) — the only two statuses PR1 (this file, pre-6.2) knows
 // how to validate: a locally-created task starts "backlog" and the only
 // transition available before 6.2's state machine lands is the interactive
-// drag-to-ready toggle. Claimed/in_progress/reviewing/done/failed all
+// drag-to-ready toggle. In_progress/reviewing/done/failed all
 // require the full transition table (task-state.ts, 6.2/#215) and are
 // deliberately out of PATCH's reach here — see this file's own module
 // comment on the local-CRUD routes below.
@@ -604,7 +604,7 @@ export async function tasksRoute(app: FastifyInstance) {
   // edit regardless of link), plus the one status transition PR1 can
   // validate on its own (backlog<->ready, the interactive drag-to-ready
   // toggle from the roadmap's Task Model & Task Board section). Any other
-  // status value — including a GitHub-linked task's own claimed/
+  // status value — including a GitHub-linked task's own in_progress/
   // in_progress/reviewing/done/failed — requires 6.2's full transition
   // table and is rejected here with a 409 rather than silently accepted;
   // see task-state.ts once 6.2 lands.
@@ -633,7 +633,7 @@ export async function tasksRoute(app: FastifyInstance) {
         );
       }
       // The request schema's own `enum` already restricts `status` to
-      // LOCAL_CREATABLE_STATUSES — anything else (e.g. "claimed") 400s
+      // LOCAL_CREATABLE_STATUSES — anything else (e.g. "reviewing") 400s
       // before reaching this handler. What's left to guard here is the
       // *existing* row's status: a task already past backlog/ready needs
       // 6.2's full transition table, not this route.

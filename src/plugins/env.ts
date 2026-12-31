@@ -516,7 +516,7 @@ export const schema = {
     // OFF, same "real feature, off by default" posture the roadmap
     // documents throughout. Does NOT gate reject (the escape
     // hatch for a task already in review — Hermes review, PR #480, fourth
-    // pass), an already-claimed task's own budget enforcement/status sync,
+    // pass), an already-running task's own budget enforcement/status sync,
     // or the local task board (6.9/#233) — GET/POST/PATCH/DELETE /api/tasks
     // work regardless, per the roadmap's Flag semantics decision: once
     // local tasks can exist with no GitHub issue, "GET /api/tasks returns
@@ -541,7 +541,7 @@ export const schema = {
       default: 60,
     },
     // Phase 6 Task Master safety envelope (6.2/#215, roadmap's Security &
-    // trust row) — install-wide cap on tasks in "claimed"/"in_progress" at
+    // trust row) — install-wide cap on tasks in progress at
     // once. Enforced transactionally at claim time (both manual and
     // auto-claim share the same reservation path), so this is the actual
     // ceiling on concurrently-running autonomous agents, not just a soft

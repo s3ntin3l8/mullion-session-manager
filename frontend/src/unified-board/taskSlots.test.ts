@@ -79,7 +79,7 @@ describe("computeTaskSlots", () => {
     expect(slots.hosts[0].used + slots.unknownUsed).toBe(slots.used);
   });
 
-  it("lists claimed tasks in queue order with their stored reason or the default", () => {
+  it("lists queued tasks in queue order with their stored reason or the default", () => {
     const reason = `${WORKER_SLOT_WAIT_PREFIX}a`;
     const tasks = [
       makeTask({ id: 1, status: "ready", queuedAt: "2026-01-01T00:00:00.000Z", boardOrder: 2 }),

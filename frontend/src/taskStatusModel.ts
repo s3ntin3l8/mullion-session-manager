@@ -9,7 +9,7 @@ import { formatRelativeUntil } from "./relativeTime.js";
 // the badge, the step tracker and the one "Next:" sentence. Pure functions of
 // a Task so the block that renders them holds no data fetching.
 
-/** The tracker's steps. Claimed is folded into In progress, as on the board. */
+/** The tracker's steps. */
 export const TASK_STEPS = ["Backlog", "Ready", "In progress", "Reviewing", "Done"] as const;
 
 /** Which tracker step a task is at; null for a failed task (the tracker is hidden). */
@@ -19,7 +19,6 @@ export function taskStepIndex(task: Pick<Task, "status">): number | null {
       return 0;
     case "ready":
       return 1;
-    case "claimed":
     case "in_progress":
       return 2;
     case "reviewing":
@@ -31,13 +30,10 @@ export function taskStepIndex(task: Pick<Task, "status">): number | null {
   }
 }
 
-/** True for a ready or queued task that waits because another task is changing
+/** True for a ready task that waits because another task is changing
  * a file its issue names (the reason is on `failureReason`). */
 export function isFileOverlapHeld(task: Pick<Task, "status" | "failureReason">): boolean {
-  return (
-    (task.status === "ready" || task.status === "claimed") &&
-    !!task.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX)
-  );
+  return task.status === "ready" && !!task.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX);
 }
 
 /** Which half of a rate-limit park the card is showing. */
@@ -124,7 +120,6 @@ export function taskStatusBadge(
     | "status"
     | "blockedState"
     | "failureReason"
-    | "sessionId"
     | "mergedAt"
     | "prNumber"
     | "rateLimitUntil"
@@ -149,12 +144,6 @@ export function taskStatusBadge(
       return task.queuedAt || task.resumeQueued || task.waitKind === "slot"
         ? { label: "QUEUED", tone: "warn" }
         : { label: "READY", tone: "neutral" };
-    case "claimed":
-      return task.failureReason
-        ? { label: "WAITING", tone: "warn" }
-        : task.sessionId === null
-          ? { label: "QUEUED", tone: "warn" }
-          : { label: "IN PROGRESS", tone: "info" };
     case "in_progress":
       return { label: "IN PROGRESS", tone: "info" };
     case "reviewing":
@@ -174,8 +163,6 @@ export function statusSince(task: Task): string | null {
   switch (task.status) {
     case "ready":
       return task.queuedAt;
-    case "claimed":
-      return task.claimedAt;
     case "in_progress":
       return task.startedAt;
     case "reviewing":
@@ -201,7 +188,7 @@ export interface NextStep {
 export interface TaskNextStepOptions {
   /** Settings → Task Master "Pause auto-claim". A ready task will not be
    * claimed until it is off; the copy must not promise that start. Already
-   * claimed tasks still dispatch, and rate-limit parks still resume after
+   * queued tasks still start, and rate-limit parks still resume after
    * their reset, so their copy is unchanged. */
   autoClaimPaused?: boolean;
   /** The task's project has auto-claim off: nothing starts its ready tasks,
@@ -228,8 +215,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
     return { lead: rateLimitParkNextLead(task.rateLimitUntil, parkPhase) };
   }
   // #4623 — a held sub-issue is not started by itself, whatever else is true.
-  const unstarted =
-    task.status === "backlog" || task.status === "ready" || task.status === "claimed";
+  const unstarted = task.status === "backlog" || task.status === "ready";
   if (unstarted && isFeatureHeld(task)) {
     return { lead: `${heldReason(task)}. It is not claimed by itself.` };
   }
@@ -281,7 +267,6 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
             : "Queued. A worker starts it as soon as a slot is free.",
       };
     }
-    case "claimed":
     case "in_progress":
       return { lead: "A worker is working on it. The review starts when it finishes." };
     case "reviewing": {

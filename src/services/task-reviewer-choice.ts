@@ -1,4 +1,4 @@
-// #4624 — the reviewer of a claimed task may still be changed (the reviewer is
+// #4624 — the reviewer of a started task may still be changed (the reviewer is
 // resolved again at every review start), as long as no review is in flight.
 import { and, eq, isNull } from "drizzle-orm";
 import { tasks } from "../db/schema.js";

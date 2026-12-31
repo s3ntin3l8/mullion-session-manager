@@ -330,7 +330,6 @@ describe("adoptActiveTaskSessions (issue #2929)", () => {
 
   it("adopts active local sessions of running tasks and of their parts' children", async () => {
     const app = await buildTestApp();
-    const claimed = seed(app);
     const running = seed(app);
     const worker = seed(app);
     const review = seed(app);
@@ -338,7 +337,6 @@ describe("adoptActiveTaskSessions (issue #2929)", () => {
     const killed = seed(app, { status: "killed" });
     app.db.insert(hosts).values({ id: "readopt-box", name: "readopt-box" }).run();
     const remote = seed(app, { hostId: "readopt-box" });
-    insertTask(app, claimed.project.id, "claimed", { sessionId: claimed.row.id });
     insertTask(app, running.project.id, "in_progress", {
       sessionId: running.row.id,
       startedAt: new Date(),
@@ -369,7 +367,7 @@ describe("adoptActiveTaskSessions (issue #2929)", () => {
     await adoptActiveTaskSessions(app);
 
     const adopted = getOrCreate.mock.calls.map((call) => (call[0] as { id: string }).id);
-    expect(adopted.sort()).toEqual([claimed.id, running.id, worker.id, review.id, child.id].sort());
+    expect(adopted.sort()).toEqual([running.id, worker.id, review.id, child.id].sort());
   });
 
   it.each([

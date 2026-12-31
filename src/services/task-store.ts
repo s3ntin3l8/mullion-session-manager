@@ -393,8 +393,7 @@ export function listProjectRefsOldestFirst(app: FastifyInstance) {
 
 /**
  * The `boardOrder` that puts a task at the bottom of a column: one past the
- * largest in that status. For "claimed" that is the back of the queue (issue
- * #4148). `db` may be a transaction.
+ * largest in that status. `db` may be a transaction.
  */
 export function nextBoardOrder(db: Pick<FastifyInstance["db"], "select">, status: string): number {
   const row = db

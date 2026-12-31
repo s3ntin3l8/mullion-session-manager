@@ -157,7 +157,7 @@ describe("route DB services (#2819)", () => {
     insertDemoTasks(app, [
       { projectId: p.id, title: "r", status: "in_progress", worktreePath: "/wt/r" },
       { projectId: p.id, title: "d", status: "done", worktreePath: "/wt/d" },
-      { projectId: p.id, title: "n", status: "claimed" },
+      { projectId: p.id, title: "n", status: "reviewing" },
     ]);
     expect(listResumableTaskWorktrees(app)).toHaveLength(2);
     expect(listResumableTaskWorktrees(app)).toContain("/wt/r");

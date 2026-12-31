@@ -13,7 +13,7 @@ than trusting the DB column alone. After a restart that map is empty even though
 the scopes are still running. A session is re-tracked when a terminal attaches,
 on demand by `adoptSurvivingSession` (`src/services/session-adopt.ts`, #2271)
 for a control-socket op that needs its live PTY, and — for the active local
-sessions of claimed, in-progress, and reviewing tasks — at boot and again from
+sessions of in-progress and reviewing tasks — at boot and again from
 the task reconciler when a local live-status read comes back null (#2929).
 Adoption checks the scope first and never respawns a dead one. A task session
 adopted this way also has a turn end the restart dropped replayed, from the codex

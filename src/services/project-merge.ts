@@ -52,7 +52,7 @@ export type {
 type ProjectRow = typeof projects.$inferSelect;
 
 /** Task statuses that mean a worker is (or was just) on the task. */
-const LIVE_TASK_STATUSES = ["claimed", "in_progress", "reviewing"];
+const LIVE_TASK_STATUSES = ["in_progress", "reviewing"];
 /** Also a `ready` or `backlog` task that continues earlier work: its branch carries commits. */
 const isLive = (t: { status: string; resumeQueued: boolean }) =>
   LIVE_TASK_STATUSES.includes(t.status) ||

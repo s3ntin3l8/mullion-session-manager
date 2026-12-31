@@ -99,7 +99,7 @@ async function dispatchToHost(
   const requirement = effectivePlacementRequirement(task);
   const requirementJson = serializePlacementRequirement(requirement);
 
-  // Refuses the claim: fails the still-`claimed` task with the reason on the
+  // Refuses the claim: fails the still-queued task with the reason on the
   // row (see `failQueuedTask`). Refusing without RECORDING anything would
   // leave the task exactly where it was, so the sweep would pick it up again
   // on the next tick and the only trace would be a log line.
@@ -127,7 +127,7 @@ async function dispatchToHost(
 
   // Issue #2006 — the requirement cannot be met RIGHT NOW, but a host that
   // could meet it exists (it is offline, parked, or has no capacity reading
-  // yet): keep the task `claimed` with the reason on it instead of failing it.
+  // yet): keep the task queued with the reason on it instead of failing it.
   // The dispatch sweep looks again every tick, so it starts once the host is
   // back; task-dispatch.ts bounds the wait. The text is stable (no times in
   // it) so an unchanged hold writes and broadcasts nothing on later ticks.
@@ -144,7 +144,7 @@ async function dispatchToHost(
         .where(and(eq(tasks.id, taskId), eq(tasks.status, "ready")))
         .run();
       // Nothing matched when something else moved the row first (the write is
-      // conditional on `claimed`): then there is nothing to tell the board.
+      // conditional on `ready`): then there is nothing to tell the board.
       if (written.changes > 0) {
         app.log.info({ taskId, requirement }, `task dispatch: ${detail} — holding the task`);
         broadcastTaskEvent({

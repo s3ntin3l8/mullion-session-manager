@@ -539,14 +539,6 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
       },
     );
 
-    // The former "applies the same no-commits gate on the claimed ->
-    // reviewing edge" sibling of this describe block was deleted (task-claim
-    // queueing, rate-limit-storm fix) — that edge no longer exists this
-    // block's own in_progress-based no-commits-gate coverage above
-    // ("still fails the task... when the WIP salvage commit itself fails")
-    // already exercises the identical assertion via the one edge that
-    // remains.
-
     // RC5 — the reject snap-back: derived.status === "finished" is a LATCH
     // on lastTurnEndedAt, not an edge. A task rejected back to "in_progress"
     // whose worker session is still alive keeps its OLD, pre-reject latch —

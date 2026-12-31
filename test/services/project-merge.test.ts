@@ -586,7 +586,7 @@ describe("project-merge", () => {
       });
 
       it("a live task for the same issue in both projects", () => {
-        task(survivorId, { issueNumber: 5, status: "claimed" });
+        task(survivorId, { issueNumber: 5, status: "in_progress" });
         task(dupId, { issueNumber: 5, status: "backlog", resumeQueued: true });
         expect(merge()).toMatchObject({ ok: false, refusal: { code: "LIVE_TASK_CONFLICT" } });
       });

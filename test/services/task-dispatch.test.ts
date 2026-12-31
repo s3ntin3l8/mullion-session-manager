@@ -291,7 +291,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     // A second sweep, well inside the 5-minute backoff window, must not
     // retry the same failing task — this is the fix for the real bug
     // caught during design: dispatchClaimedTask's own release() fires a
-    // "in_progress -> claimed" transition that matches this module's own
+    // "in_progress -> ready" transition that matches this module's own
     // opportunistic trigger, which would otherwise re-invoke the sweep and
     // retry the identical failure forever.
     await dispatchQueuedTasks(app);
@@ -395,7 +395,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
   });
 
-  // Issue #2364 — a claimed task with an open GitHub blocker waits.
+  // Issue #2364 — a queued task with an open GitHub blocker waits.
   describe("the review limit (#4239)", () => {
     async function setup(maxInReview: number, inReview: number) {
       process.env.MULLION_TASK_MAX_CONCURRENT = "5";
@@ -623,7 +623,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     });
   });
 
-  describe("holding a claimed task until its blockers close (#2364)", () => {
+  describe("holding a queued task until its blockers close (#2364)", () => {
     const blocker = JSON.stringify([
       { owner: "o", repo: "r", number: 2346, title: "dep", htmlUrl: null },
     ]);

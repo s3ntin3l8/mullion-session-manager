@@ -111,7 +111,7 @@ describe("undo and epic mark routes", () => {
 
   it("puts a queued card back after a drop took it to Ready", async () => {
     const { app, add, rows, undo } = await setup();
-    const queued = await add({ status: "claimed", queuedAt: new Date(1_000_000) });
+    const queued = await add({ status: "ready", queuedAt: new Date(1_000_000) });
     await add();
     const before = rows();
 

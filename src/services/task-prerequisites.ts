@@ -36,7 +36,6 @@ type ProjectRecord = typeof projects.$inferSelect;
 const STATUS_PREFERENCE = [
   "in_progress",
   "reviewing",
-  "claimed",
   "ready",
   "backlog",
   "done",
@@ -53,7 +52,6 @@ function classify(
 ): { state: TaskPrerequisiteState; reason: string | null } {
   const unavailable = (reason: string) => ({ state: "unavailable" as const, reason });
   switch (task.status) {
-    case "claimed":
     case "in_progress":
     case "reviewing":
       return { state: "underway", reason: null };

@@ -61,7 +61,7 @@ const claim = vi.spyOn(api, "claimTask");
 const load = vi.spyOn(api, "getTaskPrerequisites");
 
 beforeEach(() => {
-  claim.mockReset().mockResolvedValue(makeTask({ id: 4, status: "claimed" }));
+  claim.mockReset().mockResolvedValue(makeTask({ id: 4, status: "ready" }));
   load.mockReset().mockResolvedValue(LIST);
   useDashboardStore.setState({
     tasks: [blocked],

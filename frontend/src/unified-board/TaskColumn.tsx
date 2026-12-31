@@ -21,7 +21,7 @@ import { useGroupFolds } from "./useGroupFolds.js";
 
 // Split out of UnifiedBoard.tsx (Wave 5 / PR 28 of
 // .claude/plans/can-we-do-a-warm-cocke.md) — one status column of the
-// board (backlog/ready/claimed/...), rendering its own drop target and the
+// board (backlog/ready/in_progress/...), rendering its own drop target and the
 // TaskCard.tsx list. Drop-target acceptance itself (`acceptsDrop`) stays a
 // prop computed by the board — see UnifiedBoard.tsx's own
 // "Same lifted-state pattern as TaskColumn's acceptsDrop" comment on

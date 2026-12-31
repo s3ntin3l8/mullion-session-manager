@@ -38,8 +38,7 @@ const openSubCount = (t: Omit<EpicCounts, "featureMode">) =>
 
 type QueueState = Pick<Task, "status" | "resumeQueued">;
 
-const isQueuedResume = (t: Partial<QueueState>) =>
-  !!t.resumeQueued && (t.status === "ready" || t.status === "claimed");
+const isQueuedResume = (t: Partial<QueueState>) => !!t.resumeQueued && t.status === "ready";
 
 /** An epic with open sub-issues and no build: never run as one ordinary task. */
 const isUnbuiltEpic = (t: EpicCounts & Partial<QueueState>) =>
@@ -55,9 +54,8 @@ export const heldText = (epic: number) => `Waits for the feature build of #${epi
 export const heldReason = (t: Pick<Task, "featureBuildOf">) =>
   t.featureBuildOf != null ? heldText(t.featureBuildOf) : "Start it with Build as one feature";
 
-const isUnstarted = (t: QueueState & Pick<Task, "sessionId">) =>
-  !isQueuedResume(t) &&
-  (t.status === "backlog" || t.status === "ready" || (t.status === "claimed" && !t.sessionId));
+const isUnstarted = (t: QueueState) =>
+  !isQueuedResume(t) && (t.status === "backlog" || t.status === "ready");
 
 /** Cancelled or failed: it can be built while it has no branch (task-feature-mode.ts). */
 export const isEnded = (t: Pick<Task, "status">) =>
@@ -65,7 +63,7 @@ export const isEnded = (t: Pick<Task, "status">) =>
 
 /** An epic waiting for a person to build it: "Planned feature build · …", else null. */
 export function plannedBuildText(
-  t: EpicCounts & QueueState & Pick<Task, "sessionId" | "archivedAt">,
+  t: EpicCounts & QueueState & Pick<Task, "archivedAt">,
 ): string | null {
   if (!isUnbuiltEpic(t) || !isUnstarted(t) || t.archivedAt) return null;
   const open = openSubCount(t);
@@ -151,7 +149,7 @@ export function findFeatureTask(tasks: readonly Task[], repo: string, number: nu
 }
 
 const CLOSED = new Set(["done", "cancelled"]);
-const BUSY = new Set(["claimed", "in_progress", "reviewing"]);
+const BUSY = new Set(["in_progress", "reviewing"]);
 
 /** Whether to offer a start, and how many sub-issues it takes in. */
 export function featureControlState(

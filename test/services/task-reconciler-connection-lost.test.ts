@@ -258,7 +258,7 @@ describe("reconcileTasks — lost connection to the model (#4360)", () => {
 
   it.each([
     ["Reject", { claimedAt: new Date(START + 10 * SECOND) }],
-    ["Retry", { status: "claimed" as const, sessionId: null }],
+    ["Retry", { status: "ready" as const, sessionId: null }],
     ["Cancel", { status: "cancelled" as const }],
   ])("stops after a %s during the wait", async (_name, change) => {
     const { app, taskId } = await setup();

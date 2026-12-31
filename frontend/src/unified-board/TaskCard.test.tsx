@@ -520,12 +520,8 @@ describe("UnifiedBoard task columns", () => {
     expect(screen.getByText(/Task Master is off/)).toBeInTheDocument();
   });
 
-  // Task-claim queueing (rate-limit-storm fix) — "claimed" now means
-  // queued, waiting for a free slot (task-claim.ts's enqueueTask/
-  // dispatchClaimedTask split). A queued card has no session yet, which
-  // otherwise looks identical to a genuinely stuck claimed task whose
-  // session was reaped — this hint is the tell.
-  it("shows a queued hint on a claimed card with no session yet", () => {
+  // A queued card has no session yet: this hint is the tell.
+  it("shows a queued hint on a queued card", () => {
     tasks = [
       makeTask({ id: 1, status: "ready", queuedAt: "2026-01-01T00:00:00.000Z", sessionId: null }),
     ];
@@ -1060,7 +1056,7 @@ describe("UnifiedBoard task columns", () => {
   });
 
   // #1997 — a QUEUED task's last dispatch error, distinct from a terminal failure.
-  it("#1997 — shows why a queued (claimed) task is not dispatching, distinct from a failure", () => {
+  it("#1997 — shows why a queued task is not dispatching, distinct from a failure", () => {
     tasks = [
       makeTask({
         id: 1,

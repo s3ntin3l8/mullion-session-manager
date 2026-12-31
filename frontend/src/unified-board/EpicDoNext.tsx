@@ -10,7 +10,7 @@ import { newUndoToken, offerUndo } from "../undoAction.js";
 import { Button } from "../ui/sidebar/Button.js";
 import { FeatureBuildControl } from "./FeatureBuildControl.js";
 
-const OPEN = new Set(["backlog", "ready", "claimed", "in_progress", "reviewing"]);
+const OPEN = new Set(["backlog", "ready", "in_progress", "reviewing"]);
 
 function epicDoNextState(tasks: readonly Task[], repo: string, number: number) {
   const key = repo.toLowerCase();

@@ -322,8 +322,8 @@ describe("a planned feature build", () => {
   it.each<[string, Partial<Task>, boolean]>([
     ["in Backlog", {}, true],
     ["in Ready", { status: "ready" }, true],
-    ["claimed without a session", { status: "ready", queuedAt: "2026-01-01T00:00:00.000Z" }, true],
-    ["claimed and waiting for a host", { status: "ready", retryHostId: "h" }, true],
+    ["queued without a session", { status: "ready", queuedAt: "2026-01-01T00:00:00.000Z" }, true],
+    ["queued and waiting for a host", { status: "ready", retryHostId: "h" }, true],
     ["cancelled without a branch", { status: "cancelled", branchName: null }, true],
     ["cancelled with a branch", { status: "cancelled", branchName: "b" }, false],
     ["failed without a branch", { status: "failed", branchName: null }, true],

@@ -78,7 +78,7 @@ import { isParkedWithoutCommit } from "./task-unchanged-round.js";
  * of how long it waited on its own.
  *
  * Runs every tick this task's status/reviewSessionId match, independent of
- * the claimed/in_progress pass below — same reasoning as
+ * the in_progress pass below — same reasoning as
  * `processReviewingTasks`/`retryStrandedDraftPRs` above.
  *
  * No first-deploy backfill concern: this selects on `reviewSessionId IS
@@ -95,7 +95,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   // #480) used to cover transitively, back when it spawned the reviewer
   // inline: spawning a review-agent session is new autonomous work — a real
   // PTY session, optionally with skip-permissions — not the "already
-  // claimed/in_progress" progression `pty.ts`'s ungated-tick comment carves
+  // in_progress" progression `pty.ts`'s ungated-tick comment carves
   // out. Splitting the spawn into this separate pass (#738 follow-up) lost
   // that transitive coverage; restored explicitly here, same posture as
   // `retryStrandedDraftPRs` above. A task left waiting here when disabled

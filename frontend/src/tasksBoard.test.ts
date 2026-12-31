@@ -12,13 +12,10 @@ import {
   defaultPhoneSegment,
   PHONE_SEGMENTS,
   phoneSegmentCount,
-  BOARD_COLUMNS,
-  boardColumnOf,
   boardColumnTasks,
   statusTimestamp,
   readTaskSort,
   QUEUE_ORDER,
-  foldClaimedCounts,
   openingPhoneSegment,
   phoneSegmentsNeedingYou,
 } from "./tasksBoard.js";
@@ -118,7 +115,6 @@ describe("TASK_COLUMNS", () => {
     const expected: TaskStatus[] = [
       "backlog",
       "ready",
-      "claimed",
       "in_progress",
       "reviewing",
       "done",
@@ -135,6 +131,10 @@ describe("statusLabel", () => {
       expect(statusLabel(column.id)).toBe(column.title);
     }
   });
+
+  it("labels the withdrawn status Cancelled", () => {
+    expect(statusLabel("cancelled")).toBe("Cancelled");
+  });
 });
 
 describe("dropAction", () => {
@@ -142,14 +142,13 @@ describe("dropAction", () => {
   const allowed: Partial<Record<TaskStatus, Partial<Record<TaskStatus, string>>>> = {
     backlog: { backlog: "reorder", ready: "status" },
     ready: { ready: "reorder", backlog: "status", in_progress: "claim" },
-    claimed: {},
     reviewing: { reviewing: "reorder" },
     done: { done: "reorder" },
     failed: { failed: "reorder" },
     cancelled: { cancelled: "reorder" },
   };
 
-  it.each(TASK_STATUSES.flatMap((from) => BOARD_COLUMNS.map((c) => [from, c.id] as const)))(
+  it.each(TASK_STATUSES.flatMap((from) => TASK_COLUMNS.map((c) => [from, c.id] as const)))(
     "%s onto %s",
     (from, to) => {
       expect(dropAction(from, to, true)).toBe(allowed[from]?.[to] ?? "refuse");
@@ -288,7 +287,6 @@ describe("phone segments", () => {
   const counts = (over: Partial<Record<TaskStatus, number>> = {}): Record<TaskStatus, number> => ({
     backlog: 0,
     ready: 0,
-    claimed: 0,
     in_progress: 0,
     reviewing: 0,
     done: 0,
@@ -298,10 +296,10 @@ describe("phone segments", () => {
   });
   const ALL: PhoneSegmentId[] = ["backlog", "ready", "active", "done"];
 
-  it("covers every board status exactly once, Claimed having been folded away", () => {
+  it("covers every status exactly once", () => {
     const statuses = PHONE_SEGMENTS.flatMap((s) => [...s.statuses]);
     expect(new Set(statuses).size).toBe(statuses.length);
-    expect(statuses.sort()).toEqual(BOARD_COLUMNS.map((c) => c.id).sort());
+    expect(statuses.sort()).toEqual(TASK_COLUMNS.map((c) => c.id).sort());
   });
 
   it("counts a segment across its statuses", () => {
@@ -330,59 +328,13 @@ describe("phone segments", () => {
   });
 });
 
-describe("Claimed folded into In progress (#2841)", () => {
-  it("BOARD_COLUMNS is every column except Claimed, in order", () => {
-    expect(BOARD_COLUMNS.map((c) => c.id)).toEqual([
-      "backlog",
-      "ready",
-      "in_progress",
-      "reviewing",
-      "done",
-      "failed",
-      "cancelled",
-    ]);
-  });
-
-  it("labels the withdrawn status Cancelled", () => {
-    expect(statusLabel("cancelled")).toBe("Cancelled");
-  });
-
-  it("shows a claimed task in the In progress column and every other status in its own", () => {
-    expect(boardColumnOf("claimed")).toBe("in_progress");
-    for (const status of [
-      "backlog",
-      "ready",
-      "in_progress",
-      "reviewing",
-      "done",
-      "failed",
-    ] as const) {
-      expect(boardColumnOf(status)).toBe(status);
-    }
-  });
-
-  it("folds the claimed count into In progress", () => {
-    const counts = {
-      backlog: 1,
-      ready: 2,
-      claimed: 3,
-      in_progress: 4,
-      reviewing: 5,
-      done: 6,
-      failed: 7,
-      cancelled: 8,
-    };
-    expect(foldClaimedCounts(counts)).toEqual({ ...counts, claimed: 0, in_progress: 7 });
-  });
-});
-
 // #3014 — the phone board's dots and its opening lane.
 describe("phoneSegmentsNeedingYou", () => {
   const needs = (t: Task) => t.title === "needs";
-  it("maps each task needing you to its lane, Claimed into Active", () => {
+  it("maps each task needing you to its lane", () => {
     const set = phoneSegmentsNeedingYou(
       [
-        makeTask({ id: 1, status: "claimed", title: "needs" }),
+        makeTask({ id: 1, status: "in_progress", title: "needs" }),
         makeTask({ id: 2, status: "failed", title: "needs" }),
         makeTask({ id: 3, status: "ready", title: "fine" }),
       ],

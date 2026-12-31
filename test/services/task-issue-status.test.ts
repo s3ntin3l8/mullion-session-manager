@@ -81,7 +81,6 @@ describe("task-issue-status: mapping", () => {
   it("leaves done and failed tasks' status alone", () => {
     expect(desiredIssueStatusKey("backlog")).toBe("backlog");
     expect(desiredIssueStatusKey("ready")).toBe("todo");
-    expect(desiredIssueStatusKey("claimed")).toBe("in_progress");
     expect(desiredIssueStatusKey("in_progress")).toBe("in_progress");
     expect(desiredIssueStatusKey("reviewing")).toBe("in_review");
     expect(desiredIssueStatusKey("done")).toBeNull();
@@ -250,12 +249,12 @@ describe("task-issue-status: task sync", () => {
   it("follows every transition through the listener", async () => {
     githubAt("S_todo");
     const task = insertTask("ready", "todo");
-    app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, task.id)).run();
+    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, task.id)).run();
     recordTaskTransition(app, {
       taskId: task.id,
       projectId,
       from: "ready",
-      to: "claimed",
+      to: "in_progress",
       via: "t",
     });
     await vi.waitFor(() => expect(row(task.id).githubStatusSeen).toBe("in_progress"));

@@ -1,6 +1,6 @@
 // Which task-level choices PATCH /api/tasks/:id may still change: the agents,
 // the models (#2491) and the host (Task Details → Host). Once a worker has
-// claimed the task, the configuration it was started with is the record, so
+// started the task, the configuration it was started with is the record, so
 // they are checked together here. The reviewer is the exception (#4624): it is
 // resolved at every review start, so it stays editable between reviews.
 import type { FastifyInstance } from "fastify";
@@ -12,7 +12,7 @@ import type { TaskModelPatchBody } from "./task-model-patch.js";
 /** Statuses in which a task's agents, models and host may be edited. */
 const EDITABLE_STATUSES: readonly string[] = ["backlog", "ready", "failed", "cancelled"];
 /** Statuses in which only the reviewer and its model may be edited. */
-const REVIEWER_ONLY_STATUSES: readonly string[] = ["claimed", "in_progress", "reviewing"];
+const REVIEWER_ONLY_STATUSES: readonly string[] = ["in_progress", "reviewing"];
 
 export type TaskConfigEditRefusal = { kind: "conflict" | "bad-request"; message: string };
 

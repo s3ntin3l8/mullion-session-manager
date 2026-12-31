@@ -322,7 +322,7 @@ function appender(allTasks: readonly Task[], status: "backlog" | "ready") {
 async function isUnderWay(taskId: number): Promise<boolean> {
   await useDashboardStore.getState().refreshTasks();
   const status = useDashboardStore.getState().tasks.find((t) => t.id === taskId)?.status;
-  return status === "claimed" || status === "in_progress" || status === "reviewing";
+  return status === "in_progress" || status === "reviewing";
 }
 
 export function claimSteps(

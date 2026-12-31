@@ -6,7 +6,7 @@ const ctx = { projects: [], settings: null, taskMasterEnabled: true, multiHost: 
 
 describe("batch targets after the claim (#4624)", () => {
   const selected = [
-    makeTask({ id: 1, status: "claimed" }),
+    makeTask({ id: 1, status: "in_progress" }),
     makeTask({ id: 2, status: "in_progress" }),
     makeTask({ id: 3, status: "reviewing" }),
     makeTask({ id: 4, status: "reviewing", reviewInFlight: true }),
@@ -20,7 +20,7 @@ describe("batch targets after the claim (#4624)", () => {
     expect(ids("reviewer")).toEqual([1, 2, 3, 6]);
   });
 
-  it.each(["worker", "host"] as const)("keeps %s locked once claimed", (kind) => {
+  it.each(["worker", "host"] as const)("keeps %s locked once started", (kind) => {
     expect(ids(kind)).toEqual([6]);
   });
 });

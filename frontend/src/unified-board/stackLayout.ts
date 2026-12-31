@@ -4,7 +4,7 @@
 // react-refresh/only-export-components reason tasksBoard.ts documents.
 import type { Task, TaskStatus } from "../api/index.js";
 import { needsYouReason } from "../github/taskMasterSummary.js";
-import { BOARD_COLUMNS, boardColumnTasks } from "../tasksBoard.js";
+import { TASK_COLUMNS, boardColumnTasks } from "../tasksBoard.js";
 import type { TaskSort } from "../tasksBoard.js";
 
 // Three lanes at the unified board's own column floor (160px, empty-states.css
@@ -42,8 +42,7 @@ export function boardCompactsToolbar(width: number): boolean {
 // Backlog and Done start collapsed.
 // A Record over the whole TaskStatus union, so a status added to it fails the
 // build here instead of silently dropping its tasks off the stacked board.
-// Claimed has no section: its tasks are listed under In progress.
-const STACK_RANK: Record<TaskStatus, number | null> = {
+const STACK_RANK: Record<TaskStatus, number> = {
   reviewing: 0,
   in_progress: 1,
   ready: 2,
@@ -51,11 +50,10 @@ const STACK_RANK: Record<TaskStatus, number | null> = {
   backlog: 4,
   done: 5,
   cancelled: 6,
-  claimed: null,
 };
-export const STACK_ORDER: readonly TaskStatus[] = (Object.keys(STACK_RANK) as TaskStatus[])
-  .filter((id) => STACK_RANK[id] !== null)
-  .sort((a, b) => (STACK_RANK[a] ?? 0) - (STACK_RANK[b] ?? 0));
+export const STACK_ORDER: readonly TaskStatus[] = (Object.keys(STACK_RANK) as TaskStatus[]).sort(
+  (a, b) => STACK_RANK[a] - STACK_RANK[b],
+);
 
 const COLLAPSED_BY_DEFAULT: ReadonlySet<TaskStatus> = new Set<TaskStatus>([
   "backlog",
@@ -77,7 +75,7 @@ export interface StatusEntry {
 export interface StackSection {
   id: TaskStatus;
   title: string;
-  /** The section's tasks in the shown order (Claimed folded into In progress). */
+  /** The section's tasks in the shown order. */
   tasks: Task[];
   /** Whether a task in it needs the owner (the board's "Needs me" definition). */
   needsYou: boolean;
@@ -98,7 +96,7 @@ export function stackSections(
     const needsYouCount = sectionTasks.filter((t) => needsYouReason(t) !== null).length;
     sections.push({
       id,
-      title: BOARD_COLUMNS.find((c) => c.id === id)?.title ?? id,
+      title: TASK_COLUMNS.find((c) => c.id === id)?.title ?? id,
       tasks: sectionTasks,
       needsYou: needsYouCount > 0,
       needsYouCount,

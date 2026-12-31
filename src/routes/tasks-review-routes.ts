@@ -229,8 +229,8 @@ export function registerTaskReviewRoutes(
       const existing = getLocalTaskOr404(taskId);
       if (!existing) return reply.notFound();
       // Checked directly against "reviewing", not via canTransition(...,
-      // "in_progress") — that table entry is also satisfied by "claimed"
-      // (claimed -> in_progress is a legal edge on its own), which would
+      // "in_progress") — that table entry is also satisfied by "ready"
+      // (ready -> in_progress is a legal edge on its own), which would
       // let this pass for a task that was never in review and then fall
       // through to a misleading "no longer in reviewing" 409 below.
       // An approved task still waiting on its merge ("Send back") is the one

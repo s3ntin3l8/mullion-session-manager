@@ -23,12 +23,12 @@ export interface WaitKindRow {
 export function taskWaitKind(row: WaitKindRow, now = Date.now()): TaskWaitKind | null {
   // #4327 — a reviewing task that waits for its worker's host.
   if (row.status === "reviewing") return row.pendingReviewReturn ? "other" : null;
-  if (row.status !== "ready" && row.status !== "claimed") return null;
+  if (row.status !== "ready") return null;
   if (row.blockedState === "blocked") return "blocker";
   if (row.blockedState === "unresolved") return "blocker-check";
   if (row.rateLimitUntil !== null && row.rateLimitUntil.getTime() > now) return "limit";
   const reason = row.failureReason;
-  if (row.status === "ready" && reason === null && !row.queuedAt && !row.resumeQueued) return null;
+  if (reason === null && !row.queuedAt && !row.resumeQueued) return null;
   // No reason: the global cap, which writes nothing. A blocker hold text on a
   // task whose gate is clear is stale: the next sweep drops it and it queues.
   // A full host or project, and the review limit (#4239): the task starts when

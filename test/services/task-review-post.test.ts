@@ -220,7 +220,7 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
       patch: { lastReviewVerdict: "approved" },
       posted: true,
     },
-    ...(["reviewing", "claimed", "in_progress"] as const).map((status) => ({
+    ...(["reviewing", "in_progress"] as const).map((status) => ({
       title: `drops an aged unposted marker on a ${status} task whose PR already merged, holding nothing`,
       patch: { status, mergedAt: new Date(), lastReviewVerdict: "approved" },
       posted: false,
@@ -257,7 +257,7 @@ describe("a review post lost to a transient GitHub failure (#2749)", () => {
       patches: [{ status, mergedAt: new Date(), needsHumanReason: null }],
       kept: false,
     })),
-    ...(["in_progress", "claimed", "failed"] as const).map((status) => ({
+    ...(["in_progress", "failed"] as const).map((status) => ({
       title: `a task a human sent to ${status} has the failed marker dropped by the next sweep`,
       patches: [{ status, needsHumanReason: null }],
       kept: false,

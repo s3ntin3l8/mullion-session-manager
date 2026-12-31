@@ -18,28 +18,12 @@ import { isFileOverlapHeld } from "./taskStatusModel.js";
 export const TASK_COLUMNS: { id: TaskStatus; title: string }[] = [
   { id: "backlog", title: "Backlog" },
   { id: "ready", title: "Ready" },
-  { id: "claimed", title: "Claimed" },
   { id: "in_progress", title: "In Progress" },
   { id: "reviewing", title: "Reviewing" },
   { id: "done", title: "Done" },
   { id: "failed", title: "Failed" },
   { id: "cancelled", title: "Cancelled" },
 ];
-
-// #2841 — Claimed is a transient state ("queued, waiting for a free slot"), not a
-// place a task lives, so the board shows it inside In progress with a Queued badge.
-// This is a display fold only: the status itself, the drag rules and every server
-// transition are unchanged. BOARD_COLUMNS is what the board and the phone strip render;
-// TASK_COLUMNS (every status) is still the shape of the per-status counts, which
-// foldClaimedCounts then folds, so do not add a Claimed chip back to the strip.
-export const BOARD_COLUMNS: { id: TaskStatus; title: string }[] = TASK_COLUMNS.filter(
-  (c) => c.id !== "claimed",
-);
-
-/** The board column a status is shown in. */
-export function boardColumnOf(status: TaskStatus): TaskStatus {
-  return status === "claimed" ? "in_progress" : status;
-}
 
 // Exhaustive over TaskStatus's closed union (no `default` branch) — an
 // unhandled status added to TASK_STATUSES without a matching case here is a
@@ -51,8 +35,6 @@ export function statusLabel(status: TaskStatus): string {
       return "Backlog";
     case "ready":
       return "Ready";
-    case "claimed":
-      return "Claimed";
     case "in_progress":
       return "In Progress";
     case "reviewing":
@@ -160,7 +142,6 @@ export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
  */
 export function statusTimestamp(task: Task): string | null {
   switch (task.status) {
-    case "claimed":
     case "in_progress":
       return task.claimedAt;
     case "reviewing":
@@ -271,11 +252,6 @@ export function queuePositions(
   return new Map(line.map((t, i) => [t.id, i + 1]));
 }
 
-/** Per-status counts as the board shows them: queued tasks count under In progress. */
-export function foldClaimedCounts(counts: Record<TaskStatus, number>): Record<TaskStatus, number> {
-  return { ...counts, in_progress: counts.in_progress + counts.claimed, claimed: 0 };
-}
-
 // Maps each TaskStatus to a stable numeric index so reorder.ts's
 // computeReorder (whose ReorderItem.groupId is `number | null`, matching
 // WorkspaceSwitcher.tsx's own numeric group ids) can be reused for the
@@ -300,7 +276,7 @@ export interface TaskReorderUpdate {
 // `targetStatus` that dropAction allows — this function itself doesn't
 // enforce that, since it has no way to also validate the *source* status
 // without the caller's context (a card already sitting in a non-drag-
-// editable column, e.g. reordering within "claimed", still needs the same
+// editable column, e.g. reordering within "reviewing", still needs the same
 // reindex math; only *changing* status is restricted).
 export function computeTaskReorder(
   tasks: Task[],
@@ -385,7 +361,7 @@ export const PHONE_SEGMENTS: readonly {
   { id: "done", title: "Done", statuses: ["done", "failed", "cancelled"] },
 ];
 
-/** Tasks in a segment, from per-status counts that already fold Claimed. */
+/** Tasks in a segment, from per-status counts. */
 export function phoneSegmentCount(
   counts: Record<TaskStatus, number>,
   segment: { statuses: readonly TaskStatus[] },
@@ -423,8 +399,7 @@ export function phoneSegmentsNeedingYou(
   const out = new Set<PhoneSegmentId>();
   for (const task of tasks) {
     if (!needsYou(task)) continue;
-    const column = boardColumnOf(task.status);
-    const segment = PHONE_SEGMENTS.find((s) => s.statuses.includes(column));
+    const segment = PHONE_SEGMENTS.find((s) => s.statuses.includes(task.status));
     if (segment) out.add(segment.id);
   }
   return out;

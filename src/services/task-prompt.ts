@@ -19,7 +19,7 @@
  *   claude-code via `mapClaudeCodeStop`, codex via `mapCodexStop`, agy via
  *   `mapAgyEvent`'s `case "Stop"` — all in hooks/forwarder-core.mjs.)
  * - But exiting the process is the opposite of finishing:
- *   `session-reconciler.ts` fails any task still `claimed`/`in_progress`
+ *   `session-reconciler.ts` fails any task still `in_progress`
  *   whose session died. "Stop talking" and "quit" look identical from
  *   inside the agent and could not be further apart from outside it.
  * - An outstanding background job suppresses `finished` entirely

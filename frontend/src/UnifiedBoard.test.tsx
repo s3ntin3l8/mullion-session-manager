@@ -842,14 +842,13 @@ describe("UnifiedBoard phone layout", () => {
   it("folds Reviewing into Active and Failed into Done in the segment counts", () => {
     tasks = [
       makeTask({ id: 1, status: "in_progress", title: "a" }),
-      makeTask({ id: 2, status: "claimed", title: "queued" }),
       makeTask({ id: 3, status: "reviewing", title: "b" }),
       makeTask({ id: 4, status: "done", title: "c" }),
       makeTask({ id: 5, status: "failed", title: "d" }),
     ];
     renderPhone();
     const strip = screen.getByRole("group", { name: "Task status" });
-    expect(strip).toHaveTextContent("Active3");
+    expect(strip).toHaveTextContent("Active2");
     expect(strip).toHaveTextContent("Done2");
   });
 

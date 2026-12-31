@@ -9,7 +9,6 @@ describe("taskBucket", () => {
   it("files active work under one status, and everything else under none", () => {
     expect(taskBucket(t({ status: "ready" }))).toBe("ready");
     expect(taskBucket(t({ status: "in_progress" }))).toBe("running");
-    expect(taskBucket(t({ status: "claimed" }))).toBe("running");
     expect(
       taskBucket(t({ status: "ready", resumeQueued: true, failureReason: "host offline" })),
     ).toBe("waiting");

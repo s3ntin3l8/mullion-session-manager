@@ -469,7 +469,7 @@ export interface HtmlItemsSummary {
   latestAt: number;
 }
 
-// Why a queued (`ready` or `claimed`) task has not started, computed by the server
+// Why a queued task has not started, computed by the server
 // (services/task-wait-kind.ts) and filtered on by the Tasks board (#4224).
 export type TaskWaitKind = "blocker" | "blocker-check" | "slot" | "limit" | "other";
 

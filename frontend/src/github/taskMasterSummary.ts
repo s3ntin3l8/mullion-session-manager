@@ -38,7 +38,7 @@ export function taskBucket(t: Task): TaskBucket | null {
   if (t.status === "ready") return "ready";
   if (t.status === "reviewing")
     return t.approvalState === "awaiting-human" ? "awaitingApproval" : "reviewing";
-  if (t.status === "claimed" || t.status === "in_progress") return "running";
+  if (t.status === "in_progress") return "running";
   return needsYouReason(t) ? "attention" : null;
 }
 

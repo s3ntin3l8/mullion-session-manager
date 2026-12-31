@@ -1823,7 +1823,7 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   // tail, agent/model, runtime, git status); null for other failure reasons.
   failureDiagnostics?: string | null;
   // #1997 — when the current run of failed/held dispatch attempts began.
-  // While status is "claimed", `failureReason` is the LAST dispatch error
+  // While a task is queued, `failureReason` is the LAST dispatch error
   // (the task is still queued and being retried), not a terminal failure.
   dispatchFailingSince: string | null;
   // #2940 — set while a rate-limited worker is parked: the task sits `ready`
@@ -1852,7 +1852,7 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   // currently-open blockers (empty for "clear", irrelevant for
   // "unresolved" — the UI shows "checking…" instead of the list then).
   dependencyCount: number | null;
-  // #4224 — why a ready or claimed task has not started (services/task-wait-kind.ts);
+  // #4224 — why a queued task has not started (services/task-wait-kind.ts);
   // null when it is not waiting. Optional: an older backend does not send it.
   waitKind?: TaskWaitKind | null;
   // #4327, #4488 — set while the worker is still to be restarted for an
@@ -1885,7 +1885,7 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   createdAt: string;
   updatedAt: string;
   // Task-claim queueing (rate-limit-storm fix) — when the task joined the
-  // queue (status -> "claimed"), distinct from claimedAt below. See
+  // queue, distinct from claimedAt below. See
   // TaskCard.tsx's age-chip logic.
   queuedAt: string | null;
   // When the CURRENT worker spell started (dispatch, not enqueue) — null

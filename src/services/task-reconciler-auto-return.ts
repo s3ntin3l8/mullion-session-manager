@@ -126,7 +126,7 @@ export async function resolveRoundStartHeadSha(
  * `reviewFindings`/`lastReviewVerdict`/the posted PR comment from an
  * earlier, already-committed step, which correctly survive — landing the
  * task back in "reviewing", invisible to the liveness/budget checks that
- * only run against "claimed"/"in_progress". The sweep tries again with the
+ * only run against "in_progress". The sweep tries again with the
  * points that are still open once the recorded delay has passed.
  *
  * A failed re-seed writes `pendingReviewReturn` in that same rollback (#4488).

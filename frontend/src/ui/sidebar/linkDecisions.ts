@@ -38,7 +38,7 @@ export function decideSessionAction(entry: MullionLinkEntry | undefined): Sessio
 }
 
 /** Task statuses where Task Master owns the issue but no worker session exists yet. */
-const NOT_STARTED_TASK_STATUSES: readonly string[] = ["pending", "ready", "claimed", "backlog"];
+const NOT_STARTED_TASK_STATUSES: readonly string[] = ["pending", "ready", "backlog"];
 
 export type IssueSessionAction = SessionAction | { kind: "task"; taskId: number; status: string };
 /**
@@ -81,7 +81,6 @@ export function taskTone(status: string): Tone {
       return "danger";
     case "reviewing":
       return "warn";
-    case "claimed":
     case "in_progress":
       return "info";
     default:

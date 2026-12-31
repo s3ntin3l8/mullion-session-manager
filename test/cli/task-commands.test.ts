@@ -126,13 +126,13 @@ describe("mullion task retry / start / close / archive / unarchive (issue #3173)
   });
 
   it("task start sends tasks.start and prints resulting status", async () => {
-    const task = { id: 10, status: "claimed" };
+    const task = { id: 10, status: "in_progress" };
     const client = fakeClient({ request: vi.fn(async () => task) });
     const io = fakeIo();
     const code = await runCommand(["task", "start", "10", "--agent", "claude"], { client, io });
     expect(code).toBe(0);
     expect(client.request).toHaveBeenCalledWith("tasks.start", { taskId: "10", agent: "claude" });
-    expect(io.written.join("")).toBe("10\tclaimed\n");
+    expect(io.written.join("")).toBe("10\tin_progress\n");
   });
 
   it("task close sends tasks.close with optional --reason and prints resulting status", async () => {

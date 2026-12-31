@@ -10,12 +10,12 @@ import { recordUndo } from "./task-undo.js";
 
 type Tx = Pick<FastifyInstance["db"], "select" | "update">;
 
-const MOVABLE: readonly string[] = ["backlog", "ready", "claimed"];
+const MOVABLE: readonly string[] = ["backlog", "ready"];
 
 /**
  * In one transaction: puts the movable tasks at the bottom of their own status,
- * keeping their relative order. They lose "placed by hand", and in Ready and
- * Claimed that means last within their group (shared/task-queue-order.ts).
+ * keeping their relative order. They lose "placed by hand", and in Ready
+ * that means last within their group (shared/task-queue-order.ts).
  */
 export function moveTasks(
   app: FastifyInstance,
@@ -43,7 +43,7 @@ function moveWithin(tx: Tx, taskIds: readonly number[]): TaskMoveResult {
     else if (!MOVABLE.includes(status)) {
       skipped.push({
         taskId: id,
-        reason: `Only Backlog, Ready and Claimed tasks have a queue position (status: ${status})`,
+        reason: `Only Backlog and Ready tasks have a queue position (status: ${status})`,
       });
     } else moved.push(id);
   }
@@ -55,7 +55,7 @@ function moveWithin(tx: Tx, taskIds: readonly number[]): TaskMoveResult {
       .where(eq(tasks.status, status))
       .orderBy(asc(tasks.boardOrder), asc(tasks.id))
       .all();
-    // Ready and Claimed keep the order they are shown in; Backlog's is boardOrder.
+    // Ready keeps the order they are shown in; Backlog's is boardOrder.
     const shown =
       status === "backlog" ? queue : sortByPlace(queue, queueOrder(readOpenQueueTasks(tx)));
     const chosen = shown.filter((t) => wanted.has(t.id));

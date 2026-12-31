@@ -74,7 +74,7 @@ describe("task-events (#488)", () => {
         projectId: 2,
         kind: "transition",
         from: "ready",
-        to: "claimed",
+        to: "in_progress",
         ts: 123,
       });
 
@@ -85,7 +85,7 @@ describe("task-events (#488)", () => {
         projectId: 2,
         kind: "transition",
         from: "ready",
-        to: "claimed",
+        to: "in_progress",
         ts: 123,
       });
     });
@@ -111,7 +111,7 @@ describe("task-events (#488)", () => {
           projectId: 1,
           kind: "transition",
           from: "ready",
-          to: "claimed",
+          to: "in_progress",
           ts: 1,
         }),
       ).not.toThrow();
@@ -126,7 +126,7 @@ describe("task-events (#488)", () => {
         projectId: 1,
         kind: "transition",
         from: "ready",
-        to: "claimed",
+        to: "in_progress",
         ts: 1,
       });
 
@@ -143,7 +143,7 @@ describe("task-events (#488)", () => {
         projectId: 1,
         kind: "transition",
         from: "ready",
-        to: "claimed",
+        to: "in_progress",
         ts: 1,
       });
 
@@ -167,7 +167,7 @@ describe("task-events (#488)", () => {
         projectId: 1,
         kind: "transition",
         from: "ready",
-        to: "claimed",
+        to: "in_progress",
         ts: 1,
       });
 

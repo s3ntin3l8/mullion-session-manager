@@ -23,7 +23,7 @@ const CLOCK_SKEW_TOLERANCE_MS = 5_000;
 // review agent that clobbers `reviewSessionId`.
 //
 // Fixed by requiring the finish signal to postdate this specific
-// claimed/in_progress spell, anchored on `claimedAt`: it's already reset to
+// in_progress spell, anchored on `claimedAt`: it's already reset to
 // `now` on every fresh entry into that pool — a new claim, Retry, Reject
 // (routes/tasks.ts's own reject handler, already documented there as the
 // budget-deadline anchor), AND autoReturnTask (issue #1357 — the shared

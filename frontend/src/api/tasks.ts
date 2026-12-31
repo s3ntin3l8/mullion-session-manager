@@ -84,7 +84,7 @@ export const tasksApi = {
   // boardOrder is editable for any task; title/body only for a task with no
   // linked GitHub issue; status, agent, and reviewAgent only while the task
   // is still backlog/ready (see routes/tasks.ts's own doc comment —
-  // claimed/in_progress/reviewing/done/failed require claim/approve/reject instead).
+  // in_progress/reviewing/done/failed require claim/approve/reject instead).
   updateTask: (
     id: number,
     patch: {
@@ -153,7 +153,7 @@ export const tasksApi = {
     opts?: {
       agent?: string | null;
       reviewAgent?: string | null;
-      // #4218 — claimed first, in run order.
+      // #4218 — queued first, in run order.
       prerequisiteTaskIds?: number[];
     },
   ) =>
@@ -265,7 +265,7 @@ export const tasksApi = {
       body: JSON.stringify(feedback ? { feedback } : {}),
     }),
 
-  // #483 — failed -> claimed: queues a resume on the task's preserved
+  // #483 — failed -> ready: queues a resume on the task's preserved
   // mullion/task-<id> branch (no work lost); it starts when a concurrency
   // slot is free. A task with no branch (it never got a worktree) goes
   // failed -> ready instead, for a normal claim. Same response shape as claimTask.
