@@ -1,8 +1,8 @@
 // Wrap-aware link detection for the terminal pane.
 //
 // Root cause this module exists to fix, verified against real bytes captured
-// from a live Mullion session and replayed through the installed
-// @xterm/xterm (v6.0.0): agent CLI TUIs (Claude Code, agy, codex) never let
+// from a live Mullion session and replayed through
+// @xterm/xterm v6.0.0: agent CLI TUIs (Claude Code, agy, codex) never let
 // the terminal auto-wrap. They hard-position the cursor for every visual
 // row instead — so a long URL becomes TWO INDEPENDENT buffer rows with
 // `isWrapped === false`, unlike a genuine soft wrap (terminal-width

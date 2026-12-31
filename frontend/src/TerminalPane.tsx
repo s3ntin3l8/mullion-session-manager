@@ -200,9 +200,8 @@ export function TerminalPane(props: {
   // own bundle), i.e. effectively at `term.open()`. Reproduced identically
   // across DevTools zoom levels and across closing/reopening the pane, so
   // this isn't a staleness/timing race — the addon computes it wrong on
-  // every single activation in that environment. No fixed upstream release
-  // exists yet (0.19.0 is current stable; only unreleased 0.20.0 betas
-  // exist). Coarse pointer (primary pointer type), not layout tier or
+  // every single activation in that environment. Measured on 0.19.0; not
+  // re-measured on the 0.20.0 beta now pinned. Coarse pointer (primary pointer type), not layout tier or
   // "has touch" — a touch-primary device (phone, tablet) matches; a
   // touchscreen laptop whose primary pointer is still a mouse/trackpad is
   // `(pointer: fine)` and correctly keeps WebGL, since this bug wasn't
