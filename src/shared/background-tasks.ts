@@ -29,14 +29,10 @@ const TERMINAL_STATUSES = new Set([
   "done",
 ]);
 
-/** Defensive about `task.status`'s type despite `BackgroundTask` typing it as
- * `string` — hook-protocol.ts's `validateBackgroundTasksField` only checks
- * each element is a non-null object, not that its individual fields match
- * their declared types (see that function's own doc comment for why: a
- * stricter check would let a future Claude Code field shape break every
- * `Stop` message outright). */
+/** Defensive about the entry's shape despite its type: the backend only checks
+ * that each one is a non-null object, and the frontend passes raw event payloads. */
 export function isBackgroundTaskOutstanding(task: BackgroundTask): boolean {
-  const status = task.status;
+  const status: unknown = (task as BackgroundTask | null)?.status;
   if (typeof status !== "string") return true;
   return !TERMINAL_STATUSES.has(status.trim().toLowerCase());
 }

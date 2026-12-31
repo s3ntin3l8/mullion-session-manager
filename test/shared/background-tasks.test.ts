@@ -45,8 +45,9 @@ describe("isBackgroundTaskOutstanding", () => {
     expect(isBackgroundTaskOutstanding(task("queued"))).toBe(true);
   });
 
-  it("treats a non-string status as outstanding", () => {
+  it("treats a non-string status, or a malformed entry, as outstanding", () => {
     expect(isBackgroundTaskOutstanding(task(42))).toBe(true);
+    expect(isBackgroundTaskOutstanding(null as unknown as BackgroundTask)).toBe(true);
   });
 });
 
