@@ -349,18 +349,15 @@ describe("browser and device ops (Phase 4, #189)", () => {
       await start();
       const socket = await fullScopeSocket(app);
 
-      // No real adb server in this test env — the route's own validation,
-      // a stale row collision from a sibling test, or pair()'s own
-      // network failure can each surface as 400/409/500. The point is
-      // that the op DISPATCHES at full scope, not that the pairing
-      // succeeds (that's covered end-to-end by test/routes/
-      // devices-discovery.test.ts with mocked adb).
+      // Refused by the missing adb server, as above. That pairing succeeds is
+      // covered by test/routes/devices-discovery.test.ts with mocked adb.
       const reply = await ask(socket, "device.pair-and-connect", {
         pairingAddress: "192.168.1.23:41234",
         connectAddress: "192.168.1.23:37251",
         pairingCode: "123456",
       });
-      expect([200, 201, 400, 409, 500]).toContain(reply.status);
+      expect(reply.ok).toBe(false);
+      expect(reply.status).toBe(400);
       socket.destroy();
     });
 
