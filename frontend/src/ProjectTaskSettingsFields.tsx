@@ -109,7 +109,7 @@ export function ProjectTaskSettingsFields({
         onChange={onAutoApproveChange}
       >
         Needs a review agent configured above — no review agent means no verdict, so a task never
-        auto-approves. Combined with merge on approve, a task can go from claimed to merged with no
+        auto-approves. Combined with merge on approve, a task can go from queued to merged with no
         human click.
       </ProjectTaskCheckbox>
       <ProjectTaskCheckbox
