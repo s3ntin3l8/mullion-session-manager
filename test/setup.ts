@@ -292,10 +292,10 @@ beforeEach(() => {
   resetLegacyHostDeprecationNotices();
 });
 
-// Tests in a file usually share its database, and a booting app dispatches the
-// `ready` tasks in it and recovers the `in_progress` ones. A task an earlier test left
-// there would then run through a later test's mocks, at a moment only timing decides.
-// So a task still in one of those states is parked when the test that made it ends.
+// Tests in a file usually share its database, and an app acts on the live tasks in it:
+// it dispatches the `ready` ones, recovers the `in_progress` ones, and reviews or merges
+// the rest. A task an earlier test left there would then run through a later test's
+// mocks, at a moment only timing decides. So it is parked when the test that made it ends.
 // Tasks seeded in a beforeAll are left alone.
 let lastTaskBefore = 0;
 
@@ -320,7 +320,7 @@ afterEach(() => {
   onTestDb((db) =>
     db
       .prepare(
-        "UPDATE tasks SET status = 'failed' WHERE id > ? AND status IN ('ready', 'in_progress')",
+        "UPDATE tasks SET status = 'failed', merge_requested_at = NULL WHERE id > ? AND (status IN ('ready', 'in_progress', 'reviewing') OR merge_requested_at IS NOT NULL)",
       )
       .run(lastTaskBefore),
   );
