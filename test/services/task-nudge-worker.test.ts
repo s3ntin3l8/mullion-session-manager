@@ -178,6 +178,22 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
     expect(mockPromptLiveTaskWorker).not.toHaveBeenCalled();
   });
 
+  it("takes output within 15 s of a typed stall nudge as its echo", async () => {
+    const at = new Date(Date.now() - MIN);
+    const { app, taskId } = await worker(
+      { nudgeCount: 1, lastNudgedAt: at, lastStallNudgedAt: at },
+      () => silent(),
+    );
+    const row = await getTask(app, taskId);
+    // As stored: the columns drop sub-second precision.
+    const t = row.lastStallNudgedAt!.getTime();
+    const info = fakeInfo({ agentTurnInFlight: true, lastActivityAt: t + 5_000 });
+    const tick = (ms: number) => nudgeStalledWorker(app, row, info as never, new Date(t + ms));
+
+    expect(await tick(9 * MIN)).toEqual({ action: "none" });
+    expect(await tick(11 * MIN)).toMatchObject({ action: "fail" });
+  });
+
   // [title, row fields, live info, expected status, expected nudgeCount]
   for (const [title, fields, info, status, nudgeCount] of [
     [

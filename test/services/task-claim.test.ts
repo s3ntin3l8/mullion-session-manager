@@ -614,6 +614,7 @@ describe("claimTask", () => {
     // The policy only ever picks a host the project is mapped on, so the
     // refusal is reached by forcing the placement onto a host the project's
     // per-host map does not name.
+    app.hostHeartbeatTracker?.recordSuccess("host-without-the-project");
     vi.spyOn(placementModule, "resolvePlacement").mockReturnValue({
       hostId: "host-without-the-project",
       reason: "forced for the test",
@@ -1101,7 +1102,8 @@ describe("claimTask", () => {
   describe("lazy checkout materialization", () => {
     const checkoutModule = () => import("../../src/services/checkout-materialize.js");
 
-    function forceNeedsCheckout(hostId: string) {
+    function forceNeedsCheckout(app: Awaited<ReturnType<typeof buildApp>>, hostId: string) {
+      app.hostHeartbeatTracker?.recordSuccess(hostId); // placement picks online hosts only
       vi.spyOn(placementModule, "resolvePlacement").mockReturnValue({
         hostId,
         reason: "forced for the test",
@@ -1127,7 +1129,7 @@ describe("claimTask", () => {
         token: "t",
       });
       const hostId = host.json().id as string;
-      forceNeedsCheckout(hostId);
+      forceNeedsCheckout(app, hostId);
       // The clone never finishes within the test: the job stays `cloning`.
       const cloneSpy = vi
         .spyOn(hostGitModule, "cloneHostCheckout")
@@ -1161,7 +1163,7 @@ describe("claimTask", () => {
       const projectId = await createProject(app, cwd);
       const task = insertReadyTask(app, projectId, 82);
       app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, task.id)).run();
-      forceNeedsCheckout("ghost-host");
+      forceNeedsCheckout(app, "ghost-host");
       const { startMaterialize, getMaterializeJob } = await checkoutModule();
       // An unregistered host fails the job straight away, with a reason.
       startMaterialize(app, projectId, "ghost-host");

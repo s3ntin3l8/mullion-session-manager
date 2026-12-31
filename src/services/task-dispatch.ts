@@ -537,7 +537,7 @@ function giveUpIfOverdue(app: FastifyInstance, taskId: number, now: number): boo
   const detail = row.resumeQueued
     ? `gave up after ${hours}h waiting for the retry to start — last: ${row.failureReason ?? "unknown"}`
     : row.held
-      ? `gave up after ${hours}h waiting for a host that matches the task's Platform:/Host: requirement to become eligible`
+      ? `gave up after ${hours}h waiting for a host to become eligible to run this task`
       : `gave up after ${hours}h of failed dispatch attempts — last: ${row.failureReason ?? "unknown"}`;
   app.log.warn({ taskId, detail }, "[task-dispatch] giving up on a task that cannot be dispatched");
   return failQueuedTask(app, taskId, {

@@ -46,9 +46,12 @@ describe("readTerminalGrid", () => {
         ? rows
         : rows.flat().map((textContent) => ({
             textContent,
-            // 8px cells; a wide or symbol run would not measure one.
+            // 8px cells; a wide or symbol run would not measure one, and the
+            // short "$ ls" run is off so that only the longest run gives 80.
             getBoundingClientRect: () => ({
-              width: textContent.length * (/^[ -~]+$/.test(textContent) ? 8 : 16),
+              width:
+                textContent.length *
+                (textContent === "$ ls" ? 10 : /^[ -~]+$/.test(textContent) ? 8 : 16),
             }),
           })),
   });

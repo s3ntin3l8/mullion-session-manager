@@ -12,6 +12,7 @@ import { getHostRow } from "./host-registry.js";
 import { commandRequiredBin } from "./hook-adapters/index.js";
 import {
   describeTarget,
+  previewPlacement,
   resolvePlacement,
   resolveTargetHost,
   type PlacementDecision,
@@ -171,6 +172,8 @@ function placeFirstStart(
   project: Project,
   command: string,
   used: SlotUsage,
+  /** Log the choice: a start's, not the sweep's probe. */
+  announce: boolean,
 ): FirstPlacement {
   const { requiredAgent, requirement } = launchNeeds(app, task, project, command);
   const needs = { ...TASK_LAUNCH_NEEDS, slots: { usage: used } };
@@ -187,6 +190,7 @@ function placeFirstStart(
       // reason names the source the operator was shown.
       requestedBy: task.hostOverride !== null ? "the task's host choice" : "the task's requirement",
       requiredAgent,
+      announce,
       ...needs,
     });
     if (targeted.ok) return { placement: targeted.decision };
@@ -221,7 +225,8 @@ function placeFirstStart(
     );
   }
 
-  const auto = resolvePlacement(app, { project, unattended: true, requiredAgent, ...needs });
+  const place = announce ? resolvePlacement : previewPlacement;
+  const auto = place(app, { project, unattended: true, requiredAgent, ...needs });
   if (auto.updating !== undefined) return slot(hostUpdatingReason(auto.updating.join(", ")));
   if (auto.slotsFull !== undefined) {
     return slot(workerSlotWaitDetail(auto.slotsFull, auto.overloaded));
@@ -325,7 +330,7 @@ export async function startCheck(
   if (opts.atStart) {
     await ensureRemoteHostProtocols(app, { target: effectivePlacementRequirement(task) });
   }
-  const placed = placeFirstStart(app, task, project, command, used);
+  const placed = placeFirstStart(app, task, project, command, used, opts.atStart === true);
   if ("refuse" in placed) return { ...yes, refusal: placed.refuse };
   if ("wait" in placed) {
     if (placed.wait === "slot") return full(placed.detail);
@@ -337,8 +342,10 @@ export async function startCheck(
     // Only a host at its worker limit is "host-cap" for a first start.
     return busy.limit === undefined ? full(busy.detail!) : wait("slot", busy);
   }
-  if (app.hostHeartbeatTracker?.getHealth(hostId).status === "offline") {
-    const detail = `host ${hostLabel(app, hostId)} is offline. It will start once it is online.`;
+  const health = app.hostHeartbeatTracker?.getHealth(hostId).status ?? "online";
+  // With the heartbeat off a status never changes again, so it holds nothing.
+  if (health !== "online" && app.hostCapacityTracker?.heartbeatSeconds !== 0) {
+    const detail = `host ${hostLabel(app, hostId)} is not online. It will start once it is online.`;
     return wait("host", { ok: false, reason: "placement-held", detail });
   }
   return { ...yes, hostId, placement: placed.placement };
