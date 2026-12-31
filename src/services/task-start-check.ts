@@ -342,7 +342,10 @@ export async function startCheck(
     // Only a host at its worker limit is "host-cap" for a first start.
     return busy.limit === undefined ? full(busy.detail!) : wait("slot", busy);
   }
-  if ((app.hostHeartbeatTracker?.getHealth(hostId).status ?? "online") !== "online") {
+  const health = app.hostHeartbeatTracker?.getHealth(hostId).status ?? "online";
+  // With the heartbeat off every remote host stays "pending": unknown, not down.
+  const unchecked = health === "pending" && app.hostCapacityTracker?.heartbeatSeconds === 0;
+  if (health !== "online" && !unchecked) {
     const detail = `host ${hostLabel(app, hostId)} is not online. It will start once it is online.`;
     return wait("host", { ok: false, reason: "placement-held", detail });
   }

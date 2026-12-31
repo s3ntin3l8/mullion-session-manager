@@ -826,6 +826,7 @@ describe("claimTask", () => {
           .set({ placement: "pinned", hostId: mac, cwd: MAC_CWD })
           .where(eq(projects.id, task.projectId))
           .run();
+        app.hostCapacityTracker!.heartbeatSeconds = 30; // off in tests
         vi.spyOn(app.hostHeartbeatTracker!, "getHealth").mockReturnValue({
           status,
           lastSeenAt: null,
@@ -841,6 +842,21 @@ describe("claimTask", () => {
         await app.close();
       },
     );
+
+    it("does not hold a never-pinged host while the heartbeat is off", async () => {
+      const { app, mac, task } = await setup("some details");
+      app.db
+        .update(projects)
+        .set({ placement: "pinned", hostId: mac, cwd: MAC_CWD })
+        .where(eq(projects.id, task.projectId))
+        .run();
+      app.reconfigureHostHeartbeat!(0);
+
+      await expect(claimAndDispatch(app, task.id, { auto: false })).resolves.toMatchObject({
+        ok: true,
+      });
+      await app.close();
+    });
 
     it("words the hold honestly when the hosts could not be checked at all", async () => {
       const { app, task } = await setup("Platform: darwin");
