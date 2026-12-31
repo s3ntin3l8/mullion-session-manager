@@ -125,6 +125,14 @@ describe("sessions route: explicit model validation", () => {
       expect(codex.json()).toMatchObject({ model: "gpt-5", smallModel: null });
     });
 
+    it("resolves a tier a parent spawns a child with, for the child's CLI", async () => {
+      const { app, projectId } = await setup();
+      await PATCH(app, "/api/settings", { models: { tiers: { opencode: { high: "or/big" } } } });
+      const parent = await createSession(app, projectId, { command: "bash" });
+      const spawn = { command: "opencode", parentSessionId: parent.json().id, model: "High" };
+      expect((await createSession(app, projectId, spawn)).json().model).toBe("or/big");
+    });
+
     it("falls through to the settings tiers when a parent's stored opencode models are invalid", async () => {
       const { app, projectId } = await setup();
       const opencode = (body: object) =>

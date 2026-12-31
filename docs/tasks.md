@@ -1927,25 +1927,25 @@ unrecognized agent name at any tier is logged and falls through to the next
 tier rather than failing the claim — a typo in an issue body shouldn't block
 autonomous pickup, and neither should a stale project setting.
 
-**Model directives.** A Task Master worker or review spawn accepts three
-additional issue-body directives, all matched case-insensitively on the
-**key** (same shape as `Agent:` above) but case-sensitively on the value
-against an allowlist. **`Model:` works for every CLI** — claude-code, codex,
-agy, mcode and grok take it as a bare `--model` value (`validateCliModel`,
-`model-tiers.ts`, a strict charset allowlist with
-no whitespace/quotes/`$`/backticks/leading `-`); opencode resolves it (along
-with `Reviewer-Model:`/`SmallModel:`) as a `provider/model` string
-(`validateOpenCodeModel`) instead. `Reviewer-Model:` also
-works for every CLI (claude-code/codex/agy take a bare `--model` value). `SmallModel:` works
-for opencode (`provider/model`) and claude-code (a **full model id**, e.g.
-`claude-haiku-5-5`, exported as `ANTHROPIC_DEFAULT_HAIKU_MODEL`). A model _alias_ (`haiku`, `sonnet`,
-`opus`, `opusplan`…) is ignored there — that variable is what the `haiku`
-alias itself resolves to, so an alias would point it at itself and break every
-haiku-backed Claude Code feature (issue #2032); an explicit alias in a session
-request is rejected. Silently inert for codex/agy, which have no small-model
-setting wired up.
-`commandIsOpencode`/`commandModelCli` (`hook-adapters/index.ts`) are what
-each spawn site checks to pick the CLI.
+**Model choice.** A task can name its worker's model with a `Model:` line in the
+issue body (matched case-insensitively on the key, like `Agent:` above). The
+value is a **tier** (`max`, `high`, `medium` or `low`, in any case) or an exact
+model name. It affects the worker only, never the reviewer.
+
+**Prefer a tier.** It fits every CLI, so it survives moving the task to another
+agent; an exact name fits one. Leave the line out unless the step's tier is
+wrong for the task: **High** is worth it for hard or risky work (a design with
+several moving parts, concurrency, data migration), **Low** for mechanical work
+(a rename, a docs or config edit).
+
+An exact name is a bare `--model` value for claude-code, codex, agy, mcode and
+grok (`validateCliModel`, `model-tiers.ts`, a strict charset allowlist with no
+whitespace/quotes/`$`/backticks/leading `-`), and a `provider/model` string for
+opencode (`validateOpenCodeModel`). `commandIsOpencode`/`commandModelCli`
+(`hook-adapters/index.ts`) are what each spawn site checks to pick the CLI. The
+small (background) model of claude-code and opencode is the Low cell of Settings
+→ Models; for claude-code it must be a **full model id** (a model _alias_ is what
+`ANTHROPIC_DEFAULT_HAIKU_MODEL` itself resolves to, issue #2032).
 
 **Tiers and steps.** Settings → Models holds a model per CLI and tier (Max,
 High, Medium, Low; `settings.models.tiers`) and a tier per step
@@ -1969,33 +1969,24 @@ has Claude Code's Max `fable`, High `opus` and Low `haiku`. Settings saved
 before tiers are converted when read (`legacy-model-settings.ts`), and each
 value with no place in the table is logged.
 
-1. `Model: <value>` — the primary model for the worker (and, independently,
-   the review agent — see
-   [`tasks-internals.md`](tasks-internals.md#review-agent-mechanics)).
-   Falls back to the step's tier if unset.
-2. `Reviewer-Model: <value>` — the reviewer's model (`provider/model` for
-   opencode, a bare name for the other CLIs). Falls back to `Model:` if
-   unset, then to the Reviews step's tier. A task's recorded worker model (`tasks.model`) never overrides
-   the reviewer's resolution.
-3. `SmallModel: <value>` (opencode and claude-code) — the model used for
-   small/fast operations (e.g. title derivation in #761). For claude-code it
-   must be a full model id — an alias like `haiku` is ignored (see above).
-   Falls back to the Low cell, then the CLI's own default, if unset.
+**Priority.** The choice on the card wins, then the `Model:` line, then the
+step's tier. A tier with an empty cell for the CLI uses the next one towards
+Medium, as a step does. The reviewer takes its own choice on the card, else the
+Reviews step's tier; a task's recorded worker model (`tasks.model`) never
+overrides it.
 
-**Task-level choice (top tier).** The task detail panel's model controls
-(implementer, reviewer, and — for opencode and claude workers — small model)
-are stored on the task (`model_override`, `reviewer_model`,
-`small_model_override`) and outrank every directive above, which in turn
-outrank the step's tier. Picking "Default" clears the choice.
-A choice is bound to an agent family: changing the agent (in the panel, or at
-claim/retry time) to another family clears it. Picking a model also records
-the agent that will run it (`agent` / `review_agent`, so the Agent dropdown
-flips from "Default" to that agent): later changes to the issue body's
-`Agent:` line, the project default or the install default no longer move the
-task until the agent is reset. For the same reason an explicit `agent: null`
-(or `reviewAgent: null`) sent in the same PATCH as a model is ignored. A retry runs with the chosen
-model. A small-model choice only reaches the reviewer when worker and
-reviewer run the same CLI family.
+**Task-level choice.** The task detail panel's model controls (implementer and
+reviewer) are stored on the task (`model_override`, `reviewer_model`). Each
+offers "Default" with its tier and model, the four tiers with the model each
+means for that CLI, then exact models. Picking "Default" clears the choice. A
+tier follows the task to any agent. An exact name is bound to an agent family:
+changing the agent (in the panel, or at claim/retry time) to another family
+clears it. Picking an exact model also records the agent that will run it
+(`agent` / `review_agent`, so the Agent dropdown flips from "Default" to that
+agent): later changes to the issue body's `Agent:` line, the project default or
+the install default no longer move the task until the agent is reset. For the
+same reason an explicit `agent: null` (or `reviewAgent: null`) sent in the same
+PATCH as an exact model is ignored. A retry runs with the chosen model.
 
 opencode's `<provider>/<model>` format accepts **more than one slash**, e.g.
 `openrouter/anthropic/claude-sonnet-4-5` — the format check requires

@@ -46,8 +46,6 @@ describe("lintIssue (issue #4169)", () => {
     "Agent: claude # default",
     "ReviewAgent: nobody",
     "Model: -x",
-    "Reviewer-Model: a$b",
-    "SmallModel: haiku",
     "Platform: mac",
     "Host: my mac",
     "Capability: xcode,ios",
@@ -69,8 +67,10 @@ describe("lintIssue (issue #4169)", () => {
   it("accepts the opencode shape only where no known CLI is named", () => {
     const body = (lines: string) => ({ body: `Manual: true\n${lines}` });
     expect(rules(body("Agent: claude\nModel: opus/v2!"))).toEqual(["error:directive"]);
-    expect(rules(body("ReviewAgent: codex\nReviewer-Model: opus/v2!"))).toEqual([
-      "error:directive",
+    expect(rules(body("Agent: opencode\nModel: HIGH"))).toEqual([]);
+    expect(rules(body("Reviewer-Model: a$b\nSmallModel: haiku"))).toEqual([
+      "warning:directive",
+      "warning:directive",
     ]);
     expect(rules(body("Model: opus/v2!"))).toEqual([]);
   });

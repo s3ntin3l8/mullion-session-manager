@@ -1,7 +1,15 @@
 // Issue #3977 — the models an agent can pass to spawn_child_session, from the
 // primary host's CLIs. A missing CLI is an `error` on that row, never a failed call.
 
+import { AGENT_CLIS } from "../shared/agent-clis.js";
 import { CLAUDE_MODELS, CLAUDE_SMALL_MODELS } from "../shared/claude-models.js";
+import {
+  DEFAULT_MODEL_SETTINGS,
+  MODEL_TIERS,
+  resolveStepModel,
+  type ModelSettings,
+  type ModelTier,
+} from "../shared/model-tiers.js";
 import { getCachedAgents, type DetectedAgent } from "./agent-detect.js";
 import { listMcodeModels } from "./mcode-models.js";
 import {
@@ -15,6 +23,8 @@ export interface SpawnModelRow {
   agent: string;
   models: string[];
   smallModels?: string[];
+  /** What `model: "high"` etc. means for this agent; null = the CLI's own default. */
+  tiers: Record<ModelTier, string | null>;
   source: "cli" | "static";
   error?: string;
 }
@@ -49,7 +59,7 @@ async function rowFor(
   probeError: string | undefined,
   load: Lister,
   smallModels?: string[],
-): Promise<SpawnModelRow> {
+): Promise<Omit<SpawnModelRow, "tiers">> {
   if (available !== true) {
     return {
       agent,
@@ -79,11 +89,12 @@ async function rowFor(
 export async function listSpawnModels(
   agent?: string,
   detect: () => Promise<DetectedAgent[]> = getCachedAgents,
+  settings: ModelSettings = DEFAULT_MODEL_SETTINGS,
 ): Promise<SpawnModelList> {
   const detected = await detect();
   const byCommand = new Map(detected.map((entry) => [entry.command, entry]));
   const claude = byCommand.get("claude");
-  const rows: SpawnModelRow[] = [
+  const rows: Omit<SpawnModelRow, "tiers">[] = [
     await rowFor(
       "claude",
       "static",
@@ -97,6 +108,13 @@ export async function listSpawnModels(
     const found = byCommand.get(spec.agent);
     rows.push(await rowFor(spec.agent, "cli", found?.available, found?.probeError, spec.list));
   }
-  const agents = agent === undefined ? rows : rows.filter((row) => row.agent === agent);
+  const shown = agent === undefined ? rows : rows.filter((row) => row.agent === agent);
+  const agents = shown.map((row) => {
+    const cli = AGENT_CLIS.find(({ bin }) => bin === row.agent)!.id;
+    const meant = (tier: ModelTier) =>
+      [tier, resolveStepModel(settings, cli, "medium", [["tier", tier]])] as const;
+    const tiers = Object.fromEntries(MODEL_TIERS.map(meant)) as SpawnModelRow["tiers"];
+    return { ...row, tiers };
+  });
   return { host: "primary", agents };
 }

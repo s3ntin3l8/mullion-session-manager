@@ -65,6 +65,7 @@ import {
 } from "../services/session-lifecycle.js";
 import { commandSupportsSeed, resolveSeedDelivered } from "../services/task-agent-resolve.js";
 import { explicitModelError, resolveModel } from "../services/task-model-resolve.js";
+import { tierOf } from "../shared/model-tiers.js";
 import {
   adapterHasResumeSessionArgs,
   commandIsOpencode,
@@ -694,7 +695,8 @@ export async function sessionsRoute(app: FastifyInstance) {
       // risks breaking an existing caller (e.g. spawn_child_session, which
       // can send both fields on every call) that has been sending it
       // harmlessly until now.
-      if (request.body.model !== undefined) {
+      // A tier is resolved below, for this command's CLI.
+      if (request.body.model !== undefined && tierOf(request.body.model) === null) {
         const err = explicitModelError(request.body.command, "model", request.body.model);
         if (err) return reply.badRequest(err);
       }
@@ -762,8 +764,7 @@ export async function sessionsRoute(app: FastifyInstance) {
         // (the quota badge and model display read sessions.model).
         resolvedModel =
           extractModelFlag(request.body.command, commandModelShortFlag(request.body.command)) ??
-          explicitModel ??
-          resolveModel(app, modelCli, "medium") ??
+          resolveModel(app, modelCli, "medium", [["requested model", explicitModel]]) ??
           undefined;
         // smallModel only means something to Claude Code (its
         // ANTHROPIC_DEFAULT_HAIKU_MODEL); for codex/agy it stays undefined
@@ -774,7 +775,9 @@ export async function sessionsRoute(app: FastifyInstance) {
         }
       } else if (isOpencode) {
         resolvedModel =
-          explicitModel ?? parentModel ?? resolveModel(app, "opencode", "medium") ?? undefined;
+          resolveModel(app, "opencode", "medium", [
+            ["requested model", explicitModel ?? parentModel],
+          ]) ?? undefined;
         resolvedSmallModel =
           explicitSmallModel ??
           parentSmallModel ??

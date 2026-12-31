@@ -5,7 +5,7 @@ import { commandToBinary } from "../cliLogos.js";
 import { ORCHESTRATOR } from "../featureBuild.js";
 import { useAsyncData } from "../hooks/useAsyncData.js";
 import { describeTaskHost, hasRemoteHosts, hostDisplayName } from "../lib/hostBadge.js";
-import { defaultTaskModel } from "../models/defaultTaskModel.js";
+import { taskModelLabel } from "../models/defaultTaskModel.js";
 import { commandModelCli } from "../models/modelCatalogs.js";
 import {
   HERMES_REVIEW_OPTION,
@@ -134,15 +134,16 @@ export function TaskAgents({ task }: { task: Task }) {
   const reviewerCli = reviewerAgent === null ? null : commandModelCli(reviewerAgent);
   // A started worker shows the model the server saw it run on: a round may have
   // its own, which the browser cannot work out.
+  const started = !editable && (task.sessionId !== null || task.workerRoundModel !== null);
+  const ran = started ? task.workerRoundModel : undefined;
   const workerModel =
-    !editable && (task.sessionId !== null || task.workerRoundModel !== null)
-      ? task.workerRoundModel
-      : (task.modelOverride ??
-        (workerCli ? defaultTaskModel(workerCli, "implementer", task, settings) : null));
+    workerCli && ran !== null
+      ? taskModelLabel(workerCli, "worker", task, settings, task.modelOverride, ran)
+      : (ran ?? null);
   const workerWord = task.featureMode ? ORCHESTRATOR : "Worker";
   const aWorker = task.featureMode ? "an orchestrator" : "a worker";
   const reviewerModel = reviewerCli
-    ? (task.reviewerModel ?? defaultTaskModel(reviewerCli, "reviewer", task, settings))
+    ? taskModelLabel(reviewerCli, "reviewer", task, settings, task.reviewerModel)
     : null;
 
   const workerName =

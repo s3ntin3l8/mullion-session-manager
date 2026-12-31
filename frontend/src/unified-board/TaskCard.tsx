@@ -6,6 +6,8 @@ import type { ResolvedTheme } from "../store/index.js";
 import type { PlacementMode, Session, Task } from "../api/index.js";
 import type { TaskBlocker } from "../api/index.js";
 import { commandToBinary } from "../cliLogos.js";
+import { commandModelCli } from "../models/modelCatalogs.js";
+import { taskModelLabel } from "../models/defaultTaskModel.js";
 import { matchSessionPr } from "../github/matchSessionPr.js";
 import { sessionPrDotClass } from "../lib/sidebarStatus.js";
 import { rowClassNameForSeverity } from "../sessionStatus.js";
@@ -179,6 +181,13 @@ export function TaskCard({
   const dismissProposal = useDashboardStore((s) => s.dismissProposal);
   const hostChip = describeTaskHost(task, workerSession, project, hosts ?? [], sessionsLoaded);
   const agentName = task.agentCommand ? commandToBinary(task.agentCommand) : null;
+  const settings = useDashboardStore((s) => s.settings);
+  const workerCli = agentName ? commandModelCli(agentName) : null;
+  const ran = task.workerRoundModel;
+  const workerModel =
+    workerCli && ran !== null
+      ? taskModelLabel(workerCli, "worker", task, settings, task.modelOverride, ran)
+      : ran;
   // #3229 — a "Start fresh" abandoned a branch on a host: it stays there,
   // with the worker's commits, and the operator has to be able to find it.
   // A task can be started fresh MORE THAN ONCE, so every one of those
@@ -970,7 +979,7 @@ export function TaskCard({
           }
           // A task row with no agent command still gets its worker row named.
           agentName={agentName ?? (workerSession ? commandToBinary(workerSession.command) : null)}
-          model={task.workerRoundModel}
+          model={workerModel}
           theme={theme}
           onOpenSession={onOpenSession}
         />

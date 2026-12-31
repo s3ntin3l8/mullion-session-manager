@@ -22,11 +22,7 @@ import {
   resolveAgentCommand,
   resolveReviewAgentCommand,
 } from "../../../src/services/task-agent-resolve.js";
-import {
-  resolveModel,
-  resolveSmallModel,
-  taskChoices,
-} from "../../../src/services/task-model-resolve.js";
+import { resolveModel, workerChoices } from "../../../src/services/task-model-resolve.js";
 
 function mockApp(): FastifyInstance {
   return {
@@ -81,12 +77,9 @@ describe("taskmaster-issues skill — worked example resolves as documented", ()
     expect(command).toBe("claude");
   });
 
-  it("has no Model:/Reviewer-Model:/SmallModel: directive — all resolve to the (null) global default", () => {
-    const app = mockApp();
-    const lines = (role: "implementer" | "reviewer") => taskChoices(null, workedExample, role);
-    expect(resolveModel(app, "opencode", "task", lines("implementer"))).toBeNull();
-    expect(resolveModel(app, "opencode", "review", lines("reviewer"))).toBeNull();
-    expect(resolveSmallModel(app, "opencode", { body: workedExample })).toBeNull();
+  it("has no Model: directive, so the worker resolves to the (null) global default", () => {
+    const lines = workerChoices(null, workedExample);
+    expect(resolveModel(mockApp(), "opencode", "task", lines)).toBeNull();
   });
 });
 
@@ -109,8 +102,6 @@ const DIRECTIVE_PATTERNS = [
   { name: "Agent:", re: /^\s*Agent:\s*(\S+)\s*$/im },
   { name: "ReviewAgent:", re: /^\s*ReviewAgent:\s*(\S+)\s*$/im },
   { name: "Model:", re: /^\s*Model:\s*(\S+)\s*$/im },
-  { name: "Reviewer-Model:", re: /^\s*Reviewer-Model:\s*(\S+)\s*$/im },
-  { name: "SmallModel:", re: /^\s*SmallModel:\s*(\S+)\s*$/im },
   { name: "Platform:", re: /^\s*Platform:\s*(\S+)\s*$/im },
   { name: "Host:", re: /^\s*Host:\s*(\S+)\s*$/im },
   { name: "Capability:", re: /^\s*Capability:\s*(\S+)\s*$/im },
@@ -124,7 +115,7 @@ function countDirectiveLines(text: string, re: RegExp): number {
 
 describe("taskmaster-issues skill — SKILL.md's own prose never doubles as a directive", () => {
   // Mirrors task-prompt.test.ts's "directive-line collisions" guard on the
-  // preamble text, extended to all ten directives this skill documents.
+  // preamble text, extended to all eight directives this skill documents.
   // Not a live hazard (nothing parses SKILL.md), but a skill that
   // illustrates a directive on its own line would be teaching the wrong
   // lesson about what "on its own line" means.
@@ -193,8 +184,6 @@ describe("taskmaster-issues skill — worked-example.md carries exactly its two 
     "Agent:": 1,
     "ReviewAgent:": 1,
     "Model:": 0,
-    "Reviewer-Model:": 0,
-    "SmallModel:": 0,
     "Platform:": 0,
     "Host:": 0,
     "Capability:": 0,
@@ -273,12 +262,6 @@ describe("taskmaster-issues skill — documented matching rules hold against the
         projectDefaultReviewAgent: "claude",
       }),
     ).toBeNull();
-  });
-
-  it("Reviewer-Model: falls back to Model: when absent", () => {
-    const lines = taskChoices(null, "Model: anthropic/claude-sonnet-4-5", "reviewer");
-    const command = resolveModel(mockApp(), "opencode", "review", lines);
-    expect(command).toBe("anthropic/claude-sonnet-4-5");
   });
 
   it("a directive inside a fenced code block is ignored", () => {

@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` DROP COLUMN `small_model_override`;

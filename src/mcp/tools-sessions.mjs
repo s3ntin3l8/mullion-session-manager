@@ -162,7 +162,8 @@ const spawnChildSession = {
       model: {
         type: "string",
         description:
-          "Optional model override for the child session: opencode's provider/model, or " +
+          "Optional model override for the child session: a tier (max, high, medium or low; " +
+          "see list_spawn_models), opencode's provider/model, or " +
           "the bare --model value for a Claude Code, Codex, agy, mcode or grok command. When omitted " +
           "and parentSessionId is set, inherits the parent session's model (opencode only). " +
           "Ignored for any other command. An invalid value is rejected.",
@@ -257,6 +258,8 @@ const listSpawnModels = {
   name: "list_spawn_models",
   description:
     "List the models this session can pass as model or smallModel to spawn_child_session. " +
+    "Each row's 'tiers' gives the model that max, high, medium and low mean for that agent; " +
+    "a tier can be passed as model. " +
     "The lists describe the primary host's CLIs, not a remote agent host. An agent whose CLI " +
     "is missing is reported with error set, and the call still succeeds. Optional agent " +
     "filter: claude, codex, opencode, agy, mcode or grok.",

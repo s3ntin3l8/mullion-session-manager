@@ -14,6 +14,11 @@ vi.mock("../../src/services/opencode-models.js", () => ({
   listCodexModels: vi.fn(async () => ["cx"]),
   listGrokModels: vi.fn(async () => ["gk"]),
 }));
+vi.mock("../../src/services/settings.js", () => ({
+  getStoredSettings: () => ({
+    models: { tiers: { claude: { max: "fable", high: "opus" } }, steps: {} },
+  }),
+}));
 vi.mock("../../src/services/mcode-models.js", () => ({
   listMcodeModels: vi.fn(async () => {
     throw new Error("mcode blew up");
@@ -73,6 +78,7 @@ describe("models.list (issue #3977)", () => {
       models: expect.arrayContaining(["opus", "sonnet"]),
     });
     expect(claude?.smallModels).toEqual(["claude-haiku-5-5"]);
+    expect(claude).toMatchObject({ tiers: { max: "fable", high: "opus", medium: null } });
     expect(result.agents.find((row) => row.agent === "opencode")).toMatchObject({
       source: "cli",
       models: ["oc"],

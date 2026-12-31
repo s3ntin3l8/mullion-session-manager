@@ -366,7 +366,7 @@ export type BatchRequest =
   | { kind: "unclaim" | "backlog" | "ready" | "retry" | "archive" | "doNext" | "undoNext" }
   | { kind: "worker"; agent: string | null }
   | { kind: "reviewer"; reviewAgent: string | null }
-  | { kind: "model"; patch: { model?: string | null; smallModel?: string | null } }
+  | { kind: "model"; patch: { model?: string | null } }
   | { kind: "host"; hostOverride: string | null };
 
 /** Every action but Claim and Bottom of queue: one request per task. */

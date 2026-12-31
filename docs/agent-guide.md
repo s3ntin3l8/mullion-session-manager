@@ -475,7 +475,7 @@ It needs your agent to accept prompt delivery (Claude Code, Codex, opencode and 
 do) and can be turned off in Settings → Sessions (`sessions.notifyParentOnChildFinish`).
 
 **Model overrides.** `model` (MCP) / `--model` (CLI) sets the child's model:
-opencode's own `provider/model` string, or the bare `--model` value for a
+a tier (`max`, `high`, `medium`, `low`), opencode's own `provider/model` string, or the bare `--model` value for a
 Claude Code, Codex, or agy command — an invalid value is rejected rather
 than silently ignored. Discover the values this primary host can actually
 spawn with `list_spawn_models` (MCP) or `mullion models` (`models.list`);

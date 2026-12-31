@@ -66,6 +66,7 @@ const SESSION_SPAWN_CHILD_SPEC = {
   // here, not appended to `--command`.
   "initial-prompt": "string",
   "request-id": "string",
+  model: "string",
 };
 const SESSION_KILL_SPEC = { cascade: "string" };
 const SESSION_CHILDREN_SPEC = { status: "string", compact: "boolean", alive: "boolean" };
@@ -389,6 +390,7 @@ const sessionCommands = {
     if (flags.platform !== undefined) body.targetPlatform = flags.platform;
     if (flags.isolate === true) body.isolate = true;
     if (flags.part !== undefined) body.part = flags.part;
+    if (flags.model !== undefined) body.model = flags.model;
     if (flags.kind !== undefined) body.kind = flags.kind;
     if (flags["skip-permissions"] === true) body.skipPermissions = true;
     if (flags["initial-prompt"] !== undefined) body.seedPrompt = flags["initial-prompt"];

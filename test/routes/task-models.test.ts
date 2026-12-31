@@ -48,32 +48,28 @@ describe("PATCH /api/tasks/:id task-level models (#2491)", () => {
   const patch = (app: Awaited<ReturnType<typeof buildApp>>, id: number, payload: object) =>
     app.inject({ method: "PATCH", url: `/api/tasks/${id}`, payload });
 
-  it("stores model, smallModel and reviewerModel and clears them with null", async () => {
+  it("stores model and reviewerModel and clears them with null", async () => {
     const { app, id } = await setup("/tmp/task-models-1", {
       agent: "opencode",
       reviewAgent: "claude",
     });
     const res = await patch(app, id, {
       model: "anthropic/claude-opus-4-5",
-      smallModel: "anthropic/claude-haiku-4-5",
       reviewerModel: "claude-sonnet-4-5",
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       modelOverride: "anthropic/claude-opus-4-5",
-      smallModelOverride: "anthropic/claude-haiku-4-5",
       reviewerModel: "claude-sonnet-4-5",
       // The resolved record is untouched by a user choice.
       model: null,
     });
     const cleared = await patch(app, id, {
       model: null,
-      smallModel: null,
       reviewerModel: null,
     });
     expect(cleared.json()).toMatchObject({
       modelOverride: null,
-      smallModelOverride: null,
       reviewerModel: null,
     });
     await app.close();
@@ -96,13 +92,21 @@ describe("PATCH /api/tasks/:id task-level models (#2491)", () => {
     await app.close();
   });
 
-  it("400s on a smallModel for a worker without one, and on a reviewerModel with no CLI reviewer", async () => {
+  it("400s on a reviewerModel with no CLI reviewer", async () => {
     const { app, id } = await setup("/tmp/task-models-4", {
       agent: "codex",
       reviewAgent: "none",
     });
-    expect((await patch(app, id, { smallModel: "gpt-5-mini" })).statusCode).toBe(400);
     expect((await patch(app, id, { reviewerModel: "gpt-5" })).statusCode).toBe(400);
+    await app.close();
+  });
+
+  it("takes a tier on any CLI, pins no agent with it and keeps it across a change", async () => {
+    const { app, id } = await setup("/tmp/task-models-tier", { body: "Agent: opencode" });
+    const res = await patch(app, id, { model: "High" });
+    expect(res.json()).toMatchObject({ agent: null, modelOverride: "high" });
+    const moved = await patch(app, id, { agent: "codex" });
+    expect(moved.json()).toMatchObject({ agent: "codex", modelOverride: "high" });
     await app.close();
   });
 

@@ -26,7 +26,7 @@ export function taskConfigEditRefusal(
   },
 ): TaskConfigEditRefusal | null {
   const worker = body.agent !== undefined;
-  const workerModels = body.model !== undefined || body.smallModel !== undefined;
+  const workerModels = body.model !== undefined;
   const reviewer = body.reviewAgent !== undefined;
   const reviewerModel = body.reviewerModel !== undefined;
   const host = body.hostOverride !== undefined;

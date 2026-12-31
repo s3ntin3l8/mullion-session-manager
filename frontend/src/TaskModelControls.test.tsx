@@ -27,7 +27,7 @@ vi.mock("./api/index.js", async (orig) => {
 });
 
 import { TaskModelControls } from "./TaskModelControls.js";
-import { defaultTaskModel } from "./models/defaultTaskModel.js";
+import { taskModelLabel } from "./models/defaultTaskModel.js";
 import { DEFAULT_MODEL_SETTINGS } from "../../src/shared/model-tiers.js";
 import {
   allDropdowns,
@@ -103,7 +103,7 @@ describe("TaskModelControls", () => {
     const provider = await screen.findByLabelText("Worker model provider");
     expect(
       allDropdowns().flatMap((f) =>
-        dropdownOptions(f).filter((o) => o.label === "Default (openrouter/foo)"),
+        dropdownOptions(f).filter((o) => o.label === "Default (Medium · openrouter/foo)"),
       ),
     ).toHaveLength(2);
     expect(dropdownValue(provider)).toBe("openrouter");
@@ -112,7 +112,7 @@ describe("TaskModelControls", () => {
   });
 
   it.each([
-    ["codex", "gpt-5-mini", "Default (gpt-5)"],
+    ["codex", "gpt-5-mini", "Default (Medium · gpt-5)"],
     ["agy", "gemini-3", "Default"],
     ["mcode", "minimax/m3", "Default"],
     ["grok", "grok-4.6", "Default"],
@@ -126,14 +126,22 @@ describe("TaskModelControls", () => {
     expect(onUpdate).toHaveBeenCalledWith({ model });
   });
 
-  it("claude offers Custom… and a small-model control; codex has no small model", async () => {
-    renderControls({ workerAgent: "claude" });
-    expect(await screen.findByLabelText("Small model")).toBeTruthy();
-    expect((await findDropdownsWithOption("Custom…")).length).toBeGreaterThan(0);
-    cleanup();
-    renderControls({ workerAgent: "codex" });
-    await screen.findByLabelText("Worker model");
-    expect(screen.queryByLabelText("Small model")).toBeNull();
+  it("lists the tiers before the exact models, on every CLI", async () => {
+    const onUpdate = renderControls({ workerAgent: "codex" });
+    await findDropdownsWithOption("gpt-5-mini");
+    const select = screen.getByLabelText("Worker model");
+    expect(dropdownOptions(select).map((o) => o.label)).toEqual([
+      "Default (Medium · gpt-5)",
+      "Max · gpt-5",
+      "High · gpt-5",
+      "Medium · gpt-5",
+      "Low · gpt-5",
+      "gpt-5",
+      "gpt-5-mini",
+      "Custom…",
+    ]);
+    pickDropdownOption(select, "high");
+    expect(onUpdate).toHaveBeenCalledWith({ model: "high" });
   });
 
   it("shows the reviewer model only for a CLI review agent", async () => {
@@ -180,26 +188,22 @@ describe("TaskModelControls", () => {
       section: "worker",
       variant: "sidebar",
     });
-    expect(screen.getByText("Small")).toBeInTheDocument();
+    expect(screen.getByText("Model")).toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Reviewer model" })).toBeNull();
   });
 });
 
-describe("defaultTaskModel", () => {
+describe("taskModelLabel", () => {
   const plain = { body: null, featureMode: false };
-  it("prefers the issue-body directive over the step's tier", () => {
-    const of = (body: string) => ({ body, featureMode: false });
-    expect(defaultTaskModel("codex", "implementer", of("Model: gpt-9"), settings)).toBe("gpt-9");
-    const both = of("Reviewer-Model: r1\nModel: m");
-    expect(defaultTaskModel("codex", "reviewer", both, settings)).toBe("r1");
-    expect(defaultTaskModel("claude-code", "small", of("SmallModel: s-1"), settings)).toBe("s-1");
+  it("lets the Model: line count for the worker only", () => {
+    const body = { body: "Model: gpt-9", featureMode: false };
+    expect(taskModelLabel("codex", "worker", body, settings)).toBe("gpt-9");
+    expect(taskModelLabel("codex", "reviewer", body, settings)).toBe("Medium · gpt-5");
   });
-  it("falls back to the tier of the role's step", () => {
-    expect(defaultTaskModel("claude-code", "small", plain, settings)).toBe("claude-haiku-5-5");
-    expect(defaultTaskModel("claude-code", "implementer", plain, settings)).toBe("opus");
+  it("names the tier of the role's step", () => {
+    expect(taskModelLabel("claude-code", "worker", plain, settings)).toBe("Medium · opus");
     const feature = { body: null, featureMode: true };
-    expect(defaultTaskModel("claude-code", "implementer", feature, settings)).toBe("fable");
-    expect(defaultTaskModel("codex", "reviewer", plain, settings)).toBe("gpt-5");
-    expect(defaultTaskModel("codex", "implementer", plain, null)).toBeNull();
+    expect(taskModelLabel("claude-code", "worker", feature, settings)).toBe("High · fable");
+    expect(taskModelLabel("codex", "worker", plain, null)).toBeNull();
   });
 });

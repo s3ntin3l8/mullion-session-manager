@@ -10,11 +10,11 @@ import {
 } from "../../src/services/hook-adapters/shared.js";
 import {
   DEFAULT_MODEL_SETTINGS,
-  directiveChoices,
+  modelLabel,
+  modelLineChoice,
   resolveStepModel,
   sanitizeModelSettings,
   withWholeModelTiers,
-  type ModelRole,
   type ModelSettings,
   type ModelTarget,
 } from "../../src/shared/model-tiers.js";
@@ -52,27 +52,40 @@ describe("resolveStepModel", () => {
     expect(resolveStepModel(models, "claude-code", target)).toBe(expected);
   });
 
-  const BODY = "Model: from-issue\nReviewer-Model: from-review\nSmallModel: claude-small-1";
+  const line = (value: string) => modelLineChoice(`Model: ${value}`)[1] ?? null;
 
-  it.each<
-    [string, AgentCliId, ModelTarget, ModelRole, string | null, string | null, string | null]
-  >([
-    ["the task's choice wins", "claude-code", "task", "implementer", "own-1", BODY, "own-1"],
-    ["then the Model: line", "claude-code", "task", "implementer", null, BODY, "from-issue"],
-    ["Reviewer-Model:", "claude-code", "review", "reviewer", null, BODY, "from-review"],
-    ["SmallModel:", "claude-code", "background", "small", null, BODY, "claude-small-1"],
-    ["an invalid choice", "claude-code", "task", "implementer", "a b", null, "m-medium"],
-    ["an alias as small model", "claude-code", "background", "small", "haiku", null, null],
-    ["opencode wants provider/model", "opencode", "task", "implementer", "x", null, "a/medium"],
-    ["opencode background", "opencode", "background", "small", null, null, "a/low"],
-    ["a CLI with no cells", "codex", "task", "implementer", null, null, null],
-  ])("%s", (_name, cli, target, role, own, body, expected) => {
+  it.each<[string, AgentCliId, ModelTarget, string | null, string | null, string | null]>([
+    ["the task's choice wins", "claude-code", "task", "own-1", line("opus"), "own-1"],
+    ["then the Model: line", "claude-code", "task", null, line("opus"), "opus"],
+    ["a tier line beats the step", "claude-code", "task", null, line("HIGH"), "m-high"],
+    ["on every CLI", "codex", "task", null, line("high"), "x-high"],
+    ["a tier choice beats an exact line", "claude-code", "task", "low", line("opus"), "m-low"],
+    ["and the orchestrator step", "claude-code", "orchestrator", "Max", null, "m-max"],
+    ["opencode takes a tier", "opencode", "task", "low", null, "a/low"],
+    ["an empty tier cell uses the next", "opencode", "task", "max", null, "a/medium"],
+    ["an invalid choice", "claude-code", "task", "a b", null, "m-medium"],
+    ["opencode wants provider/model", "opencode", "task", "x", null, "a/medium"],
+    ["opencode background", "opencode", "background", null, null, "a/low"],
+    ["a CLI with no cells", "grok", "task", "high", null, null],
+  ])("%s", (_name, cli, target, own, body, expected) => {
     const onInvalid = vi.fn();
-    const choices = [["own", own] as const, ...directiveChoices(body, role)];
-    const models = settings(target === "background" ? {} : FULL);
+    const models = settings(FULL);
+    models.tiers.codex = { high: "x-high" };
+    const choices = [["own", own] as const, ["line", body] as const];
     expect(resolveStepModel(models, cli, target, choices, onInvalid)).toBe(expected);
-    const rejected = own !== null && own !== expected;
+    const rejected = own === "a b" || own === "x";
     expect(onInvalid.mock.calls).toEqual(rejected ? [["own", own]] : []);
+  });
+
+  it.each<[string, string | null, string | undefined, string | null]>([
+    ["the step's tier", null, undefined, "Medium · m-medium"],
+    ["a chosen tier", "high", undefined, "High · m-high"],
+    ["an exact name alone", "m-medium", undefined, "m-medium"],
+    ["an invalid name falls to the step", "a b", undefined, "Medium · m-medium"],
+    ["a session on the tier's model", "high", "m-high", "High · m-high"],
+    ["a session on another model", null, "m-low", "m-low"],
+  ])("labels %s", (_name, own, ran, expected) => {
+    expect(modelLabel(settings(FULL), "claude-code", "task", [["own", own]], ran)).toBe(expected);
   });
 });
 

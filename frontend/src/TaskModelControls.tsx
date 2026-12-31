@@ -4,17 +4,18 @@ import { ErrorText } from "./ui/ErrorText.js";
 import { BotIcon } from "./ui/icons.js";
 import { ModelSelect } from "./settings/ModelPicker.js";
 import type { ModelOption } from "./settings/ModelPicker.js";
-import { CLAUDE_SMALL_MODELS, commandModelCli, useModelOptions } from "./models/modelCatalogs.js";
+import { commandModelCli, useModelOptions } from "./models/modelCatalogs.js";
 import type { ModelCli } from "./models/modelCatalogs.js";
 import type { AppSettings, Task } from "./api/index.js";
-import { defaultTaskModel } from "./models/defaultTaskModel.js";
-import type { ModelRole } from "../../src/shared/model-tiers.js";
+import { taskModelLabel, tierOptions, type TaskModelRole } from "./models/defaultTaskModel.js";
+import { tierOf } from "../../src/shared/model-tiers.js";
 
 // Issue #2491 — the task detail panel's model controls, next to the Agent and
 // Review agent dropdowns. The provider step exists only for opencode (its ids
 // are `provider/model`); for every other CLI the agent IS the provider, so only
 // the model dropdown shows. The first entry of each control is "Default
-// (<resolved>)", which clears the task-level choice.
+// (<resolved>)", which clears the task-level choice, then the four tiers, then
+// the exact models.
 
 function defaultLabel(resolved: string | null): string {
   return resolved ? `Default (${resolved})` : "Default";
@@ -28,8 +29,9 @@ function ModelField({
   aria,
   cli,
   role,
+  task,
+  settings,
   value,
-  resolved,
   onChange,
   sidebar,
 }: {
@@ -37,25 +39,27 @@ function ModelField({
   // Accessible name; stays unique when the visible label is shortened.
   aria: string;
   cli: ModelCli;
-  role: ModelRole;
+  role: TaskModelRole;
+  task: Task;
+  settings: AppSettings | null;
   value: string | null;
-  resolved: string | null;
   onChange: (value: string | null) => void;
   sidebar: boolean;
 }) {
   const catalog = useModelOptions(cli);
   // A pick of a provider with no model chosen yet has nowhere to live but here.
   const [pickedProvider, setPickedProvider] = useState<string | null>(null);
-  const small = role === "small";
-  const withProvider = cli === "opencode" && !small;
+  const withProvider = cli === "opencode";
+  const resolved = taskModelLabel(cli, role, task, settings);
+  const tiers = tierOptions(cli, settings);
+  const tier = tierOf(value);
 
-  let options: ModelOption[] = catalog.options;
+  let options: ModelOption[] = [...tiers, ...catalog.options];
   let allowCustom = catalog.allowCustom;
-  if (small && cli === "claude-code") options = CLAUDE_SMALL_MODELS;
 
-  const provider = withProvider ? (providerOf(value) ?? pickedProvider) : null;
+  const provider = withProvider && !tier ? (providerOf(value) ?? pickedProvider) : null;
   if (withProvider) {
-    options = options.filter((o) => providerOf(o.value) === provider);
+    options = catalog.options.filter((o) => providerOf(o.value) === provider);
     allowCustom = false;
   }
   const providers = withProvider
@@ -81,13 +85,19 @@ function ModelField({
         <Dropdown
           small={sidebar}
           ariaLabel={`${aria} provider`}
-          value={provider ?? ""}
+          value={tier ?? provider ?? ""}
           onChange={(p) => {
+            if (tierOf(p)) {
+              setPickedProvider(null);
+              onChange(p);
+              return;
+            }
             setPickedProvider(p === "" ? null : p);
             if (p === "" || providerOf(value) !== p) onChange(null);
           }}
           options={[
             { value: "", label: defaultLabel(resolved) },
+            ...tiers,
             ...providers.map((p) => ({ value: p, label: p })),
           ]}
         />
@@ -124,11 +134,7 @@ export function TaskModelControls({
   workerAgent: string;
   reviewerAgent: string | null;
   settings: AppSettings | null;
-  onUpdate: (patch: {
-    model?: string | null;
-    smallModel?: string | null;
-    reviewerModel?: string | null;
-  }) => Promise<unknown>;
+  onUpdate: (patch: { model?: string | null; reviewerModel?: string | null }) => Promise<unknown>;
   // Render only one role's fields (the sidebar groups Worker and Reviewer).
   section?: "worker" | "reviewer";
   // "sidebar": label in the sb-kv column, controls stretched to the cell.
@@ -149,7 +155,6 @@ export function TaskModelControls({
   const workerCli = section === "reviewer" ? null : commandModelCli(workerAgent);
   const reviewerCli =
     reviewerAgent === null || section === "worker" ? null : commandModelCli(reviewerAgent);
-  const smallCli = workerCli === "opencode" || workerCli === "claude-code" ? workerCli : null;
   if (workerCli === null && reviewerCli === null) return null;
   // `key` remounts a field when its CLI changes, dropping a stale provider pick.
   return (
@@ -160,23 +165,11 @@ export function TaskModelControls({
           label="Model"
           aria={`${workerWord} model`}
           cli={workerCli}
-          role="implementer"
+          role="worker"
+          task={task}
+          settings={settings}
           value={task.modelOverride ?? null}
-          resolved={defaultTaskModel(workerCli, "implementer", task, settings)}
           onChange={(v) => save({ model: v })}
-          sidebar={sidebar}
-        />
-      )}
-      {smallCli !== null && (
-        <ModelField
-          key={`small-${smallCli}`}
-          label={sidebar ? "Small" : "Small model"}
-          aria="Small model"
-          cli={smallCli}
-          role="small"
-          value={task.smallModelOverride ?? null}
-          resolved={defaultTaskModel(smallCli, "small", task, settings)}
-          onChange={(v) => save({ smallModel: v })}
           sidebar={sidebar}
         />
       )}
@@ -187,8 +180,9 @@ export function TaskModelControls({
           aria="Reviewer model"
           cli={reviewerCli}
           role="reviewer"
+          task={task}
+          settings={settings}
           value={task.reviewerModel ?? null}
-          resolved={defaultTaskModel(reviewerCli, "reviewer", task, settings)}
           onChange={(v) => save({ reviewerModel: v })}
           sidebar={sidebar}
         />

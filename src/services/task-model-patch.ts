@@ -7,34 +7,29 @@ import {
   resolveReviewAgentCommand,
   workerAgentPinned,
 } from "./task-agent-resolve.js";
-import { explicitModelError, resolveSmallModel } from "./task-model-resolve.js";
+import { tierOf } from "../shared/model-tiers.js";
+import { explicitModelError } from "./task-model-resolve.js";
 
 export interface TaskModelPatchBody {
   agent?: string | null;
   reviewAgent?: string | null;
   model?: string | null;
-  smallModel?: string | null;
   reviewerModel?: string | null;
 }
 
 // Issue #2491 — GET/PATCH /api/tasks wire shape for the task-level choices.
-// `model` / `smallModel` in a PATCH are stored as `modelOverride` /
-// `smallModelOverride`; the GET row carries the stored column names, because
-// `model` / `smallModel` there are the values RESOLVED at claim time.
+// `model` in a PATCH is stored as `modelOverride`; the GET row carries the
+// stored column name, because `model` there is the value RESOLVED at claim time.
 export const TASK_MODEL_COLUMNS = {
   modelOverride: tasks.modelOverride,
-  smallModelOverride: tasks.smallModelOverride,
   reviewerModel: tasks.reviewerModel,
 };
 export const TASK_MODEL_SCHEMA_PROPS = {
   model: { type: ["string", "null"], maxLength: 200 },
-  smallModel: { type: ["string", "null"], maxLength: 200 },
   reviewerModel: { type: ["string", "null"], maxLength: 200 },
 };
 export function hasModelFields(body: TaskModelPatchBody): boolean {
-  return (
-    body.model !== undefined || body.smallModel !== undefined || body.reviewerModel !== undefined
-  );
+  return body.model !== undefined || body.reviewerModel !== undefined;
 }
 
 // Issue #2491 — the model "family" a task-level model choice is bound to: the
@@ -43,7 +38,6 @@ export function hasModelFields(body: TaskModelPatchBody): boolean {
 export function modelFamily(command: string): string | null {
   return commandModelCli(command) ?? (commandIsOpencode(command) ? "opencode" : null);
 }
-const smallModelFamilies = new Set(["opencode", "claude-code"]);
 
 // Issue #2491 — validate the task-level model fields of a PATCH against the
 // EFFECTIVE agents (the PATCHed value, else the stored one, then the usual
@@ -51,7 +45,7 @@ const smallModelFamilies = new Set(["opencode", "claude-code"]);
 // A choice is bound to an agent FAMILY (claude-code / codex / agy / mcode /
 // opencode): `validateCliModel` is only a charset check, so it cannot tell
 // an opencode `provider/model` from a codex model name — a family change
-// clears the choice instead of revalidating it.
+// clears an exact name instead of revalidating it. A tier fits every CLI.
 export function resolveTaskModelPatch(
   app: FastifyInstance,
   existing: typeof tasks.$inferSelect,
@@ -80,8 +74,7 @@ export function resolveTaskModelPatch(
 
   const patch: Partial<typeof tasks.$inferInsert> = {};
   const settle = (
-    field: "model" | "smallModel",
-    column: "modelOverride" | "smallModelOverride" | "reviewerModel",
+    column: "modelOverride" | "reviewerModel",
     given: string | null | undefined,
     stored: string | null,
     oldCommand: string | null,
@@ -96,12 +89,12 @@ export function resolveTaskModelPatch(
       if (newCommand === null || modelFamily(newCommand) === null) {
         return `${label} cannot be set: the ${column === "reviewerModel" ? "review agent" : "agent"} has no model selection`;
       }
-      if (field === "smallModel" && !smallModelFamilies.has(modelFamily(newCommand) ?? "")) {
-        return `${label} cannot be set: only opencode and claude workers take a small model`;
-      }
-      const error = explicitModelError(newCommand, field, given);
+      const tier = tierOf(given);
+      const error = tier ? null : explicitModelError(newCommand, "model", given);
       if (error) return error;
-      patch[column] = given;
+      patch[column] = tier ?? given;
+      // A tier follows the agent, so it pins none.
+      if (tier) return null;
       // The choice was validated against the agent that will run (body /
       // project / install tier when the column is unset). Pin that agent into
       // the column so a later drift of those tiers cannot silently drop the
@@ -116,38 +109,19 @@ export function resolveTaskModelPatch(
       }
       return null;
     }
-    if (stored === null) return null;
+    if (stored === null || tierOf(stored)) return null;
     const family = newCommand === null ? null : modelFamily(newCommand);
     const sameFamily =
       oldCommand !== null &&
       newCommand !== null &&
       modelFamily(oldCommand) === family &&
-      family !== null &&
-      (field === "model" || smallModelFamilies.has(family));
+      family !== null;
     if (!sameFamily) patch[column] = null;
     return null;
   };
   const error =
+    settle("modelOverride", body.model, existing.modelOverride, oldWorker, newWorker, "model") ??
     settle(
-      "model",
-      "modelOverride",
-      body.model,
-      existing.modelOverride,
-      oldWorker,
-      newWorker,
-      "model",
-    ) ??
-    settle(
-      "smallModel",
-      "smallModelOverride",
-      body.smallModel,
-      existing.smallModelOverride,
-      oldWorker,
-      newWorker,
-      "smallModel",
-    ) ??
-    settle(
-      "model",
       "reviewerModel",
       body.reviewerModel,
       existing.reviewerModel,
@@ -156,27 +130,6 @@ export function resolveTaskModelPatch(
       "reviewerModel",
     );
   return error ? { error } : { patch };
-}
-
-// Issue #2491 — the reviewer's small model. The user's small-model choice was
-// validated against the WORKER's CLI only, so it reaches the reviewer only
-// when both run the same family (an opencode `anthropic/claude-haiku-4-5`
-// handed to a claude reviewer would become ANTHROPIC_DEFAULT_HAIKU_MODEL —
-// #2032). `task.smallModel` is the worker's resolved record, never used here.
-export function resolveReviewerSmallModel(
-  app: FastifyInstance,
-  task: { agentCommand: string | null; smallModelOverride: string | null; body: string | null },
-  reviewCommand: string,
-): string | undefined {
-  const family = modelFamily(reviewCommand);
-  const sameFamily =
-    task.agentCommand !== null && modelFamily(task.agentCommand) === family && family !== null;
-  return (
-    resolveSmallModel(app, reviewCommand, {
-      smallModelOverride: sameFamily ? task.smallModelOverride : null,
-      body: task.body,
-    }) ?? undefined
-  );
 }
 
 // Issue #2491 — the task-level model columns a claim/retry-time agent change
@@ -207,7 +160,8 @@ export function agentChangeModelClears(
   const effectiveAgent = opts.agent !== undefined ? opts.agent : task.agent;
   if (
     task.agentCommand !== null &&
-    (task.modelOverride || task.smallModelOverride) &&
+    task.modelOverride &&
+    !tierOf(task.modelOverride) &&
     !workerAgentPinned(effectiveAgent)
   ) {
     const next = resolveAgentCommand(app, {
@@ -215,10 +169,7 @@ export function agentChangeModelClears(
       issueBody: task.body,
       projectDefaultAgent: project.defaultAgent,
     });
-    if (modelFamily(next) !== modelFamily(task.agentCommand)) {
-      if (task.modelOverride) patch.modelOverride = null;
-      if (task.smallModelOverride) patch.smallModelOverride = null;
-    }
+    if (modelFamily(next) !== modelFamily(task.agentCommand)) patch.modelOverride = null;
   }
   return patch;
 }

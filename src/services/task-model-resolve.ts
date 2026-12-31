@@ -4,10 +4,9 @@ import { getStoredSettings } from "./settings.js";
 import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
 import type { AgentCliId } from "../shared/agent-clis.js";
 import {
-  directiveChoices,
+  modelLineChoice,
   resolveStepModel,
   type ModelChoice,
-  type ModelRole,
   type ModelTarget,
 } from "../shared/model-tiers.js";
 import {
@@ -79,16 +78,9 @@ export function resolveModel(
   });
 }
 
-/** A task's own choice, then its issue's lines for this role. */
-export function taskChoices(
-  own: string | null | undefined,
-  body: string | null,
-  role: ModelRole,
-): ModelChoice[] {
-  return [
-    ["task's model", own],
-    ...directiveChoices(body === null ? null : stripFencedCode(body), role),
-  ];
+/** A task's own choice, then its issue's `Model:` line. */
+export function workerChoices(own: string | null | undefined, body: string | null): ModelChoice[] {
+  return [["task's model", own], modelLineChoice(body === null ? null : stripFencedCode(body))];
 }
 
 /**
@@ -171,19 +163,14 @@ export function resolveWorkerModel(
     : reason && REPAIR_ROUNDS.includes(reason)
       ? "repair"
       : "task";
-  return resolveModel(app, cli, step, taskChoices(task.modelOverride, task.body, "implementer"));
+  return resolveModel(app, cli, step, workerChoices(task.modelOverride, task.body));
 }
 
 /** The small (background) model: only Claude Code and opencode have one. */
-export function resolveSmallModel(
-  app: FastifyInstance,
-  command: string,
-  task: { smallModelOverride?: string | null; body: string | null },
-): string | null {
+export function resolveSmallModel(app: FastifyInstance, command: string): string | null {
   const cli = modelCliOf(command);
   if (cli !== "claude-code" && cli !== "opencode") return null;
-  const choices = taskChoices(task.smallModelOverride, task.body, "small");
-  return resolveModel(app, cli, "background", choices);
+  return resolveModel(app, cli, "background");
 }
 
 /**
@@ -197,13 +184,13 @@ export function resolveSmallModel(
 export function resolveWorkerSpawnModels(
   app: FastifyInstance,
   command: string,
-  task: Pick<typeof tasks.$inferSelect, "modelOverride" | "smallModelOverride" | "body"> & {
+  task: Pick<typeof tasks.$inferSelect, "modelOverride" | "body"> & {
     featureMode?: boolean | null;
   },
   reason?: WorkerRoundReason | null,
 ): { model: string | undefined; smallModel: string | undefined } {
   return {
     model: resolveWorkerModel(app, command, task, reason) ?? undefined,
-    smallModel: resolveSmallModel(app, command, task) ?? undefined,
+    smallModel: resolveSmallModel(app, command) ?? undefined,
   };
 }

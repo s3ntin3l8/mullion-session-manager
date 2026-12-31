@@ -6,7 +6,8 @@
 
 import { PLACEMENT_PLATFORMS } from "../shared/constants.js";
 import { KNOWN_AGENTS } from "./agent-detect.js";
-import { validateClaudeSmallModel, validateCliModel } from "./hook-adapters/shared.js";
+import { validateCliModel } from "./hook-adapters/shared.js";
+import { tierOf } from "../shared/model-tiers.js";
 import { hasManualDirective, stripFencedCode } from "./issue-body-directives.js";
 import { HERMES_REVIEW_AGENT, issueDirectiveNames } from "./task-agent-resolve.js";
 import { validateModel } from "./task-model-resolve.js";
@@ -56,7 +57,7 @@ function directiveProblem(
   agents: { agent: string | null; reviewAgent: string | null },
 ): string | null {
   if (/\s/.test(value)) return "the value can't contain spaces or a trailing comment";
-  const role = key === "reviewer-model" ? agents.reviewAgent : agents.agent;
+  const role = agents.agent;
   switch (key) {
     case "agent":
       return isKnownAgent(value) ? null : `expected one of ${KNOWN_AGENTS.join(", ")} (lower-case)`;
@@ -65,7 +66,7 @@ function directiveProblem(
         ? null
         : `expected one of ${KNOWN_AGENTS.join(", ")}, ${HERMES_REVIEW_AGENT} or none (lower-case)`;
     case "model":
-    case "reviewer-model":
+      if (tierOf(value)) return null;
       if (role === "opencode") {
         return validateModel(value) ? null : "opencode needs a provider/model value";
       }
@@ -74,11 +75,6 @@ function directiveProblem(
       return validateCliModel(value) || (role === null && validateModel(value))
         ? null
         : "not a valid model name";
-    case "smallmodel":
-      if (role === "opencode") {
-        return validateModel(value) ? null : "opencode needs a provider/model value";
-      }
-      return validateClaudeSmallModel(value) ? null : "expected a full model id, not an alias";
     case "platform":
       return (PLACEMENT_PLATFORMS as readonly string[]).includes(value.toLowerCase())
         ? null
@@ -109,11 +105,15 @@ function lintDirectives(body: string): IssueLintFinding[] {
     if (match === null) continue;
     const value = match[2].trim();
     if (value === "") continue;
-    const problem = directiveProblem(match[1].toLowerCase(), value, agents);
+    const key = match[1].toLowerCase();
+    const removed = key === "reviewer-model" || key === "smallmodel";
+    const problem = removed
+      ? "Mullion no longer reads this line"
+      : directiveProblem(key, value, agents);
     if (problem === null) continue;
     findings.push({
       rule: "directive",
-      severity: "error",
+      severity: removed ? "warning" : "error",
       message: `\`${line.trim().slice(0, 120)}\` does nothing: ${problem}.`,
     });
   }
