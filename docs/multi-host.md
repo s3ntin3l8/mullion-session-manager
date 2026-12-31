@@ -2693,15 +2693,10 @@ usual re-attach scrollback replay / events replay snapshot resynchronizes it.
   re-seed (reject / review-feedback) binds the task to it and does not re-seed while
   it is alive; the auto-rebase worker records its rebase CAS and attempt count; a branch
   preview binds it; a Docker stack action returns it as `reused: true`.
-  A Task Master re-seed adopted this way is re-checked on each reconcile tick
-  (in memory; a primary restart forgets it): once a 30 s boot grace has passed and
-  the session can be typed into, the seed is looked for in its output. A seed that
-  is not on screen (scrolled off, or collapsed by the TUI to a "pasted text"
-  placeholder) is then looked for among the **user turns of the session's
-  transcript**; only when that does not show it either, or the agent keeps no
-  transcript, is it typed into that same session. It never spawns a second session. An
-  auto-rebase worker whose rebase CAS is lost is killed, whether its spawn was
-  clean or adopted after an unknown outcome.
+  A Task Master re-seed adopted this way is not re-checked: a worker that
+  started without its prompt is flagged `worker-not-started` and fails at the
+  budget. An auto-rebase worker whose rebase CAS is lost is killed, whether its
+  spawn was clean or adopted after an unknown outcome.
   A **prompt** (`sessions.prompt`, and message delivery) lost mid-request replies
   with an explicit "may have been delivered (outcome unknown)" error, never "the
   host is unreachable", and is not retried: the calling agent should read the

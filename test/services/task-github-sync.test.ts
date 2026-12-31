@@ -62,6 +62,7 @@ const {
 } = await import("../../src/services/task-github-sync.js");
 const { eq, inArray } = await import("drizzle-orm");
 const { execFileSync } = await import("node:child_process");
+const { getDiffStats } = await import("../../src/services/git-diff.js");
 const { gitEnv } = await import("../../src/services/git-env.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-github-sync-test-${process.pid}.db`);
@@ -509,6 +510,10 @@ describe("task-github-sync", () => {
       fs.writeFileSync(path.join(cwd, "d.txt"), "d\n");
       git(["add", "-A"]);
       git(["commit", "-m", "work", "--no-verify"]);
+      // A saved answer from before the last edit must not be what is reported.
+      await getDiffStats(cwd, baseSha);
+      fs.appendFileSync(path.join(cwd, "a.txt"), "e\n");
+      git(["commit", "-am", "more", "--no-verify"]);
 
       const result = await computeTaskDiffStat(
         app,
@@ -516,7 +521,7 @@ describe("task-github-sync", () => {
         project,
       );
 
-      expect(result).toEqual({ filesChanged: 2, insertions: 3, deletions: 0, workflowFiles: [] });
+      expect(result).toEqual({ filesChanged: 2, insertions: 4, deletions: 0, workflowFiles: [] });
       fs.rmSync(cwd, { recursive: true, force: true });
     });
 

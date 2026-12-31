@@ -27,6 +27,7 @@ const { buildApp } = await import("../../src/app.js");
 const { gitEnv } = await import("../../src/services/git-env.js");
 const { getGitStatus, dropSavedGitReads } = await import("../../src/services/git-status.js");
 const { getDiffStats } = await import("../../src/services/git-diff.js");
+const { createGitClient } = await import("../../src/services/remote-host-git.js");
 
 const statusRuns = () => gitRuns.filter((args) => args.includes("status")).length;
 const diffRuns = () => gitRuns.filter((args) => args.includes("--numstat")).length;
@@ -120,6 +121,29 @@ describe("saved git reads", () => {
     dropSavedGitReads();
     await Promise.all([cached(), fresh()]);
     expect(runs()).toBe(3);
+  });
+
+  it("reuses diff counts for 15 seconds, then runs git again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const clean = await getDiffStats(cwd);
+    fs.writeFileSync(path.join(cwd, "a.txt"), "a\nb\n");
+
+    vi.setSystemTime(Date.now() + 14_000);
+    expect(await getDiffStats(cwd)).toEqual(clean);
+
+    vi.setSystemTime(Date.now() + 1_001);
+    expect(await getDiffStats(cwd)).toMatchObject({ insertions: 1 });
+  });
+
+  it("a drop retires a saved answer from a remote host", async () => {
+    const request = vi.fn(async () => ({ isRepo: true, status: null }));
+    const remote = createGitClient({ request: request as never });
+    await remote.status(cwd);
+    await remote.status(cwd);
+    expect(request).toHaveBeenCalledTimes(1);
+    dropSavedGitReads();
+    await remote.status(cwd);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("a run overtaken by a drop does not save its answer", async () => {
