@@ -67,7 +67,6 @@ describe("PATCH /api/tasks/:id reviewer after the claim (#4624)", () => {
   it.each([
     ["agent", { agent: "codex" }, "agents"],
     ["model", { model: "opus" }, "models"],
-    ["smallModel", { smallModel: "claude-haiku-5-5" }, "models"],
     ["hostOverride", { hostOverride: "local" }, "the host"],
   ])("refuses a request that also carries %s, storing nothing", async (_field, extra, what) => {
     const { app, task } = await taskWith({ status: "reviewing" });

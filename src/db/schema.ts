@@ -1697,7 +1697,6 @@ export const tasks = sqliteTable(
     // directive, project and install defaults. `reviewerModel` is the same
     // choice for the review agent (it has no resolved-record twin).
     modelOverride: text("model_override"),
-    smallModelOverride: text("small_model_override"),
     reviewerModel: text("reviewer_model"),
     // Issue #1954 — where the task REQUIRES its worker to run: the `Platform:`
     // / `Host:` directives of the issue body, resolved at dispatch and stored

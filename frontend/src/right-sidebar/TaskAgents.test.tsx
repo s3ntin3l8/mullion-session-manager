@@ -85,7 +85,7 @@ describe("TaskAgents", () => {
       },
     };
     const { container, rerender } = render(<TaskAgents task={task({})} />);
-    expect(container.textContent).toContain("claude · sonnet");
+    expect(container.textContent).toContain("claude · Medium · sonnet");
     const started = { status: "in_progress" as const, sessionId: 5, workerRoundModel: "opus" };
     rerender(<TaskAgents task={task({ ...started, featureMode: true })} />);
     expect(container.textContent).toContain("claude · opus");

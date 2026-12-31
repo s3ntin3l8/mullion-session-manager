@@ -576,8 +576,7 @@ export interface Session {
   // `Model:` directive, the global default, or null when unset/irrelevant.
   model?: string | null;
   // Issue #958 — same shape as `model` above, for opencode's `small_model`
-  // config key. Resolved from the task issue body's `SmallModel:` directive,
-  // the global default, or null.
+  // config key. Resolved from the Low tier, or null.
   smallModel?: string | null;
   cwd: string | null;
   // Issue #822 — extra env vars this session was launched with (a dock

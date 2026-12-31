@@ -49,7 +49,6 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { retryTask } = await import("../helpers/retry-task.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
-const { resolveReviewerSmallModel } = await import("../../src/services/task-model-patch.js");
 const { createWorktree, removeWorktreeIfClean } =
   await import("../../src/services/git-worktree.js");
 
@@ -159,13 +158,12 @@ describe("retryTask task-level model (#2491)", () => {
         agent: null,
         agentCommand: "opencode",
         modelOverride: "openrouter/foo",
-        smallModelOverride: "openrouter/bar",
         body: "Do X.\n\nAgent: codex\n",
       })
       .where(eq(tasks.id, bodyDrift))
       .run();
     expect((await retryTask(app, bodyDrift)).ok).toBe(true);
-    expect(load(bodyDrift)).toMatchObject({ modelOverride: null, smallModelOverride: null });
+    expect(load(bodyDrift)).toMatchObject({ modelOverride: null });
 
     // Same family as the last run: a body `Agent:` that still matches
     // `agentCommand` leaves the override alone.
@@ -195,25 +193,6 @@ describe("retryTask task-level model (#2491)", () => {
     expect(load(changed)).toMatchObject({ agent: "codex", modelOverride: null });
 
     fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
-  });
-
-  it("resolveReviewerSmallModel only passes a small model to a same-family reviewer", async () => {
-    const app = await buildApp();
-    const task = (agentCommand: string | null, smallModelOverride: string | null) => ({
-      agentCommand,
-      smallModelOverride,
-      body: null,
-    });
-    const oc = task("opencode", "anthropic/claude-haiku-4-5");
-    expect(resolveReviewerSmallModel(app, oc, "claude")).toBeUndefined();
-    expect(resolveReviewerSmallModel(app, oc, "opencode")).toBe("anthropic/claude-haiku-4-5");
-    expect(resolveReviewerSmallModel(app, task("claude", "claude-haiku-5-5"), "claude")).toBe(
-      "claude-haiku-5-5",
-    );
-    expect(
-      resolveReviewerSmallModel(app, task(null, "claude-haiku-5-5"), "claude"),
-    ).toBeUndefined();
     await app.close();
   });
 });

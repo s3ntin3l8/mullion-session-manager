@@ -44,6 +44,11 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
 
 export const cliBin = (cli: AgentCliId): string => AGENT_CLIS.find(({ id }) => id === cli)!.bin;
 
+/** The tier a choice names, in any case, or null for an exact model name. */
+export function tierOf(value: string | null | undefined): ModelTier | null {
+  return MODEL_TIERS.find((t) => t === value?.toLowerCase()) ?? null;
+}
+
 // ---- Model names ----
 
 /** The CLIs other than opencode take bare names (`sonnet`, `gpt-5`,
@@ -110,8 +115,9 @@ function targetTiers(steps: ModelSteps, target: ModelTarget): ModelTier[] {
 
 /**
  * The model for one start: the first valid of `choices` (a task's own choice,
- * then its issue lines), else the step's tier. `null` = pass nothing. An
- * invalid value is reported and skipped.
+ * then its issue line), else the step's tier. A choice that names a tier uses
+ * that tier instead of the step's. `null` = pass nothing. An invalid value is
+ * reported and skipped.
  */
 export function resolveStepModel(
   models: ModelSettings,
@@ -121,15 +127,25 @@ export function resolveStepModel(
   onInvalid?: (source: string, value: string) => void,
 ): string | null {
   const fullIdOnly = target === "background" && cli === "claude-code";
+  // A tier name is never a model name, so none reaches a CLI.
   const accepts = (value: string) =>
-    isValidModel(cli, value) && !(fullIdOnly && isClaudeModelAlias(value));
+    isValidModel(cli, value) &&
+    tierOf(value) === null &&
+    !(fullIdOnly && isClaudeModelAlias(value));
+  let tiers = targetTiers(models.steps, target);
   for (const [source, value] of choices) {
     if (!value) continue;
+    // Before the name check: opencode's wants a `provider/model`.
+    const chosen = tierOf(value);
+    if (chosen) {
+      tiers = FALLBACK[chosen];
+      break;
+    }
     if (accepts(value)) return value;
     onInvalid?.(source, value);
   }
   const cells = models.tiers[cliBin(cli)] ?? {};
-  for (const tier of targetTiers(models.steps, target)) {
+  for (const tier of tiers) {
     const value = cells[tier];
     if (!value) continue;
     if (accepts(value)) return value;
@@ -141,27 +157,31 @@ export function resolveStepModel(
   return null;
 }
 
-export type ModelRole = "implementer" | "reviewer" | "small";
+/**
+ * "High · opus" for a tier, the name alone for an exact model. `ran` is the
+ * model a session was seen to run on; the tier is named only while it still
+ * means that model. `null` = nothing to show.
+ */
+export function modelLabel(
+  models: ModelSettings,
+  cli: AgentCliId,
+  target: ModelTarget,
+  choices: readonly ModelChoice[] = [],
+  ran?: string,
+): string | null {
+  const model = ran ?? resolveStepModel(models, cli, target, choices);
+  const chosen = choices.find(([, value]) => value)?.[1];
+  const picked = tierOf(chosen);
+  const tier = picked ?? (chosen === model ? null : targetTiers(models.steps, target)[0]);
+  if (!tier || resolveStepModel(models, cli, target, [["", tier]]) !== model) return model;
+  if (model === null) return picked && TIER_LABELS[picked];
+  return `${TIER_LABELS[tier]} · ${model}`;
+}
 
-const DIRECTIVES = {
-  Model: /^\s*Model:\s*(\S+)\s*$/im,
-  "Reviewer-Model": /^\s*Reviewer-Model:\s*(\S+)\s*$/im,
-  SmallModel: /^\s*SmallModel:\s*(\S+)\s*$/im,
-};
-
-/** The issue body's model lines that count for a role, in order. */
-export function directiveChoices(body: string | null, role: ModelRole): ModelChoice[] {
-  const names = (
-    {
-      implementer: ["Model"],
-      reviewer: ["Reviewer-Model", "Model"],
-      small: ["SmallModel"],
-    } as const
-  )[role];
-  return names.map((name) => [
-    `issue body's ${name}: line`,
-    body === null ? null : DIRECTIVES[name].exec(body)?.[1],
-  ]);
+/** The issue body's `Model:` line. It counts for the worker only. */
+export function modelLineChoice(body: string | null): ModelChoice {
+  const value = body === null ? null : /^\s*Model:\s*(\S+)\s*$/im.exec(body)?.[1];
+  return ["issue body's Model: line", value];
 }
 
 // ---- Stored settings ----

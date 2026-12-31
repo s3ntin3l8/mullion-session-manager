@@ -20,8 +20,7 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { clearConflictHold, holdConflictingReview, resolveReviewCi } from "./task-review-gate.js";
 import { canSpawnReviewer } from "./task-approval-state.js";
 import { resolveReviewAgentCommand } from "./task-agent-resolve.js";
-import { modelCliOf, resolveModel, taskChoices } from "./task-model-resolve.js";
-import { resolveReviewerSmallModel } from "./task-model-patch.js";
+import { modelCliOf, resolveModel, resolveSmallModel } from "./task-model-resolve.js";
 import { spawnReviewAgentNow } from "./task-review-spawn.js";
 import { REVIEW_SPAWN_CLAIM_STALE_MS, reviewerChoiceUnchanged } from "./task-reviewer-choice.js";
 import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task-auto-rebase.js";
@@ -216,13 +215,10 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           const reviewModel =
             reviewCli === null
               ? undefined
-              : (resolveModel(
-                  app,
-                  reviewCli,
-                  "review",
-                  taskChoices(task.reviewerModel, task.body, "reviewer"),
-                ) ?? undefined);
-          const reviewSmallModel = resolveReviewerSmallModel(app, task, reviewCommand);
+              : (resolveModel(app, reviewCli, "review", [
+                  ["task's reviewer model", task.reviewerModel],
+                ]) ?? undefined);
+          const reviewSmallModel = resolveSmallModel(app, reviewCommand) ?? undefined;
 
           const ci = await resolveReviewCi(
             app,

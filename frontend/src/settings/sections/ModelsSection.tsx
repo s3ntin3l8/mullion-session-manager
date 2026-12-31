@@ -109,7 +109,7 @@ export function ModelsSection() {
       if (status === "ready" && models.length === 0) {
         return "No models found. Check that opencode is installed and has a provider configured.";
       }
-      return "Pick from opencode's list — no custom id. A task can also set SmallModel:.";
+      return "Pick from opencode's list — no custom id.";
     }
     if (status === "error") {
       const name = cli.id === "agy" ? "agy" : cli.label;
@@ -138,8 +138,8 @@ export function ModelsSection() {
     <SettingsForm>
       <p className="settings-models-intro">
         Each step of work has a tier, and each tier has a model per CLI. A new session uses Medium.
-        A task's <code>Model:</code> (both roles) or <code>Reviewer-Model:</code> line wins, and so
-        does a launcher that passes <code>--model</code>.
+        A task's own choice wins, and so does its <code>Model:</code> line (worker only) or a
+        launcher that passes <code>--model</code>.
       </p>
       <SettingsGroup title="Models" desc="An empty tier uses the next one towards Medium.">
         <div className="settings-tiers-picker">

@@ -195,11 +195,11 @@ describe("reseedTaskIfSessionExited", () => {
     }
   });
 
-  it("re-seeds with the issue body's Model: and SmallModel: tiers too", async () => {
+  it("re-seeds with the issue body's Model: line too", async () => {
     const { task } = insertTaskWithSession("exited");
     app.db
       .update(tasks)
-      .set({ body: "Spec\n\nModel: claude-sonnet-5-5\nSmallModel: claude-haiku-5-5\n" })
+      .set({ body: "Spec\n\nModel: claude-sonnet-5-5\n" })
       .where(eq(tasks.id, task.id))
       .run();
     const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
@@ -209,7 +209,7 @@ describe("reseedTaskIfSessionExited", () => {
 
     expect(mockCreateSessionRecord).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ model: "claude-sonnet-5-5", smallModel: "claude-haiku-5-5" }),
+      expect.objectContaining({ model: "claude-sonnet-5-5" }),
     );
   });
 

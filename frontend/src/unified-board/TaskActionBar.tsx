@@ -209,7 +209,7 @@ function BatchPicker({
 }) {
   const [agents, setAgents] = useState<{ value: string; label: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [model, setModel] = useState<{ model?: string | null; smallModel?: string | null }>({});
+  const [model, setModel] = useState<{ model?: string | null }>({});
   const projectIds = [...new Set(targets.map((t) => t.projectId))].sort((a, b) => a - b);
   useAsyncData(
     () => Promise.all(projectIds.map((id) => api.listProjectActions(id))),
@@ -240,7 +240,6 @@ function BatchPicker({
       ...targets[0],
       body: null,
       modelOverride: model.model ?? null,
-      smallModelOverride: model.smallModel ?? null,
     };
     return (
       <div className="task-action-picker">

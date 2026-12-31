@@ -1390,14 +1390,10 @@ reviewing` transition itself — `task-reconciler.ts`'s
   session verdict unless the worker's last turn is known to have ended before
   it.
 
-  Model resolution for the reviewer follows the same per-CLI split as the
-  worker's own (see [`tasks.md`](tasks.md#agent-selection)) — `commandIsOpencode`/
-  `commandModelCli` pick opencode's `Reviewer-Model:`/`Model:` fallback chain
-  or a claude-code/codex/agy reviewer's own `--model` flag, resolved
-  independently of whatever the worker command used. The top tier is the
-  task's own `reviewer_model` (set in the detail panel), above the
-  `Reviewer-Model:` directive; the user's `small_model_override` is passed to
-  the reviewer only when worker and reviewer share a CLI family.
+  The reviewer's model is the task's own `reviewer_model` (set in the detail
+  panel), else the Reviews step's tier for the reviewer's CLI, resolved
+  independently of the worker's choice and `Model:` line (see
+  [`tasks.md`](tasks.md#agent-selection)). Its small model is that CLI's Low cell.
 
   A CAS on `tasks.reviewSpawnClaimedAt`, claimed immediately before the
   spawn's own I/O, keeps a concurrent Reject/Give-up/Approve from racing a

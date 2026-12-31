@@ -98,7 +98,6 @@ export const tasksApi = {
       hostOverride?: string | null;
       // #2491 — task-level model choices; null clears one.
       model?: string | null;
-      smallModel?: string | null;
       reviewerModel?: string | null;
     },
     undo?: string,
