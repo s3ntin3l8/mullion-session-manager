@@ -14,10 +14,7 @@ type Ctx = SessionHookContext;
 
 /** Fields a Session holds under the name the handlers use. */
 const SESSION_KEYS = [
-  "id",
-  "cwd",
   "fileChangeQueue",
-  "gitIgnoreDirCache",
   "promoteState",
   "promoteSummary",
   "promoteSuggestedBaseRef",
@@ -62,7 +59,10 @@ type ForwardedKey = (typeof SESSION_KEYS)[number] | (typeof ATTENTION_KEYS)[numb
 /** The slice of a Session the facade proxies onto. These are Session's own
  * hook-driven state fields: they are non-private on Session ONLY so this
  * module can proxy them; nothing else should read or write them directly. */
-export interface HookContextSource extends Pick<Ctx, (typeof SESSION_KEYS)[number]> {
+export interface HookContextSource extends Pick<
+  Ctx,
+  (typeof SESSION_KEYS)[number] | "id" | "cwd" | "gitIgnoreDirCache"
+> {
   _liveCwd: string | null;
   _liveBranch: string | null;
   _agentSessionId: string | null;
@@ -135,6 +135,10 @@ export function buildHookContext(
     ForwardedKey | "errorState" | "errorAt" | "errorDetail" | "errorTransient"
   > = {
     ...ops,
+    // Readonly on the Session, so plain values: a write here cannot reach it.
+    id: session.id,
+    cwd: session.cwd,
+    gitIgnoreDirCache: session.gitIgnoreDirCache,
     get liveCwd() {
       return session._liveCwd;
     },
