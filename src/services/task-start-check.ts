@@ -38,7 +38,7 @@ import {
 import { projectSlotRefusal } from "./task-project-slots.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
-import { runwayQuotaHold } from "./task-runway-hold.js";
+import { providerOut, runwayQuotaHold } from "./task-runway-hold.js";
 import { countSlots, type SlotUsage } from "./task-slot-usage.js";
 import { withWaitKind } from "./task-wait-kind.js";
 import { hostSlotRefusal, overloadWaitDetail, workerSlotWaitDetail } from "./task-worker-slots.js";
@@ -284,10 +284,14 @@ export async function startCheck(
   if (feature !== null) return wait("none", { ok: false, reason: "feature-held", detail: feature });
   // Resolved here, so an edit made while the task sat queued counts.
   const { command, switched } = chooseProvider(app, task, project);
-  // A parked task waits out the limit of the provider it ran on. Nothing is
-  // written: the park reason stays on the card.
-  if (command === task.agentCommand && task.rateLimitUntil && task.rateLimitUntil > new Date()) {
-    return wait("none", { ok: false, reason: "quota-held", detail: RATE_LIMIT_PARK_REASON });
+  // A parked task waits out the limit of the provider it ran on, also when the
+  // chosen one is out for longer. Nothing is written: the park reason stays.
+  if (task.rateLimitUntil && task.rateLimitUntil > new Date()) {
+    const out = command === task.agentCommand ? null : providerOut(app, command, task);
+    const later = out !== null && !(out.resetAt && out.resetAt <= task.rateLimitUntil);
+    if (command === task.agentCommand || later) {
+      return wait("none", { ok: false, reason: "quota-held", detail: RATE_LIMIT_PARK_REASON });
+    }
   }
   const quota = runwayQuotaHold(app, task, project, command);
   if (quota !== null) return wait("none", quota);

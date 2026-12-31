@@ -621,6 +621,7 @@ describe("Settings -> Task Master", () => {
     expect(providers()).toEqual(["claude", "codex"]);
     await userEvent.click(screen.getByRole("button", { name: "Remove Claude Code" }));
     expect(providers()).toEqual(["codex"]);
+    expect(useDashboardStore.getState().settings.taskMaster.providerFallback).toBe(false);
   });
 
   it("commits a provider dragged by its handle, and says which is on no host", async () => {

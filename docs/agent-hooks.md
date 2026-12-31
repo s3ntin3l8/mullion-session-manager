@@ -1266,7 +1266,7 @@ only to a **local** session whose latest `stop_failure` is a MiniMax plan quota:
 - opencode's `Token Plan usage limit reached … (2056)`.
 
 A reset beyond `rateLimitMaxParkHours` (an exhausted weekly window) fails the
-task as `rate-limited`, as for every CLI.
+task as `rate-limited`, as for every CLI, unless another provider can take it.
 
 **The credential is mcode's sign-in, read and never refreshed.**
 

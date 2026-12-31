@@ -12,7 +12,11 @@ export function TaskMasterProviders() {
   const { settings, updateSettings, hosts } = useDashboardStore();
   const { providers, providerFallback } = settings.taskMaster;
   const listRef = useRef<HTMLDivElement>(null);
-  const save = (next: string[]) => updateSettings({ taskMaster: { providers: next } });
+  // One entry turns the switch off on the server too.
+  const save = (next: string[]) =>
+    updateSettings({
+      taskMaster: { providers: next, ...(next.length < 2 && { providerFallback: false }) },
+    });
   const move = (from: number, to: number) => {
     const next = [...providers];
     next.splice(to, 0, ...next.splice(from, 1));

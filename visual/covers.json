@@ -209,6 +209,7 @@
   ],
   "tasks-provider-fallback": [
     "frontend/src/unified-board/TaskCard.tsx",
+    "frontend/src/taskStatusModel.ts",
     "src/shared/provider-switch.ts"
   ],
   "tasks-setup-failed": ["frontend/src/ui/SetupBadge.tsx"],

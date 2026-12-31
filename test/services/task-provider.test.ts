@@ -51,6 +51,8 @@ const { applySettingsPatch, mergeSettings } = await import("../../src/services/s
 const { chooseProvider } = await import("../../src/services/task-provider.js");
 const { dispatchQueuedTasks, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
+const { startCheck } = await import("../../src/services/task-start-check.js");
+const { RATE_LIMIT_PARK_REASON } = await import("../../src/shared/constants.js");
 const { runwayQuotaHold } = await import("../../src/services/task-runway-hold.js");
 const { parkRateLimitedTask } = await import("../../src/services/task-rate-limit-park.js");
 const { createWorktree } = await import("../../src/services/git-worktree.js");
@@ -224,6 +226,26 @@ describe("provider fallback (#4952)", () => {
     });
     const task = insert({ queuedAt: new Date() });
     expect(runwayQuotaHold(app, task, project(), "claude")).toMatchObject({ reason: "quota-held" });
+  });
+
+  it("keeps the park wait when the task's own provider is out for longer", async () => {
+    configure(app, ["claude", "codex"]);
+    install(app, ALL);
+    limited("claude", 120);
+    const task = insert({
+      agentCommand: "codex",
+      rateLimitUntil: inMinutes(30),
+      failureReason: RATE_LIMIT_PARK_REASON,
+      queuedAt: new Date(),
+    });
+    await expect(
+      startCheck(app, task, project(), {
+        overlap: { check: async () => null, peek: () => null },
+      }),
+    ).resolves.toMatchObject({ wait: { outcome: { detail: RATE_LIMIT_PARK_REASON } } });
+    expect(app.db.select().from(tasks).where(eq(tasks.id, task.id)).get()!.failureReason).toBe(
+      RATE_LIMIT_PARK_REASON,
+    );
   });
 
   it("counts a Runway quota used up as out", () => {

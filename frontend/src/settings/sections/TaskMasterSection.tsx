@@ -69,8 +69,9 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
         label="Pause auto-claim"
         desc={
           "Stop claiming new ready tasks. Tasks already running are unaffected, tasks parked" +
-          " on a provider rate limit still resume after their reset (unless their project has" +
-          " auto-claim off), and you can still claim a task manually from the Tasks panel." +
+          " on a provider rate limit still resume after their reset, or on another provider" +
+          " that can take them (unless their project has auto-claim off), and you can still" +
+          " claim a task manually from the Tasks panel." +
           (resolved.enabled ? "" : " Has no effect while Task Master is off.")
         }
       >
@@ -360,7 +361,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       </Row>
       <Row
         label="Longest rate-limit park"
-        desc={`When a rate-limited agent's quota resets within this many hours, the task waits and resumes by itself. A later reset fails the task with the quota and reset time on the card; Retry it once the quota is back. 0 never waits. Server default: ${env.rateLimitMaxParkHours ?? 24} h.`}
+        desc={`When a rate-limited agent's quota resets within this many hours, the task waits and resumes by itself. A later reset, when no other provider can take the task, fails it with the quota and reset time on the card; Retry it once the quota is back. 0 never waits. Server default: ${env.rateLimitMaxParkHours ?? 24} h.`}
       >
         <NumberField
           value={maxParkDraft ?? resolved.rateLimitMaxParkHours}
