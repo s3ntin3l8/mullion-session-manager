@@ -5,6 +5,7 @@ const MIN = 60_000;
 const ready: NextStepFacts = {
   now: 60 * MIN,
   operatorHold: null,
+  alerts: false,
   conflict: false,
   ci: "passed",
   review: "approved",

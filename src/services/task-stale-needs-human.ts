@@ -1,5 +1,5 @@
 // Clears stale `tasks.needsHumanReason` holds when the PR's live state on
-// GitHub (mergeability, head SHA, check runs) no longer matches the hold.
+// GitHub (mergeability, head SHA) no longer matches the hold.
 //
 // Runs from `reconcileTasks` on every tick, before the worker-status loop so
 // tasks in `reviewing`/`done` are checked even when nothing is in
@@ -8,40 +8,20 @@
 import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
-import {
-  computeCiStatus,
-  fetchRunsForHeadChecked,
-  isPassingCheckConclusion,
-  latestCheckRunsByName,
-} from "./github.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
 import { resolveRepoRef } from "./host-git.js";
 import { classifyMergeReadiness } from "./merge-readiness.js";
-import { readPrCheckRuns } from "./pr-check-runs.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { broadcastTaskEvent } from "./task-events.js";
-import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { clearOffBranchHold } from "./task-off-branch.js";
 import { worktreeAheadOfPr } from "./task-worktree-ahead.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
 
-const CI_FAILED_REASONS = [
-  "ci-unfixable",
-  "ci-still-red",
-  "ci-cancelled",
-  "code-scanning-alerts",
-] as const;
-type CiFailedReason = (typeof CI_FAILED_REASONS)[number];
-
-const STALE_CHECKABLE_REASONS = [
-  "rebase-exhausted",
-  "head-diverged",
-  ...CI_FAILED_REASONS,
-] as const;
+const STALE_CHECKABLE_REASONS = ["rebase-exhausted", "head-diverged"] as const;
 
 type StaleCheckableReason = (typeof STALE_CHECKABLE_REASONS)[number];
 
@@ -57,10 +37,6 @@ export function resetStaleNeedsHumanChecksForTests(): void {
   staleCheckedAt.clear();
 }
 
-function isCiFailedReason(reason: string): reason is CiFailedReason {
-  return (CI_FAILED_REASONS as readonly string[]).includes(reason);
-}
-
 function clearReason(
   app: FastifyInstance,
   task: TaskRow,
@@ -68,7 +44,6 @@ function clearReason(
   headSha: string,
   detail: string,
 ): boolean {
-  const ciHold = isCiFailedReason(reason);
   const patch =
     reason === "rebase-exhausted"
       ? {
@@ -78,19 +53,12 @@ function clearReason(
           mergeBlockedThreads: null,
           mergeOverrideHeadSha: null,
         }
-      : ciHold
-        ? { autoReturnCapAnnouncedAt: null, ciRerunCount: 0, ...CLEARED_NEEDS_HUMAN }
-        : { needsHumanReason: null };
-
-  const conditions = [eq(tasks.id, task.id), eq(tasks.needsHumanReason, reason)];
-  if (ciHold) {
-    conditions.push(eq(tasks.lastReviewedHeadSha, headSha));
-  }
+      : { needsHumanReason: null };
 
   const updated = app.db
     .update(tasks)
     .set(patch)
-    .where(and(...conditions))
+    .where(and(eq(tasks.id, task.id), eq(tasks.needsHumanReason, reason)))
     .run();
   if (updated.changes === 0) return false;
   staleCheckedAt.delete(task.id);
@@ -142,38 +110,9 @@ async function checkAndClearTask(
     return;
   }
 
-  if (reason === "head-diverged") {
-    const { tip } = await worktreeAheadOfPr(app, task, pr.headSha);
-    if (tip !== null && tip === pr.headSha) {
-      clearReason(app, task, reason, pr.headSha, "local head matches PR head");
-    }
-    return;
-  }
-
-  // Leave a CI park stamped on an older head to `reannounceCappedTasksAfterHumanPush`.
-  if (task.lastReviewedHeadSha !== pr.headSha) return;
-
-  // Match `releaseGreenRedCiPark`: read the Actions workflow-run aggregate
-  // first so a workflow-only failure (no red check run) keeps the hold, and
-  // require every latest check run to have completed passing so a pending
-  // re-run or cancelled run does not lift the park only to re-park next tick.
-  const { ok: runsAnswered, runs } = await fetchRunsForHeadChecked(
-    token,
-    repoRef.owner,
-    repoRef.repo,
-    pr.headSha,
-  );
-  if (!runsAnswered) return;
-  const status = computeCiStatus(runs);
-  if (status !== "success" && status !== null) return;
-
-  const read = await readPrCheckRuns(app, task, token, repoRef, pr.headSha, "stale-reason-clear");
-  if (!read.ok) return;
-  const checkRuns = latestCheckRunsByName(read.runs);
-  if (checkRuns.length === 0) return;
-
-  if (checkRuns.every((c) => isPassingCheckConclusion(c.conclusion))) {
-    clearReason(app, task, reason, pr.headSha, "all latest checks passed on parked head");
+  const { tip } = await worktreeAheadOfPr(app, task, pr.headSha);
+  if (tip !== null && tip === pr.headSha) {
+    clearReason(app, task, reason, pr.headSha, "local head matches PR head");
   }
 }
 

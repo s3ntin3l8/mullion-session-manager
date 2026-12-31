@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 import * as h from "../helpers/task-reconciler-harness.js";
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const holdModule = await import("../../src/services/task-ci-return-hold.js");
+const factsModule = await import("../../src/services/task-next-step-facts.js");
 const releaseModule = await import("../../src/services/task-reconciler-release.js");
 
 const {
@@ -27,14 +27,14 @@ describe("reconcileTasks — error containment (#4442)", { timeout: 90_000 }, ()
     mockFetchRunsForHead.mockResolvedValue(h.ciRun("success"));
     mockGetPullRequestByNumber.mockResolvedValue(h.mockPr());
     // A step of the visit that has no catch of its own.
-    const visit = vi
-      .spyOn(holdModule, "releaseGreenRedCiPark")
-      .mockRejectedValueOnce(new Error("boom"));
+    const visit = vi.spyOn(factsModule, "logDecision").mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
     const warn = vi.spyOn(app.log, "warn");
 
     await reconcileTasks(app);
 
-    expect(visit.mock.calls.map(([, task]) => task.id)).toEqual([first.taskId, second.taskId]);
+    expect(visit.mock.calls.map(([, taskId]) => taskId)).toEqual([first.taskId, second.taskId]);
     expect(mockGetPullRequestByNumber.mock.calls.map((c) => c[3])).toContain(13);
     const contained = warn.mock.calls.filter((c) => String(c[1]).startsWith("task sweep:"));
     expect(contained.map(([fields]) => fields)).toEqual([

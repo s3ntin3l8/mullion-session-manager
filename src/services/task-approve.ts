@@ -11,7 +11,12 @@ import { parkOffBranch, reattachBeforeRound } from "./task-off-branch.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { and, eq, sql } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
-import { clearMergeNeedsHumanReason, clearReviewPostFailedMarker } from "./task-merge-human.js";
+import {
+  CI_PARK_SQL,
+  clearedHoldDetails,
+  clearMergeNeedsHumanReason,
+  clearReviewPostFailedMarker,
+} from "./task-merge-human.js";
 import { promoteTaskToPR } from "./task-promote.js";
 import { recordTaskTransition } from "./task-state.js";
 import { syncTaskTransition } from "./task-github-sync.js";
@@ -144,12 +149,13 @@ async function promoteAndComplete(
       // Read from the column, not `task`: a return can fail during the promote.
       needsHumanReason: sql<
         string | null
-      >`CASE WHEN needs_human_reason IN ('review-return-failed', 'off-branch') THEN NULL ELSE ${
+      >`CASE WHEN needs_human_reason IN ('review-return-failed', 'off-branch', ${CI_PARK_SQL}) THEN NULL ELSE ${
         task.needsHumanReason === "review-post-failed" ? sql`NULL` : clearMergeNeedsHumanReason
       } END`,
       pendingReviewReturn: null,
-      // The branch check above passed, so an `off-branch` hold and its note end.
-      ...(task.needsHumanReason === "off-branch" ? { ciHoldNote: null } : {}),
+      // The branch check above passed, so an `off-branch` hold ends, as does a
+      // CI hold; what they recorded goes with them.
+      ...clearedHoldDetails(sql`'off-branch', ${CI_PARK_SQL}`),
       reviewPostPending: clearReviewPostFailedMarker,
       rebaseStartedAt: null,
     })

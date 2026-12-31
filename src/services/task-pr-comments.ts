@@ -7,6 +7,9 @@ import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken, resolveMullionReviewLogins } from "./github-integration.js";
 import { fetchPullRequestReviewThreads } from "./github-write.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
+import { sanitiseCiUnfixableReason } from "./task-ci-return-hold.js";
+import { ALERT_URL_RE, summarizeBlockedThreads } from "./task-merge-human.js";
+import { CODE_SCANNING_AUTHOR } from "./trusted-author.js";
 import { collectableNits, type CollectedNit } from "./task-collected-nits.js";
 import { collectableKindOfComment } from "./task-review-kind.js";
 import { hasCurrentApproval } from "./task-review-signals.js";
@@ -16,8 +19,9 @@ type ReviewThreads = Awaited<ReturnType<typeof fetchPullRequestReviewThreads>>;
 type ReviewComment = ReviewThreads["threads"][number]["comments"][number];
 
 export type PrCommentRead =
-  /** `none` covers a task no comment could return to its worker. */
-  | { kind: "none" }
+  /** `none` covers a task no comment could return to its worker. `alertThread`
+   * names an open code-scanning conversation the worker was already sent back for. */
+  | { kind: "none"; alertThread?: string }
   | { kind: "unreadable" }
   | { kind: "truncated" }
   | {
@@ -29,7 +33,26 @@ export type PrCommentRead =
       nits: CollectedNit[] | null;
       /** A thread of theirs also holds an untrusted comment. */
       withheld: boolean;
+      alertThread?: string;
     };
+
+/** `path:line — first line` of an unresolved code-scanning conversation the
+ * cursor already covers: a round delivered it and it is still open. */
+function sentBackAlertThread(result: ReviewThreads, cursor: Date | null): string | undefined {
+  const thread = result.threads.find((t) => {
+    const first = t.comments[0];
+    return (
+      !t.isResolved &&
+      first?.author?.replace(/\[bot\]$/, "") === CODE_SCANNING_AUTHOR &&
+      ALERT_URL_RE.test(first.body) &&
+      cursor !== null &&
+      new Date(first.createdAt).getTime() <= cursor.getTime()
+    );
+  });
+  if (!thread) return undefined;
+  const { location, excerpt } = summarizeBlockedThreads([thread]).threads[0];
+  return sanitiseCiUnfixableReason([location, excerpt].filter(Boolean).join(" — "));
+}
 
 /**
  * New comments: unresolved threads, newer than `tasks.lastPrReviewCommentAt`,
@@ -84,6 +107,7 @@ export async function readNewPrComments(
   if (result.truncated) return { kind: "truncated" };
 
   const cursor = task.lastPrReviewCommentAt;
+  const alertThread = sentBackAlertThread(result, cursor);
   // Unresolved + cursor-filtered only, author identity NOT yet checked —
   // deliberately ordered before resolveMullionReviewLogins below (round 2,
   // self-review): that call is a live, uncached GraphQL round trip (the
@@ -95,7 +119,7 @@ export async function readNewPrComments(
     .flatMap((t) => t.comments)
     .filter((c) => c.author !== null)
     .filter((c) => cursor === null || new Date(c.createdAt).getTime() > cursor.getTime());
-  if (candidateComments.length === 0) return { kind: "none" };
+  if (candidateComments.length === 0) return { kind: "none", alertThread };
 
   // Only trusted authors' text may reach a worker (task-trust.ts). Everything
   // below, the cursor included, sees trusted comments alone, so an ignored one
@@ -108,7 +132,7 @@ export async function readNewPrComments(
     task.id,
     candidateComments.filter((c) => !trusted.includes(c)),
   );
-  if (trusted.length === 0) return { kind: "none" };
+  if (trusted.length === 0) return { kind: "none", alertThread };
 
   // Fresh review: a gating review round (#737/#827) posts its findings from
   // the REVIEWER App, a distinct identity from the primary token above —
@@ -123,7 +147,7 @@ export async function readNewPrComments(
   // of `candidateComments` above (TypeScript can't see that through the
   // closure, hence the redundant-looking check).
   const newComments = trusted.filter((c) => c.author !== null && !mullionLogins.has(c.author));
-  if (newComments.length === 0) return { kind: "none" };
+  if (newComments.length === 0) return { kind: "none", alertThread };
 
   // Comments a reviewer posted INSIDE an approving review are suggestions:
   // they are collected, but only on a task Task Master itself currently
@@ -135,6 +159,7 @@ export async function readNewPrComments(
 
   return {
     kind: "read",
+    alertThread,
     newComments,
     newestCommentAt: new Date(Math.max(...newComments.map((c) => new Date(c.createdAt).getTime()))),
     nits: approvedBatch

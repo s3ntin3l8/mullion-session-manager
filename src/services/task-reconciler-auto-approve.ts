@@ -46,7 +46,7 @@ import { hasUnpushedLateCommits } from "./task-late-commits.js";
 import { isInterruptedRebaseUnjudged } from "./task-rebase-outage.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
-import { releaseGreenRedCiPark } from "./task-ci-return-hold.js";
+import { holdForCodeScanning, liftCiPark } from "./task-ci-return-hold.js";
 import { ciAllowsAutoApprovalOrRecover } from "./task-ci-approval-gate.js";
 import { holdForUnreadComments, readAllReviewComments } from "./task-review-comments-gate.js";
 import {
@@ -55,7 +55,14 @@ import {
   recordAutoApproveHold,
 } from "./task-auto-approve-hold.js";
 import { decideNextStep } from "./task-next-step.js";
-import { CI_PARKS, logDecision, nextStepFacts, pruneNextSteps } from "./task-next-step-facts.js";
+import {
+  CI_PARKS,
+  isCiParkOver,
+  codeScanningNote,
+  logDecision,
+  nextStepFacts,
+  pruneNextSteps,
+} from "./task-next-step-facts.js";
 import { PERMANENT_FAILURE_ATTEMPTS, permanentFailureTaskIds } from "./task-reconciler-draft-pr.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
 import {
@@ -288,10 +295,6 @@ async function attemptAutoApprove(
       return;
     }
     await readCheckRuns(app, task, current);
-    // A red-CI park whose check has since been re-run green on the same head: lift
-    // it here, before the verdict gates — an inconclusive review is only re-armed
-    // for an unparked task, so the park would otherwise outlive its cause forever.
-    await releaseGreenRedCiPark(app, task, current);
   }
 
   // Not tied to the lookup above: GitHub meters REST and GraphQL separately.
@@ -308,6 +311,15 @@ async function attemptAutoApprove(
   const facts = nextStepFacts(task, project, current, Date.now(), cap, comments);
   const decision = decideNextStep(facts);
   logDecision(app, task.id, current?.headSha ?? null, facts, decision);
+
+  // The one place a CI or code-scanning hold ends: its cause is gone. On a new head it is left to `reannounceCappedTasksAfterHumanPush`, which
+  // also asks for a new review.
+  if (decision.reason === "code-scanning") {
+    const note = codeScanningNote(current, comments);
+    if (current && note) holdForCodeScanning(app, task, current.headSha, note);
+  } else if (decision.reason !== "operator" && isCiParkOver(task, current, facts.alerts)) {
+    liftCiPark(app, task);
+  }
 
   // A conflict on its own keeps the rebase path below, and the dispatch gate's
   // before the review.
@@ -338,8 +350,7 @@ async function attemptAutoApprove(
   if (!current) return task.prNumber === null ? undefined : held("github-unavailable");
 
   const redCi = project.autoApprove ? await holdCiForHuman(app, task, project, current) : null;
-  if (redCi === "parked") return held("ci-failing");
-  // A CI park goes on to the gates: they lift it once its cause is gone.
+  // A CI park goes on to the gates: a conflicted head is still rebased.
   if (decision.reason === "operator" && !CI_PARKS.has(task.needsHumanReason!)) return;
   if (comments.kind === "truncated" && project.autoApprove && task.mergeError === null) {
     holdForUnreadComments(app, task);
@@ -463,6 +474,8 @@ async function attemptAutoApprove(
   if (allRead !== "read") {
     return held(allRead === "unavailable" ? "github-unavailable" : `review-comments-${allRead}`);
   }
+  // Here, after the gates: a cancelled check beside the alerts is still re-run.
+  if (decision.reason === "code-scanning") return held("pr-comments");
   // A read failed for the decision and answered here: decide again first.
   if (decision.step === "wait") {
     return held(decision.reason === "ci-pending" ? "ci-pending" : "review-comments-unreadable");
@@ -591,6 +604,7 @@ async function attemptAutoApprove(
   }
 }
 
+const CI_PARK_VISIT_MS = 10 * 60_000;
 const MAX_APPROVAL_NOTIFICATIONS_PER_SWEEP = 20;
 
 /**
@@ -744,7 +758,11 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
         const result = await onTaskHost(app, task, () =>
           attemptAutoApprove(app, task, project, resolvedTaskMaster, paused),
         );
-        if (result === "pure-wait") {
+        const held = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
+        // Lifting a CI hold must not wait out the growing backoff.
+        if (held?.status === "reviewing" && CI_PARKS.has(held.needsHumanReason!)) {
+          recordAutoApprovePureWait(task.id, now, CI_PARK_VISIT_MS);
+        } else if (result === "pure-wait") {
           recordAutoApprovePureWait(task.id, now);
         }
       });

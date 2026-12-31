@@ -15,11 +15,7 @@ import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { workerCiFailures } from "./task-ci-failures.js";
-import {
-  holdCancelledCi,
-  holdCodeScanningAlerts,
-  holdRedCiWithoutProgress,
-} from "./task-ci-return-hold.js";
+import { holdCancelledCi, holdRedCiWithoutProgress } from "./task-ci-return-hold.js";
 import type { resolveTaskMasterConfig } from "./task-config.js";
 import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
@@ -46,25 +42,16 @@ export interface RepairVisit {
   config: ReturnType<typeof resolveTaskMasterConfig>;
 }
 
-/**
- * Red or cancelled CI that is nobody's repair round: code-scanning alerts go to
- * a person, a cancelled job is run again. `parked` only on the visit that parks
- * the task, so the rest of the flow still runs on the later ones.
- */
+/** A cancelled job under a failed workflow run is nobody's repair round: it is
+ * run again. */
 export async function holdCiForHuman(
   app: FastifyInstance,
   task: TaskRow,
   project: ProjectRow,
   current: CurrentPr,
-): Promise<"parked" | "cancelled" | null> {
+): Promise<"cancelled" | null> {
   if (!current.checkRuns?.ok) return null;
-  const { alerts, failedWorkflows, latestRuns, split } = workerCiFailures(
-    current,
-    current.checkRuns.runs,
-  );
-  if (alerts.length > 0 && (await holdCodeScanningAlerts(app, task, project, current, alerts))) {
-    return "parked";
-  }
+  const { failedWorkflows, latestRuns, split } = workerCiFailures(current, current.checkRuns.runs);
   if (failedWorkflows.length === 0) return null;
   // Every cancelled check on the head, so one re-run budget covers them all.
   const cancelled = new Set([

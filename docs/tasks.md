@@ -1386,14 +1386,16 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   never runs on its own; a real test/lint/build failure keeps the generic text and
   no button. The cause is the park-time log's finding and is not re-read after a
   re-run.
-- `code-scanning-alerts` — code scanning (the `CodeQL` check, or another SARIF
-  tool's) is red on the PR, and nothing else is. The card names the check and the
-  task detail links the PR's open alerts. The worker is not sent back: it cannot
-  dismiss alerts, and alerts already open on the base branch cannot be fixed from
-  the PR. Triage them on GitHub (fix, or dismiss as false positive), then re-run
-  the check: once every check on that commit passes, the park lifts and the task
-  auto-approves on the approval it already has. A new commit also re-arms the
-  task.
+- `code-scanning-alerts` — code-scanning alerts are open: the check (`CodeQL`,
+  or another SARIF tool's) is red, or a review conversation linking an alert is
+  still unresolved after the worker was sent back for it (a medium alert leaves
+  the check green). The card names the check or the conversation, and the task
+  detail links the PR's open alerts. No PR comment is posted, and the hold
+  applies with or without auto-approve. The worker is not sent back again: it
+  cannot dismiss alerts. Triage them on GitHub (fix, or dismiss as false
+  positive) and resolve their conversations: the task moves on within 10
+  minutes. Another failing check or comment goes to the worker first. Approving
+  the task by hand clears it.
 - `ci-cancelled` — a CI check was cancelled (typically by a newer run
   in the same concurrency group) and never ran again (GitHub will not merge the
   commit while a cancelled check is required), and re-running its Actions run

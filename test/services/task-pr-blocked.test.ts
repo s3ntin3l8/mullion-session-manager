@@ -103,7 +103,8 @@ describe("blocked PR detection (#4636)", { timeout: 90_000 }, () => {
       expect(row).toMatchObject({
         ...blocked(`CodeQL: ${TITLE}`, "code-scanning"),
         status: "reviewing",
-        needsHumanReason: null,
+        // The hold needs no `autoApprove`: it posts nothing and starts no worker.
+        needsHumanReason: "code-scanning-alerts",
         sessionId: before.sessionId,
         reviewSessionId: before.reviewSessionId,
       });

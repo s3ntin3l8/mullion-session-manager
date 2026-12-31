@@ -25,12 +25,16 @@ const autoApproveRetryBackoff = createRetryBackoff<number>({
 /** Turns the attempt the sweep recorded for this visit into a pure wait: it
  * comes off the failure count, and the next one follows the short fixed delay.
  * An entry reset during the visit is left alone. */
-function recordAutoApprovePureWait(taskId: number, now: number): void {
+function recordAutoApprovePureWait(
+  taskId: number,
+  now: number,
+  delayMs = AUTO_APPROVE_PURE_WAIT_MS,
+): void {
   const entry = autoApproveRetryBackoff.get(taskId);
   if (entry === undefined) return;
   autoApproveRetryBackoff.record(taskId, now, {
     attempts: entry.attempts - 1,
-    delayMs: AUTO_APPROVE_PURE_WAIT_MS,
+    delayMs,
   });
 }
 

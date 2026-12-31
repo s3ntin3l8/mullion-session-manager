@@ -9,7 +9,12 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
-import { clearMergeNeedsHumanReason, mergeRecordedSet } from "./task-merge-human.js";
+import {
+  CI_PARK_SQL,
+  clearedHoldDetails,
+  clearMergeNeedsHumanReason,
+  mergeRecordedSet,
+} from "./task-merge-human.js";
 import { getDiffStats, getDefaultBaseRef } from "./git-diff.js";
 import { resolveCommitSha } from "./git-refs.js";
 import { resolveHostWorktreeTipState } from "./host-git.js";
@@ -224,11 +229,9 @@ export async function endReviewingTask(
     mergeWaiting: false,
     needsHumanReason: sql<
       string | null
-    >`CASE WHEN needs_human_reason IN ('review-return-failed', 'off-branch') THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,
-    // The `off-branch` note (#4523) goes with its reason.
-    ciHoldNote: sql<
-      string | null
-    >`CASE WHEN needs_human_reason = 'off-branch' THEN NULL ELSE ci_hold_note END`,
+    >`CASE WHEN needs_human_reason IN ('review-return-failed', 'off-branch', ${CI_PARK_SQL}) THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,
+    // What an `off-branch` (#4523) or CI hold recorded goes with its reason.
+    ...clearedHoldDetails(sql`'off-branch', ${CI_PARK_SQL}`),
     pendingReviewReturn: null,
     completedAt: now,
   };
