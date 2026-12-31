@@ -154,6 +154,9 @@ for (const key of Object.keys(schema.properties)) {
 // An empty DEVICE_ADB_PATH means "Android not configured" (#3436); suites that
 // enable the device panel expect the Android kinds, and spawn is always mocked.
 process.env.DEVICE_ADB_PATH = "/usr/bin/adb";
+// The default port, 5037, is where a developer's real adb server listens: a test would
+// pair and connect through it. Nothing listens on port 1, so those calls are refused.
+process.env.DEVICE_ADB_SERVER_PORT = "1";
 // Android SDK detection reads the real home dir (~/Android/Sdk, ~/Library/
 // Android/sdk): off by default so a developer's own SDK never decides a test.
 // ANDROID_HOME/ANDROID_SDK_ROOT are schema keys, so the loop above removed them.
