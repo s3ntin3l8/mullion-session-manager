@@ -248,6 +248,23 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     expect(row(task.id).status).toBe("in_progress");
   });
 
+  it("stops after five failures with a reachable host", async () => {
+    spawnRefused();
+    const { task } = reviewFinished();
+    for (let attempt = 1; attempt <= 7; attempt++) {
+      await reconcileTasks(app);
+      later(15 * MINUTE);
+    }
+    expect(mockCreateSessionRecord).toHaveBeenCalledTimes(5);
+    expect(row(task.id)).toMatchObject({
+      status: "reviewing",
+      needsHumanReason: "review-return-failed",
+      autoReturnRounds: 0,
+    });
+    const shown = (await app.inject({ url: `/api/tasks/${task.id}` })).json();
+    expect(shown.pendingReviewReturn).toBeNull();
+  });
+
   it.each(["approve", "reject", "give-up", "re-review"])(
     "drops the findings on %s and never sends them",
     async (action) => {

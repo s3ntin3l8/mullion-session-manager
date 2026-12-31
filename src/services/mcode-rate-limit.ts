@@ -70,7 +70,7 @@ export const MCODE_RATE_LIMIT_ERROR_TYPE = "rate_limit";
 const TITLE_SEPARATOR = " | ";
 
 /** Every status word in mcode's title map (0.7.6). */
-const TITLE_STATUSES: ReadonlySet<string> = new Set([
+export const TITLE_STATUSES: ReadonlySet<string> = new Set([
   "Ready",
   "Working",
   "Needs approval",

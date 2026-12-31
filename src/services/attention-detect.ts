@@ -10,6 +10,7 @@
 // heuristic (see pty-manager.ts's toInfo()).
 
 import path from "node:path";
+import { TITLE_STATUSES } from "./mcode-rate-limit.js";
 
 export interface AttentionSignal {
   /** A BEL (0x07) byte appeared anywhere in the chunk — either a bare
@@ -67,8 +68,7 @@ const IDLE_TITLE_PATTERN = /waiting|idle|prompt|done|ready/i;
 
 // mcode's `<status> | <task summary> | MCode`: the summary is free text, so only
 // the captured status is judged. The words are mcode's own title map.
-const MCODE_TITLE =
-  /^(Ready|Working|Needs approval|Needs input|Needs login|Done|Failed|Stopped|Error) \| .* \| MCode$/;
+const MCODE_TITLE = new RegExp(`^(${[...TITLE_STATUSES].join("|")}) \\| .* \\| MCode$`);
 
 /**
  * Best-effort read of "working" / "idle" from a session's terminal title.

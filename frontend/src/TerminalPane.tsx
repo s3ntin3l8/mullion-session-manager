@@ -50,7 +50,7 @@ import { droppedPathTarget, resolveDroppedPath } from "./terminal-pane/resolve-d
 import { attachMountClipboard } from "./terminal-pane/mountClipboard.js";
 import { themePushSequence, useThemeCatchUp } from "./terminal-pane/themePush.js";
 import { attachMountConnection } from "./terminal-pane/mountConnection.js";
-import { attachMountSizing } from "./terminal-pane/mountSizing.js";
+import { attachMountSizing, isFontPending } from "./terminal-pane/mountSizing.js";
 import { attachMountLinks } from "./terminal-pane/mountLinks.js";
 import { attachMountUploads } from "./terminal-pane/mountUploads.js";
 import { attachMountVoiceHotkey } from "./terminal-pane/mountVoiceHotkey.js";
@@ -322,7 +322,7 @@ export function TerminalPane(props: {
   // fontFamily change, or the web font simply finishing its own fetch) tells
   // the backend PTY about any resulting grid-size change instead of silently
   // resizing xterm without it — see that effect's own comment.
-  const fontLoadedRef = useRef<() => void>(() => {});
+  const fontLoadedRef = useRef<(arrived: boolean) => void>(() => {});
   // Reactive: drives the settings-sync effect below whenever ANY terminal
   // pref changes — including the *first* change, which is the async
   // GET /api/settings hydration resolving after this pane has already
@@ -1733,10 +1733,12 @@ export function TerminalPane(props: {
     // deferred behind the font's own load so they measure the real metrics;
     // `term.options.fontSize` was reset to the configured size above.
     if (typeof document !== "undefined" && document.fonts) {
+      const font = `${terminalSettings.fontSize}px "${terminalSettings.fontFamily}"`;
+      const pending = isFontPending(font);
       document.fonts
-        .load(`${terminalSettings.fontSize}px "${terminalSettings.fontFamily}"`)
+        .load(font)
         .then(() => {
-          fontLoadedRef.current();
+          fontLoadedRef.current(pending);
           if (atlasKeyChanged) repaintAllTerminals();
         })
         .catch((err: unknown) => {
@@ -1748,7 +1750,7 @@ export function TerminalPane(props: {
           console.warn("[terminal] font load failed", err);
         });
     } else {
-      fontLoadedRef.current();
+      fontLoadedRef.current(false);
       if (atlasKeyChanged) repaintAllTerminals();
     }
     // `openFind` (from useTerminalSearch, used in this effect's own

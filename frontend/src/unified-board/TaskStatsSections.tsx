@@ -195,8 +195,8 @@ export function TaskStatsSections({ stats }: { stats: TaskStats }) {
         />
       </div>
       <p className="task-stats-coverage">
-        Tokens: {tokens.count} of {tasksWord(current.merged)}. Usage is recorded for claude and
-        codex only.
+        Tokens: {tokens.count} of {tasksWord(current.merged)}. Usage is recorded for claude, codex,
+        opencode, mcode and agy.
       </p>
 
       <MergedChart days={current.days} />

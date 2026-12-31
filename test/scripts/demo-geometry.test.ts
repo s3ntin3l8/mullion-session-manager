@@ -3,6 +3,7 @@ import {
   checkTerminalGeometry,
   parseSttySize,
   ptySizeFile,
+  readTerminalGrid,
   terminalGeometryProblems,
 } from "../../scripts/demo/geometry.mjs";
 
@@ -33,6 +34,32 @@ describe("parseSttySize", () => {
     expect(parseSttySize("")).toBeNull();
     expect(parseSttySize("stty: 'standard input': Inappropriate ioctl for device\n")).toBeNull();
     expect(parseSttySize("0 0\n")).toBeNull();
+  });
+});
+
+describe("readTerminalGrid", () => {
+  // An `.xterm-screen` as far as the reader looks: no jsdom in this workspace.
+  const screenOf = (rows: string[][]) => ({
+    offsetWidth: 640,
+    querySelectorAll: (selector: string) =>
+      selector === ".xterm-rows > div"
+        ? rows
+        : rows.flat().map((textContent) => ({
+            textContent,
+            // 8px cells; a wide or symbol run would not measure one.
+            getBoundingClientRect: () => ({
+              width: textContent.length * (/^[ -~]+$/.test(textContent) ? 8 : 16),
+            }),
+          })),
+  });
+
+  it("counts the rows, and the columns from the longest plain-text run", () => {
+    const rows = [["$ ls"], ["────────────", "total 12"], []];
+    expect(readTerminalGrid(screenOf(rows))).toEqual({ cols: 80, rows: 3 });
+  });
+
+  it("is null when no run measures a cell", () => {
+    expect(readTerminalGrid(screenOf([["──"], []]))).toBeNull();
   });
 });
 

@@ -114,7 +114,9 @@ describe("factory stats page", () => {
     expect(tokens).toHaveTextContent("Based on 49 tasks");
     expect(tokens).toHaveTextContent("Cache reads 1.5M");
     expect(tokens).toHaveTextContent("No change from the previous 7 days");
-    expect(screen.getByText(/Tokens: 49 of 97 tasks/)).toHaveTextContent("claude and codex only");
+    expect(screen.getByText(/Tokens: 49 of 97 tasks/)).toHaveTextContent(
+      "claude, codex, opencode, mcode and agy",
+    );
     expect(screen.getByText("21 Dec: 2 merged")).toBeInTheDocument();
     const rounds = await region("Tokens by round type");
     expect(within(rounds).getByText("Implementation")).toBeInTheDocument();

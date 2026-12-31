@@ -500,7 +500,7 @@ describe("the parts in the task detail", () => {
     });
     seed([task]);
     useDashboardStore.setState({
-      sessions: [makeSession({ id: 5 })],
+      sessions: [makeSession({ id: 5, sessionStatus: "idle" })],
       openSessionInWorkspace: open,
     });
     const { container } = render(<FeatureParts task={task} />);
@@ -508,6 +508,11 @@ describe("the parts in the task detail", () => {
       .filter((li) => li.querySelector(".session-dot-wrap")?.textContent === "running")
       .map((li) => li.querySelector(".feature-part-title")?.textContent);
     expect(dotted).toEqual(["Part b", "Part a"]);
+    // The tone is the part's own session's; working when it has none.
+    const painted = [...container.querySelectorAll('.feature-part [class^="session-dot-"]')]
+      .filter((el) => el.className !== "session-dot-wrap")
+      .map((el) => el.className);
+    expect(painted).toEqual(["session-dot-working", "session-dot-idle"]);
     expect(screen.getByText("Part a")).toBeTruthy();
     expect(screen.getByText("in review")).toBeTruthy();
     expect(screen.getByRole("link", { name: "#8" }).getAttribute("href")).toBe(issue(8));

@@ -23,6 +23,15 @@ export interface MountSizingDeps {
   setPaneTooSmall: (tooSmall: boolean) => void;
 }
 
+/** Whether `font` still has to arrive: until then the cells are a fallback's. */
+export function isFontPending(font: string) {
+  try {
+    return !document.fonts.check(font);
+  } catch {
+    return true; // unparsable: document.fonts.load() rejects and says so
+  }
+}
+
 const same = (a: GridSize, b: GridSize | null) => a.cols === b?.cols && a.rows === b.rows;
 
 export function attachMountSizing(bag: MountBag, deps: MountSizingDeps) {
@@ -144,11 +153,15 @@ export function attachMountSizing(bag: MountBag, deps: MountSizingDeps) {
   // xterm measures a cell on open(), and again only on a resize or a change of
   // font. A web font that loads after that has to be asked for, or the pane
   // keeps the fallback's cells and sends a grid computed from them.
-  const onFontLoaded = () => {
-    const { fontFamily } = term.options;
-    // Same font under another name: any change of the option measures again.
-    term.options.fontFamily = `${fontFamily}, monospace`;
-    term.options.fontFamily = fontFamily;
+  // `arrived` is false for a font that was there all along: measuring again
+  // rebuilds the renderer, which a theme or settings change need not pay.
+  const onFontLoaded = (arrived: boolean) => {
+    if (arrived) {
+      const { fontFamily } = term.options;
+      // Same font under another name: any change of the option measures again.
+      term.options.fontFamily = `${fontFamily}, monospace`;
+      term.options.fontFamily = fontFamily;
+    }
     refit();
   };
 

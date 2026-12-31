@@ -7,7 +7,11 @@
 // agentTranscriptScript) so a shot can show one printed into a terminal that is
 // already attached and fitted. These hooks are that wait-then-release step,
 // ported from the capture script this replaced.
-import { checkTerminalGeometry, parseSttySize } from "../scripts/demo/geometry.mjs";
+import {
+  checkTerminalGeometry,
+  parseSttySize,
+  readTerminalGrid,
+} from "../scripts/demo/geometry.mjs";
 import {
   AUTH_TRANSCRIPT,
   MOBILE_TRANSCRIPT,
@@ -1392,21 +1396,13 @@ async function waitForSettledTerminal(page, find, script) {
 }
 
 /** The page's terminals and, when there is exactly one, its geometry. */
-function measureTerminal(page) {
-  return page.evaluate(() => {
+async function measureTerminal(page) {
+  const measured = await page.evaluate(() => {
     const screens = globalThis.document.querySelectorAll(".xterm-screen");
     if (screens.length !== 1) return { terminals: screens.length };
     const [screen] = screens;
-    // The DOM renderer pads every character to the cell's width, so a run of
-    // plain text measures the cell, and with it this terminal's columns.
-    const [run] = [...screen.querySelectorAll(".xterm-rows span")]
-      .filter((s) => /^[ -~\u00a0]+$/.test(s.textContent))
-      .sort((a, b) => b.textContent.length - a.textContent.length);
-    const rows = screen.querySelectorAll(".xterm-rows > div").length;
-    const cellWidth = run && run.getBoundingClientRect().width / run.textContent.length;
     return {
       terminals: 1,
-      grid: cellWidth ? { cols: Math.round(screen.offsetWidth / cellWidth), rows } : null,
       screen: { width: screen.offsetWidth, height: screen.offsetHeight },
       canvases: [...screen.querySelectorAll("canvas")].map((c) => ({
         cssWidth: c.getBoundingClientRect().width,
@@ -1417,4 +1413,7 @@ function measureTerminal(page) {
       dpr: globalThis.devicePixelRatio,
     };
   });
+  if (measured.terminals !== 1) return measured;
+  const screen = await page.$(".xterm-screen");
+  return { ...measured, grid: await screen.evaluate(readTerminalGrid) };
 }
