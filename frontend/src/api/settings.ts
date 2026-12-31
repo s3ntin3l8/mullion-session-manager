@@ -340,7 +340,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxAutoReturnRounds: 10,
     maxInReview: 0,
     featureBudgetHours: 24,
-    defaultAgent: "claude",
+    providers: ["claude"],
+    providerFallback: false,
     defaultReviewAgent: "none",
   },
 };

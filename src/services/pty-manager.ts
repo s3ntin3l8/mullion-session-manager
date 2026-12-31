@@ -122,6 +122,11 @@ export class Session extends SessionRuntime {
     this.emitEvent(kind, payload);
   }
 
+  /** Records why this Task Master worker runs on another provider (#4952). */
+  emitProviderSwitch(payload: Record<string, unknown>): void {
+    this.emitEvent("provider_switch", payload);
+  }
+
   /** Records a session-to-session message on this session (#2270). */
   emitMessageEvent(kind: NotificationEvent["kind"], payload: Record<string, unknown>): void {
     if (kind !== "message_sent" && kind !== "message_received") {

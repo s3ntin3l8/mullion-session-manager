@@ -120,7 +120,12 @@ async function retryOnHost(
     if (wait.record === "edited") return sendBackEditedProposal(app, task);
     return wait.outcome;
   }
-  const { command } = check;
+  const { command, switched } = check;
+  // Another provider than the one that ran it: no seed of its round is replayed.
+  const moved =
+    getStoredSettings(app.db).taskMaster.providerFallback &&
+    task.agentCommand !== null &&
+    command !== task.agentCommand;
   const { requiredAgent, requirement, requirementJson } = launchNeeds(app, task, project, command);
 
   // Issue #1724 — the host the task's worker ran on, which is where its
@@ -271,6 +276,7 @@ async function retryOnHost(
     task,
     project,
     hostId: workerHostId,
+    command,
     hooks,
     fileOverlap: gate,
     dispatchReservation: "retry",
@@ -312,9 +318,15 @@ async function retryOnHost(
   }
   const branchName = reservation.task.branchName!;
   // #3809 — a park resume replays its interrupted round; see parkResumeSeed.
-  const { resumeSeed, roundResume } = parkResumeSeed(app, command, decision, reservation.task);
+  const { resumeSeed, roundResume } = parkResumeSeed(app, command, decision, {
+    ...reservation.task,
+    ...(moved ? { resumeSeedPrompt: null } : {}),
+  });
   // Only a replayed seed is still that round; a plain retry takes no round model.
   const roundReason = resumeSeed === null ? null : reservation.task.resumeRoundReason;
+  // A change of provider keeps the round's tier.
+  const tierRound =
+    moved && reservation.task.resumeSeedPrompt ? reservation.task.resumeRoundReason : roundReason;
 
   // Mirrors claimTask's own release() — puts the reservation back rather
   // than leaving an "in_progress" row with nothing spawned behind it. Releases
@@ -539,7 +551,8 @@ async function retryOnHost(
       where: { cwd: resumed.path },
       prompt,
       roundReason: roundReason ?? "retry",
-      modelRound: roundReason,
+      modelRound: tierRound,
+      switched,
       placementReason:
         decision.kind === "replace"
           ? `task #${task.id} retry re-placed onto ${workerHostId} (its original host ${originalHostId} is offline; the branch is on origin)`

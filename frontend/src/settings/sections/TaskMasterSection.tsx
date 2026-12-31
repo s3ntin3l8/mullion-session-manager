@@ -12,11 +12,11 @@ import {
 } from "../../ui/primitives.js";
 import { clampNumberFieldOnCommit, clampTaskMasterFieldMax } from "../clamp.js";
 import {
-  AGENT_OPTIONS,
   hermesReviewerAvailable,
   reviewAgentOptions,
   withCurrentReviewAgent,
 } from "../agentOptions.js";
+import { TaskMasterProviders } from "./TaskMasterProviders.js";
 import { TaskMasterProjects } from "./TaskMasterProjects.js";
 
 // Task Master Settings UI follow-up — the first place settings.taskMaster
@@ -541,16 +541,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
           onChange={(v) => updateSettings({ taskMaster: { nitSweep: { autoApprove: v } } })}
         />
       </Row>
-      <Row
-        label="Default agent"
-        desc="Agent used for a task when neither the task nor its project names one."
-      >
-        <Dropdown
-          value={tm.defaultAgent}
-          onChange={(v) => updateSettings({ taskMaster: { defaultAgent: v } })}
-          options={AGENT_OPTIONS}
-        />
-      </Row>
+      <TaskMasterProviders />
       <Row
         label="Default review agent"
         desc="Agent that reviews a finished task when neither the task nor its project names one. None leaves the review to a person. Hermes (offered once Task Master reviews are on in Review relay) runs the review on your Hermes server instead of a local CLI."

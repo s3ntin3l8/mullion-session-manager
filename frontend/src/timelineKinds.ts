@@ -43,6 +43,7 @@ export const KIND_GROUPS: ReadonlyArray<{
       "file_change",
       "stop_failure",
       "session_end",
+      "provider_switch",
       "message_sent",
       "message_received",
     ],

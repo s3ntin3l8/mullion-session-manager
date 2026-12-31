@@ -61,6 +61,7 @@ const TEXT_COLUMNS = [
   "releaseError",
   "reviewFindings",
   "lastReviewVerdict",
+  "providerSwitch",
   "needsHumanReason",
   // The note behind the two CI-hold reasons (check names and the worker's reason).
   "ciHoldNote",

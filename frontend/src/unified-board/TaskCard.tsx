@@ -55,6 +55,7 @@ import {
   isQuotaExhausted,
   quotaExhaustedText,
   rateLimitParkStripText,
+  providerChangeNote,
   reviewRunState,
 } from "../taskStatusModel.js";
 import {
@@ -194,6 +195,7 @@ export function TaskCard({
   // branches is named — not just the newest.
   const abandonedBranches = describeAbandonedBranches(task.abandonedBranches);
   // #3810 — still a park after the reset, until a claim clears the park reason.
+  const providerNote = providerChangeNote(task);
   const rateLimitStrip = rateLimitParkStripText(task, undefined, project?.autoClaim === false);
 
   // Matched client-side against the project's unfiltered PR list, same
@@ -719,6 +721,11 @@ export function TaskCard({
           still parked after the reset until a claim actually resumes it.
           The provider's own text (often several repeated sentences) stays in
           the tooltip: the card line already says everything a glance needs. */}
+      {providerNote && (
+        <div className="task-card-hint" title={providerNote}>
+          {providerNote}
+        </div>
+      )}
       {rateLimitStrip && (
         <div
           className="task-card-dispatch-reason"

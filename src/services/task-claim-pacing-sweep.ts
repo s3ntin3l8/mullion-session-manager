@@ -14,6 +14,7 @@ import { claimPacing, type HostPacingSignal } from "./task-claim-pacing.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { previewTaskPlacement } from "./task-placement-preview.js";
 import { taskClaimTargets } from "./task-runway-hold.js";
+import { chooseProvider } from "./task-provider.js";
 
 /** A remote host's report older than this no longer limits it. */
 const MAX_CAPACITY_AGE_MS = 5 * 60_000;
@@ -120,11 +121,7 @@ export function startClaimPacing(app: FastifyInstance, remaining: number) {
       if (!project) return unpaced;
       gathered ??= gatherSignals(app, remaining);
       const { now, settings, hosts, anyHostLoaded, rateLimits } = gathered;
-      const command = resolveAgentCommand(app, {
-        taskAgent: task.agent,
-        issueBody: task.body,
-        projectDefaultAgent: project.defaultAgent,
-      });
+      const { command } = chooseProvider(app, task, project);
       const targets = taskClaimTargets(app, command, task);
       // Where the task would run; unknown (it would wait for a host, or cannot
       // be worked out) limits nothing, so pacing never stops the sweep.

@@ -484,6 +484,58 @@
 /* ---------------------------------------------------------------- */
 /* Row primitive — label/desc left, control right                    */
 /* ---------------------------------------------------------------- */
+/* Settings → Task Master: the ordered providers. */
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 220px;
+}
+
+.provider-list ol {
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.provider-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+}
+
+.provider-dragging {
+  opacity: 0.5;
+}
+
+.provider-grip {
+  display: inline-flex;
+  cursor: grab;
+  touch-action: none;
+  color: var(--text-faint);
+}
+
+.provider-name {
+  flex: 1;
+}
+
+.provider-note {
+  margin-left: 6px;
+  font-size: 0.6875rem;
+  color: var(--text-faint);
+}
+
+.provider-note.warn {
+  color: var(--warn);
+}
+
+.provider-up svg {
+  transform: rotate(180deg);
+}
+
 .settings-row {
   display: flex;
   align-items: center;

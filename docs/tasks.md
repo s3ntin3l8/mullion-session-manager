@@ -1865,9 +1865,45 @@ Two independent choices are resolved per task, most-specific tier wins:
 1. The issue body's own `Agent: <name>` line (e.g. `Agent: codex`).
 2. The owning project's `defaultAgent` setting (Project Settings' Default
    Agent dropdown, or `projects.defaultAgent` directly).
-3. The install-wide `settings.taskMaster.defaultAgent` (Task Master Settings'
-   Default agent — independent of the terminal launcher's own default, which
-   only drives the launcher).
+3. The first entry of the install-wide `settings.taskMaster.providers`
+   (Settings → Task Master → Providers, the entry marked **Default** —
+   independent of the terminal launcher's own default, which only drives the
+   launcher).
+
+### The provider list and fallback
+
+The providers are an ordered list of CLIs. **Use the next provider when one is
+out** (`providerFallback`) is off by default: then only the task's own provider
+counts, which is the answer of the precedence above.
+
+A provider is **out** when Runway reports its quota as used up
+([Runway quota headroom](#runway-quota-headroom)) or, with the switch on, when
+a Task Master session on it hit a usage limit whose reset is still ahead.
+
+With the switch on, a start goes to the first other provider in the list that is
+not out, has a model filled for the task's tier in Settings → Models, can take
+a first prompt and is installed on a host that can take the task, when:
+
+- the task's own provider is out for more than 60 minutes (or with no known
+  reset). A shorter wait is waited out. With no such provider the task waits;
+- the task is Max or High and its own provider has no model for that tier. With
+  no such provider it stays, on the model it gets today. Medium and Low tasks
+  never move for their tier.
+
+A task parked by a usage limit follows the same rule. The next provider
+continues on the same host, worktree and branch with the prompt a retry gets:
+the conversation and the interrupted round's feedback are not carried over, and
+uncommitted work stays in the worktree. A reset beyond the park limit fails the
+task only when no other provider can take it.
+
+These always wait for their own provider: a CLI chosen on the card or with an
+`Agent:` line, an exact model name instead of a tier, and a feature build (with
+its parts). Reviews do not move.
+
+The change holds for one start and is not stored as the task's choice. While
+such a run lasts, the card and the task panel say why ("Codex, because Claude
+is out until 18:00"), and the timeline has a **Provider** entry. Slot limits and
+claim pacing count the task on its new provider.
 
 **Review agent** (the optional reviewer — see
 [`tasks-internals.md`](tasks-internals.md#review-agent-mechanics)):

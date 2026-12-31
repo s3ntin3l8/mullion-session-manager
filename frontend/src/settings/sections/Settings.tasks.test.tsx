@@ -551,7 +551,7 @@ describe("Settings -> Task Master", () => {
           trustedLogins: [],
           reviewCiWaitMinutes: 30,
           maxAutoReturnRounds: 10,
-          defaultAgent: "codex",
+          providers: ["codex"],
           defaultReviewAgent: "agy",
         }),
       }),
@@ -600,17 +600,33 @@ describe("Settings -> Task Master", () => {
     expect(await screen.findByText(/then the defaults above/i)).toBeInTheDocument();
   });
 
-  it("lets the Default agent / Default review agent dropdowns override the install-wide defaults", async () => {
+  it("adds, reorders and removes providers, with the switch off for a list of one", async () => {
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    const providers = () => useDashboardStore.getState().settings.taskMaster.providers;
+    const fallback = await screen.findByRole("button", {
+      name: "Use the next provider when one is out",
+    });
+    expect(fallback).toBeDisabled();
+    expect(screen.getByText("Add a second provider to turn this on.")).toBeInTheDocument();
+
+    const add = screen.getByText("Providers").closest(".settings-row");
+    pickDropdownOption(add!.querySelector<HTMLElement>(".ui-dropdown-field")!, "codex");
+    expect(providers()).toEqual(["claude", "codex"]);
+    await userEvent.click(fallback);
+    expect(useDashboardStore.getState().settings.taskMaster.providerFallback).toBe(true);
+
+    await userEvent.click(screen.getByRole("button", { name: "Move Codex up" }));
+    expect(providers()).toEqual(["codex", "claude"]);
+    await userEvent.click(screen.getByRole("button", { name: "Move Codex down" }));
+    expect(providers()).toEqual(["claude", "codex"]);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Claude Code" }));
+    expect(providers()).toEqual(["codex"]);
+  });
+
+  it("lets the Default review agent dropdown override the install-wide default", async () => {
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
 
-    const defaultAgentRow = await screen.findByText("Default agent");
-    const defaultAgentSelect = defaultAgentRow
-      .closest(".settings-row")
-      ?.querySelector<HTMLElement>(".ui-dropdown-field") as HTMLElement;
-    pickDropdownOption(defaultAgentSelect, "codex");
-    expect(useDashboardStore.getState().settings.taskMaster.defaultAgent).toBe("codex");
-
-    const reviewRow = screen.getByText("Default review agent");
+    const reviewRow = await screen.findByText("Default review agent");
     const reviewSelect = reviewRow
       .closest(".settings-row")
       ?.querySelector<HTMLElement>(".ui-dropdown-field") as HTMLElement;

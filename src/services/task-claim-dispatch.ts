@@ -175,7 +175,7 @@ async function dispatchToHost(
     if (wait.record === "slot") holdSlotWait(wait.outcome.detail!);
     return wait.outcome;
   }
-  const { command } = check;
+  const { command, switched } = check;
   // A placement refusal comes before any worktree is cut, so a branch and path
   // left on the row name nothing that exists; clearing them makes Retry start
   // fresh rather than try to resume them.
@@ -252,6 +252,7 @@ async function dispatchToHost(
     task,
     project,
     hostId: placement.hostId,
+    command,
     hooks,
     fileOverlap: gate,
     dispatchReservation: "claim",
@@ -405,6 +406,7 @@ async function dispatchToHost(
       prompt,
       roundReason: "claim",
       placementReason: placement.reason,
+      switched,
       unknownPrefix: `session spawn outcome unknown on host ${placement.hostId}: `,
       fields: { branchName, placementRequirement: requirementJson, baseSha },
       release,

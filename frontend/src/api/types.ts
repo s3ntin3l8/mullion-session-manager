@@ -240,7 +240,7 @@ export interface Project {
   ruleFiles: string[];
   createdAt: string;
   // Phase 6 Task Master (6.2/#215) agent-selection precedence tier 2 — an
-  // optional per-project override of settings.taskMaster.defaultAgent, used
+  // optional per-project override of settings.taskMaster.providers[0], used
   // to resolve which agent a claimed task spawns. Null means "fall through
   // to the global default." Mirrors src/db/schema.ts's projects.defaultAgent.
   defaultAgent: string | null;
@@ -1721,7 +1721,7 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   agent: string | null;
   reviewAgent: string | null;
   // The resolved launch command actually used for the worker session (task.agent ->
-  // issue `Agent:` line -> projects.defaultAgent -> settings.taskMaster.defaultAgent),
+  // issue `Agent:` line -> projects.defaultAgent -> settings.taskMaster.providers[0]),
   // recorded once at claim time.
   agentCommand: string | null;
   // #1954 — where the task requires its worker to run, as JSON
@@ -1827,6 +1827,8 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   dispatchFailingSince: string | null;
   // #2940 — set while a rate-limited worker is parked: the task sits `ready`
   // until this provider reset, then is claimed again automatically.
+  // JSON; read with parseProviderSwitch (src/shared/provider-switch.ts).
+  providerSwitch?: string | null;
   rateLimitUntil?: string | null;
   // #3234 — the provider's own text for the latest rate limit (agy: "... Resets in
   // 102h16m12s."), shown with a park or a quota give-up.

@@ -40,6 +40,7 @@ import { visibleTaskSyncError } from "../workflowChange.js";
 import { STATUS_PRESENTATION, formatStatusLabel } from "../sessionStatus.js";
 import { useDashboardStore } from "../store/index.js";
 import {
+  providerChangeNote,
   taskStatusBadge,
   reviewRunState,
   taskRelations,
@@ -541,6 +542,11 @@ export function TaskDetailView({
         </HumanCallout>
       )}
 
+      {providerChangeNote(task) && (
+        <div className="sc-callout" data-testid="provider-change">
+          Runs on {providerChangeNote(task)}.
+        </div>
+      )}
       {returnText && <HumanCallout testId="review-return">{returnText}</HumanCallout>}
 
       {task.status === "in_progress" && task.needsHumanReason === "worker-not-started" && (

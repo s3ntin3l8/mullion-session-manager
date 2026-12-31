@@ -54,6 +54,7 @@ import {
   withWholeModelTiers,
 } from "../shared/model-tiers.js";
 import { convertModelSettings } from "./legacy-model-settings.js";
+import { KNOWN_AGENTS } from "./agent-detect.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
 import { parseSavedViews } from "../shared/saved-task-views.js";
@@ -351,7 +352,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
     maxAutoReturnRounds: 10,
     maxInReview: 0,
     featureBudgetHours: 24,
-    defaultAgent: "claude",
+    providers: ["claude"],
+    providerFallback: false,
     defaultReviewAgent: "none",
   },
 };
@@ -559,6 +561,19 @@ function sanitizeFileOverlapIgnore(value: unknown, defaults: string[]): string[]
         !/^(?:[/\\]|[A-Za-z]:)/.test(entry),
     );
   return [...new Set(patterns)].slice(0, 50);
+}
+
+function sanitizeProviders(value: unknown[]): string[] {
+  const known = value.filter((v): v is string => KNOWN_AGENTS.some((agent) => agent === v));
+  return known.length > 0 ? [...new Set(known)] : DEFAULT_SETTINGS.taskMaster.providers;
+}
+
+/** A stored `defaultAgent` (before #4952) becomes the only provider. */
+function withLegacyProvider(raw: unknown): unknown {
+  if (!isPlainObject(raw) || !isPlainObject(raw.taskMaster)) return raw;
+  const { providers, defaultAgent } = raw.taskMaster;
+  if (providers !== undefined || typeof defaultAgent !== "string") return raw;
+  return { ...raw, taskMaster: { ...raw.taskMaster, providers: [defaultAgent] } };
 }
 
 export function sanitizeSettings(settings: AppSettings): AppSettings {
@@ -897,6 +912,11 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         max: 240,
         fallback: DEFAULT_SETTINGS.taskMaster.reviewCiWaitMinutes,
       }),
+      providers: sanitizeProviders(settings.taskMaster.providers),
+      // A list of one has nothing to fall back to.
+      providerFallback:
+        settings.taskMaster.providerFallback &&
+        sanitizeProviders(settings.taskMaster.providers).length > 1,
       reviewDuringCi: settings.taskMaster.reviewDuringCi,
       reviewProviderAutoRetry: settings.taskMaster.reviewProviderAutoRetry,
       // 0 is a real value (unlimited), so it must survive untouched.
@@ -1118,10 +1138,11 @@ function withRawMcpServers(merged: AppSettings, raw: unknown): AppSettings {
 
 /** Deep-merges a possibly-partial/older stored blob over the current defaults. */
 export function mergeSettings(stored: unknown): AppSettings {
-  const raw =
+  const raw = withLegacyProvider(
     isPlainObject(stored) && !isPlainObject(stored.models)
       ? { ...stored, models: convertModelSettings(stored) }
-      : stored;
+      : stored,
+  );
   const merged = sanitizeSettings(
     withWholeModelTiers(
       withRawMcpServers(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, raw), raw), raw),

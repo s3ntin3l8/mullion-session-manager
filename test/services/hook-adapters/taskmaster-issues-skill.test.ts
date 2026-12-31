@@ -52,7 +52,7 @@ describe("taskmaster-issues skill — worked example resolves as documented", ()
     // so a silent fall-through (the example's directive not actually
     // taking effect) fails loudly instead of passing by accident.
     mockGetStoredSettings.mockReturnValue({
-      taskMaster: { defaultAgent: "opencode", defaultReviewAgent: "opencode" },
+      taskMaster: { providers: ["opencode"], defaultReviewAgent: "opencode" },
       models: { tiers: {}, steps: { task: "medium", review: "medium" } },
     });
   });
@@ -233,7 +233,7 @@ describe("taskmaster-issues skill — documented matching rules hold against the
   beforeEach(() => {
     mockGetStoredSettings.mockReset();
     mockGetStoredSettings.mockReturnValue({
-      taskMaster: { defaultAgent: "opencode", defaultReviewAgent: "opencode" },
+      taskMaster: { providers: ["opencode"], defaultReviewAgent: "opencode" },
       models: { tiers: {}, steps: { task: "medium", review: "medium" } },
     });
   });

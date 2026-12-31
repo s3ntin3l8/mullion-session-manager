@@ -279,7 +279,7 @@ describe("Settings -> Models", () => {
 
   it("opens a narrow pane on the worker's CLI and notes a CLI missing on this host", async () => {
     routeFetch({ "/api/agents": () => jsonResponse(200, DETECTED_AGENTS.slice(0, 1)) });
-    show({}, { taskMaster: { ...DEFAULT_SETTINGS.taskMaster, defaultAgent: "codex" } });
+    show({}, { taskMaster: { ...DEFAULT_SETTINGS.taskMaster, providers: ["codex"] } });
     const picker = screen.getByRole("radiogroup", { name: "Agent CLI" });
     const row = (name: string) => screen.getByRole("group", { name });
 

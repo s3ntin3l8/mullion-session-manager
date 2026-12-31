@@ -1,5 +1,6 @@
 // Claiming: a person's "start this task". It only sets the mark on the `ready`
 // row (`queuedAt`); the sweep (task-dispatch.ts) starts the worker when it can.
+import { carryProviderLimit } from "./task-provider.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -7,7 +8,7 @@ import { proposalBlocksRun } from "./task-proposal.js";
 import { featureBuildHold } from "./task-feature-hold.js";
 import { agentChangeModelClears } from "./task-model-patch.js";
 import { resolveAgentCommand } from "./task-agent-resolve.js";
-import { resolveQuarantinedTaskTarget } from "./task-runway-hold.js";
+import { providerOut } from "./task-runway-hold.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { requestStart } from "./task-claim-request.js";
 
@@ -54,7 +55,7 @@ export async function claimTask(
     projectDefaultAgent: project.defaultAgent,
   });
   // Issue #29 — a human may know the quota recovered: logged, not refused.
-  const heldBy = resolveQuarantinedTaskTarget(app, command, task);
+  const heldBy = providerOut(app, command, task);
   if (heldBy !== null) {
     app.log.warn(
       { agent: heldBy.target, reason: heldBy.reason },
@@ -66,6 +67,7 @@ export async function claimTask(
     queuedAt: new Date(),
     rateLimitUntil: null,
     rateLimitMessage: null,
+    ...carryProviderLimit(app, task),
     failureReason: null,
     archivedAt: null,
     dispatchFailingSince: null,

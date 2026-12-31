@@ -1,3 +1,5 @@
+import { providerChangeText, type ProviderChange } from "../../src/shared/provider-switch.js";
+import { formatDeadlineTime } from "./relativeTime.js";
 import type { BackgroundTask, NotificationEvent } from "./api/index.js";
 import { filterOutstandingBackgroundTasks } from "../../src/shared/background-tasks.js";
 // The store's own dismissal-key format, imported rather than re-spelled: a
@@ -520,6 +522,13 @@ export function describeEvent(
     case "pr_merged":
     case "pr_conflicts":
       return describePrEvent(event);
+    case "provider_switch":
+      return {
+        text: providerChangeText(event.payload as unknown as ProviderChange, (iso) =>
+          formatDeadlineTime(Date.parse(iso)),
+        ),
+        attention: false,
+      };
     case "message_sent": {
       const to = typeof event.payload.to === "number" ? ` to session ${event.payload.to}` : "";
       const status = typeof event.payload.status === "string" ? `: ${event.payload.status}` : "";
@@ -944,6 +953,7 @@ export const KIND_LABELS: Record<NotificationEvent["kind"], string> = {
   pr_new_comments: "PR Comments",
   pr_merged: "PR Merged",
   pr_conflicts: "PR Conflicts",
+  provider_switch: "Provider",
   // Issue #2270 — a message one session sent another.
   message_sent: "Message Sent",
   message_received: "Message",
@@ -1120,6 +1130,7 @@ export function bellClass(event: Pick<NotificationEvent, "kind" | "payload">): B
     case "pr_merged":
     case "message_sent":
     case "message_received":
+    case "provider_switch":
       return "dropped";
     default: {
       // A new kind must be classified here before it compiles.

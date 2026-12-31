@@ -1,9 +1,10 @@
+import { parseProviderSwitch, providerChangeText } from "../../src/shared/provider-switch.js";
 import { featureStopText, featureWaitingText, heldReason, isFeatureHeld } from "./featureBuild.js";
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import { supersededText } from "./unified-board/awaitingMerge.js";
 import type { Task, TaskBlocker } from "./api/types.js";
 import { isUnchangedRoundPark, reviewPhaseText } from "./needsHuman.js";
-import { formatRelativeUntil } from "./relativeTime.js";
+import { formatDeadlineTime, formatRelativeUntil } from "./relativeTime.js";
 
 // The status-first view of a task (the Tasks sidebar's detail, epic #2847):
 // the badge, the step tracker and the one "Next:" sentence. Pure functions of
@@ -83,6 +84,14 @@ export function rateLimitParkStripText(
     return `Rate limited · resumes ${rateLimitResumeText(task.rateLimitUntil)}`;
   }
   return "Rate limited · reset passed, waiting to resume";
+}
+
+/** "Codex, because Claude is out until 18:00" while a run is on another
+ * provider than its own; null otherwise. */
+export function providerChangeNote(task: Pick<Task, "status" | "providerSwitch">): string | null {
+  if (task.status !== "in_progress" && task.status !== "reviewing") return null;
+  const { change } = parseProviderSwitch(task.providerSwitch);
+  return change && providerChangeText(change, (iso) => formatDeadlineTime(Date.parse(iso)));
 }
 
 /** "in 2h" until a parked task's provider reset; "any moment" once it is reached. */

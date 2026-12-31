@@ -1075,6 +1075,32 @@ export async function seedDemo({
     });
   }
 
+  // A task running on the second provider (tasks-provider-fallback scene).
+  // Archived, like the two around it. Best effort: the merge base's app has no
+  // `providerSwitch` fixture field.
+  const change = {
+    from: "claude",
+    to: "codex",
+    cause: "limit",
+    until: new Date(now + 3 * 60 * 60_000).toISOString(),
+    tier: "high",
+  };
+  await api("/api/demo/fixtures/tasks", {
+    method: "POST",
+    body: JSON.stringify({
+      projectId: orbitProject.id,
+      tasks: [
+        {
+          title: "feat(export): Stream large order exports",
+          status: "in_progress",
+          branchName: "feat/export-stream",
+          providerSwitch: JSON.stringify({ change, outs: {} }),
+          archivedAt: ago(1),
+        },
+      ],
+    }),
+  }).catch(() => {});
+
   // A review held at the reviewer's usage limit (tasks-reviewer-limited
   // scene). Archived, so only a view that shows archived tasks lists it.
   const limited = await api("/api/demo/fixtures/tasks", {

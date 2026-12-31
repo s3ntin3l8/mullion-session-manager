@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, isNotNull, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import type { projects } from "../db/schema.js";
@@ -10,6 +10,8 @@ import {
 } from "./runway-quarantine.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { resolveWorkerModel } from "./task-model-resolve.js";
+import { getStoredSettings } from "./settings.js";
+import { parseProviderSwitch } from "../shared/provider-switch.js";
 
 // Issue #4020 — a quota hold's reason starts with the same "Waiting for "
 // prefix as blockedHold and workerSlotWaitDetail, so blockedHold must not
@@ -55,22 +57,54 @@ export function taskClaimTargets(
   );
 }
 
+export type ProviderOut = QuarantinedTargetInfo;
+
+/** The latest reset still ahead per provider, from the usage limits Task Master
+ * sessions hit: each parked row's own, and those a row carried when it moved on. */
+function sessionLimits(app: FastifyInstance): Map<string, { resetAt: Date; since: Date | null }> {
+  const found = new Map<string, { resetAt: Date; since: Date | null }>();
+  const add = (command: string, resetAt: Date, since: Date | null) => {
+    const known = found.get(command);
+    if (resetAt.getTime() > Date.now() && (!known || known.resetAt < resetAt)) {
+      found.set(command, { resetAt, since });
+    }
+  };
+  const rows = app.db
+    .select({
+      command: tasks.agentCommand,
+      until: tasks.rateLimitUntil,
+      since: tasks.lastRateLimitAt,
+      providerSwitch: tasks.providerSwitch,
+    })
+    .from(tasks)
+    .where(or(gt(tasks.rateLimitUntil, new Date()), isNotNull(tasks.providerSwitch)))
+    .all();
+  for (const row of rows) {
+    if (row.command !== null && row.until !== null) add(row.command, row.until, row.since);
+    for (const [command, limit] of Object.entries(parseProviderSwitch(row.providerSwitch).outs)) {
+      add(command, new Date(limit.until), limit.since === null ? null : new Date(limit.since));
+    }
+  }
+  return found;
+}
+
 /**
- * The first quarantined target of a task's command and model override, or null.
- *
- * Shared by `claimTask` and dispatch (`dispatchClaimedTask` /
- * `dispatchQueuedRetry`) so claim and dispatch always evaluate identical
- * targets.
+ * Whether a provider is out for this task, and until when (`resetAt: null` =
+ * unknown): Runway reports its quota used up or, with fallback on, a Task
+ * Master session on it hit a usage limit whose reset is still ahead.
  */
-export function resolveQuarantinedTaskTarget(
+export function providerOut(
   app: FastifyInstance,
   command: string,
-  task: Pick<typeof tasks.$inferSelect, "modelOverride" | "body"> &
-    Partial<
-      Pick<typeof tasks.$inferSelect, "resumeSeedPrompt" | "resumeRoundReason" | "featureMode">
-    >,
-): QuarantinedTargetInfo | null {
-  return quarantinedTarget(app, taskClaimTargets(app, command, task));
+  task: Parameters<typeof taskClaimTargets>[2],
+): ProviderOut | null {
+  const quota = quarantinedTarget(app, taskClaimTargets(app, command, task));
+  if (!getStoredSettings(app.db).taskMaster.providerFallback) return quota;
+  const limit = sessionLimits(app).get(command);
+  if (!limit || (quota && (quota.resetAt === null || quota.resetAt >= limit.resetAt))) {
+    return quota;
+  }
+  return { target: command, reason: "usage limit", ...limit };
 }
 
 /**
@@ -87,15 +121,17 @@ export function runwayQuotaHold(
   project: typeof projects.$inferSelect,
   command: string,
 ): { ok: false; reason: "quota-held"; detail: string } | null {
-  const heldBy = resolveQuarantinedTaskTarget(app, command, task);
+  const heldBy = providerOut(app, command, task);
   // `tasks.queuedAt` is stored as integer seconds (drizzle `mode: "timestamp"`),
   // while `heldBy.since` carries millisecond precision. Compare in whole
   // seconds so a manual claim within the same second as the quarantine is not
   // mistakenly treated as preceding it.
-  // A task no person started is held by any quarantine.
+  // A task no person started is held by any quarantine, and a session's usage
+  // limit (fallback on) holds every task.
   const holds =
     heldBy !== null &&
-    (task.queuedAt === null ||
+    (heldBy.reason === "usage limit" ||
+      task.queuedAt === null ||
       (heldBy.since !== null &&
         Math.floor(heldBy.since.getTime() / 1000) > Math.floor(task.queuedAt.getTime() / 1000)));
 
