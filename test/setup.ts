@@ -2,7 +2,8 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { afterAll, beforeEach, vi } from "vitest";
+import Database from "better-sqlite3";
+import { afterAll, afterEach, beforeEach, vi } from "vitest";
 import { resetLateFindingsCaches } from "../src/services/task-late-findings-cache.js";
 import { resetHostWarnThrottle } from "../src/services/host-warn-throttle.js";
 import { resetLegacyHostDeprecationNotices } from "../src/services/legacy-host-deprecation.js";
@@ -292,4 +293,38 @@ beforeEach(() => {
   resetLateFindingsCaches();
   // The once-per-process fleet-enrollment deprecation notice (#3476).
   resetLegacyHostDeprecationNotices();
+});
+
+// Tests in a file usually share its database, and an app acts on the live tasks in it:
+// it dispatches the `ready` ones, recovers the `in_progress` ones, and reviews or merges
+// the rest. A task an earlier test left there would then run through a later test's
+// mocks, at a moment only timing decides. So it is parked when the test that made it ends.
+// Tasks seeded in a beforeAll are left alone.
+let lastTaskBefore = 0;
+
+function onTestDb<T>(run: (db: Database.Database) => T): T | undefined {
+  const file = (process.env.DATABASE_URL ?? "").replace(/^file:/, "");
+  if (!path.isAbsolute(file) || !fs.existsSync(file)) return undefined;
+  const db = new Database(file);
+  try {
+    const hasTasks = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'tasks'").get();
+    return hasTasks ? run(db) : undefined;
+  } finally {
+    db.close();
+  }
+}
+
+beforeEach(() => {
+  lastTaskBefore =
+    onTestDb((db) => db.prepare("SELECT max(id) FROM tasks").pluck().get() as number | null) ?? 0;
+});
+
+afterEach(() => {
+  onTestDb((db) =>
+    db
+      .prepare(
+        "UPDATE tasks SET status = 'failed', merge_requested_at = NULL WHERE id > ? AND (status IN ('ready', 'in_progress', 'reviewing') OR merge_requested_at IS NOT NULL)",
+      )
+      .run(lastTaskBefore),
+  );
 });

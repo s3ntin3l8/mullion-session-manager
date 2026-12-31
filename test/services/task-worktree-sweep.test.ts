@@ -111,13 +111,13 @@ describe("task worktree sweep", () => {
   beforeEach(async () => {
     app = await buildTestApp();
     await app.ready();
+  });
+
+  afterEach(() => {
     app.db.delete(tasks).run();
     app.db.delete(sessions).run();
     app.db.delete(projects).run();
     app.db.delete(hosts).run();
-  });
-
-  afterEach(() => {
     vi.restoreAllMocks();
     resetHostHoldsForTests();
   });
