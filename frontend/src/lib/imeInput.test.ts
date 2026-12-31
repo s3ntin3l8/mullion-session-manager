@@ -57,6 +57,10 @@ describe("attachImeInput against a real xterm Terminal", () => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    // jsdom has no canvas, and xterm's DOM renderer measures glyphs on one.
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      measureText: () => ({ width: 8 }),
+    } as unknown as CanvasRenderingContext2D);
     term = new Terminal({ cols: 80, rows: 24 });
     term.open(document.body.appendChild(document.createElement("div")));
     ta = term.textarea as HTMLTextAreaElement;
@@ -66,17 +70,18 @@ describe("attachImeInput against a real xterm Terminal", () => {
   afterEach(() => {
     term.dispose();
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   function typeLine(text: string): void {
     for (const ch of text) edit(ta, append(ch));
   }
 
-  it("without it, a suggestion tap double-sends its text (the bug)", () => {
+  it("without it, a typo correction re-sends the whole line (the bug)", () => {
     typeLine("git helo");
     sent.length = 0;
-    edit(ta, (v) => `${v}lo `, "insertText", 2);
-    expect(sent).toEqual(["lo ", "lo "]);
+    edit(ta, () => "git hello ", "insertReplacementText");
+    expect(sent.join("")).toBe("git hello ");
   });
 
   it("sends each typed character exactly once", () => {
