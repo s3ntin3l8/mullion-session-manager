@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -59,9 +59,12 @@ function git(cwd: string, args: string[]) {
   execFileSync("git", args, { cwd, stdio: "pipe", env: gitEnv() });
 }
 
+let openApp: Awaited<ReturnType<typeof buildApp>> | undefined;
+let repo: string | undefined;
+
 async function setup() {
-  const app = await buildApp();
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "task-claim-outcome-unknown-repo-"));
+  const app = (openApp = await buildApp());
+  const cwd = (repo = fs.mkdtempSync(path.join(os.tmpdir(), "task-claim-outcome-unknown-repo-")));
   git(cwd, ["init", "-b", "main"]);
   fs.writeFileSync(path.join(cwd, "a.txt"), "a");
   git(cwd, ["add", "-A"]);
@@ -82,12 +85,18 @@ async function setup() {
 }
 
 describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
-  beforeAll(() => {
-    fs.rmSync(tmpDb, { force: true });
+  // A database per test: the app recovers a task left `in_progress` when it boots, and
+  // would dispatch an earlier test's task through this test's mocks.
+  beforeEach(() => {
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
   });
-  afterAll(() => {
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await openApp?.close();
+    openApp = undefined;
+    if (repo) fs.rmSync(repo, { recursive: true, force: true });
+    repo = undefined;
     closeDb();
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
@@ -95,7 +104,7 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
   });
 
   it("dispatch releases the claim and records the outcome as unknown", async () => {
-    const { app, cwd, row, rowNow } = await setup();
+    const { app, row, rowNow } = await setup();
     vi.spyOn(sessionsModule, "createSessionRecord").mockResolvedValue({
       ok: false,
       reason: "outcome-unknown",
@@ -107,14 +116,10 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
 
     expect(outcome).toMatchObject({ ok: false, reason: "spawn-failed" });
     expect(rowNow().failureReason).toMatch(/outcome unknown.*channel closed/);
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("dispatch surfaces an unknown outcome from clearing the orphaned worktree (#2703)", async () => {
-    const { app, cwd, row, rowNow } = await setup();
+    const { app, row, rowNow } = await setup();
     const real = sessionBackendModule.resolveBackend;
     vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((a, hostId) => {
       const backend = Object.create(real(a, hostId)) as ReturnType<typeof real>;
@@ -135,14 +140,10 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
     expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
     expect((outcome as { detail: string }).detail).toContain("MAY HAVE BEEN DELIVERED");
     expect(rowNow().failureReason).toContain("MAY HAVE BEEN DELIVERED");
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("dispatch fails a task whose worker was killed while launching (#4436)", async () => {
-    const { app, cwd, row, rowNow } = await setup();
+    const { app, row, rowNow } = await setup();
     vi.spyOn(sessionsModule, "createSessionRecord").mockResolvedValue({
       ok: false,
       reason: "killed-during-launch",
@@ -159,14 +160,10 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
       branchName: null,
       failureReason: "killed while launching",
     });
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("dispatch names the unknown outcome even without a detail", async () => {
-    const { app, cwd, row, rowNow } = await setup();
+    const { app, row, rowNow } = await setup();
     vi.spyOn(sessionsModule, "createSessionRecord").mockResolvedValue({
       ok: false,
       reason: "outcome-unknown",
@@ -176,10 +173,6 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
     await dispatchClaimedTask(app, row.id);
 
     expect(rowNow().failureReason).toContain("outcome unknown");
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("retry reports the unknown outcome instead of a generic spawn failure", async () => {
@@ -200,14 +193,10 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
     const outcome = await retryTask(app, row.id);
 
     expect(outcome).toMatchObject({ ok: false, reason: "spawn-failed", detail: "channel closed" });
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("dispatch adopts the kept session instead of releasing the task", async () => {
-    const { app, cwd, row, rowNow } = await setup();
+    const { app, row, rowNow } = await setup();
     const sessionId = Number(
       app.db
         .insert(sessions)
@@ -230,10 +219,6 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
       sessionId,
       worktreePath: "/tmp/kept",
     });
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("retry adopts the kept session instead of releasing the task", async () => {
@@ -261,13 +246,9 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
     await retryTask(app, row.id);
 
     expect(rowNow()).toMatchObject({ status: "in_progress", sessionId });
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
   it("dispatch reaps the kept session when the task moved on during the spawn", async () => {
-    const { app, cwd, row, rowNow } = await setup();
+    const { app, row, rowNow } = await setup();
     const sessionId = Number(
       app.db
         .insert(sessions)
@@ -286,10 +267,6 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
     expect(rowNow().status).toBe("failed");
     expect(rowNow().sessionId).not.toBe(sessionId);
     expect(kill).toHaveBeenCalledWith(app, sessionId);
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 
   it("retry reaps the kept session when the task moved on during the spawn", async () => {
@@ -319,9 +296,5 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
     expect(rowNow().status).toBe("ready");
     expect(rowNow().sessionId).not.toBe(sessionId);
     expect(kill).toHaveBeenCalledWith(app, sessionId);
-
-    vi.restoreAllMocks();
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
   });
 });
