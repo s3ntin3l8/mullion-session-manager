@@ -253,6 +253,40 @@
   opacity: 0.4;
   cursor: default;
 }
+/* Sharing the microphone with the CLI's own dictation: a ring sets it apart
+   from the dictation mic beside it. */
+.terminal-share-mic-btn {
+  position: absolute;
+  top: 8px;
+  z-index: 10;
+  border: 1px dashed var(--border);
+}
+.terminal-share-mic-btn.shared {
+  border: 1px solid var(--g);
+  color: var(--g);
+}
+.terminal-share-mic-btn.sending {
+  border: 1px solid var(--r);
+  color: var(--r);
+  animation: cmuxAttn 1.4s ease-out infinite;
+}
+.terminal-mic-wanted {
+  position: absolute;
+  top: 40px;
+  right: 8px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(280px, calc(100% - 16px));
+  padding: 8px 10px;
+  background: var(--term);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.71875rem;
+  color: var(--fg);
+}
 /* Live interim transcript while dictating — bottom-centre, so it never
    competes with the top-anchored toasts/find-bar above. (In the key bar
    it's repositioned above the bar — tablet.css.) */

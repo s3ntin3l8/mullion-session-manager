@@ -43,7 +43,7 @@ import { TerminalToasts } from "./terminal-pane/TerminalToasts.js";
 import { quotePastedPath } from "./terminal-pane/quote-paste-path.js";
 import { TerminalLinkTooltip, type LinkTooltipState } from "./terminal-pane/TerminalLinkTooltip.js";
 import { TerminalLinkMenu, type LinkChoice } from "./terminal-pane/TerminalLinkMenu.js";
-import { VoiceMicButton } from "./terminal-pane/VoiceMicButton.js";
+import { ShareMicButton, VoiceMicButton } from "./terminal-pane/VoiceMicButton.js";
 import { droppedFiles } from "./lib/dropped-files.js";
 import { hasFileDrag, readFileDrag } from "./lib/fileDrag.js";
 import { droppedPathTarget, resolveDroppedPath } from "./terminal-pane/resolve-dropped-path.js";
@@ -56,6 +56,7 @@ import { attachMountUploads } from "./terminal-pane/mountUploads.js";
 import { attachMountVoiceHotkey } from "./terminal-pane/mountVoiceHotkey.js";
 import type { MountBag } from "./terminal-pane/mountBag.js";
 import { useVoiceDictation } from "./voice/useVoiceDictation.js";
+import { useHostMicrophone } from "./voice/useHostMicrophone.js";
 // ResizeMessage/GeometryMessage physically live in src/shared/ws-protocol.ts
 // (repo root, NOT this frontend workspace — see src/routes/terminal.ts's own
 // re-export) as two arms of TerminalWSMessage; the third arm, ExitedMessage,
@@ -478,6 +479,8 @@ export function TerminalPane(props: {
     lang: terminalSettings.voice.lang,
     onInsert: (text) => voiceInsertRef.current(text),
   });
+  // The CLI's own dictation recording from this browser (useHostMicrophone.ts).
+  const hostMic = useHostMicrophone(props.params.sessionId, wsRef, inputAffordances);
   // Exposes the latest press/release/cancel to the mount effect's hotkey
   // keydown/keyup wiring below, which is attached once ([sessionId]-only
   // deps, same as the rest of that effect) and would otherwise close over
@@ -1423,6 +1426,8 @@ export function TerminalPane(props: {
       prefsRef,
       props,
       isGeometryMessage,
+      onMicrophoneState: hostMic.onServerState,
+      stopMicrophone: hostMic.stop,
     });
 
     // "Retry now" (design's Disconnected state) — reset backoff to attempt
@@ -1973,6 +1978,16 @@ export function TerminalPane(props: {
           onCancel={voiceController.cancel}
         />
       )}
+      {hostMic.available && (
+        <ShareMicButton
+          state={hostMic.state}
+          wanted={hostMic.wanted}
+          // Left of the dictation mic and attach buttons, where those are.
+          right={isCoarsePointer ? 8 : showVoiceMic ? 68 : 38}
+          onShare={hostMic.share}
+          onStop={hostMic.stop}
+        />
+      )}
       {
         // Scrollback find bar (U1) — opened via Ctrl+Shift+F, see
         // attachKeyConflictHandler (lib/terminalKeys.ts) for why that chord.
@@ -2094,7 +2109,7 @@ export function TerminalPane(props: {
         uploadState={uploadState}
         uploadNotice={uploadNotice}
         paneTooSmall={paneTooSmall}
-        voiceError={voiceController.error}
+        voiceError={voiceController.error ?? hostMic.error}
       />
       <TerminalLinkTooltip tooltip={linkTooltip} />
       {linkChoice && <TerminalLinkMenu choice={linkChoice} onClose={closeLinkChoice} />}

@@ -23,6 +23,10 @@ export default tseslint.config(
   // above, and the shared block's TS-only rules (consistent-type-imports)
   // don't apply to a plain-JS file with no imports.
   {
+    files: ["public/mic-worklet.js"],
+    languageOptions: { globals: globals.audioWorklet },
+  },
+  {
     files: ["public/push-sw.js"],
     languageOptions: {
       globals: globals.serviceworker,
