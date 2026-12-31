@@ -25,11 +25,16 @@ export const clearMergeNeedsHumanReason = sql<
   string | null
 >`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled') THEN NULL ELSE needs_human_reason END`;
 
+/** The CI and code-scanning holds, for SQL: they end with the review. */
+export const CI_PARK_SQL = sql.raw(
+  "'ci-unfixable', 'ci-still-red', 'ci-cancelled', 'code-scanning-alerts'",
+);
+
 /** Like clearMergeNeedsHumanReason, for a recorded merge: the PR is merged, so
  * a `review-post-failed` hold (nothing left to hold) is released too. */
 const clearNeedsHumanOnMerge = sql<
   string | null
->`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled', 'review-post-failed', 'pr-closed', 'review-return-failed', 'off-branch') THEN NULL ELSE needs_human_reason END`;
+>`CASE WHEN needs_human_reason IN ('rebase-exhausted', 'blocked-threads', 'review-comments-incomplete', 'workflow-merge', 'merge-check-cancelled', 'review-post-failed', 'pr-closed', 'review-return-failed', 'off-branch', ${CI_PARK_SQL}) THEN NULL ELSE needs_human_reason END`;
 
 /**
  * `tasks.reviewPostPending` value once an approving review's post failed for

@@ -606,9 +606,15 @@ describe("task-github-sync", () => {
     it("flips a reviewing task to done when its issue is closed on GitHub", async () => {
       mockGetIssueState.mockResolvedValue({ state: "closed", labels: [] });
       const task = insertTask("reviewing", 103);
+      app.db
+        .update(tasks)
+        .set({ needsHumanReason: "code-scanning-alerts", ciHoldNote: "CodeQL" })
+        .where(eq(tasks.id, task.id))
+        .run();
       await syncClosedIssueToLocal(app, task, project);
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
       expect(row.status).toBe("done");
+      expect(row).toMatchObject({ needsHumanReason: null, ciHoldNote: null });
       expect(row.completedAt).not.toBeNull();
     });
 

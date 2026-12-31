@@ -28,6 +28,7 @@ import { withReviewReturnHeld } from "../services/task-review-return-record.js";
 import { readLiveWorkerState } from "../services/task-reseed.js";
 import { killSession } from "../services/session-lifecycle.js";
 import * as mergeHuman from "../services/task-merge-human.js";
+import { CI_PARKS } from "../services/task-next-step-facts.js";
 import { CLEARED_REVIEW_RUN, hasReviewHandle } from "../services/task-review-handle.js";
 import { isReviewProviderLimited } from "../services/review-provider-limit.js";
 import { releaseLimitedReviewSession } from "../services/task-review-session-hold.js";
@@ -560,7 +561,8 @@ export function registerTaskReviewRoutes(
           completedAt: new Date(),
           pendingReviewReturn: null,
           ...(existing.needsHumanReason === "review-return-failed" ||
-          existing.needsHumanReason === "off-branch"
+          existing.needsHumanReason === "off-branch" ||
+          CI_PARKS.has(existing.needsHumanReason!)
             ? mergeHuman.CLEARED_NEEDS_HUMAN
             : {}),
         },

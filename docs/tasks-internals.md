@@ -3888,8 +3888,7 @@ once **all** of the following hold:
    re-arms the task, exactly as for `ci-still-red`. A human who re-runs the
    check by hand instead needs no push: the sweep still evaluates the parked
    task, and once the latest check passes the gate approves it, lifting the
-   park first (`clearStaleNeedsHumanReasons` or `releaseCancelledCiPark`), since
-   approving does not clear a review-loop reason.
+   park first (see the next-step decision below).
 
 5. **The PR's `mergeable` field reads exactly `true` (`#1334`)** —
    `mergeable === null` ("unknown," GitHub still computing after a push) is
@@ -4009,6 +4008,7 @@ comments are all blocking. The first matching rule wins:
 | 3c   | a conflict, and no review of this head                              | `repair` | `conflict-before-review` |
 | 3d   | something pending (below), first blocking point younger than 15 min | `wait`   | `collecting`             |
 | 3e   | any other blocking point                                            | `repair` | `open-points`            |
+| 4    | no blocking point, code-scanning alerts open                        | `human`  | `code-scanning`          |
 | 4a   | no blocking point, mergeability still unknown                       | `wait`   | `mergeability-pending`   |
 | 4b   | no review of this head                                              | `review` | `needs-review`           |
 | 4b   | review running                                                      | `wait`   | `review-running`         |
@@ -4035,8 +4035,20 @@ GitHub read delays findings by 15 minutes at most.
 - **PR comments** come from `readNewPrComments` (below). A batch collected as nits
   counts as none.
 - **Holds.** `SELF_CLEARING_HOLDS` lists the `needsHumanReason` values the flow
-  lifts or re-checks itself; the others are rule 1. A CI park counts while its head
-  is not green, and yields to findings or PR comments, which a round can take up.
+  lifts or re-checks itself; the others are rule 1. A red-CI or cancelled-check
+  park counts while its head is not green, and yields to findings or PR comments,
+  which a round can take up.
+- **Code-scanning alerts** are open when a code-scanning check is red
+  (`workerCiFailures`' `alerts`), or an unresolved thread of
+  `github-advanced-security` linking an alert is covered by
+  `lastPrReviewCommentAt`, so a round delivered it. While the task is held,
+  checks or threads that could not be read, or a code-scanning check that has
+  not passed, keep it held.
+- **Ending a CI park** (`ci-unfixable`, `ci-still-red`, `ci-cancelled`,
+  `code-scanning-alerts`) happens in one place, `liftCiPark`, once the decision
+  no longer gives it; on a new head it is left to
+  `reannounceCappedTasksAfterHumanPush`. A task held this way is visited every
+  10 minutes. Approval and the end of a review clear the reason too.
   `review-return-failed` counts while there is something to send. A task parked
   because its round added no commit stays parked.
 
@@ -4140,24 +4152,20 @@ posted by `github-advanced-security` (GitHub's `CodeQL` check and one per other
 SARIF tool; `github-code-scanning` is accepted too — the `Analyze` jobs of a
 CodeQL workflow are ordinary `github-actions` checks) is left out of every CI
 return: a worker cannot dismiss alerts, and alerts already open on the base
-branch cannot be fixed from the PR. When such checks are all that is red,
-`holdCodeScanningAlerts` parks the task at once (no round spent, no seedable
-worker needed): `needsHumanReason: "code-scanning-alerts"`, `ciHoldNote` as
-`<check names> — <output titles>` (flattened, redacted, capped), and one PR
-comment linking `/security/code-scanning?query=pr%3A<n>+is%3Aopen`. With another
-red check or failed workflow beside it, the worker is returned for that one
-only, and the alerts park once they are all that is left (a `ci-still-red` park
-on such a head names both). A code-scanning check never reopens a `done` task
-for a post-approve CI fix either. This park takes only the tick
-that sets it: later ticks fall through, so a conflicted head is still
-auto-rebased, and any other open point still starts a round. Only projects with
-`autoApprove` are parked this way; elsewhere the board names the check as
-blocking the PR. It replaces an
-approved task's round-cap stamp (the board hides that text behind the
-approval), and a cancelled check beside the alerts is still re-run
-(`holdCancelledCi`), so the park can lift. Any other red
-non-Actions check takes the ordinary path: one return for the head, then
-`ci-still-red`, since there is no Actions run to re-run.
+branch cannot be fixed from the PR. Open alerts are a fact of the next-step
+decision (above): with no blocking point left, `holdForCodeScanning` writes
+`needsHumanReason: "code-scanning-alerts"`, `ciHoldNote` as `<check names> —
+<output titles>` (flattened, redacted, capped), or the open thread's location
+and first line, and `autoReturnCapAnnouncedAt`. No PR comment is posted and no
+`autoApprove` is needed. With another red check or failed workflow beside it,
+the worker is returned for that one only (a `ci-still-red` park on such a head
+names both). A code-scanning check never reopens a `done` task for a
+post-approve CI fix either. A conflicted head is still auto-rebased. The hold
+replaces an approved task's round-cap stamp (the board hides that text behind
+the approval), and a cancelled check beside the alerts is still re-run
+(`holdCancelledCi`). Any other red non-Actions check takes the ordinary path:
+one return for the head, then `ci-still-red`, since there is no Actions run to
+re-run.
 
 **A red check on a head the worker was already returned for is not returned
 again.** `startRepairRound` stamps `ciReturnHeadSha` with the PR head of each round
@@ -4189,10 +4197,7 @@ each head is re-run at most once, and the claim is given back only when GitHub
 could not be asked. It never runs automatically and leaves the park in place. A
 human push moves the head,
 and `reannounceCappedTasksAfterHumanPush` re-arms the task. A re-run that passes
-lifts the park instead: `releaseGreenRedCiPark` (called in `attemptAutoApprove`,
-ahead of the verdict gates) and `clearStaleNeedsHumanReasons`
-(`task-stale-needs-human.ts`, covering `ci-unfixable`, `ci-still-red`,
-`ci-cancelled` and `code-scanning-alerts` across projects) clear a park once
+lifts the park instead: the next-step decision stops giving it (above) once
 the Actions aggregate is `success` (or an answered `null`) and the latest run
 of every check name on the parked head (`lastReviewedHeadSha`) has finished
 passing (`isPassingCheckConclusion`; pending or cancelled is not an answer

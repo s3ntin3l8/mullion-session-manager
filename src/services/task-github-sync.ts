@@ -24,9 +24,9 @@
 // automatic recovery.
 import { trimDiagnosticsForComment } from "./task-failure-diagnostics.js";
 import type { FastifyInstance } from "fastify";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
-import { mergeRecordedSet } from "./task-merge-human.js";
+import { CI_PARK_SQL, mergeRecordedSet } from "./task-merge-human.js";
 import {
   getIntegration,
   hasTransientMintFailure,
@@ -613,7 +613,17 @@ export async function syncClosedIssueToLocal(
     // status; this one now matches.
     const updated = app.db
       .update(tasks)
-      .set({ status: "done", completedAt: now })
+      .set({
+        status: "done",
+        completedAt: now,
+        // A CI hold ends with the review; nothing lifts it on a `done` task.
+        needsHumanReason: sql<
+          string | null
+        >`CASE WHEN needs_human_reason IN (${CI_PARK_SQL}) THEN NULL ELSE needs_human_reason END`,
+        ciHoldNote: sql<
+          string | null
+        >`CASE WHEN needs_human_reason IN (${CI_PARK_SQL}) THEN NULL ELSE ci_hold_note END`,
+      })
       .where(and(eq(tasks.id, task.id), eq(tasks.status, task.status)))
       .run();
     if (updated.changes > 0) {

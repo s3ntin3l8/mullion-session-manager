@@ -21,8 +21,8 @@ export type ManualRerunResult =
  * head: the claim (`ciManualRerunHeadSha`) is taken by a CAS BEFORE the GitHub
  * call, so a double click or a second tab cannot make two requests. It is given
  * back only when GitHub could not be asked at all (so the click can be retried),
- * never when GitHub answered. The park stays: `releaseGreenRedCiPark` and
- * `releaseCancelledCiPark` lift it once the head passes.
+ * never when GitHub answered. The park stays: the
+ * next-step decision lifts it once the head passes.
  */
 export async function requestFailedJobsRerun(
   app: FastifyInstance,

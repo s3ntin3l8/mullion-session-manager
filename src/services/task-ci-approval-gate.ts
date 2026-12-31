@@ -9,7 +9,7 @@ import {
 } from "./github.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { readPrCheckRuns, type PrCheckRuns } from "./pr-check-runs.js";
-import { holdCancelledCi, releaseCancelledCiPark } from "./task-ci-return-hold.js";
+import { holdCancelledCi } from "./task-ci-return-hold.js";
 
 /**
  * Is CI green enough for auto-approve (`attemptAutoApprove`'s last gate)?
@@ -126,8 +126,7 @@ export async function ciAllowsAutoApproval(
  * `ciAllowsAutoApproval`, plus the recovery path for a cancelled check (#3604):
  * when the only thing holding the approval is a cancelled latest check run, re-run
  * the Actions run that owns it, and park the task for a human once that does not
- * clear it (`holdCancelledCi`); a park whose check has since passed is lifted
- * before the approval (`releaseCancelledCiPark`). The other refusals already have an owner (a red
+ * clear it (`holdCancelledCi`). The other refusals already have an owner (a red
  * check returns the worker; a running one needs time) or need nothing re-run.
  *
  * A refusal that only time clears (workflow runs or a check run still running)
@@ -140,10 +139,7 @@ export async function ciAllowsAutoApprovalOrRecover(
   current: CiApprovalContext & { mergeableState?: string },
 ): Promise<CiApprovalVerdict> {
   const verdict = await ciApprovalVerdict(app, task, current);
-  if (verdict.ok) {
-    // A parked cancelled check a human has since re-run green: the park goes.
-    releaseCancelledCiPark(app, task);
-  } else if (verdict.cancelledChecks) {
+  if (!verdict.ok && verdict.cancelledChecks) {
     await holdCancelledCi(app, task, project, current, verdict.cancelledChecks);
   }
   return verdict;

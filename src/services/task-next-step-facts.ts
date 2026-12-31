@@ -14,6 +14,7 @@ import {
   type NextStepSource,
 } from "./task-next-step.js";
 import { isApprovingVerdict } from "./task-prompt.js";
+import { alertCheckNote, isCodeScanningCheck } from "./task-ci-return-hold.js";
 import type { fetchCurrentCiStatus } from "./task-review-gate.js";
 import { hasIngestedCurrentReview, hasReviewHandle } from "./task-review-handle.js";
 import { isTaskBusy } from "./task-slow-work.js";
@@ -24,8 +25,7 @@ type CurrentCiStatus = NonNullable<Awaited<ReturnType<typeof fetchCurrentCiStatu
 type NeedsHumanReason = NonNullable<(typeof tasks.$inferSelect)["needsHumanReason"]>;
 
 /** The `needsHumanReason` values the flow lifts or re-checks itself. Every
- * other one holds until a person acts. A CI park is read from the head's
- * current checks (`ciParkStands`). */
+ * other one holds until a person acts. */
 export const SELF_CLEARING_HOLDS: ReadonlySet<NeedsHumanReason> = new Set<NeedsHumanReason>([
   "cap",
   "ci-unfixable",
@@ -114,22 +114,47 @@ function classifyCi(current: CurrentCiStatus): NextStepFacts["ci"] {
     : "unknown";
 }
 
-/** Does a CI park still hold this head? The same test `releaseGreenRedCiPark`
- * lifts it by. It yields to a point a round can take up beside it. */
-function ciParkStands(
-  task: typeof tasks.$inferSelect,
-  current: CurrentCiStatus,
-  points: NextStepSource[],
-): boolean {
-  if (task.lastReviewedHeadSha !== current.headSha) return false;
-  if (task.needsHumanReason === "code-scanning-alerts" && points.length > 0) return false;
-  if (points.some((p) => p.source === "review" || p.source === "pr-comment")) return false;
+/** Has every check on this head finished and passed, with the Actions runs
+ * green too (or none at all)? */
+function isHeadGreen(current: CurrentCiStatus): boolean {
   const checks = latestChecks(current);
-  const green =
+  return (
     (current.status === "success" || (current.status === null && current.runsAnswered)) &&
     checks.length > 0 &&
-    checks.every((c) => isPassingCheckConclusion(c.conclusion));
-  return !green;
+    checks.every((c) => isPassingCheckConclusion(c.conclusion))
+  );
+}
+
+/** What says a code-scanning alert is open: the red checks, else the
+ * conversation the worker was already sent back for. */
+export function codeScanningNote(
+  current: CurrentCiStatus | null,
+  comments: PrCommentRead,
+): string | null {
+  const red = current?.checkRuns?.ok
+    ? workerCiFailures(current, current.checkRuns.runs).alerts
+    : [];
+  if (red.length > 0) return alertCheckNote(red);
+  return comments.kind === "read" || comments.kind === "none"
+    ? (comments.alertThread ?? null)
+    : null;
+}
+
+/** A read that failed or is not finished never counts as "no alerts": the hold
+ * then stands. */
+function hasOpenAlerts(
+  task: typeof tasks.$inferSelect,
+  current: CurrentCiStatus | null,
+  comments: PrCommentRead,
+): boolean {
+  if (codeScanningNote(current, comments) !== null) return true;
+  if (task.needsHumanReason !== "code-scanning-alerts") return false;
+  const checks = current ? latestChecks(current) : [];
+  const read =
+    checks.length > 0 &&
+    checks.filter(isCodeScanningCheck).every((c) => isPassingCheckConclusion(c.conclusion)) &&
+    (comments.kind === "read" || comments.kind === "none");
+  return !read;
 }
 
 function operatorHold(
@@ -145,7 +170,12 @@ function operatorHold(
     return points.some((p) => p.source !== "conflict") ? reason : null;
   }
   if (!SELF_CLEARING_HOLDS.has(reason)) return reason;
-  return current && CI_PARKS.has(reason) && ciParkStands(task, current, points) ? reason : null;
+  // Code scanning is a fact of its own (`alerts`), not an operator hold.
+  if (!CI_PARKS.has(reason) || reason === "code-scanning-alerts") return null;
+  if (!current) return reason;
+  // It yields to a point a round can take up beside it.
+  if (points.some((p) => p.source === "review" || p.source === "pr-comment")) return null;
+  return task.lastReviewedHeadSha !== current.headSha || isHeadGreen(current) ? null : reason;
 }
 
 function reviewState(task: typeof tasks.$inferSelect): NextStepFacts["review"] {
@@ -215,6 +245,7 @@ export function nextStepFacts(
   return {
     ...facts,
     now,
+    alerts: hasOpenAlerts(task, current, comments),
     operatorHold: operatorHold(task, current, points),
     lastPrCommentAt: batch?.newestCommentAt.getTime() ?? null,
     firstBlockingAt: seen?.at ?? null,

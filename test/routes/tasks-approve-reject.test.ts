@@ -681,9 +681,16 @@ describe("POST /api/tasks/:id/give-up (#483)", () => {
     const app = await buildTestApp();
     const task = await createProjectAndReviewingTask(app);
 
+    app.db
+      .update(tasks)
+      .set({ needsHumanReason: "ci-still-red" })
+      .where(eq(tasks.id, task.id))
+      .run();
+
     const res = await giveUp(app, task.id, { reason: "not the right approach" });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
+      needsHumanReason: null,
       status: "failed",
       failureReason: "not the right approach",
     });

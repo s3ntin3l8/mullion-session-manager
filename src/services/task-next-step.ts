@@ -29,6 +29,8 @@ export interface NextStepFacts {
     | "approved-with-suggestions";
   /** A check run or an Actions run has no conclusion yet, or could not be read. */
   ciRunning: boolean;
+  /** A code-scanning alert is open, or the hold for one could not be re-checked. */
+  alerts: boolean;
   /** Unanswered PR comments; null when they could not all be read. */
   prComments: number | null;
   lastPrCommentAt: number | null;
@@ -101,6 +103,7 @@ export function decideNextStep(facts: NextStepFacts): NextStepDecision {
     return decide("repair", "open-points");
   }
 
+  if (facts.alerts) return decide("human", "code-scanning");
   if (facts.conflict === null) return decide("wait", "mergeability-pending");
   if (facts.review === "none") return decide("review", "needs-review");
   if (facts.review === "running") return decide("wait", "review-running");
