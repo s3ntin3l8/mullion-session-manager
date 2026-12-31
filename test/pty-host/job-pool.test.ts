@@ -151,6 +151,22 @@ const pidsOf = (job: ReturnType<typeof openSessionJob>) => {
   }
 };
 
+/**
+ * Expects every process of the session on `endpoint` to be in the parent job
+ * `slot`. A launch returns when the master serves, which is before its program
+ * has started, so the session job still changes. Two listings are never of the
+ * same moment: only what is in the session job both before and after the
+ * parent job's listing has to be in that one.
+ */
+function expectNested(slot: string, endpoint: string) {
+  const before = pidsOf(openSessionJob(endpoint));
+  const pool = pidsOf(openPoolJob(slot));
+  const session = pidsOf(openSessionJob(endpoint)).filter((pid) => before.includes(pid));
+  const seen = `session job ${before.join()}, still there ${session.join()}; ${slot} ${pool.join()}`;
+  expect(session.length, seen).toBeGreaterThan(0);
+  expect(pool, seen).toEqual(expect.arrayContaining(session));
+}
+
 /** The cores each session used over the next seconds. */
 async function coresUsed(backend: WindowsScopeBackend, ids: string[]) {
   // For a changed cap to take effect.
@@ -221,11 +237,9 @@ describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
     await cap(s.backend, 1);
     await s.start("1", IDLE, "background");
     await s.start("2", IDLE);
+    expectNested(poolJobName(s.dir), sessionSocketPath(s.dir, "1"));
     const pool = pidsOf(openPoolJob(poolJobName(s.dir)));
-    const background = pidsOf(openSessionJob(sessionSocketPath(s.dir, "1")));
     const interactive = pidsOf(openSessionJob(sessionSocketPath(s.dir, "2")));
-    expect(background.length).toBeGreaterThan(0);
-    expect(pool).toEqual(expect.arrayContaining(background));
     expect(interactive.filter((pid) => pool.includes(pid))).toEqual([]);
     expect(pool).not.toContain(process.pid);
   }, 90_000);
@@ -250,10 +264,7 @@ describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
       pool: "background",
     });
     cleanups.push(() => restarted.stop("2"));
-    const pool = pidsOf(openPoolJob(poolJobName(s.dir)));
-    expect(pool).toEqual(
-      expect.arrayContaining(pidsOf(openSessionJob(sessionSocketPath(s.dir, "2")))),
-    );
+    expectNested(poolJobName(s.dir), sessionSocketPath(s.dir, "2"));
   }, 90_000);
 });
 
@@ -330,23 +341,19 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
         },
       );
     };
-    const sessionIn = (slot: string, id: string) => {
-      const pool = pidsOf(openPoolJob(slot));
-      const session = pidsOf(openSessionJob(sessionSocketPath(dir, id)));
-      return session.length > 0 && session.every((pid) => pool.includes(pid));
-    };
-    return { backend, cores, rate, first, second, startFromOuterJob, sessionIn };
+    const expectIn = (slot: string, id: string) => expectNested(slot, sessionSocketPath(dir, id));
+    return { backend, cores, rate, first, second, startFromOuterJob, expectIn };
   }
 
   it("limits both, and their caps sum to at most the configured one", async () => {
-    const { backend, cores, rate, first, second, startFromOuterJob, sessionIn } = await setup();
+    const { backend, cores, rate, first, second, startFromOuterJob, expectIn } = await setup();
 
     startFromOuterJob("1");
-    expect(sessionIn(first, "1")).toBe(true);
+    expectIn(first, "1");
     expect(rateOf(first)).toBe(rate);
 
     startFromOuterJob("2");
-    expect(sessionIn(second, "2")).toBe(true);
+    expectIn(second, "2");
     // Divided by the master itself, before its program started.
     expect(rateOf(first)! + rateOf(second)!).toBeLessThanOrEqual(rate);
     const used = await coresUsed(backend, ["1", "2"]);
@@ -358,10 +365,10 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
   }, 120_000);
 
   it("lets another outer job join a parent job whose sessions have ended", async () => {
-    const { backend, rate, first, startFromOuterJob, sessionIn } = await setup();
+    const { backend, rate, first, startFromOuterJob, expectIn } = await setup();
 
     startFromOuterJob("1");
-    expect(sessionIn(first, "1")).toBe(true);
+    expectIn(first, "1");
     // The agent now holds the parent job.
     await backend.sampleCpu(["1"]);
     await backend.stop("1");
@@ -377,7 +384,7 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
     await vi.waitFor(released, { timeout: 10_000 });
 
     startFromOuterJob("2");
-    expect(sessionIn(first, "2")).toBe(true);
+    expectIn(first, "2");
     expect(rateOf(first)).toBe(rate);
     expect(backend.enforcesBackgroundCpuLimit()).toBe(true);
   }, 120_000);
