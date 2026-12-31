@@ -119,6 +119,10 @@ export async function enqueueRetry(
       // cleared together, never one alone (#972).
       failureReason: null,
       failureDiagnostics: null,
+      // A leftover usage-limit park would keep the retry out of the queue
+      // until the old reset.
+      rateLimitUntil: null,
+      rateLimitMessage: null,
       // Issue #1997 — a retry starts a fresh queue spell.
       dispatchFailingSince: null,
       dispatchHeld: false,

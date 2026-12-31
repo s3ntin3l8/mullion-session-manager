@@ -53,9 +53,10 @@ type ProjectRow = typeof projects.$inferSelect;
 
 /** Task statuses that mean a worker is (or was just) on the task. */
 const LIVE_TASK_STATUSES = ["claimed", "in_progress", "reviewing"];
-/** Also a `ready` task that continues earlier work: its branch carries commits. */
+/** Also a `ready` or `backlog` task that continues earlier work: its branch carries commits. */
 const isLive = (t: { status: string; resumeQueued: boolean }) =>
-  LIVE_TASK_STATUSES.includes(t.status) || (t.status === "ready" && t.resumeQueued);
+  LIVE_TASK_STATUSES.includes(t.status) ||
+  ((t.status === "ready" || t.status === "backlog") && t.resumeQueued);
 
 /** Settings copied from the duplicate only where the survivor's value is null.
  * `allowCrossProjectSpawn` is deliberately not here: it widens what a session may do,

@@ -100,4 +100,19 @@ describe("tasks route: waitKind", () => {
     expect(one.json()).toMatchObject({ waitKind: "blocker" });
     await app.close();
   });
+
+  it("reads an automatically queued task as waiting for a slot when all are taken", async () => {
+    const app = await buildTestApp();
+    const config = app.config as {
+      MULLION_TASK_MASTER_ENABLED: boolean;
+      MULLION_TASK_MAX_CONCURRENT: number;
+    };
+    config.MULLION_TASK_MASTER_ENABLED = true;
+    config.MULLION_TASK_MAX_CONCURRENT = 0;
+    const projectId = await createTaskProject(app, "/tmp/demo-wait-full", "demo-wait-full");
+    const { id } = await insertTaskRow(app, { projectId, title: "t", status: "ready" });
+
+    expect((await GET(app, `/api/tasks/${id}`)).json()).toMatchObject({ waitKind: "slot" });
+    await app.close();
+  });
 });

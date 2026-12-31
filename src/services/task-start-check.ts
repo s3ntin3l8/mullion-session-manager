@@ -3,7 +3,7 @@
 // Cheap database checks come first. The reservation transaction
 // (`reserveStart`) asks the limits again and stays the authority.
 import type { FastifyInstance } from "fastify";
-import type { projects, tasks } from "../db/schema.js";
+import { projects, type tasks } from "../db/schema.js";
 import { PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
 import { hostUpdatingReason, isHostHeld } from "./host-holds.js";
 import { ensureRemoteHostProtocols } from "./host-agents.js";
@@ -37,6 +37,7 @@ import { proposalBlocksRun } from "./task-proposal.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
 import { runwayQuotaHold } from "./task-runway-hold.js";
 import { countSlots, type SlotUsage } from "./task-slot-usage.js";
+import { withWaitKind } from "./task-wait-kind.js";
 import { hostSlotRefusal, overloadWaitDetail, workerSlotWaitDetail } from "./task-worker-slots.js";
 
 type Task = typeof tasks.$inferSelect;
@@ -231,7 +232,12 @@ function placeFirstStart(
  * Whether a `ready` task is in the start queue: a person started it, it
  * continues earlier work, or auto-claim takes it.
  */
-export function isInStartQueue(app: FastifyInstance, task: Task, project: Project): boolean {
+export function isInStartQueue(
+  app: FastifyInstance,
+  task: Pick<Task, "status" | "archivedAt" | "queuedAt" | "failureReason"> &
+    Parameters<typeof isParkResume>[0],
+  project: Project,
+): boolean {
   if (task.status !== "ready" || task.archivedAt !== null) return false;
   // #2940 — a parked task waits for the provider reset.
   if (task.rateLimitUntil !== null && task.rateLimitUntil.getTime() > Date.now()) return false;
@@ -311,4 +317,33 @@ export async function startCheck(
     return wait("host", { ok: false, reason: "placement-held", detail });
   }
   return { ...yes, placement: placed.placement };
+}
+
+/**
+ * `withWaitKind`, plus the one wait the row cannot show: a task in the start
+ * queue while every worker slot is taken, which the sweep writes nothing for.
+ */
+export function queueWaitKind(app: FastifyInstance) {
+  const full = totalWait(app, countSlots(app.db)) !== null;
+  const byId = new Map(
+    full
+      ? app.db
+          .select()
+          .from(projects)
+          .all()
+          .map((p) => [p.id, p])
+      : [],
+  );
+  return <
+    T extends Parameters<typeof withWaitKind>[0] &
+      Parameters<typeof isInStartQueue>[1] & { projectId: number },
+  >(
+    row: T,
+  ) => {
+    const out = withWaitKind(row);
+    const project = byId.get(row.projectId);
+    if (out.waitKind === null && project && isInStartQueue(app, row, project))
+      out.waitKind = "slot";
+    return out;
+  };
 }

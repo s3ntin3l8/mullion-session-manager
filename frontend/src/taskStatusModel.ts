@@ -131,6 +131,7 @@ export function taskStatusBadge(
     | "endedSupersededAt"
     | "queuedAt"
     | "resumeQueued"
+    | "waitKind"
   >,
 ): { label: string; tone: StatusBadgeTone } {
   if (isRateLimitParked(task)) return { label: "RATE LIMITED", tone: "warn" };
@@ -145,7 +146,7 @@ export function taskStatusBadge(
       if (task.blockedState === "blocked") return { label: "BLOCKED", tone: "warn" };
       if (isFileOverlapHeld(task)) return { label: "READY", tone: "neutral" };
       if (task.failureReason) return { label: "WAITING", tone: "warn" };
-      return task.queuedAt || task.resumeQueued
+      return task.queuedAt || task.resumeQueued || task.waitKind === "slot"
         ? { label: "QUEUED", tone: "warn" }
         : { label: "READY", tone: "neutral" };
     case "claimed":
@@ -267,7 +268,8 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
         return { lead: "Checking what this task depends on before it can start." };
       }
       if (task.failureReason) return { lead: `Waiting: ${task.failureReason}` };
-      if (task.queuedAt || task.resumeQueued) return { lead: "Queued. Waiting for a free slot." };
+      if (task.queuedAt || task.resumeQueued || task.waitKind === "slot")
+        return { lead: "Queued. Waiting for a free slot." };
       if (!paused && !projectOff && task.claimPacingReason) {
         return { lead: `Claiming slowed: ${task.claimPacingReason}.` };
       }

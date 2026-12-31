@@ -130,6 +130,13 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     const cap = app.config as { MULLION_TASK_MAX_CONCURRENT: number };
     cap.MULLION_TASK_MAX_CONCURRENT = 0;
 
+    // A leftover park from the failed spell must not hold the retry back.
+    app.db
+      .update(tasks)
+      .set({ rateLimitUntil: new Date(Date.now() + 3_600_000), rateLimitMessage: "limit" })
+      .where(eq(tasks.id, id))
+      .run();
+
     // Queued, not refused: the row waits in `ready`, nothing is spawned.
     expect((await enqueueRetry(app, id)).ok).toBe(true);
     expect(load()).toMatchObject({
@@ -139,6 +146,8 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
       failureReason: null,
       completedAt: null,
       claimedAt: null,
+      rateLimitUntil: null,
+      rateLimitMessage: null,
     });
     expect(load().queuedAt).not.toBeNull();
 

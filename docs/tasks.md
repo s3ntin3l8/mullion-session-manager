@@ -2357,11 +2357,10 @@ derived from the task's id and a sanitized title slug via
 for the shape. The id sits in the name so two tasks titled the same
 under one project still get distinct branches and directories; the
 slug makes them self-describing in `git branch` and on the GitHub PR
-header. Both are stamped onto the task row at claim/enqueue time (not
-eagerly at task creation), but not actually created on disk until
-dispatch (task-claim queueing, rate-limit-storm fix — see
-`claimTask`/`dispatchClaimedTask`). The slug is frozen at claim
-time: title edits after claim do NOT rename the branch. It's
+header. Both are recorded on the task row when the start reserves the
+task (not at task creation or Claim), before anything exists on disk (see
+`dispatchClaimedTask`). The slug is frozen then: a title edit before the
+start changes it, a later one does NOT rename the branch. It's
 removed only once its task reaches `done` or `failed` — never on session
 death alone — and only when `getGitStatus` reports the tree clean; a
 refusal leaves the path on the task row rather than destroying anything

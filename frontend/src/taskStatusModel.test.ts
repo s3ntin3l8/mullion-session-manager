@@ -79,6 +79,7 @@ describe("taskStatusBadge", () => {
     expect(taskStatusBadge(task({ blockedState: "blocked" })).label).toBe("BLOCKED");
     expect(taskStatusBadge(task()).label).toBe("READY");
     expect(taskStatusBadge(task({ status: "ready", queuedAt: "q" })).label).toBe("QUEUED");
+    expect(taskStatusBadge(task({ waitKind: "slot" })).label).toBe("QUEUED");
     expect(taskStatusBadge(task({ status: "ready", failureReason: "host offline" })).label).toBe(
       "WAITING",
     );
