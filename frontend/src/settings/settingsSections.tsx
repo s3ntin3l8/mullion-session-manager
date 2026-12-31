@@ -127,7 +127,7 @@ export const SECTIONS: Array<{
     id: "models",
     group: "Sessions & agents",
     title: "Models",
-    desc: "Default model for each agent CLI.",
+    desc: "A model per tier and a tier per step.",
     icon: (size) => <StarIcon size={size} />,
   },
   {
@@ -313,14 +313,14 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   { section: "launchers", text: "global launchers manage actions" },
   {
     section: "models",
-    text: "default model delegate model subagent claude code opus sonnet haiku fable opusplan",
+    text: "default model tier max high medium low claude code opus sonnet haiku fable opusplan",
   },
   { section: "models", text: "codex model gpt" },
   { section: "models", text: "agy antigravity gemini model" },
-  { section: "models", text: "opencode models implementer reviewer small model" },
+  { section: "models", text: "opencode models small background model" },
   {
     section: "models",
-    text: "task master rounds ci fix round merge conflict round rebase round pr comment round",
+    text: "task master feature build orchestrator reviewer repair ci fix rebase conflict pr comment round subagent delegate",
   },
   { section: "agent-context", text: "inject agent guide session start context" },
   { section: "agent-context", text: "inject project briefing pinned note" },

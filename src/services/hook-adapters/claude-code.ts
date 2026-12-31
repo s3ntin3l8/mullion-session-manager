@@ -2,7 +2,7 @@ import { toolNodePath } from "../agent-exe.js";
 import type { ResolvedMcpServer } from "../../shared/mcp-servers.js";
 import path from "node:path";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
-import { claudeModelTier, claudeTaskModelAlias, delegationText } from "./delegation.js";
+import { claudeTaskModelAlias, delegationText } from "./delegation.js";
 import {
   resolveMcpServerPath,
   resolveWorktreeHookPath,
@@ -668,7 +668,6 @@ export const claudeCodeAdapter: HookAgentAdapter = {
         "reports that the model parameter is ignored on this session.",
     );
   },
-  modelTier: claudeModelTier,
   // `claude [options] [prompt]` — interactive is the default (only `-p`
   // opts into print/non-interactive mode), and the prompt is a plain
   // trailing positional, so this is safe to append after commandTransform's

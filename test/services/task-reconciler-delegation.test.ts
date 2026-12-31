@@ -98,7 +98,12 @@ describe("follow-up worker delegation", () => {
         await app.inject({
           method: "PATCH",
           url: "/api/settings",
-          payload: { claudeCode: { defaultModel: "opus", delegateModel } },
+          payload: {
+            models: {
+              tiers: { claude: { medium: "opus", low: "sonnet" } },
+              steps: { subagent: delegateModel ? "low" : "off" },
+            },
+          },
         });
         const created = await app.inject({
           method: "POST",
@@ -216,7 +221,7 @@ describe("follow-up worker delegation", () => {
         expect(builder).toHaveBeenCalledTimes(1);
         expect(builder).toHaveBeenCalledWith(
           expect.objectContaining({
-            delegation: { workerModel: "opus", delegateModel },
+            delegation: delegateModel,
             points: {
               [site === "pr-comment" ? "prComments" : site]: expect.anything(),
             },

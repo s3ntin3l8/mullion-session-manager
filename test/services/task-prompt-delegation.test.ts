@@ -33,9 +33,7 @@ const BASE = {
 // test fail on a reflow rather than on a behaviour change.
 describe("buildTaskMasterPreamble — delegation clause", () => {
   const flatten = (text: string): string => text.replace(/\s+/g, " ");
-  // A configured Delegate model; the worker's own model is unknown (the CLI's
-  // default), so the clause shows whatever the tier comparison would say.
-  const DELEGATION = { workerModel: null, delegateModel: "sonnet" };
+  const DELEGATION = "sonnet";
 
   it("emits the CLI's own delegation sentence when the worker runs under a known agent", () => {
     const claude = flatten(
@@ -69,29 +67,11 @@ describe("buildTaskMasterPreamble — delegation clause", () => {
     expect(out).not.toContain("delegate");
   });
 
-  it("emits no delegation clause when no Delegate model is configured", () => {
-    for (const delegation of [undefined, null, { workerModel: "opus", delegateModel: null }]) {
+  it("emits no delegation clause with no model to hand parts to", () => {
+    for (const delegation of [undefined, null]) {
       const out = buildTaskMasterPreamble({ ...BASE, agentCommand: "claude", delegation });
       expect(out).not.toContain("delegate");
     }
-  });
-
-  it("emits no delegation clause when the delegate is not cheaper than the worker's model", () => {
-    // opusplan is Sonnet at execution time, and a worker is never in plan mode.
-    for (const workerModel of ["sonnet", "opusplan", "haiku"]) {
-      const out = buildTaskMasterPreamble({
-        ...BASE,
-        agentCommand: "claude",
-        delegation: { workerModel, delegateModel: "sonnet" },
-      });
-      expect(out).not.toContain("delegate");
-    }
-    const opus = buildTaskMasterPreamble({
-      ...BASE,
-      agentCommand: "claude",
-      delegation: { workerModel: "opus", delegateModel: "sonnet" },
-    });
-    expect(flatten(opus)).toContain('model: "sonnet"');
   });
 
   it("emits no delegation clause when no command is supplied at all", () => {
@@ -148,7 +128,7 @@ describe("worker prompt wiring", () => {
       ...BASE,
       mode: "claim",
       agentCommand: "claude",
-      delegation: { workerModel: null, delegateModel: "sonnet" },
+      delegation: "sonnet",
     });
     expect(out).toContain("Task tool");
   });

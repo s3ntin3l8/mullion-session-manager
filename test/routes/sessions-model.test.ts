@@ -51,27 +51,6 @@ async function setup() {
   return { app, projectId: await createProject(app) };
 }
 
-/**
- * An opencode parent whose stored row carries `bad` (written straight to the
- * DB, bypassing the route's checks), the settings default `settings`, and
- * then a child of it.
- */
-async function childOfInvalidParent(
-  bad: { model?: string; smallModel?: string },
-  settings: Record<string, string>,
-) {
-  const { app, projectId } = await setup();
-  const parentId = (await createSession(app, projectId, { command: "opencode" })).json()
-    .id as number;
-  // Simulate a value written by an older backend build that pre-dates
-  // this validation, bypassing the route's own checks entirely.
-  app.db.update(sessions).set(bad).where(eq(sessions.id, parentId)).run();
-
-  await PATCH(app, "/api/settings", { opencode: settings });
-
-  return createSession(app, projectId, { command: "opencode", parentSessionId: parentId });
-}
-
 describe("sessions route: explicit model validation", () => {
   // Issue #1423 — an explicit, caller-supplied model/smallModel used to
   // reach argv (for claude-code/codex/agy) or OPENCODE_CONFIG_CONTENT (for
@@ -79,28 +58,11 @@ describe("sessions route: explicit model validation", () => {
   // reachable from spawn_child_session (MCP) and the control socket, not
   // just this REST route directly.
   describe("explicit model validation (issue #1423)", () => {
-    it("rejects a flag-injection attempt as an explicit model for a Claude Code command", async () => {
-      const { app, projectId } = await setup();
-
-      const res = await createSession(app, projectId, {
-        command: "claude",
-        model: "--dangerously-skip-permissions",
-      });
-
-      expect(res.statusCode).toBe(400);
-      expect(res.json().message).toMatch(/model/i);
-
-      // No session row was created for the rejected request.
-      const list = await GET(app, `/api/sessions?projectId=${projectId}`);
-      expect(list.json()).toEqual([]);
-    });
-
     it("accepts a valid opusplan model for Claude Code and lands it as --model in argv", async () => {
       const { app, projectId } = await setup();
 
       const res = await createSession(app, projectId, { command: "claude", model: "opusplan" });
 
-      expect(res.statusCode).toBe(201);
       expect(res.json().model).toBe("opusplan");
 
       const { args } = lastSystemdRun(spawnChildProcess);
@@ -108,6 +70,10 @@ describe("sessions route: explicit model validation", () => {
     });
 
     for (const { title, body } of [
+      {
+        title: "rejects a flag-injection attempt as an explicit model for a Claude Code command",
+        body: { command: "claude", model: "--dangerously-skip-permissions" },
+      },
       {
         title: "rejects an invalid explicit model for a Codex command",
         body: { command: "codex", model: "a b" },
@@ -124,21 +90,12 @@ describe("sessions route: explicit model validation", () => {
     ])
       it(title, async () => {
         const { app, projectId } = await setup();
-        expect((await createSession(app, projectId, body)).statusCode).toBe(400);
+        const res = await createSession(app, projectId, body);
+        expect(res.statusCode).toBe(400);
+        expect(res.json().message).toMatch(/model/i);
+        // No session row was created for the rejected request.
+        expect((await GET(app, `/api/sessions?projectId=${projectId}`)).json()).toEqual([]);
       });
-
-    it("drops (does not store or reject) a model/smallModel sent for a bash command", async () => {
-      const { app, projectId } = await setup();
-
-      const res = await createSession(app, projectId, {
-        model: "anything",
-        smallModel: "anything",
-      });
-
-      expect(res.statusCode).toBe(201);
-      expect(res.json().model).toBeNull();
-      expect(res.json().smallModel).toBeNull();
-    });
 
     it("keeps a valid smallModel for a Claude Code command and rejects an unsafe one", async () => {
       const { app, projectId } = await setup();
@@ -146,12 +103,9 @@ describe("sessions route: explicit model validation", () => {
         createSession(app, projectId, { command: "claude", ...body });
 
       const ok = await claude({ model: "sonnet", smallModel: "claude-haiku-5-5" });
-      expect(ok.statusCode).toBe(201);
-      expect(ok.json().model).toBe("sonnet");
-      expect(ok.json().smallModel).toBe("claude-haiku-5-5");
+      expect(ok.json()).toMatchObject({ model: "sonnet", smallModel: "claude-haiku-5-5" });
 
-      const bad = await claude({ smallModel: "--dangerously-skip-permissions" });
-      expect(bad.statusCode).toBe(400);
+      expect((await claude({ smallModel: "-x/$(y)" })).statusCode).toBe(400);
 
       // Issue #2032 — an alias would be exported as ANTHROPIC_DEFAULT_HAIKU_MODEL,
       // which the `haiku` alias itself resolves to, so it is rejected outright…
@@ -162,38 +116,28 @@ describe("sessions route: explicit model validation", () => {
       expect((await claude({ model: "haiku" })).statusCode).toBe(201);
     });
 
-    it("drops smallModel sent alongside a valid model for a Codex command", async () => {
+    it("drops a model a command has no setting for, without rejecting it", async () => {
       const { app, projectId } = await setup();
-
-      const res = await createSession(app, projectId, {
-        command: "codex",
-        model: "gpt-5",
-        smallModel: "irrelevant here",
-      });
-
-      expect(res.statusCode).toBe(201);
-      expect(res.json().model).toBe("gpt-5");
-      expect(res.json().smallModel).toBeNull();
+      const sent = { model: "gpt-5", smallModel: "irrelevant here" };
+      const bash = await createSession(app, projectId, sent);
+      const codex = await createSession(app, projectId, { command: "codex", ...sent });
+      expect(bash.json()).toMatchObject({ model: null, smallModel: null });
+      expect(codex.json()).toMatchObject({ model: "gpt-5", smallModel: null });
     });
 
-    it("falls through to the settings default when a parent session's stored opencode model is invalid", async () => {
-      const res = await childOfInvalidParent(
-        { model: "-x/$(y)" },
-        { implementerModel: "openrouter/minimax-m3" },
-      );
+    it("falls through to the settings tiers when a parent's stored opencode models are invalid", async () => {
+      const { app, projectId } = await setup();
+      const opencode = (body: object) =>
+        createSession(app, projectId, { command: "opencode", ...body });
+      const parentId = (await opencode({})).json().id as number;
+      // As an older build could have written it: straight to the DB, unchecked.
+      const bad = { model: "-x/$(y)", smallModel: "sonnet" };
+      app.db.update(sessions).set(bad).where(eq(sessions.id, parentId)).run();
+      const tiers = { medium: "openrouter/minimax-m3", low: "opencode-go/cheap" };
+      await PATCH(app, "/api/settings", { models: { tiers: { opencode: tiers } } });
+      const res = await opencode({ parentSessionId: parentId });
 
-      expect(res.statusCode).toBe(201);
-      expect(res.json().model).toBe("openrouter/minimax-m3");
-    });
-
-    it("falls through to the settings default when a parent session's stored opencode smallModel is invalid", async () => {
-      const res = await childOfInvalidParent(
-        { smallModel: "sonnet" },
-        { defaultSmallModel: "opencode-go/cheap" },
-      );
-
-      expect(res.statusCode).toBe(201);
-      expect(res.json().smallModel).toBe("opencode-go/cheap");
+      expect(res.json()).toMatchObject({ model: tiers.medium, smallModel: tiers.low });
     });
   });
 });

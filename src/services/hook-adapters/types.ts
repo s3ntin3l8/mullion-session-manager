@@ -440,8 +440,8 @@ export interface HookAgentAdapter {
    * The CLI-specific paragraph telling a Task Master worker when and how to
    * delegate part of its task to a cheaper subagent running `delegateModel` —
    * see hook-adapters/index.ts's getAdapterDelegationHint, the only
-   * sanctioned reader of this field. `delegateModel` is the install's
-   * deliberately configured "Delegate model" for this CLI (Settings → Models),
+   * sanctioned reader of this field. `delegateModel` is what the
+   * subagent step names a model for this CLI (Settings → Models),
    * already validated by the caller; the paragraph names it so the worker does
    * not have to guess what "cheaper" means.
    *
@@ -458,13 +458,4 @@ export interface HookAgentAdapter {
    * edits made there never reach this branch unless the worker lands them.
    */
   delegationHint?: (delegateModel: string) => string | null;
-  /**
-   * Cost tier of a model name for this CLI — a bigger number is a stronger,
-   * more expensive model — or `null` when the name is not one this adapter
-   * can rank (a full id it does not know, a custom alias). Lets
-   * getAdapterDelegationHint show the delegation paragraph only when the
-   * configured delegate model is strictly cheaper than the model the worker
-   * actually runs. Pure, no I/O. Absent ⇒ every model is unranked.
-   */
-  modelTier?: (model: string) => number | null;
 }

@@ -172,14 +172,14 @@ describe("reseedTaskIfSessionExited", () => {
     );
   });
 
-  it("uses roundModels for a CI round, not for a review round (#4165)", async () => {
-    const patch = async (roundModels: object) =>
+  it("uses the repair tier for a CI round, not for a review round (#4165)", async () => {
+    const patch = async (repair: "low" | "task") =>
       app.inject({
         method: "PATCH",
         url: "/api/settings",
-        payload: { taskMaster: { roundModels } },
+        payload: { models: { tiers: { claude: { low: "sonnet" } }, steps: { repair } } },
       });
-    await patch({ ci: { claude: "sonnet" } });
+    await patch("low");
     try {
       for (const [roundReason, model] of [
         ["ci", "sonnet"],
@@ -191,7 +191,7 @@ describe("reseedTaskIfSessionExited", () => {
         expect(mockCreateSessionRecord.mock.lastCall?.[1].model).toBe(model);
       }
     } finally {
-      await patch({});
+      await patch("task");
     }
   });
 

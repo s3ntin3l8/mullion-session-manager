@@ -688,8 +688,8 @@ The orchestrator's first prompt holds the epic with its trusted comments and
 every open sub-issue in full (a sub-issue by an untrusted author by number
 only), with all issue text quoted so that it reads as data. A retry also gets
 the stored parts with their state. It names the bundled `task-orchestrator`
-skill, which describes the steps below. Its model is the **Feature build** entry
-under Settings → Models → Task Master rounds, else the implementer's model.
+skill, which describes the steps below. It runs on the tier of the **Feature
+build orchestrator** step (Settings → Models), in every round.
 
 ### On the board
 
@@ -717,8 +717,8 @@ and links to the project's Dock settings. A held sub-issue reads "Waits for the 
 2. **Parts.** Each part gets a child with its own worktree, cut from the feature
    branch. The child builds it, runs the checks, pushes it with
    `mullion task part-push` (which opens the part's pull request), asks for a
-   review, fixes the findings and ends its turn. Children run on the configured
-   **Delegate** model of their CLI, or the implementer's default without one.
+   review, fixes the findings and ends its turn. Children run on the **Tasks**
+   step's model of their CLI.
 3. **Merge.** The orchestrator merges a reviewed part into the feature branch,
    resolves conflicts, runs the checks, pushes (`mullion task push`) and tells
    the open parts what changed. It merges the default branch in between parts
@@ -1919,56 +1919,62 @@ autonomous pickup, and neither should a stale project setting.
 additional issue-body directives, all matched case-insensitively on the
 **key** (same shape as `Agent:` above) but case-sensitively on the value
 against an allowlist. **`Model:` works for every CLI** — claude-code, codex,
-agy, mcode and grok resolve it as a bare `--model` value (`resolveCliModel`/
-`validateCliModel`, `task-model-resolve.ts`, a strict charset allowlist with
+agy, mcode and grok take it as a bare `--model` value (`validateCliModel`,
+`model-tiers.ts`, a strict charset allowlist with
 no whitespace/quotes/`$`/backticks/leading `-`); opencode resolves it (along
 with `Reviewer-Model:`/`SmallModel:`) as a `provider/model` string
-(`resolveOpenCodeModel`/`validateModel`) instead. `Reviewer-Model:` also
-works for every CLI (claude-code/codex/agy take a bare `--model` value;
-install-wide, `settings.<cli>.reviewerModel` backs it). `SmallModel:` works
+(`validateOpenCodeModel`) instead. `Reviewer-Model:` also
+works for every CLI (claude-code/codex/agy take a bare `--model` value). `SmallModel:` works
 for opencode (`provider/model`) and claude-code (a **full model id**, e.g.
-`claude-haiku-5-5`, exported as `ANTHROPIC_DEFAULT_HAIKU_MODEL`; install-wide
-via `settings.claudeCode.smallModel`). A model _alias_ (`haiku`, `sonnet`,
+`claude-haiku-5-5`, exported as `ANTHROPIC_DEFAULT_HAIKU_MODEL`). A model _alias_ (`haiku`, `sonnet`,
 `opus`, `opusplan`…) is ignored there — that variable is what the `haiku`
 alias itself resolves to, so an alias would point it at itself and break every
 haiku-backed Claude Code feature (issue #2032); an explicit alias in a session
 request is rejected. Silently inert for codex/agy, which have no small-model
 setting wired up.
 `commandIsOpencode`/`commandModelCli` (`hook-adapters/index.ts`) are what
-each spawn site checks to pick the right resolver.
+each spawn site checks to pick the CLI.
+
+**Tiers and steps.** Settings → Models holds a model per CLI and tier (Max,
+High, Medium, Low; `settings.models.tiers`) and a tier per step
+(`settings.models.steps`). One function, `resolveStepModel`
+(`src/shared/model-tiers.ts`), turns a CLI, a step and a task's own choice into
+a model name; only that name reaches a CLI, an agent host or `sessions.model`.
+
+| Step                                                 | Default | Choices            |
+| ---------------------------------------------------- | ------- | ------------------ |
+| Tasks (also the parts of a feature build)            | Medium  | a tier             |
+| Feature build orchestrator, every round of it        | High    | a tier             |
+| Reviews (a CLI reviewer; Hermes keeps its own model) | Medium  | a tier             |
+| Repair rounds: red CI, conflict, rebase, PR comment  | As task | As task, or a tier |
+| Handing work to subagents                            | Off     | Off, or a tier     |
+
+An empty tier uses the next filled one towards Medium (Max → High → Medium,
+Low → Medium); an empty Medium is the CLI's own default. The small model
+(claude-code and opencode) uses the Low cell itself, so an empty one leaves the
+CLI's own; for claude-code a Low alias is not exported either. A new install
+has Claude Code's Max `fable`, High `opus` and Low `haiku`. Settings saved
+before tiers are converted when read (`legacy-model-settings.ts`), and each
+value with no place in the table is logged.
 
 1. `Model: <value>` — the primary model for the worker (and, independently,
    the review agent — see
    [`tasks-internals.md`](tasks-internals.md#review-agent-mechanics)).
-   Falls back to the CLI's/opencode's own default if unset.
+   Falls back to the step's tier if unset.
 2. `Reviewer-Model: <value>` — the reviewer's model (`provider/model` for
    opencode, a bare name for the other CLIs). Falls back to `Model:` if
-   unset, then to the install-wide reviewer model, then the implementer
-   default. A task's recorded worker model (`tasks.model`) never overrides
+   unset, then to the Reviews step's tier. A task's recorded worker model (`tasks.model`) never overrides
    the reviewer's resolution.
 3. `SmallModel: <value>` (opencode and claude-code) — the model used for
    small/fast operations (e.g. title derivation in #761). For claude-code it
    must be a full model id — an alias like `haiku` is ignored (see above).
-   Falls back to the install-wide small model, then the CLI's own default, if
-   unset.
-
-**Models per round.** `taskMaster.roundModels` (Settings → Models, each agent's
-"Task Master rounds" group) gives a follow-up round its own worker model per
-agent, for the `ci`, `conflict`, `rebase` and `pr-comment` rounds, for example
-`{ "ci": { "claude": "sonnet" } }`. An empty value reads
-"Same as implementer", for opencode too. It sits below the task's
-model override and the issue's `Model:` line and above the install-wide
-default. It is empty by default. A claim, a Retry, a Reject and a
-review-feedback round use the usual model. The `feature` entry ("Feature build")
-is different: it is the model of a [feature build](#feature-builds)'s
-orchestrator, on its first round and on every later one, above that round's own
-entry.
+   Falls back to the Low cell, then the CLI's own default, if unset.
 
 **Task-level choice (top tier).** The task detail panel's model controls
 (implementer, reviewer, and — for opencode and claude workers — small model)
 are stored on the task (`model_override`, `reviewer_model`,
-`small_model_override`) and outrank every directive above, then the project
-default, then the install-wide default. Picking "Default" clears the choice.
+`small_model_override`) and outrank every directive above, which in turn
+outrank the step's tier. Picking "Default" clears the choice.
 A choice is bound to an agent family: changing the agent (in the panel, or at
 claim/retry time) to another family clears it. Picking a model also records
 the agent that will run it (`agent` / `review_agent`, so the Agent dropdown

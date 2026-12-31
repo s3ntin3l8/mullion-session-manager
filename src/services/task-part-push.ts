@@ -23,7 +23,7 @@ import { LOCAL_HOST_ID } from "./host-registry.js";
 import { CHILD_BRANCH_PREFIX } from "./session-lifecycle-types.js";
 import { resolveSessionHostId } from "./session-host.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
-import { resolveWorkerDelegation } from "./task-delegation.js";
+import { resolveWorkerModel } from "./task-model-resolve.js";
 import { noteBuiltSubIssues } from "./task-feature-sub-issues.js";
 import {
   announceParts,
@@ -137,14 +137,8 @@ export function resolveFeatureChild(
   if (!part) return { ok: false, detail: `There is no part "${key}" in the plan` };
   const refusal = partSpawnRefusal(app.db, part);
   if (refusal !== null) return { ok: false, detail: refusal };
-  const model = body.model ?? partChildModel(app, body.command);
+  const model = body.model ?? resolveWorkerModel(app, body.command, { body: null }) ?? undefined;
   return { ok: true, extra: { isolate: true, isolateBase, partId: part.id, model } };
-}
-
-/** The configured Delegate model of the child's CLI, else its worker default. */
-function partChildModel(app: FastifyInstance, command: string): string | undefined {
-  const models = resolveWorkerDelegation(app, command, { body: null });
-  return models?.delegateModel ?? models?.workerModel ?? undefined;
 }
 
 // ---- Pushing a part ----

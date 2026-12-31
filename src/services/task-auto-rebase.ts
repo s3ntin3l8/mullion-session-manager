@@ -922,7 +922,7 @@ async function rebaseOnHost(
     unattended: true,
     hostId: workerHostId,
     // A rebase worker is still task #N's worker: the claim's model, unless
-    // `roundModels.rebase` names another.
+    // the repair rounds step names another tier.
     ...resolveWorkerSpawnModels(app, task.agentCommand, task, "rebase"),
   });
   // #2637 — an unknown outcome keeps the session row: adopt it below like a

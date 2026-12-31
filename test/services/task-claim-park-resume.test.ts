@@ -261,15 +261,15 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(ctx.load().approvalCarriedAt).toBeNull();
   });
 
-  it("a resumed round spawns on its roundModels entry; a Reject seed keeps the default (#4165)", async () => {
+  it("a resumed round spawns on the repair tier; a Reject seed keeps the task's (#4165)", async () => {
     const ctx = await setup("park-round-model");
-    const patch = (roundModels: object) =>
+    const patch = (repair: "low" | "task") =>
       ctx.app.inject({
         method: "PATCH",
         url: "/api/settings",
-        payload: { taskMaster: { roundModels } },
+        payload: { models: { tiers: { claude: { low: "sonnet" } }, steps: { repair } } },
       });
-    await patch({ ci: { claude: "sonnet" } });
+    await patch("low");
     try {
       await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
         reason: "ci",
@@ -291,7 +291,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       expect(ctx.lastPrompt()).toContain("please redo");
       expect(ctx.lastModel()).toBeUndefined();
     } finally {
-      await patch({});
+      await patch("task");
     }
   });
 
@@ -377,14 +377,14 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       .where(eq(tasks.id, ctx.id))
       .run();
 
-    const patch = (roundModels: object) =>
+    const patch = (repair: "low" | "task") =>
       ctx.app.inject({
         method: "PATCH",
         url: "/api/settings",
-        payload: { taskMaster: { roundModels } },
+        payload: { models: { tiers: { claude: { low: "sonnet" } }, steps: { repair } } },
       });
-    await patch({ ci: { claude: "sonnet" } });
-    cleanups.unshift(async () => void (await patch({})));
+    await patch("low");
+    cleanups.unshift(async () => void (await patch("task")));
     expect((await enqueueRetry(ctx.app, ctx.id)).ok).toBe(true);
     expect(ctx.load().resumeSeedPrompt).toBeNull();
     // The reason outlives the seed, and must not pick a model on its own.

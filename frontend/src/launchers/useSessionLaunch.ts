@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { modelSettingsKey } from "../../../src/shared/agent-clis.js";
+import { resolveStepModel } from "../../../src/shared/model-tiers.js";
 import { api, ApiError } from "../api/index.js";
 import type { AppSettings, Launcher, Project, Session } from "../api/index.js";
 import type { PlacementPreview } from "../api/types.js";
@@ -188,9 +188,7 @@ export type LaunchTarget = ReturnType<typeof useLaunchTarget>;
 // The settings default model for a CLI, for the model select's "Default (…)"
 // option.
 export function settingsDefaultModel(settings: AppSettings, cli: ModelCli | null) {
-  if (cli === null) return null;
-  if (cli === "opencode") return settings.opencode?.implementerModel;
-  return settings[modelSettingsKey(cli)]?.defaultModel;
+  return cli === null ? null : resolveStepModel(settings.models, cli, "medium");
 }
 
 // Whether a launcher's command gets a per-session Model choice: it runs a

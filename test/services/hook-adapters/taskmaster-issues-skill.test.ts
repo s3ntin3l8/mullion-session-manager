@@ -23,8 +23,9 @@ import {
   resolveReviewAgentCommand,
 } from "../../../src/services/task-agent-resolve.js";
 import {
-  resolveOpenCodeModel,
-  resolveOpenCodeSmallModel,
+  resolveModel,
+  resolveSmallModel,
+  taskChoices,
 } from "../../../src/services/task-model-resolve.js";
 
 function mockApp(): FastifyInstance {
@@ -56,7 +57,7 @@ describe("taskmaster-issues skill — worked example resolves as documented", ()
     // taking effect) fails loudly instead of passing by accident.
     mockGetStoredSettings.mockReturnValue({
       taskMaster: { defaultAgent: "opencode", defaultReviewAgent: "opencode" },
-      opencode: { implementerModel: null, reviewerModel: null, defaultSmallModel: null },
+      models: { tiers: {}, steps: { task: "medium", review: "medium" } },
     });
   });
 
@@ -82,9 +83,10 @@ describe("taskmaster-issues skill — worked example resolves as documented", ()
 
   it("has no Model:/Reviewer-Model:/SmallModel: directive — all resolve to the (null) global default", () => {
     const app = mockApp();
-    expect(resolveOpenCodeModel(app, { issueBody: workedExample, role: "implementer" })).toBeNull();
-    expect(resolveOpenCodeModel(app, { issueBody: workedExample, role: "reviewer" })).toBeNull();
-    expect(resolveOpenCodeSmallModel(app, { issueBody: workedExample })).toBeNull();
+    const lines = (role: "implementer" | "reviewer") => taskChoices(null, workedExample, role);
+    expect(resolveModel(app, "opencode", "task", lines("implementer"))).toBeNull();
+    expect(resolveModel(app, "opencode", "review", lines("reviewer"))).toBeNull();
+    expect(resolveSmallModel(app, "opencode", { body: workedExample })).toBeNull();
   });
 });
 
@@ -243,7 +245,7 @@ describe("taskmaster-issues skill — documented matching rules hold against the
     mockGetStoredSettings.mockReset();
     mockGetStoredSettings.mockReturnValue({
       taskMaster: { defaultAgent: "opencode", defaultReviewAgent: "opencode" },
-      opencode: { implementerModel: null, reviewerModel: null, defaultSmallModel: null },
+      models: { tiers: {}, steps: { task: "medium", review: "medium" } },
     });
   });
 
@@ -274,10 +276,8 @@ describe("taskmaster-issues skill — documented matching rules hold against the
   });
 
   it("Reviewer-Model: falls back to Model: when absent", () => {
-    const command = resolveOpenCodeModel(mockApp(), {
-      issueBody: "Model: anthropic/claude-sonnet-4-5",
-      role: "reviewer",
-    });
+    const lines = taskChoices(null, "Model: anthropic/claude-sonnet-4-5", "reviewer");
+    const command = resolveModel(mockApp(), "opencode", "review", lines);
     expect(command).toBe("anthropic/claude-sonnet-4-5");
   });
 

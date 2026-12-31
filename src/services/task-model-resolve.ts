@@ -1,23 +1,22 @@
 import type { FastifyInstance } from "fastify";
 import type { tasks } from "../db/schema.js";
 import { getStoredSettings } from "./settings.js";
-import { commandAgentBin, commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
-import { modelSettingsKey, type ModelFlagCli } from "../shared/agent-clis.js";
+import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
+import type { AgentCliId } from "../shared/agent-clis.js";
+import {
+  directiveChoices,
+  resolveStepModel,
+  type ModelChoice,
+  type ModelRole,
+  type ModelTarget,
+} from "../shared/model-tiers.js";
 import {
   isClaudeModelAlias,
-  validateClaudeSmallModel,
   validateCliModel,
   validateOpenCodeModel,
 } from "./hook-adapters/shared.js";
 import { stripFencedCode } from "./issue-body-directives.js";
-import type { RoundModels } from "../shared/round-models.js";
 import type { UsageRoundReason } from "../shared/api-types/tasks.js";
-
-export type OpenCodeModelRole = "implementer" | "reviewer";
-
-const MODEL_LINE_RE = /^\s*Model:\s*(\S+)\s*$/im;
-const REVIEWER_MODEL_LINE_RE = /^\s*Reviewer-Model:\s*(\S+)\s*$/im;
-const SMALL_MODEL_LINE_RE = /^\s*SmallModel:\s*(\S+)\s*$/im;
 
 // Requires at least one "/" with non-whitespace content on both sides of
 // the FIRST and LAST segment — not exactly one slash. `GET /api/opencode/models`
@@ -25,7 +24,7 @@ const SMALL_MODEL_LINE_RE = /^\s*SmallModel:\s*(\S+)\s*$/im;
 // "openrouter/anthropic/claude-sonnet-4-5" (a routing prefix in front of the
 // underlying provider/model pair) — roughly 60% of the live catalog on this
 // install has two slashes, not one. Before the settings-tier deepMerge fix
-// (same PR), no install-wide default could ever persist, so this regex was
+// (same PR), no stored model could ever persist, so this regex was
 // dead code for that call site; fixing persistence is what made the
 // too-strict pattern actually reachable, so it's fixed here too rather than
 // shipping a Models dropdown whose majority of entries silently fail
@@ -45,8 +44,8 @@ const SMALL_MODEL_LINE_RE = /^\s*SmallModel:\s*(\S+)\s*$/im;
 // "foo/", doesn't count on its own), but linear and non-backtracking.
 //
 // Issue #1731 — the implementation now lives in hook-adapters/shared.ts as
-// `validateOpenCodeModel`, beside its sibling `validateCliModel`. It has to
-// be reachable from hook-adapters/mullion-bundle.ts (which validates a
+// `validateOpenCodeModel`, beside its sibling `validateCliModel` (now in
+// src/shared/model-tiers.ts). It has to be reachable from hook-adapters/mullion-bundle.ts (which validates a
 // project's reviewer agent's `opencode-model:` key), and this module
 // imports the adapter graph — so keeping the implementation here would make
 // mullion-bundle.ts → task-model-resolve.ts → hook-adapters/index.ts →
@@ -56,217 +55,52 @@ export function validateModel(value: string): boolean {
   return validateOpenCodeModel(value);
 }
 
-function parseModelDirective(body: string | null): string | null {
-  if (body === null) return null;
-  const match = MODEL_LINE_RE.exec(stripFencedCode(body));
-  return match ? match[1] : null;
-}
-
-function parseReviewerModelDirective(body: string | null): string | null {
-  if (body === null) return null;
-  const match = REVIEWER_MODEL_LINE_RE.exec(stripFencedCode(body));
-  return match ? match[1] : null;
-}
-
-function parseSmallModelDirective(body: string | null): string | null {
-  if (body === null) return null;
-  const match = SMALL_MODEL_LINE_RE.exec(stripFencedCode(body));
-  return match ? match[1] : null;
-}
-
-/**
- * Resolve the opencode model for a session, given its role (implementer or
- * reviewer). Precedence chain (highest to lowest):
- *
- *   1. `taskModel` — explicit model from the task's DB row
- *   2. Issue-body directive — `Model:` for implementers, `Reviewer-Model:`
- *      for reviewers (falls back to `Model:` when no role-specific directive
- *      is present)
- *   3. `roundModel` — this round's `taskMaster.roundModels` entry, if any
- *   4. Install-wide default — `settings.opencode.implementerModel` or
- *      `settings.opencode.reviewerModel` depending on role
- *   5. `null` — no override; let opencode pick via its own priority chain
- */
-export function resolveOpenCodeModel(
-  app: FastifyInstance,
-  opts: {
-    taskModel?: string | null;
-    issueBody: string | null;
-    role?: OpenCodeModelRole;
-    roundModel?: string | null;
-  },
-): string | null {
-  const role = opts.role ?? "implementer";
-
-  if (opts.taskModel) {
-    if (validateModel(opts.taskModel)) return opts.taskModel;
-    app.log.warn(
-      { model: opts.taskModel },
-      "[task-model-resolve] task's model is malformed (expected provider/model), falling through",
-    );
-  }
-
-  // Role-specific directive first, then fall back to the generic `Model:`
-  const fromIssue =
-    role === "reviewer"
-      ? (parseReviewerModelDirective(opts.issueBody) ?? parseModelDirective(opts.issueBody))
-      : parseModelDirective(opts.issueBody);
-  if (fromIssue !== null) {
-    if (validateModel(fromIssue)) return fromIssue;
-    app.log.warn(
-      { model: fromIssue },
-      "[task-model-resolve] issue body's Model: line is malformed (expected provider/model), falling through",
-    );
-  }
-
-  if (opts.roundModel) {
-    if (validateModel(opts.roundModel)) return opts.roundModel;
-    app.log.warn(
-      { model: opts.roundModel },
-      "[task-model-resolve] taskMaster.roundModels entry is malformed (expected provider/model), falling through",
-    );
-  }
-
-  const settings = getStoredSettings(app.db).opencode;
-  const globalDefault = role === "reviewer" ? settings.reviewerModel : settings.implementerModel;
-  if (globalDefault !== null) {
-    if (validateModel(globalDefault)) return globalDefault;
-    app.log.warn(
-      { model: globalDefault },
-      "[task-model-resolve] install-wide default model is malformed, returning null",
-    );
-  }
-  return null;
-}
-
-/**
- * Resolve opencode's `small_model` config key (used for lightweight tasks
- * like title generation). Same precedence chain as resolveOpenCodeModel
- * but with `SmallModel:` as the issue-body directive and
- * `settings.opencode.defaultSmallModel` as the install-wide default.
- * Not role-split — small_model is a property of the model itself.
- */
-export function resolveOpenCodeSmallModel(
-  app: FastifyInstance,
-  opts: { taskSmallModel?: string | null; issueBody: string | null },
-): string | null {
-  if (opts.taskSmallModel) {
-    if (validateModel(opts.taskSmallModel)) return opts.taskSmallModel;
-    app.log.warn(
-      { model: opts.taskSmallModel },
-      "[task-model-resolve] task's small_model is malformed (expected provider/model), falling through",
-    );
-  }
-
-  const fromIssue = parseSmallModelDirective(opts.issueBody);
-  if (fromIssue !== null) {
-    if (validateModel(fromIssue)) return fromIssue;
-    app.log.warn(
-      { model: fromIssue },
-      "[task-model-resolve] issue body's SmallModel: line is malformed (expected provider/model), falling through",
-    );
-  }
-
-  const globalDefault = getStoredSettings(app.db).opencode.defaultSmallModel;
-  if (globalDefault !== null) {
-    if (validateModel(globalDefault)) return globalDefault;
-    app.log.warn(
-      { model: globalDefault },
-      "[task-model-resolve] install-wide defaultSmallModel is malformed, returning null",
-    );
-  }
-  return null;
-}
-
 export { validateCliModel };
 
-/**
- * Resolve the `--model` value for a Claude Code, Codex, or agy session. Same
- * precedence chain as resolveOpenCodeModel: task DB row > issue-body
- * directive (`Model:`; reviewers try `Reviewer-Model:` first) > the round's
- * `taskMaster.roundModels` entry (`roundModel`) > install-wide
- * default (`settings.<cli>.defaultModel`; reviewers try `reviewerModel`
- * first) > `null` (no flag; the CLI picks). An invalid value at any tier is
- * logged and falls through rather than reaching the command line.
- */
-export function resolveCliModel(
-  app: FastifyInstance,
-  agent: ModelFlagCli,
-  opts: {
-    taskModel?: string | null;
-    issueBody: string | null;
-    role?: OpenCodeModelRole;
-    roundModel?: string | null;
-  },
-): string | null {
-  const reviewer = opts.role === "reviewer";
-  const stored = getStoredSettings(app.db)[modelSettingsKey(agent)];
-  const candidates: Array<[string, string | null | undefined]> = [["task's model", opts.taskModel]];
-  if (reviewer) {
-    candidates.push([
-      "issue body's Reviewer-Model: line",
-      parseReviewerModelDirective(opts.issueBody),
-    ]);
-  }
-  candidates.push(["issue body's Model: line", parseModelDirective(opts.issueBody)]);
-  candidates.push(["taskMaster.roundModels entry", opts.roundModel]);
-  if (reviewer) candidates.push(["install-wide reviewer model", stored.reviewerModel]);
-  candidates.push(["install-wide default model", stored.defaultModel]);
-  for (const [source, value] of candidates) {
-    if (!value) continue;
-    if (validateCliModel(value)) return value;
-    app.log.warn(
-      { model: value, agent },
-      `[task-model-resolve] ${source} is not a valid ${agent} model name, falling through`,
-    );
-  }
-  return null;
+/** The model-capable CLI a command launches, or null (a shell, pi, …). */
+export function modelCliOf(command: string): AgentCliId | null {
+  return commandIsOpencode(command) ? "opencode" : commandModelCli(command);
 }
 
-/**
- * Resolve the small/fast model for a Claude Code session, which Claude Code
- * reads from `ANTHROPIC_DEFAULT_HAIKU_MODEL` (see the claude-code adapter).
- * Same precedence chain as resolveOpenCodeSmallModel — task row > issue-body
- * `SmallModel:` > `settings.claudeCode.smallModel` > `null` — but values are
- * bare model names checked with `validateCliModel`, not `provider/model`.
- * Codex and agy have no small-model concept wired up, so they get no resolver.
- */
-export function resolveClaudeSmallModel(
+/** `resolveStepModel` on the stored settings, logging what it skips. */
+export function resolveModel(
   app: FastifyInstance,
-  opts: { taskSmallModel?: string | null; issueBody: string | null },
+  cli: AgentCliId,
+  target: ModelTarget,
+  choices: readonly ModelChoice[] = [],
 ): string | null {
-  const candidates: Array<[string, string | null | undefined]> = [
-    ["task's small_model", opts.taskSmallModel],
-    ["issue body's SmallModel: line", parseSmallModelDirective(opts.issueBody)],
-    ["install-wide small model", getStoredSettings(app.db).claudeCode.smallModel],
+  const { models } = getStoredSettings(app.db);
+  return resolveStepModel(models, cli, target, choices, (source, model) => {
+    const why =
+      target === "background" && cli === "claude-code" && isClaudeModelAlias(model)
+        ? "is a model alias, not a full model id (exporting it as ANTHROPIC_DEFAULT_HAIKU_MODEL breaks every haiku-backed feature)"
+        : `is not a valid ${cli} model name`;
+    app.log.warn({ model, cli }, `[task-model-resolve] ${source} ${why}, falling through`);
+  });
+}
+
+/** A task's own choice, then its issue's lines for this role. */
+export function taskChoices(
+  own: string | null | undefined,
+  body: string | null,
+  role: ModelRole,
+): ModelChoice[] {
+  return [
+    ["task's model", own],
+    ...directiveChoices(body === null ? null : stripFencedCode(body), role),
   ];
-  for (const [source, value] of candidates) {
-    if (!value) continue;
-    if (validateClaudeSmallModel(value)) return value;
-    // An alias ("haiku") is a valid --model but not a valid small model: the
-    // value becomes ANTHROPIC_DEFAULT_HAIKU_MODEL, which the `haiku` alias
-    // itself resolves to, so it needs a full model id (issue #2032). A stored
-    // alias (the Settings picker used to offer them) is treated as unset.
-    app.log.warn(
-      { model: value },
-      isClaudeModelAlias(value)
-        ? `[task-model-resolve] ${source} is a model alias, not a full model id — ignoring it (exporting an alias as ANTHROPIC_DEFAULT_HAIKU_MODEL breaks every haiku-backed feature), falling through`
-        : `[task-model-resolve] ${source} is not a valid claude-code model name, falling through`,
-    );
-  }
-  return null;
 }
 
 /**
  * Validate an explicit, caller-supplied `model`/`smallModel` value against
- * `command` (issue #1423). Unlike the resolvers above, which warn and fall
- * through to the next precedence tier on a bad value, an explicit value has
+ * `command` (issue #1423). Unlike resolveModel above, which warns and falls
+ * through to the next choice on a bad value, an explicit value has
  * no "next tier" to fall through to — a session creation request that
  * supplies one is either honored or rejected outright, so this returns an
  * error message instead of `null`.
  *
  * - claude-code/codex/agy commands: `model` must pass `validateCliModel`
- *   (the same charset allowlist `resolveCliModel` uses). `smallModel` is
+ *   (the same charset allowlist `resolveModel` uses). `smallModel` is
  *   meaningless for codex/agy — callers shouldn't be sending it, and there
  *   is nothing to validate it against, so it is always accepted here; the
  *   route drops it before it reaches the session row. For claude-code it
@@ -317,34 +151,48 @@ export function explicitModelError(
  */
 export type WorkerRoundReason = Exclude<UsageRoundReason, "claim" | "retry">;
 
-/** The configured `taskMaster.roundModels` entry for this round and command.
- * For a feature build's orchestrator the `feature` entry wins over the round's
- * own, on its first round too. */
-export function resolveRoundModel(
+/** The rounds that are repairs, not task work. */
+const REPAIR_ROUNDS: readonly WorkerRoundReason[] = ["ci", "conflict", "rebase", "pr-comment"];
+
+/**
+ * The model a Task Master worker runs under, or `null` when the CLI picks its
+ * own. A feature build's orchestrator keeps its step in every round.
+ */
+export function resolveWorkerModel(
   app: FastifyInstance,
   command: string,
-  reason: WorkerRoundReason | null | undefined,
-  featureMode?: boolean | null,
+  task: { modelOverride?: string | null; body: string | null; featureMode?: boolean | null },
+  reason?: WorkerRoundReason | null,
 ): string | null {
-  const agent = commandAgentBin(command);
-  if (agent === null || (!featureMode && (!reason || reason === "review"))) return null;
-  const { roundModels } = getStoredSettings(app.db).taskMaster;
-  const feature = featureMode ? roundModels.feature?.[agent] : undefined;
-  if (feature) return feature;
-  if (!reason || reason === "review") return null;
-  // A reason an old row still carries has no entry here.
-  return roundModels[reason as keyof RoundModels]?.[agent] ?? null;
+  const cli = modelCliOf(command);
+  if (cli === null) return null;
+  const step = task.featureMode
+    ? "orchestrator"
+    : reason && REPAIR_ROUNDS.includes(reason)
+      ? "repair"
+      : "task";
+  return resolveModel(app, cli, step, taskChoices(task.modelOverride, task.body, "implementer"));
+}
+
+/** The small (background) model: only Claude Code and opencode have one. */
+export function resolveSmallModel(
+  app: FastifyInstance,
+  command: string,
+  task: { smallModelOverride?: string | null; body: string | null },
+): string | null {
+  const cli = modelCliOf(command);
+  if (cli !== "claude-code" && cli !== "opencode") return null;
+  const choices = taskChoices(task.smallModelOverride, task.body, "small");
+  return resolveModel(app, cli, "background", choices);
 }
 
 /**
- * The `model` / `smallModel` a Task Master worker spawn must carry, resolved
- * the way the claim and retry spawns resolve them: task row > issue body >
- * the round's `roundModels` entry (`reason`; model only) > install-wide
- * default. `createSessionRecord` does NOT apply the settings default itself
- * (only `POST /api/sessions` does), so every worker spawn site has to pass
- * these or the CLI silently falls back to its own default — agy picked
- * "Gemini 4 Argon" for a task configured for hydrogen once a review
- * round re-seeded the worker (the re-seed and rebase spawns passed no model).
+ * The `model` / `smallModel` a Task Master worker spawn must carry.
+ * `createSessionRecord` does NOT apply the settings itself (only
+ * `POST /api/sessions` does), so every worker spawn site has to pass these or
+ * the CLI silently falls back to its own default — agy picked "Gemini 4 Argon"
+ * for a task configured for hydrogen once a review round re-seeded the worker
+ * (the re-seed and rebase spawns passed no model).
  */
 export function resolveWorkerSpawnModels(
   app: FastifyInstance,
@@ -354,32 +202,8 @@ export function resolveWorkerSpawnModels(
   },
   reason?: WorkerRoundReason | null,
 ): { model: string | undefined; smallModel: string | undefined } {
-  const cli = commandModelCli(command);
-  const roundModel = resolveRoundModel(app, command, reason, task.featureMode);
-  const model = commandIsOpencode(command)
-    ? resolveOpenCodeModel(app, {
-        taskModel: task.modelOverride ?? null,
-        issueBody: task.body,
-        role: "implementer",
-        roundModel,
-      })
-    : cli !== null
-      ? resolveCliModel(app, cli, {
-          taskModel: task.modelOverride,
-          issueBody: task.body,
-          roundModel,
-        })
-      : null;
-  const smallModel = commandIsOpencode(command)
-    ? resolveOpenCodeSmallModel(app, {
-        taskSmallModel: task.smallModelOverride ?? null,
-        issueBody: task.body,
-      })
-    : cli === "claude-code"
-      ? resolveClaudeSmallModel(app, {
-          taskSmallModel: task.smallModelOverride ?? null,
-          issueBody: task.body,
-        })
-      : null;
-  return { model: model ?? undefined, smallModel: smallModel ?? undefined };
+  return {
+    model: resolveWorkerModel(app, command, task, reason) ?? undefined,
+    smallModel: resolveSmallModel(app, command, task) ?? undefined,
+  };
 }

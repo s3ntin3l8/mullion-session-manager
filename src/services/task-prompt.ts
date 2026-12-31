@@ -43,7 +43,6 @@ import {
 import path from "node:path";
 
 import { getAdapterDelegationHint } from "./hook-adapters/index.js";
-import type { DelegationContext } from "./hook-adapters/delegation.js";
 import {
   FOCUS_NOTE_PREFIX,
   focusNotes,
@@ -268,14 +267,11 @@ export interface WorkerPreambleOptions {
    */
   agentCommand?: string | null;
   /**
-   * The worker's model and the install's configured Delegate model for its
-   * CLI (task-delegation.ts's resolveWorkerDelegation). With no delegate
-   * model — or one that is not cheaper than the worker's own — no delegation
-   * clause is emitted: telling a Sonnet worker to delegate to Sonnet only
-   * adds a second context's cost. Claim, retry, and follow-up worker
-   * rounds all pass it so fresh sessions receive the same guidance.
+   * The model to hand parts to (task-delegation.ts's
+   * resolveWorkerDelegation); null emits no delegation clause. Claim, retry and
+   * follow-up worker rounds all pass it so fresh sessions get the same guidance.
    */
-  delegation?: DelegationContext | null;
+  delegation?: string | null;
   /** `app.config.MULLION_TASK_LABEL` — named in the follow-up-issue bullet
    * (`--label <issueLabel>`). Every caller passes it; absent ⇒ the bullet
    * names no label. */
@@ -338,11 +334,8 @@ export function buildTaskMasterPreamble(opts: WorkerPreambleOptions): string {
     "else is invisible to it.",
   ];
 
-  // The delegation clause — advisory, CLI-specific, and now model-aware: it
-  // appears only when the install configured a Delegate model for this CLI
-  // (Settings → Models) AND that model is cheaper than the one this worker
-  // runs (hook-adapters/delegation.ts — an `opusplan` worker is effectively
-  // Sonnet, so it is not told to delegate to Sonnet). Each adapter's own
+  // The delegation clause — advisory, CLI-specific: it appears only when the
+  // tier table says so (task-delegation.ts). Each adapter's own
   // `delegationHint` names that CLI's delegation primitive AND that CLI's own
   // way of choosing the child's model (Claude Code's Task tool takes a
   // `subagent_type` and an optional per-call `model` that overrides the

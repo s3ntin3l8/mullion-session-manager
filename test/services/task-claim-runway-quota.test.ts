@@ -133,11 +133,14 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
     return realNow + ms;
   }
 
-  it("gates a parked round on its roundModels provider, not the claim's (#4165)", async () => {
+  it("gates a parked round on the repair tier's provider, not the claim's (#4165)", async () => {
     const { app } = await setup("opencode", { xai: "opencode/xai" });
     try {
       applySettingsPatch(app, {
-        taskMaster: { roundModels: { ci: { opencode: "xai/grok" } } },
+        models: {
+          tiers: { opencode: { medium: "openrouter/m", low: "xai/grok" } },
+          steps: { repair: "low" },
+        },
       });
       applyRunwaySnapshot(app, snapshot([{ providerId: "xai", pctUsed: 100 }]));
       const task = {
@@ -146,19 +149,12 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         resumeSeedPrompt: "ROUND",
         resumeRoundReason: "ci" as const,
       };
-      // An unconfigured claim model is checked against every mapped provider,
-      // so pin it to an unexhausted one.
-      applySettingsPatch(app, { opencode: { implementerModel: "openrouter/m" } });
-
       expect(resolveQuarantinedTaskTarget(app, "opencode", task)?.target).toBe("opencode/xai");
       expect(
         resolveQuarantinedTaskTarget(app, "opencode", { ...task, resumeSeedPrompt: null }),
       ).toBeNull();
     } finally {
-      applySettingsPatch(app, {
-        taskMaster: { roundModels: {} },
-        opencode: { implementerModel: null },
-      });
+      applySettingsPatch(app, { models: { tiers: {}, steps: { repair: "task" } } });
       await app.close();
     }
   });

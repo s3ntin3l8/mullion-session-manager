@@ -229,7 +229,7 @@ async function reseedTask(
   opts: {
     force?: boolean;
     endReviewSessionId?: number | null;
-    /** The auto-return reason, for `taskMaster.roundModels`; absent for Reject. */
+    /** The auto-return reason, which picks the model's step; absent for Reject. */
     roundReason?: WorkerRoundReason;
     /** The caller's own `ensureTaskWorktree` result, when it just made one. */
     worktree?: EnsuredWorktree;
@@ -374,7 +374,7 @@ async function reseedTask(
     unattended: true,
     hostId: workerHostId,
     // The re-seed is the same worker, so it keeps the model the claim chose
-    // unless `roundModels` names one for this round; without this the CLI falls
+    // unless the round's step has another tier; without this the CLI falls
     // back to its own default (agy: Argon).
     ...resolveWorkerSpawnModels(app, task.agentCommand, task, opts.roundReason),
   });

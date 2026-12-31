@@ -388,8 +388,11 @@
     "frontend/src/settings/sections/ModelsSection.tsx",
     "frontend/src/settings/ModelPicker.tsx",
     "frontend/src/settings/agentOptions.ts",
-    "frontend/src/models/modelCatalogs.ts",
-    "frontend/src/modelRoles.ts"
+    "frontend/src/models/modelCatalogs.ts"
+  ],
+  "settings-models-phone": [
+    "frontend/src/settings/sections/ModelsSection.tsx",
+    "frontend/src/settings/ModelPicker.tsx"
   ],
   "settings-task-master": [
     "frontend/src/settings/sections/TaskMasterSection.tsx",

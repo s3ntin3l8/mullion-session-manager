@@ -14,7 +14,6 @@ import { codexAdapter } from "./codex.js";
 import { agyAdapter } from "./agy.js";
 import { mcodeAdapter } from "./mcode.js";
 import { grokAdapter } from "./grok.js";
-import { delegationApplies, type DelegationContext } from "./delegation.js";
 
 export type {
   AgentVersionProbe,
@@ -197,12 +196,8 @@ export function adapterCanRestoreConversation(command: string): boolean {
 
 /**
  * The CLI-specific paragraph telling a Task Master worker how to delegate
- * part of its task to the install's configured Delegate model, or `null`
- * when no adapter matches (a plain shell), the matched adapter has no
- * `delegationHint`, no delegate model is configured, or the delegate would
- * not be cheaper than the model the worker already runs (see
- * delegation.ts's delegationApplies — an `opusplan` worker is effectively
- * Sonnet, so delegating to Sonnet saves nothing).
+ * part of its task to `delegateModel` (the subagent step's model), or `null`
+ * when no adapter matches (a plain shell) or it has no `delegationHint`.
  *
  * Same pure lookup shape as getAdapterPromptFraming above, and the
  * SANCTIONED way for callers to branch on the agent family without parsing
@@ -221,11 +216,8 @@ export function adapterCanRestoreConversation(command: string): boolean {
  * "providerID/modelID#variant"); agy's `invoke_subagent` takes a spec with
  * a model and a modelTier.
  */
-export function getAdapterDelegationHint(command: string, ctx: DelegationContext): string | null {
-  const adapter = findAdapter(command);
-  if (!adapter?.delegationHint) return null;
-  if (!delegationApplies(ctx, adapter.modelTier)) return null;
-  return adapter.delegationHint(ctx.delegateModel as string);
+export function getAdapterDelegationHint(command: string, delegateModel: string): string | null {
+  return findAdapter(command)?.delegationHint?.(delegateModel) ?? null;
 }
 
 /**

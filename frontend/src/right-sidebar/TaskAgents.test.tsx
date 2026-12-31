@@ -78,7 +78,12 @@ beforeEach(() => {
 
 describe("TaskAgents", () => {
   it("shows the model a started worker runs on, and the default before that", () => {
-    settings = { claudeCode: { defaultModel: "sonnet" }, codex: {} };
+    settings = {
+      models: {
+        tiers: { claude: { medium: "sonnet" } },
+        steps: { task: "medium", orchestrator: "high", review: "medium" },
+      },
+    };
     const { container, rerender } = render(<TaskAgents task={task({})} />);
     expect(container.textContent).toContain("claude · sonnet");
     const started = { status: "in_progress" as const, sessionId: 5, workerRoundModel: "opus" };

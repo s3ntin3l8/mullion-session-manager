@@ -1,58 +1,39 @@
 import type { FastifyInstance } from "fastify";
-import type { DelegationContext } from "./hook-adapters/delegation.js";
-import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
-import { modelSettingsKey } from "../shared/agent-clis.js";
 import { getStoredSettings } from "./settings.js";
-import {
-  resolveCliModel,
-  resolveOpenCodeModel,
-  resolveRoundModel,
-  validateCliModel,
-  validateModel,
-  type WorkerRoundReason,
-} from "./task-model-resolve.js";
+import { modelCliOf, resolveWorkerModel, type WorkerRoundReason } from "./task-model-resolve.js";
+import { cliBin, MODEL_TIERS, resolveStepModel } from "../shared/model-tiers.js";
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
- * What a Task Master worker's prompt needs to decide whether to tell it to
- * delegate to a cheaper model (hook-adapters/delegation.ts): the model the
- * worker runs under and the install's configured Delegate model for that CLI.
+ * The model a Task Master worker is told to hand parts to, or `null` for no
+ * delegation text: only when the subagent tier is below the worker's tier and
+ * names another model. A worker model in no cell, or the CLI's own default
+ * (which Mullion cannot see), is told.
  *
- * The worker model is resolved the SAME way the spawn resolves `--model`
- * (task row > issue-body `Model:` line > `roundModels` for `reason` > install
- * default), not read from
- * `tasks.model`, because the first prompt is built before that column is
- * written. `null` when the CLI runs on its own default, which Mullion cannot
- * see. The delegate model is validated like any model name headed for a
- * prompt or command line — an invalid stored value counts as unset.
- *
- * Returns `null` for a command that is no model-capable agent (a plain
- * shell): there is nothing to delegate to.
+ * The worker model is resolved the SAME way the spawn resolves `--model`, not
+ * read from `tasks.model`, because the first prompt is built before that column
+ * is written.
  */
 export function resolveWorkerDelegation(
   app: FastifyInstance,
   command: string | null | undefined,
   task: { modelOverride?: string | null; body: string | null; featureMode?: boolean | null },
   reason?: WorkerRoundReason | null,
-): DelegationContext | null {
-  if (!command) return null;
-  const settings = getStoredSettings(app.db);
-  const resolveOpts = {
-    taskModel: task.modelOverride ?? null,
-    issueBody: task.body,
-    roundModel: resolveRoundModel(app, command, reason, task.featureMode),
-  };
-  if (commandIsOpencode(command)) {
-    const delegate = settings.opencode.delegateModel;
-    return {
-      workerModel: resolveOpenCodeModel(app, { ...resolveOpts, role: "implementer" }),
-      delegateModel: delegate && validateModel(delegate) ? delegate : null,
-    };
-  }
-  const cli = commandModelCli(command);
-  if (cli === null) return null;
-  const delegate = settings[modelSettingsKey(cli)].delegateModel;
-  return {
-    workerModel: resolveCliModel(app, cli, resolveOpts),
-    delegateModel: delegate && validateCliModel(delegate) ? delegate : null,
-  };
+): string | null {
+  const cli = command ? modelCliOf(command) : null;
+  if (!command || cli === null) return null;
+  const { models } = getStoredSettings(app.db);
+  const tier = models.steps.subagent;
+  const delegate = resolveStepModel(models, cli, "subagent");
+  if (tier === "off" || delegate === null) return null;
+  const worker = resolveWorkerModel(app, command, task, reason);
+  if (worker === null) return delegate;
+  if (same(worker, delegate)) return null;
+  const cells = models.tiers[cliBin(cli)] ?? {};
+  // The highest tier that holds the worker's model.
+  const workerTier = MODEL_TIERS.find((t) => cells[t] && same(cells[t], worker));
+  return !workerTier || MODEL_TIERS.indexOf(tier) > MODEL_TIERS.indexOf(workerTier)
+    ? delegate
+    : null;
 }

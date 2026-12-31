@@ -2597,6 +2597,33 @@
       "settle": 500
     },
     {
+      "name": "settings-models-phone",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["phone"],
+      "steps": [
+        {
+          "click": ".phone-mode-more"
+        },
+        {
+          "waitFor": ".phone-more-row"
+        },
+        {
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\"))"
+        },
+        {
+          "click": ".settings-host .settings-nav-item:has-text(\"Models\")"
+        },
+        {
+          "waitFor": ".settings-tiers-row.is-picked"
+        },
+        {
+          "wait": 600
+        }
+      ],
+      "settle": 500
+    },
+    {
       "name": "settings-hosts-updating",
       "path": "/",
       "tags": ["check", "audit"],
