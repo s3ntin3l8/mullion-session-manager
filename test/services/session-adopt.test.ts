@@ -454,6 +454,14 @@ describe("adoptActiveTaskSessions (issue #2929)", () => {
       if (scenario.wakes > 0) await vi.waitFor(() => expect(wakes()).toHaveLength(1));
       else await new Promise((resolve) => setTimeout(resolve, 100));
 
+      // The forwarder's retried Stop can land after the replay: same turn.
+      if (scenario.ended && !scenario.seen) {
+        session.emitHookEvent({ kind: "progress", phase: "done", source: "idle_prompt" });
+        session.emitHookEvent({ kind: "progress", phase: "done" });
+        session.tick(Date.now() + 20_000);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+
       expect(wakes()).toHaveLength(scenario.wakes);
       await refreshFeatureSlots(app);
       expect(app.db.select().from(taskParts).all().at(-1)?.childWorking).toBe(false);

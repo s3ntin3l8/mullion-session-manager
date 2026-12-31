@@ -95,6 +95,8 @@ describe("replayDroppedCodexStop (issue #2939)", () => {
   it("applies a clean completion once the session is adopted, and not twice", async () => {
     const claimedAt = new Date((COMPLETED_AT - 60) * 1000);
     const { app, id } = await seedRunning(rollout(cleanPayload()), claimedAt);
+    // An earlier turn of this session already ended after the claim (#4920).
+    app.pty.emitHookEvent(id, { kind: "progress", phase: "done" }, (COMPLETED_AT - 30) * 1000);
     const emit = vi.spyOn(app.pty, "emitHookEvent");
 
     await replayDroppedCodexStop(app, id);

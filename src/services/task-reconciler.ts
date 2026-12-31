@@ -15,7 +15,7 @@ import { repairExited, resolveTaskWorkerHost } from "./session-live-info.js";
 import { retryUnpushedExistingPrs } from "./task-unpushed-pr.js";
 import { countBudgetTime, isBudgetSpent } from "./task-budget.js";
 import { decideDirtyWorktree } from "./task-dirty-worktree.js";
-import { TASK_WORKER_STATUSES } from "./session-adopt.js";
+import { TASK_WORKER_STATUSES } from "./task-replay-since.js";
 import { healUntrackedTaskSession } from "./session-adopt-remote.js";
 import { resolveBackend } from "./session-backend.js";
 import {

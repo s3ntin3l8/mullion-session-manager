@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
 import { projects, sessions, taskParts, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
+import { TASK_SESSION_STATUSES } from "./task-replay-since.js";
 import { resolveSessionHostId } from "./session-live-info.js";
 import { sessionCwdOnHost } from "./session-host.js";
 import { decideSessionGithubRole } from "./session-github-role.js";
@@ -195,13 +196,6 @@ async function adopt(app: FastifyInstance, id: string): Promise<AdoptOutcome> {
   });
   return "adopted";
 }
-
-/** Task statuses whose sessions are headless: nothing opens their terminal.
- * Boot adoption and the reconciler loops share this set, so a status added
- * later cannot be reconciled and then missed at the next restart. */
-export const TASK_WORKER_STATUSES = ["claimed", "in_progress"] as const;
-export const TASK_REVIEW_STATUS = "reviewing" as const;
-export const TASK_SESSION_STATUSES = [...TASK_WORKER_STATUSES, TASK_REVIEW_STATUS] as const;
 
 /** How many surviving sessions boot adoption attaches at once. Each one is a
  * systemctl listing plus a dtach attach racing a 5s settle. */

@@ -70,7 +70,7 @@ export async function replayCodexStopSince(
   const live = app.pty.get(sessionId);
   if (live && typeof live.toInfo === "function") {
     const ended = live.toInfo().lastTurnEndedAt;
-    if (ended !== null && ended >= sinceMs) {
+    if (ended !== null && ended >= completedAtMs(signal.completedAt)) {
       rememberReplay(sessionId, signal.turnId);
       return;
     }

@@ -13,7 +13,7 @@ import { killSession } from "./session-lifecycle.js";
 import { resolveSessionHostId } from "./session-live-info.js";
 import { livePrHead, sessionReviewedHead } from "./task-behind-worktree.js";
 import { detectReviewStall, type ReviewStallReason } from "./task-review-stall.js";
-import { TASK_REVIEW_STATUS } from "./session-adopt.js";
+import { TASK_REVIEW_STATUS } from "./task-replay-since.js";
 import { healUntrackedTaskSession } from "./session-adopt-remote.js";
 import { resolveBackend } from "./session-backend.js";
 import {

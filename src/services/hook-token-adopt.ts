@@ -19,7 +19,7 @@ import type { ScopeLiveness } from "./scope/types.js";
 // worker reports that it finished.
 //
 // On the primary, `adoptActiveTaskSessions` (src/services/session-adopt.ts,
-// #2945) rebuilds the `Session` for the surviving local task sessions, and
+// #2945) rebuilds the `Session` for the surviving local task and part sessions, and
 // rebuilding a `Session` re-reads the token file, so the token becomes
 // resolvable again as a side effect. That path reads the `sessions` and
 // `projects` TABLES, so it cannot run on an agent-role host — which has no
