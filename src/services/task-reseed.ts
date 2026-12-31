@@ -47,8 +47,10 @@ type ProjectRow = typeof projects.$inferSelect;
 export type LiveWorkerPrompt =
   /** The prompt was typed and submitted. */
   | "typed"
-  /** The worker could not take it right now (blocked, busy, gone, or an agent with no typed prompt). */
+  /** The worker could not take it right now (blocked, busy, gone, or the write failed). */
   | "declined"
+  /** It never will: the agent takes no typed prompt (501). Otherwise the same as "declined". */
+  | "unsupported"
   /** The worker's host did not answer, so nothing is known about the session. */
   | "unreachable";
 
@@ -109,9 +111,9 @@ export async function readLiveWorkerState(
  * its prompt (the normal state of a worker whose task is in review). Unlike
  * `force` below it keeps the session, its context and its scrollback.
  *
- * `"declined"` is never an error: the session is blocked on a dialog (Enter
- * would answer it), gone, or its agent takes no typed prompt — the caller
- * falls back to re-seeding (`force: true`). `"unreachable"` is the
+ * `"declined"` and `"unsupported"` are never errors: the session is blocked on a
+ * dialog (Enter would answer it), gone, or its agent takes no typed prompt — the
+ * caller falls back to re-seeding (`force: true`). `"unreachable"` is the
  * opposite: a host that does not answer (a sleeping laptop, issue #1727) says
  * nothing about the session, which may be perfectly healthy, so the caller
  * must NOT terminate it — terminating through that host would fail anyway.
@@ -159,7 +161,7 @@ export async function promptLiveTaskWorker(
         { taskId: task.id, sessionId: task.sessionId, status: outcome.status },
         `${logContext}: the live worker did not take the prompt (${outcome.error})`,
       );
-      return "declined";
+      return outcome.status === 501 ? "unsupported" : "declined";
     }
     return "typed";
   } catch (err) {
