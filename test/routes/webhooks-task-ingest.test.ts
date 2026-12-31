@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { eq, and } from "drizzle-orm";
 import { buildTestApp } from "../helpers/app.js";
 import { projects, tasks } from "../../src/db/schema.js";
-import { enqueueTask } from "../../src/services/task-claim.js";
+import { claimTask } from "../../src/services/task-claim.js";
 import {
   subscribeToTaskEvents,
   clearTaskEventSubscribersForTests,
@@ -120,7 +120,7 @@ describe("webhook routes", () => {
       expect(stored()).toMatchObject({ ...counts, status: "backlog" });
 
       app.db.update(tasks).set({ status: "ready" }).where(eq(tasks.id, stored().id)).run();
-      expect(await enqueueTask(app, stored().id, { auto: true })).toMatchObject({
+      expect(await claimTask(app, stored().id)).toMatchObject({
         ok: false,
         detail: expect.stringContaining("Planned feature build"),
       });

@@ -5,6 +5,8 @@
 // slot held by a hidden project's task is just as taken. Who holds one is the
 // server's rule (task-slot-usage.ts): an `in_progress` task, but a feature build
 // only while its orchestrator works, plus one per working child of a part.
+import { isQueued } from "../taskActionRules.js";
+import { isSlotWaitDetail } from "../../../src/shared/constants.js";
 import type { Host, Task } from "../api/index.js";
 import type { TaskWorkingPart } from "../../../src/shared/api-types/tasks.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../../../src/shared/constants.js";
@@ -133,18 +135,24 @@ function holdsSlot(task: Task): boolean {
   return task.status === "in_progress" && !(task.featureMode && task.featureWorkerIdle);
 }
 
+/** Queued, or held back for a slot. */
+function isWaitingToStart(task: Task): boolean {
+  const reason = task.failureReason;
+  return isQueued(task) || (task.status === "ready" && !!reason && isSlotWaitDetail(reason));
+}
+
 /** The counts the button shows; they need neither the hosts nor the time. */
 export function countTaskSlots(
   tasks: readonly Task[],
   config: Pick<SlotConfig, "maxConcurrent">,
 ): SlotCounts {
-  const claimed = tasks.filter((t) => t.status === "claimed");
+  const waiting = tasks.filter(isWaitingToStart);
   return {
     used:
       tasks.filter(holdsSlot).length + tasks.reduce((n, t) => n + (t.workingParts?.length ?? 0), 0),
     max: config.maxConcurrent,
-    waiting: claimed.length,
-    waitingForHost: claimed.some(
+    waiting: waiting.length,
+    waitingForHost: waiting.some(
       (t) => t.failureReason?.startsWith(WORKER_SLOT_WAIT_PREFIX) === true,
     ),
   };
@@ -209,7 +217,7 @@ export function computeTaskSlots(
     hosts: computeHostSlots(running, hosts, nowMs, tasks),
     unknownHost: [...own, ...tasks.filter((t) => strayParts(t) > 0 && !own.includes(t))],
     unknownUsed: tasks.reduce((n, t) => n + strayParts(t), own.length),
-    waitingTasks: orderTasksForColumn(tasks, "claimed").map((task) => ({
+    waitingTasks: orderTasksForColumn(tasks.filter(isWaitingToStart), "ready").map((task) => ({
       task,
       reason: task.failureReason ?? DEFAULT_WAIT_REASON,
     })),

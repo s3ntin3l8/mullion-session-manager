@@ -155,7 +155,7 @@ async function recoverOne(app: FastifyInstance, stranded: Stranded, taskId: numb
   const updated = app.db
     .update(tasks)
     .set({
-      status: "claimed",
+      status: "ready",
       claimedAt: null,
       ...CLEARED_BUDGET,
       startedAt: null,
@@ -185,7 +185,7 @@ async function recoverOne(app: FastifyInstance, stranded: Stranded, taskId: numb
     taskId,
     projectId: task.projectId,
     from: "in_progress",
-    to: "claimed",
+    to: "ready",
     via: "stranded-dispatch",
     context: { reason: STRANDED_DISPATCH_REASON },
   });

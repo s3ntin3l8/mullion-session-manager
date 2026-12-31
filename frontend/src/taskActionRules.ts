@@ -6,10 +6,14 @@ import { isFeatureHeld } from "./featureBuild.js";
 export const isFinished = (t: Task) =>
   t.status === "done" || t.status === "failed" || t.status === "cancelled";
 
-export const canClaim = (t: Task, taskMasterEnabled: boolean) =>
-  taskMasterEnabled && t.status === "ready" && !isFeatureHeld(t);
+/** A `ready` task a person started, or one that continues earlier work. */
+export const isQueued = (t: Task) => t.status === "ready" && (!!t.queuedAt || !!t.resumeQueued);
 
-export const canUnclaim = (t: Task) => t.status === "claimed";
+export const canClaim = (t: Task, taskMasterEnabled: boolean) =>
+  taskMasterEnabled && t.status === "ready" && !t.queuedAt && !isFeatureHeld(t);
+
+/** Continued work stays queued without the mark, so it offers no unclaim. */
+export const canUnclaim = (t: Task) => isQueued(t) && !t.resumeQueued;
 
 export const canMoveToBacklog = (t: Task) => t.status === "ready";
 
@@ -53,12 +57,12 @@ export const isReviewerEditable = (t: Task) =>
   isAgentConfigEditable(t) || (isReviewerOnlyStatus(t) && !t.reviewInFlight);
 
 /**
- * A failed task with a branch is retried on the host it ran on (its branch lives
- * there): services/task-config-edit.ts's hostChoiceApplies.
+ * A task whose start resumes a branch runs on the host that has it:
+ * services/task-config-edit.ts's hostChoiceApplies.
  */
 export const canChooseHost = (t: Task) =>
   isAgentConfigEditable(t) &&
-  ((t.status !== "failed" && t.status !== "cancelled") || t.branchName === null);
+  ((!t.resumeQueued && t.status !== "failed" && t.status !== "cancelled") || t.branchName === null);
 
 /** The agents a task's next worker and review run with. */
 export function resolveTaskAgents(

@@ -90,14 +90,15 @@ describe("the shared queue order", () => {
         body: t.body ?? null,
         placedByHand: t.placedByHand ?? false,
         doNextAt: t.doNextAt ?? null,
+        resumeQueued: t.resumeQueued ?? false,
         dependencyCount: t.blockedBy?.length ?? 0,
         blockers: blockedBy(...(t.blockedBy ?? [])).blockers,
       }),
     );
 
-  it.each(["ready", "claimed"] as const)("shows the %s tasks in the server's order", (status) => {
+  it("shows the Ready tasks in the server's order", () => {
     const all = sharedTasks();
-    expect(orderTasksForColumn(all, status).map((t) => t.id)).toEqual(shared[status]);
+    expect(orderTasksForColumn(all, "ready").map((t) => t.id)).toEqual(shared.ready);
   });
 
   it("keeps that order in a filtered column that hides the marked task", () => {
@@ -108,7 +109,7 @@ describe("the shared queue order", () => {
 
   it("numbers a marked Ready task ahead of the queued ones", () => {
     const all = [
-      linked(1, { status: "claimed" }),
+      linked(1, { queuedAt: "2026-01-01T00:00:00.000Z" }),
       linked(2, { doNextAt: "2026-01-01T00:00:00.000Z" }),
     ];
     expect([...queuePositions(all)]).toEqual([

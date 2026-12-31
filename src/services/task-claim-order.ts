@@ -1,4 +1,4 @@
-// The order ready tasks are auto-claimed, and queued ones dispatched, in. The
+// The order queued `ready` tasks are started in. The
 // comparison itself is shared/task-queue-order.ts, which the board uses too.
 
 import { and, isNull, notInArray } from "drizzle-orm";
@@ -44,6 +44,7 @@ export function readOpenQueueTasks(db: Pick<FastifyInstance["db"], "select">): Q
       blockedBy: tasks.blockedBy,
       doNextAt: tasks.doNextAt,
       placedByHand: tasks.placedByHand,
+      resumeQueued: tasks.resumeQueued,
       parentIssueNumber: tasks.parentIssueNumber,
       parentIssueRepo: tasks.parentIssueRepo,
       projectPriority: projectPriorityColumn,
@@ -72,13 +73,4 @@ export function sortByPlace<T extends { id: number }>(
 ): T[] {
   const rank = (row: T) => places.get(row.id)?.rank ?? Number.MAX_SAFE_INTEGER;
   return [...rows].sort((a, b) => rank(a) - rank(b) || a.id - b.id);
-}
-
-/** `rows` in claim order, with the database read skipped when there is nothing
- * to sort: both sweeps run every tick. */
-export function claimOrderFromDb<T extends { id: number }>(
-  app: FastifyInstance,
-  rows: readonly T[],
-): T[] {
-  return rows.length === 0 ? [] : sortByPlace(rows, readQueuePlaces(app));
 }

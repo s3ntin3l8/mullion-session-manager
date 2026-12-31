@@ -759,16 +759,16 @@ const TASK_WORKTREE_PREFIX = "mullion-task-";
 // (neither is user-chosen), so the defense-in-depth argument holds for
 // both — and accepting the legacy form is what lets `dispatchQueuedRetry` and
 // `attemptAutoRebase` resume in-flight failed tasks stranded at deploy
-// time (the stored `branchName` is whatever was written at claim, no DB
+// time (the stored `branchName` is whatever was written at its start, no DB
 // migration rewrites it).
 export const TASK_BRANCH_NAME_RE = /^mullion\/task-\d+(-.+)?$/;
 
 /**
  * The single source of truth for the branch name a Task Master task gets
- * when claimed (task-claim.ts's `enqueueTask` and `dispatchClaimedTask` both
- * call this — never construct the literal by hand). Stamps the slug once at
- * claim time; title edits after claim do NOT rename the branch, since the
- * branch survives the task's `claimed → in_progress → reviewing → done`
+ * when it starts (`dispatchClaimedTask` calls this — never construct the
+ * literal by hand). The slug is stamped once, by the reservation; later title
+ * edits do NOT rename the branch, since the
+ * branch survives the task's `in_progress → reviewing → done`
  * lifecycle and renaming mid-flight would break the `git worktree add -b`
  * collision-clear logic keyed to the stored `branchName`.
  *

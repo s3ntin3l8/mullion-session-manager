@@ -66,9 +66,9 @@ export function stillNeeded(app: FastifyInstance, dir: string, taskId: number | 
             // #4523 — the folder may hold the only reference to a commit a
             // person has been asked to recover from it.
             eq(tasks.needsHumanReason, "off-branch"),
-            // #4217 — a queued retry taken back to Ready (and a rate-limit
-            // park) keeps its worktree for the next claim.
-            and(eq(tasks.status, "ready"), eq(tasks.resumeQueued, true)),
+            // #4217 — work that continues (a retry, a rate-limit park) keeps
+            // its worktree while it waits.
+            and(inArray(tasks.status, ["ready", "backlog"]), eq(tasks.resumeQueued, true)),
             // #758 — a `done` task inside its auto-rebase window has a worktree
             // again. A worker still busy after the window, with the attempts
             // spent, is only protected by the session check.

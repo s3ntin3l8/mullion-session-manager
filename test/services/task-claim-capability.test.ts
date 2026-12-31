@@ -42,9 +42,10 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { markStart } from "../helpers/task-claim.js";
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { tasks, projects, sessions } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const hostGitModule = await import("../../src/services/host-git.js");
@@ -147,8 +148,7 @@ describe("a task's Capability: requirement (#3151)", () => {
   }
 
   async function claimAndDispatch(app: Awaited<ReturnType<typeof buildApp>>, taskId: number) {
-    const enqueued = await enqueueTask(app, taskId, { auto: false });
-    if (!enqueued.ok) return enqueued;
+    await markStart(app, taskId);
     return dispatchClaimedTask(app, taskId);
   }
 
@@ -182,7 +182,7 @@ describe("a task's Capability: requirement (#3151)", () => {
 
         expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
         const row = getTask(app, task.id);
-        expect(row.status).toBe("claimed");
+        expect(row.status).toBe("ready");
         expect(row.sessionId).toBeNull();
         expect(row.failureReason).toContain("could not fetch origin on host");
         expect(fakeBackend.createWorktree).not.toHaveBeenCalled();
@@ -290,7 +290,7 @@ describe("a task's Capability: requirement (#3151)", () => {
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-held" });
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.failureReason).toContain("capability xcode");
     } finally {
       await app.close();

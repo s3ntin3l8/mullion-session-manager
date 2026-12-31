@@ -1,5 +1,5 @@
-// A card's place in its queue, and the "Do next" mark: the board's drop, its
-// claim at a position, and the mark's two routes.
+// A card's place in its queue, and the "Do next" mark: the board's drop and the
+// mark's two routes.
 import { featureBuildHold } from "./task-feature-hold.js";
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -7,7 +7,6 @@ import { tasks } from "../db/schema.js";
 import { planPlacement, queueOrder, type QueueDropTarget } from "../shared/task-queue-order.js";
 import { readOpenQueueTasks, sortByPlace } from "./task-claim-order.js";
 import { proposalBlocksRun } from "./task-proposal.js";
-import { requestDoNextClaim } from "./task-claim-request.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { recordTaskTransition } from "./task-state.js";
 import { nextBoardOrder } from "./task-store.js";
@@ -72,10 +71,10 @@ export function placeTask(
     if (fromBacklog && (task.proposalState === "proposed" || proposalBlocksRun(task))) {
       return refused("Task was filed by Mullion and needs a human Approve first");
     }
-    if (!fromBacklog && task.status !== "ready" && task.status !== "claimed") {
-      return refused(`Only Ready and queued tasks have a queue position (status: ${task.status})`);
+    if (!fromBacklog && task.status !== "ready") {
+      return refused(`Only Ready tasks have a queue position (status: ${task.status})`);
     }
-    const status = fromBacklog ? "ready" : task.status;
+    const status = "ready";
     // Asked before anything is written: a refusal must leave no trace.
     const neighbour = target.beforeTaskId ?? target.afterTaskId;
     if (neighbour != null && neighbour !== taskId) {
@@ -126,8 +125,8 @@ export function markDoNext(
     if (task.proposalState === "proposed" || proposalBlocksRun(task)) {
       return refused("Task was filed by Mullion and needs a human Approve first");
     }
-    if (task.status !== "backlog" && task.status !== "ready" && task.status !== "claimed") {
-      return refused(`Only Backlog, Ready and queued tasks can be next (status: ${task.status})`);
+    if (task.status !== "backlog" && task.status !== "ready") {
+      return refused(`Only Backlog and Ready tasks can be next (status: ${task.status})`);
     }
     const featureHeld = featureBuildHold(tx, task);
     if (featureHeld !== null) return refused(featureHeld);
@@ -149,7 +148,6 @@ export function markDoNext(
   } else {
     broadcastUpdated(taskId, projectId);
   }
-  requestDoNextClaim(app);
   return outcome;
 }
 

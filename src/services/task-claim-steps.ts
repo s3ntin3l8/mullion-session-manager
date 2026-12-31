@@ -24,8 +24,9 @@ import { countSlots } from "./task-slot-usage.js";
 import { commandSupportsSeed, resolveSeedDelivered } from "./task-agent-resolve.js";
 import { recordTaskTransition } from "./task-state.js";
 import { hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
-import { hostLabel, limitWait, totalWait } from "./task-start-check.js";
-import { isSlotWaitDetail } from "../shared/constants.js";
+import { hostLabel, isInStartQueue, limitWait, totalWait } from "./task-start-check.js";
+import { featureBuildHold } from "./task-feature-hold.js";
+import { isSlotWaitDetail, RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
 import { sendBackEditedProposal } from "./task-queue-fail.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { recordOverlapHold, type OverlapGate } from "./task-file-overlap.js";
@@ -50,7 +51,7 @@ export function recordCheckoutFailure(
   return app.db
     .update(tasks)
     .set({ failureReason: detail, dispatchHeld: false, ...fields })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
     .run().changes;
 }
 
@@ -68,13 +69,13 @@ export function startFailed(
 
 /**
  * Gives a reservation back, only while no session is on the row: a first start
- * returns to the queue (`claimed`), a retry ends as `failed`.
+ * returns to the queue (`ready`), a retry ends as `failed`.
  */
 export function releaseStart(
   app: FastifyInstance,
   task: Task,
   reason: string,
-  to: "claimed" | "failed",
+  to: "ready" | "failed",
   fields: Partial<typeof tasks.$inferInsert>,
 ): void {
   const updated = app.db
@@ -94,7 +95,7 @@ export function releaseStart(
     projectId: task.projectId,
     from: "in_progress",
     to,
-    via: to === "claimed" ? "dispatch-release" : "retry-release",
+    via: to === "ready" ? "dispatch-release" : "retry-release",
     context: { reason },
   });
 }
@@ -150,14 +151,14 @@ export function readyHost(
 }
 
 /**
- * Takes the slot: the cap checks and the `claimed -> in_progress` flip succeed
+ * Takes the slot: the cap checks and the `ready -> in_progress` flip succeed
  * or fail together, in one synchronous transaction, so two concurrent dispatch
  * attempts (the opportunistic hook AND the periodic sweep can both fire for the
  * same free slot) can't both win it. Nothing slow is awaited inside it.
  *
- * `claimedAt`/`startedAt` are BOTH stamped here (not `enqueueTask`'s
- * `queuedAt`): the budget clock starts when the current spell does, so time
- * spent queued behind a full cap is not charged against it.
+ * `claimedAt`/`startedAt` are BOTH stamped here: the budget clock starts when
+ * the current spell does, so time spent waiting is not charged against it.
+ * The branch and path are recorded here too, before anything exists on disk.
  *
  * The row is "in_progress" with no `sessionId` for as long as the worktree and
  * spawn work takes. A server that stops in between is recovered at the next
@@ -170,6 +171,7 @@ export async function reserveStart(
   app: FastifyInstance,
   opts: {
     task: Task;
+    project: Project;
     hostId: string;
     hooks: DispatchHooks;
     fileOverlap: OverlapGate;
@@ -187,8 +189,15 @@ export async function reserveStart(
     app.db.transaction((tx) => {
       const refuse = (outcome: Refusal) => ({ reserved: false as const, outcome });
       const [current] = tx.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      if (!current || current.status !== "claimed" || current.sessionId !== null) {
+      // Unclaim, a pause or another sweep may have got there first.
+      if (!current || current.sessionId !== null || !isInStartQueue(app, current, opts.project)) {
         return refuse(notQueued);
+      }
+      // #4619 — inside the reservation, so a feature build that starts alongside
+      // either sees this start or is seen by it.
+      const featureHeld = featureBuildHold(tx, current);
+      if (featureHeld !== null) {
+        return refuse({ ok: false, reason: "feature-held", detail: featureHeld });
       }
       const ineligible = opts.eligible?.(current);
       if (ineligible) return refuse(ineligible);
@@ -226,13 +235,20 @@ export async function reserveStart(
           startedAt: new Date(),
           workerHostId: hostId,
           dispatchReservation: opts.dispatchReservation,
+          rateLimitUntil: null,
+          rateLimitMessage: null,
+          ...(current.failureReason === RATE_LIMIT_PARK_REASON ? { failureReason: null } : {}),
+          // A first start is a new spell: nothing of an earlier one rides into it.
+          ...(current.resumeQueued
+            ? {}
+            : { resumeSeedPrompt: null, retryHostId: null, retryStrandedOnHost: false }),
           // A capacity wait ends with the reservation that resolves it.
           ...(isSlotWaitDetail(current.failureReason)
             ? { failureReason: null, dispatchHeld: false, dispatchFailingSince: null }
             : {}),
           ...opts.fields,
         })
-        .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+        .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
         .run();
       return { reserved: true as const, task: current };
     });
@@ -249,7 +265,7 @@ export async function reserveStart(
     recordTaskTransition(app, {
       taskId: task.id,
       projectId: task.projectId,
-      from: "claimed",
+      from: "ready",
       to: "in_progress",
       via: opts.dispatchReservation === "claim" ? "dispatch" : "retry-dispatch",
       context: opts.context,
@@ -395,6 +411,8 @@ export async function startWorkerSession(
   });
   const written = {
     dispatchReservation: null,
+    // A lifecycle timestamp from here on: it marks nothing once out of Ready.
+    queuedAt: task.queuedAt ?? new Date(),
     agentCommand: command,
     model: model ?? null,
     smallModel: smallModel ?? null,
@@ -488,12 +506,10 @@ export async function startWorkerSession(
   app.db.update(tasks).set(patch).where(eq(tasks.id, taskId)).run();
   opts.onCommitted();
 
-  // Fire-and-forget.
-  void syncTaskTransition(
-    app,
-    { ...task, startedAt: new Date(), ...patch, status: "in_progress" },
-    project,
-    "in_progress",
+  // Fire-and-forget. The issue is marked claimed once a worker really starts.
+  const started = { ...task, startedAt: new Date(), ...patch, status: "in_progress" as const };
+  void syncTaskTransition(app, started, project, "claimed").then(() =>
+    syncTaskTransition(app, started, project, "in_progress"),
   );
 
   // Issue #1722 / roadmap 8.8 — the SESSION's host: the row exists now, and the

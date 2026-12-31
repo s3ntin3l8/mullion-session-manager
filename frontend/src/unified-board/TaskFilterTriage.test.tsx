@@ -63,7 +63,7 @@ const board = () => [
   makeTask({ id: 3, status: "ready", boardOrder: 2, title: "three", ...issue(3) }),
   makeTask({ id: 4, status: "backlog", title: "dep a", waitKind: null, ...blockedBy(2) }),
   makeTask({ id: 5, status: "backlog", title: "dep b", ...blockedBy(2) }),
-  makeTask({ id: 6, status: "claimed", title: "dep c", waitKind: "blocker", ...blockedBy(1) }),
+  makeTask({ id: 6, status: "in_progress", title: "dep c", waitKind: "blocker", ...blockedBy(1) }),
 ];
 
 const column = (status: string) =>
@@ -195,34 +195,7 @@ describe("unblocks others", () => {
     expect(screen.getByText(/Reordering is off/)).toBeInTheDocument();
   });
 
-  it("drops the queue divider, since the shown order is not the queue", async () => {
-    tasks = [
-      ...board(),
-      makeTask({ id: 7, status: "in_progress", title: "running", ...issue(7) }),
-      makeTask({ id: 8, status: "claimed", title: "queued", ...issue(8) }),
-      makeTask({ id: 9, status: "backlog", title: "dep d", ...blockedBy(8) }),
-    ];
-    const user = userEvent.setup();
-    renderBoard();
-    expect(screen.getByText("Queued (top runs next)")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Filter/ }));
-    await user.click(screen.getByRole("checkbox", { name: /^Unblocks others/ }));
-    expect(screen.getByText("queued")).toBeInTheDocument();
-    expect(screen.queryByText("Queued (top runs next)")).not.toBeInTheDocument();
-  });
-
-  it("claims to the back of the queue, not before the card it was dropped on", () => {
-    localStorage.setItem("crs.taskUnblocking", "1");
-    tasks.push(
-      makeTask({ id: 7, status: "claimed", title: "queued blocker", ...issue(7) }),
-      makeTask({ id: 8, status: "backlog", title: "dep d", ...blockedBy(7) }),
-    );
-    renderBoard();
-    drag(card("fix(uiux): two"), card("queued blocker"));
-    expect(claimTask).toHaveBeenCalledWith(2, { beforeTaskId: null });
-  });
-
-  it("claims to the front of the queue when dropped on a running card", () => {
+  it("claims a card dropped on a running card", () => {
     localStorage.setItem("crs.taskUnblocking", "1");
     tasks.push(
       makeTask({ id: 8, status: "in_progress", title: "running blocker", ...issue(8) }),
@@ -230,7 +203,7 @@ describe("unblocks others", () => {
     );
     renderBoard();
     drag(card("fix(uiux): two"), card("running blocker"));
-    expect(claimTask).toHaveBeenCalledWith(2, { beforeTaskId: 6 });
+    expect(claimTask).toHaveBeenCalledWith(2);
   });
 
   it("still moves a card to another column, to the end of it", () => {

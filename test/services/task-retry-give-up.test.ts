@@ -331,7 +331,7 @@ describe("the 6-hour give-up and the retry's original-host wait (#3194)", () => 
 
       const row = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
       // The branch is on the Mac — failing the task would free nothing.
-      expect(row?.status).toBe("claimed");
+      expect(row?.status).toBe("ready");
       expect(row?.retryHostId).toBe(mac);
     } finally {
       await app.close();
@@ -356,7 +356,7 @@ describe("the 6-hour give-up and the retry's original-host wait (#3194)", () => 
       // wait stays an ordinary one.
       await dispatchQueuedTasks(app);
       const swept = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
-      expect(swept?.status).toBe("claimed");
+      expect(swept?.status).toBe("ready");
       expect(swept?.retryStrandedOnHost).toBe(false);
       // The reason says the lookup failed — it never claims the work is
       // stranded on the Mac.
@@ -397,7 +397,7 @@ describe("the 6-hour give-up and the retry's original-host wait (#3194)", () => 
       await dispatchQueuedTasks(app);
 
       const degraded = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
-      expect(degraded?.status).toBe("claimed");
+      expect(degraded?.status).toBe("ready");
       // The degraded lookup does not withdraw the confirmation: the wait is
       // still exempt, and it is still waiting for the same host.
       expect(degraded?.retryHostId).toBe(mac);
@@ -420,7 +420,7 @@ describe("the 6-hour give-up and the retry's original-host wait (#3194)", () => 
 
       const row = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
       // The branch is on the Mac — failing the task would free nothing.
-      expect(row?.status).toBe("claimed");
+      expect(row?.status).toBe("ready");
       expect(row?.retryHostId).toBe(mac);
       expect(row?.retryStrandedOnHost).toBe(true);
     } finally {
@@ -450,7 +450,7 @@ describe("the 6-hour give-up and the retry's original-host wait (#3194)", () => 
       await dispatchQueuedTasks(app);
 
       const refuted = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
-      expect(refuted?.status).toBe("claimed");
+      expect(refuted?.status).toBe("ready");
       expect(refuted?.retryHostId).toBe(mac);
       // The confirmation is WITHDRAWN: the branch is on origin, so it is
       // not stranded on the host the retry waits for — and the wait is an
@@ -630,7 +630,7 @@ describe("the 6-hour give-up and the retry's original-host wait (#3194)", () => 
       });
 
       const held = app.db.select().from(tasks).where(eq(tasks.id, task.id)).get();
-      expect(held?.status).toBe("claimed");
+      expect(held?.status).toBe("ready");
       // This wait is not about the original host — nothing is stranded there —
       // so the task is not marked as waiting for it.
       expect(held?.retryHostId).toBeNull();

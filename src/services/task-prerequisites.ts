@@ -66,7 +66,8 @@ function classify(
   }
   if (proposalBlocksRun(task)) return unavailable("A proposal waiting for approval");
   if (task.status === "backlog") return { state: "backlog", reason: null };
-  // Would the auto-claim sweep take it without help? (autoClaimReadyTasks)
+  if (task.queuedAt !== null || task.resumeQueued) return { state: "underway", reason: null };
+  // Would the auto-claim sweep take it without help? (dispatchQueuedTasks)
   const resumesPark = isParkResume(task);
   const paused = getStoredSettings(app.db).taskMaster.autoClaimPaused;
   const automatic =

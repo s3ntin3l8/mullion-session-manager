@@ -320,7 +320,7 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     const row = getTask(app, task.id);
     // The clone failed, but the retry is NOT failed: it stays queued and the
     // next sweep tries the clone again (the reason is on the card).
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("ready");
     expect(row.resumeQueued).toBe(true);
     expect(row.failureReason).toContain("could not prepare a checkout");
     // The PRESERVED branch survives the failure — a later Retry resumes it
@@ -373,7 +373,7 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     await retryUntil(app, task.id, (row) => expect(row.retryHostId).toBe(mac));
 
     const row = getTask(app, task.id);
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("ready");
     expect(row.failureReason).toContain("not on origin");
     expect(row.failureReason).toContain(mac);
     // The host is OFFLINE, and the reason says so — a parked host is a
@@ -393,7 +393,7 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     await retryUntil(app, task.id, (row) => expect(row.failureReason).toContain("no other host"));
 
     const row = getTask(app, task.id);
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("ready");
     expect(row.failureReason).toContain("no other host");
     // The reason names the host the retry is waiting for.
     expect(row.failureReason).toContain(mac);
@@ -435,7 +435,7 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     await retryUntil(app, task.id, (row) => expect(row.failureReason).toContain("no other host"));
 
     const row = getTask(app, task.id);
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("ready");
     // The only other host is a Linux box: a darwin task must not land on it.
     expect(linuxBackend.resumeTaskWorktree).not.toHaveBeenCalled();
     expect(row.worktreePath).toBe(`${MAC_CWD}/.mullion-worktrees/mullion-task-9001-retry-replaces`);
@@ -461,7 +461,7 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
 
     const row = getTask(app, task.id);
     // The branch is on that host — failing the task would free nothing.
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("ready");
     expect(row.retryHostId).toBe(mac);
     expect(row.failureReason).toContain("not on origin");
   });
@@ -482,7 +482,8 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
         projectId: getTask(app, task.id).projectId,
         title: "fresh claim waits for a host",
         body: "Platform: linux",
-        status: "claimed",
+        status: "ready",
+        queuedAt: new Date(),
         resumeQueued: false,
         dispatchHeld: true,
         dispatchFailingSince: new Date(Date.now() - 7 * 60 * 60 * 1000),
@@ -517,14 +518,13 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     expect(res.statusCode).toBe(202);
 
     const row = getTask(app, task.id);
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("ready");
     expect(row.resumeQueued).toBe(false);
     expect(row.retryHostId).toBeNull();
     expect(row.roundStartHeadSha).toBeNull();
     expect(row.lastAutoReturnReason).toBe("review");
-    // A NEW claim derives its own branch and worktree path — the preserved
+    // A new start derives its own branch and worktree path — the preserved
     // branch stays on the host that holds it.
-    expect(row.branchName).not.toBeNull();
     expect(row.worktreePath).not.toBe(
       `${MAC_CWD}/.mullion-worktrees/mullion-task-9001-retry-replaces`,
     );
@@ -552,13 +552,12 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
     expect(res.statusCode).toBe(202);
 
     const row = getTask(app, task.id);
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("ready");
     expect(row.resumeQueued).toBe(false);
     expect(row.retryHostId).toBeNull();
     expect(row.retryStrandedOnHost).toBe(false);
-    // The preserved branch is abandoned — the row moves to a branch of its
-    // own, and the old one stays on the host that holds it.
-    expect(row.branchName).not.toBeNull();
+    // The preserved branch is abandoned, and recorded on the row.
+    expect(row.abandonedBranches).toContain(BRANCH);
     expect(row.branchName).not.toBe(BRANCH);
     expect(row.worktreePath).not.toBe(
       `${MAC_CWD}/.mullion-worktrees/mullion-task-9001-retry-replaces`,

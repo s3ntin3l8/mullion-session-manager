@@ -6,9 +6,9 @@ import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { killSession } from "./session-lifecycle.js";
 import { recordTaskTransition } from "./task-state.js";
-import { syncTaskTransition } from "./task-github-sync.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
-import { agentChangeModelClears, SUPERSEDED_RETRY_DETAIL } from "./task-claim.js";
+import { SUPERSEDED_RETRY_DETAIL } from "./task-claim.js";
+import { agentChangeModelClears } from "./task-model-patch.js";
 import { nextBoardOrder } from "./task-store.js";
 
 export type EnqueueRetryOutcome =
@@ -21,7 +21,7 @@ export type EnqueueRetryOutcome =
 
 /**
  * Queues a retry of a `failed` or `cancelled` task (#483). The retry is never
- * refused for lack of a free slot: a row with a preserved branch goes to `claimed` with `resumeQueued`
+ * refused for lack of a free slot: a row with a preserved branch goes to `ready` with `resumeQueued`
  * set, and the dispatch sweep (task-dispatch.ts) resumes the task's preserved
  * branch through `dispatchQueuedRetry` (task-claim.ts) once the concurrency
  * cap has room, the same way a fresh claim waits in the queue.
@@ -47,13 +47,13 @@ export async function enqueueRetry(
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-found" };
 
-  // Issue #2491 — the same agent-change revalidation as enqueueTask; the
+  // Issue #2491 — the same agent-change revalidation as claimTask; the
   // queued retry then runs with the surviving task-level choice.
   const agentChangeModelPatch = agentChangeModelClears(app, task, project, opts);
 
   // The old worker must be gone before the retry is dispatchable, or a sweep
   // could resume the branch under it. So: validate what we can, kill, then make
-  // ONE atomic write that re-checks everything (the row never shows `claimed`
+  // ONE atomic write that re-checks everything (the row is never startable
   // with a live session). A failed task's session is meant to be dead anyway,
   // so killing it ahead of a (racing) refusal costs nothing. Best-effort — a
   // kill failure must not block the retry.
@@ -100,9 +100,11 @@ export async function enqueueRetry(
       // agent host could take it), so there is nothing to resume: put the task
       // back to "ready" and let a normal claim start it fresh, rather than
       // refusing a retry the user can't otherwise perform.
-      status: hasBranch ? "claimed" : "ready",
-      // A queued retry joins the back of the queue, not its old position.
-      ...(hasBranch ? { queuedAt: new Date(), boardOrder: nextBoardOrder(tx, "claimed") } : {}),
+      status: "ready",
+      // A retry with a branch is a person starting it; one without starts fresh,
+      // so auto-claim or a Claim takes it.
+      queuedAt: hasBranch ? new Date() : null,
+      boardOrder: nextBoardOrder(tx, "ready"),
       // A human retry resumes the same branch with a worker that may well
       // rebase this time: a spent auto-rebase budget must not outlive it
       // (same reasoning as the Reject route in routes/tasks.ts).
@@ -117,6 +119,10 @@ export async function enqueueRetry(
       // cleared together, never one alone (#972).
       failureReason: null,
       failureDiagnostics: null,
+      // A leftover usage-limit park would keep the retry out of the queue
+      // until the old reset.
+      rateLimitUntil: null,
+      rateLimitMessage: null,
       // Issue #1997 — a retry starts a fresh queue spell.
       dispatchFailingSince: null,
       dispatchHeld: false,
@@ -205,16 +211,14 @@ export async function enqueueRetry(
   }
 
   // Recorded AFTER the write: the transition listener (task-dispatch.ts)
-  // schedules a dispatch sweep on any move into "claimed", so a free slot
-  // starts the retry immediately.
+  // schedules a sweep on any move into "ready", so a free slot starts the retry
+  // immediately.
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,
     from: reservation.from as "failed" | "cancelled",
-    to: "claimed",
+    to: "ready",
     via: "retry-queue",
   });
-
-  void syncTaskTransition(app, { ...task, status: "claimed" }, project, "claimed");
   return { ok: true };
 }

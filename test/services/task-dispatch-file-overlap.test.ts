@@ -27,8 +27,8 @@ vi.mock("../../src/services/git-branch-changes.js", async (importOriginal) => {
   return { ...actual, readBranchChanges };
 });
 
-const { dispatchClaimedTask, dispatchQueuedRetry } =
-  await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
+const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
 const { dispatchQueuedTasks, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
 const { taskWaitKind } = await import("../../src/services/task-wait-kind.js");
@@ -51,7 +51,8 @@ describe("file-overlap hold at dispatch (#4354)", () => {
         projectId,
         issueNumber: null,
         title: "t",
-        status: "claimed",
+        status: "ready",
+        queuedAt: new Date(),
         body: BODY,
         ...values,
       });
@@ -80,11 +81,11 @@ describe("file-overlap hold at dispatch (#4354)", () => {
     });
     expect(paused.statusCode).toBe(200);
     const holder = await add({ status: "in_progress" });
-    const held = await add({ status: "ready" });
+    const held = await add({ queuedAt: null });
 
     expect((await POST(app, `/api/tasks/${held.id}/claim`)).statusCode).toBe(202);
     await sweepUntil(app, () => expect(row(app, held.id).failureReason).toBe(reasonFor(holder.id)));
-    expect(row(app, held.id)).toMatchObject({ status: "claimed", sessionId: null });
+    expect(row(app, held.id)).toMatchObject({ status: "ready", sessionId: null });
     expect(taskWaitKind({ ...row(app, held.id), blockedState: "clear" })).toBe("other");
 
     set(app, holder.id, { status: "done" });
@@ -102,7 +103,7 @@ describe("file-overlap hold at dispatch (#4354)", () => {
 
     expect(row(app, first.id).status).toBe("in_progress");
     expect(row(app, second.id)).toMatchObject({
-      status: "claimed",
+      status: "ready",
       failureReason: reasonFor(first.id),
     });
     expect(row(app, unrelated.id).status).toBe("in_progress");
@@ -163,7 +164,7 @@ describe("file-overlap hold at dispatch (#4354)", () => {
 
     await dispatchQueuedTasks(app);
     expect(row(app, held.id)).toMatchObject({
-      status: "claimed",
+      status: "ready",
       failureReason: reasonFor(one.id),
       dispatchFailingSince: null,
       dispatchHeld: false,
@@ -186,7 +187,7 @@ describe("file-overlap hold at dispatch (#4354)", () => {
     await add({ status: "in_progress", body: null });
     set(app, holder.id, { status: "failed" });
     await dispatchQueuedTasks(app);
-    expect(row(app, held.id)).toMatchObject({ status: "claimed", failureReason: null });
+    expect(row(app, held.id)).toMatchObject({ status: "ready", failureReason: null });
   });
 
   it("reads a holder's changes once a sweep, and not at all without a named file", async () => {
@@ -234,30 +235,6 @@ describe("file-overlap hold at dispatch (#4354)", () => {
   const at = (secondsAgo: number) => new Date(Date.now() - secondsAgo * 1000);
   const resume = { resumeQueued: true, branchName: "mullion/task-gone" };
 
-  // #4567 — auto-claim does not count a blocked task, so it can queue a resume
-  // on the same file, and the blocked task can still start first.
-  it("holds a queued resume for a task that started after it was queued", async () => {
-    const { app, add } = await setup();
-    const unblocked = await add({ boardOrder: 0 });
-    const parked = await add({ ...resume, boardOrder: 1, queuedAt: at(60) });
-
-    await dispatchQueuedTasks(app);
-
-    expect(row(app, unblocked.id).status).toBe("in_progress");
-    expect(row(app, parked.id)).toMatchObject({
-      status: "claimed",
-      failureReason: reasonFor(unblocked.id),
-    });
-
-    set(app, unblocked.id, { status: "reviewing" });
-    await dispatchQueuedTasks(app);
-    expect(row(app, parked.id).status).toBe("claimed");
-
-    set(app, unblocked.id, { status: "done" });
-    await sweepUntil(app, () => expect(row(app, parked.id).status).not.toBe("claimed"));
-    expect(row(app, parked.id).failureReason ?? "").not.toContain(FILE_OVERLAP_HOLD_PREFIX);
-  });
-
   it("starts only one of a resume and a claim whose dispatches overlap", async () => {
     const { app, add } = await setup();
     const fresh = await add();
@@ -270,7 +247,7 @@ describe("file-overlap hold at dispatch (#4354)", () => {
 
     expect(first.ok).toBe(true);
     expect(second).toMatchObject({ ok: false, reason: "file-overlap-held" });
-    expect(row(app, parked.id).status).toBe("claimed");
+    expect(row(app, parked.id).status).toBe("ready");
   });
 
   it("keeps a resume's reason current while every slot is taken", async () => {
@@ -304,6 +281,6 @@ describe("file-overlap hold at dispatch (#4354)", () => {
     await dispatchQueuedTasks(app);
 
     expect(row(app, retry.id).failureReason ?? "").not.toContain(FILE_OVERLAP_HOLD_PREFIX);
-    expect(row(app, retry.id).status).not.toBe("claimed");
+    expect(row(app, retry.id).status).not.toBe("ready");
   });
 });

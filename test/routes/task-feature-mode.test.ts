@@ -41,8 +41,9 @@ vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, taskParts, projects, settings } = await import("../../src/db/schema.js");
-const { startTaskWatcher, upsertIssueTask } = await import("../../src/services/task-watcher.js");
-const { dispatchClaimedTask, enqueueTask } = await import("../../src/services/task-claim.js");
+const { upsertIssueTask } = await import("../../src/services/task-watcher.js");
+const { claimTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { eq } = await import("drizzle-orm");
 
 const tmpDb = path.join(os.tmpdir(), `task-feature-mode-test-${process.pid}.db`);
@@ -50,7 +51,6 @@ const url = (n: number) => `https://github.com/o/r/issues/${n}`;
 
 describe("feature mode (#4619)", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
-  let cleanup: (() => void) | null = null;
   let projectId: number;
   let epic: Record<string, unknown>;
   let subIssues: { number: number; state: string }[];
@@ -100,9 +100,6 @@ describe("feature mode (#4619)", () => {
   });
 
   afterEach(() => {
-    cleanup?.();
-    cleanup = null;
-    vi.useRealTimers();
     app.db.delete(tasks).run();
     app.db.delete(projects).run();
     app.db.delete(settings).run();
@@ -140,7 +137,7 @@ describe("feature mode (#4619)", () => {
     expect(github.addLabels).toHaveBeenCalledWith("tok", "o", "r", 7, [
       app.config.MULLION_TASK_LABEL,
     ]);
-    expect(epicRow()).toMatchObject({ status: "claimed", featureMode: true, subIssueTotal: 2 });
+    expect(epicRow()).toMatchObject({ status: "ready", featureMode: true, subIssueTotal: 2 });
 
     const listed = await app.inject({ method: "GET", url: "/api/tasks" });
     expect(listed.json()[0]).toMatchObject({ featureMode: true });
@@ -164,7 +161,8 @@ describe("feature mode (#4619)", () => {
     const part = add(8);
     expect((await start()).statusCode).toBe(200);
     expect(github.addLabels).not.toHaveBeenCalled();
-    expect(row(id)).toMatchObject({ status: "claimed", featureMode: true });
+    expect(row(id)).toMatchObject({ status: "ready", featureMode: true });
+    expect(row(id).queuedAt).not.toBeNull();
     expect(row(part)).toMatchObject(child);
   });
 
@@ -202,10 +200,10 @@ describe("feature mode (#4619)", () => {
   it("refuses when a sub-issue is claimed while the label is being added", async () => {
     const part = add(8, child);
     github.addLabels.mockImplementation(async () => {
-      await enqueueTask(app, part, { auto: false });
+      await claimTask(app, part);
     });
     expect((await start()).statusCode).toBe(409);
-    expect(row(part).status).toBe("claimed");
+    expect(row(part).queuedAt).not.toBeNull();
     expect(epicRow()?.featureMode).toBe(false);
   });
 
@@ -214,7 +212,7 @@ describe("feature mode (#4619)", () => {
     github.addLabels.mockRejectedValue(new Error("boom"));
     expect((await start()).statusCode).toBe(502);
     expect(epicRow()).toBeUndefined();
-    expect((await enqueueTask(app, part, { auto: false })).ok).toBe(true);
+    expect((await claimTask(app, part)).ok).toBe(true);
   });
 
   it("refuses every way of claiming a part", async () => {
@@ -235,9 +233,9 @@ describe("feature mode (#4619)", () => {
 
   it("holds a part that was added after it was queued, until the build ends", async () => {
     await start();
-    const part = add(12, { ...child, status: "claimed" });
+    const part = add(12, { ...child, queuedAt: new Date() });
     expect(await dispatchClaimedTask(app, part)).toMatchObject({ reason: "feature-held" });
-    expect(row(part)).toMatchObject({ status: "claimed", failureReason: expect.any(String) });
+    expect(row(part)).toMatchObject({ status: "ready", failureReason: expect.any(String) });
   });
 
   /** What the task list says holds the sub-issue: the claim path must agree. */
@@ -253,7 +251,7 @@ describe("feature mode (#4619)", () => {
     await start();
     const id = epicRow()!.id;
     const part = add(8, child);
-    const tryClaim = () => enqueueTask(app, part, { auto: false });
+    const tryClaim = () => claimTask(app, part);
 
     app.db.update(tasks).set({ status: "failed" }).where(eq(tasks.id, id)).run();
     expect(row(id).featureMode).toBe(true);
@@ -288,20 +286,17 @@ describe("feature mode (#4619)", () => {
     const id = epicRow()!.id;
     expect(row(id).status).toBe("backlog");
     const part = add(8, child);
-    const other = add(20);
 
-    await sweepUntil(() => expect(row(other).status).toBe("claimed"));
-    expect(row(id).status).toBe("backlog");
-    expect(row(part).status).toBe("ready");
+    expect((await claimTask(app, part)).ok).toBe(false);
     expect(await listedHold(part)).toBe(7);
 
     expect((await start()).statusCode).toBe(200);
-    expect(row(id)).toMatchObject({ status: "claimed", featureMode: true });
+    expect(row(id)).toMatchObject({ status: "ready", featureMode: true });
 
     app.db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.id, id)).run();
     expect(row(id).featureMode).toBe(false);
-    await sweepUntil(() => expect(row(part).status).toBe("claimed"));
-  }, 60_000);
+    expect((await claimTask(app, part)).ok).toBe(true);
+  });
 
   it("refuses an epic as one task once a later sighting brings its counts", async () => {
     // A webhook sighting has no sub-issue counts.
@@ -310,11 +305,8 @@ describe("feature mode (#4619)", () => {
     sighting({ total: 2, completed: 0 });
     expect(row(id).status).toBe("ready");
     const part = add(8, child);
-    const other = add(20);
 
-    await sweepUntil(() => expect(row(other).status).toBe("claimed"));
-    expect(row(id).status).toBe("ready");
-    expect(row(part).status).toBe("ready");
+    expect((await claimTask(app, part)).ok).toBe(false);
     for (const action of ["claim", "do-next"]) {
       const res = await app.inject({ method: "POST", url: `/api/tasks/${id}/${action}` });
       expect(res.statusCode).toBe(409);
@@ -325,14 +317,14 @@ describe("feature mode (#4619)", () => {
     expect(retried.json().message).toContain("Build as one feature");
     // A failed epic that nobody is building holds nothing.
     expect(await listedHold(part)).toBeNull();
-    expect((await enqueueTask(app, part, { auto: false })).ok).toBe(true);
-  }, 60_000);
+    expect((await claimTask(app, part)).ok).toBe(true);
+  });
 
   it("holds an epic queued before its counts were known, and still builds it", async () => {
-    const id = add(7, { status: "claimed", subIssueTotal: 2 });
+    const id = add(7, { queuedAt: new Date(), subIssueTotal: 2 });
     expect(await dispatchClaimedTask(app, id)).toMatchObject({ reason: "feature-held" });
     expect((await start()).statusCode).toBe(200);
-    expect(row(id)).toMatchObject({ status: "claimed", featureMode: true, failureReason: null });
+    expect(row(id)).toMatchObject({ status: "ready", featureMode: true, failureReason: null });
   });
 
   it.each([
@@ -343,7 +335,7 @@ describe("feature mode (#4619)", () => {
     add(7, { subIssueTotal: 2, ...values });
     const part = add(8, child);
     expect(await listedHold(part)).toBeNull();
-    expect((await enqueueTask(app, part, { auto: false })).ok).toBe(true);
+    expect((await claimTask(app, part)).ok).toBe(true);
   });
 
   it.each(["cancelled", "failed"] as const)("starts a %s build again", async (status) => {
@@ -358,7 +350,7 @@ describe("feature mode (#4619)", () => {
       app.config.MULLION_TASK_LABEL,
     ]);
     expect(row(id)).toMatchObject({
-      status: "claimed",
+      status: "ready",
       featureMode: true,
       failureReason: null,
       completedAt: null,
@@ -368,7 +360,7 @@ describe("feature mode (#4619)", () => {
 
   it("treats an epic with a branch as started: it resumes, and is not built", async () => {
     const id = add(7, { subIssueTotal: 2, resumeQueued: true, branchName: "mullion/task-x" });
-    expect((await enqueueTask(app, id, { auto: false })).ok).toBe(true);
+    expect((await claimTask(app, id)).ok).toBe(true);
     app.db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.id, id)).run();
     expect((await start()).statusCode).toBe(409);
   });
@@ -407,16 +399,4 @@ describe("feature mode (#4619)", () => {
     app.db.update(tasks).set({ status: "cancelled" }).where(eq(tasks.id, id)).run();
     expect((await read())(part).featureBuildOf).toBeNull();
   });
-
-  /** Runs poll ticks until `done` holds. */
-  async function sweepUntil(done: () => void) {
-    vi.useFakeTimers();
-    cleanup = startTaskWatcher(app);
-    await vi.advanceTimersByTimeAsync(12_500);
-    await vi.waitFor(done, { timeout: 20_000 });
-    await vi.advanceTimersByTimeAsync(3_000);
-    cleanup();
-    cleanup = null;
-    vi.useRealTimers();
-  }
 });

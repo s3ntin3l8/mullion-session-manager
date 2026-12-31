@@ -25,7 +25,7 @@ import type { TaskPlacementPreview } from "../shared/types.js";
 import { describeTarget, previewPlacement, resolveTargetHost } from "./placement.js";
 import { commandRequiredBin } from "./hook-adapters/index.js";
 import { resolveAgentCommand, resolveReviewAgentCommand } from "./task-agent-resolve.js";
-import { TASK_LAUNCH_NEEDS } from "./task-claim.js";
+import { TASK_LAUNCH_NEEDS } from "./task-claim-types.js";
 import { overloadWaitDetail, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { hostChoiceApplies } from "./task-config-edit.js";
 import { effectivePlacementRequirement } from "./task-placement-resolve.js";
@@ -40,6 +40,7 @@ export function previewTaskPlacement(
     projectId: number;
     status: string;
     branchName: string | null;
+    resumeQueued: boolean;
     sessionId: number | null;
     agent: string | null;
     reviewAgent: string | null;

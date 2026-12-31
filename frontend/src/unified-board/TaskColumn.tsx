@@ -3,7 +3,7 @@ import type { DragEvent } from "react";
 import type { Project, Session, Task, TaskStatus } from "../api/index.js";
 import type { ResolvedTheme } from "../store/index.js";
 import { TASK_DRAG_MIME } from "./dragTypes.js";
-import { DIVIDER_KEY, groupAt, planDrop, readDropRows, stackLineKey } from "./dropPlacement.js";
+import { groupAt, planDrop, readDropRows, stackLineKey } from "./dropPlacement.js";
 import type { DropLine } from "./dropPlacement.js";
 import { TaskCard } from "./TaskCard.js";
 import { columnItems } from "./taskLanes.js";
@@ -66,7 +66,7 @@ export function TaskColumn({
   onOpen: (task: Task) => void;
   onOpenSession: (session: Session) => void;
   // `before` is the task the card goes before: null for the end of the list,
-  // FRONT_OF_QUEUE for the front of the queue. `group` is set for a reorder
+  // `group` is set for a reorder
   // inside one group: its tasks are then the list whose end null means.
   onDrop: (draggedId: number, before: number | null, group?: Task[]) => void;
   onDragBegin: (id: number) => void;
@@ -102,7 +102,7 @@ export function TaskColumn({
   unblocks?: ReadonlyMap<number, number>;
   // `tasks` is in dependent-count order, which a blocked stack would break.
   sortedByUnblocks?: boolean;
-  // `tasks` is in the order "Sort by" chose: stacks stay, the queue divider goes.
+  // `tasks` is in the order "Sort by" chose: stacks stay.
   sorted?: boolean;
   selection?: TaskSelection;
   // The board is filtered to exactly one project.
@@ -118,12 +118,10 @@ export function TaskColumn({
   // Which blocked stacks the user has opened, by stack key. Local to the column: a
   // stack is a view of the list, not state anyone else reads.
   const [openStacks, setOpenStacks] = useState<ReadonlySet<string>>(new Set());
-  // Out of queue order the running and queued cards get no groups: the
-  // divider between them would not say which runs next.
-  const groups = useMemo((): TaskGroup[] | null => {
-    if (!status || (status === "in_progress" && (sorted || sortedByUnblocks))) return null;
-    return columnGroups(status, tasks);
-  }, [status, tasks, sorted, sortedByUnblocks]);
+  const groups = useMemo(
+    (): TaskGroup[] | null => (status ? columnGroups(status, tasks) : null),
+    [status, tasks],
+  );
   const groupOfId = useMemo(
     () => new Map(groups?.flatMap((g) => g.tasks.map((t) => [t.id, g.def.id] as const))),
     [groups],
@@ -169,10 +167,9 @@ export function TaskColumn({
   // Under "Sort by" and "Unblocks others" the cards are not in queue order, so
   // the place a card is dropped at does not count.
   const placeCounts = !sorted && !sortedByUnblocks;
-  // A card of this column reorders inside its own group only. In progress has
-  // its own rule (planDrop): everything above "Queued" is the front.
+  // A card of this column reorders inside its own group only.
   const ownGroup =
-    placeCounts && status !== "in_progress" && draggingId !== null
+    placeCounts && draggingId !== null
       ? groups?.find((g) => g.tasks.some((t) => t.id === draggingId))
       : undefined;
   const overOtherGroup = (column: Element, clientY: number) => {
@@ -182,15 +179,12 @@ export function TaskColumn({
   };
   // Null when a drop here would change nothing, or is over another group.
   const planAt = (column: Element, clientY: number, dragged: number | null) => {
+    // A drop on In progress is a claim, which names no place.
+    if (status === "in_progress") return { before: null, line: null };
     if (overOtherGroup(column, clientY)) return null;
     const body = column.querySelector(".kanban-column-body");
     const rowsOf = body && ownGroup ? groupAt(body, clientY) : body;
-    return planDrop(
-      rowsOf ? readDropRows(rowsOf) : { rows: [], dividerBottom: null },
-      clientY,
-      dragged,
-      placeCounts,
-    );
+    return planDrop(rowsOf ? readDropRows(rowsOf) : [], clientY, dragged, placeCounts);
   };
   const lineOn = (key: string) => (indicator?.line?.key === key ? indicator.line.edge : undefined);
   const lineClass = (key: string) => {
@@ -295,7 +289,6 @@ export function TaskColumn({
         data-stack-key={item.key}
         data-first-task-id={item.members[0].id}
         data-proposed={item.members[0].proposalState === "proposed" ? "" : undefined}
-        data-running={item.members[0].status === "in_progress" ? "" : undefined}
       >
         <div className="task-stack-head">
           <button
@@ -411,7 +404,6 @@ export function TaskColumn({
                           setRevealed({ key: openedKey, group: null });
                         folds.setFolded(def.id, open);
                       }}
-                      dropClass={def.id === "queued" ? lineClass(DIVIDER_KEY) : ""}
                     />
                   )}
                   {nodes}

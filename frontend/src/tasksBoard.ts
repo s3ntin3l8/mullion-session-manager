@@ -4,7 +4,8 @@
 // only-export-components reason kanban.ts documents, and so it's directly
 // unit-testable without mounting anything.
 import { isFeatureHeld } from "./featureBuild.js";
-import { isSlotWaitDetail } from "../../src/shared/constants.js";
+import { isSlotWaitDetail, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
+import { isQueued } from "./taskActionRules.js";
 import type { SavedViewSortBy, SavedViewSortDir } from "../../src/shared/saved-task-views.js";
 import { resolveTaskPriority } from "../../src/shared/task-priority.js";
 import { queueOrder, type QueuePlace } from "../../src/shared/task-queue-order.js";
@@ -65,7 +66,7 @@ export function statusLabel(status: TaskStatus): string {
   }
 }
 
-export type DropAction = "reorder" | "status" | "claim" | "unclaim" | "refuse";
+export type DropAction = "reorder" | "status" | "claim" | "refuse";
 
 /**
  * What dropping a card of `status` on the board column `column` does. The one
@@ -73,7 +74,7 @@ export type DropAction = "reorder" | "status" | "claim" | "unclaim" | "refuse";
  * highlighted exactly when a drop on it works.
  *
  * The plain PATCH endpoint only writes backlog <-> ready ("status"); claiming
- * and unclaiming have endpoints of their own. A running card is never moved.
+ * has an endpoint of its own. A running card is never moved.
  */
 export function dropAction(
   status: TaskStatus,
@@ -81,43 +82,20 @@ export function dropAction(
   taskMasterEnabled: boolean,
 ): DropAction {
   if (status === "in_progress") return "refuse";
-  if (boardColumnOf(status) === column) return "reorder";
+  if (status === column) return "reorder";
   if (status === "backlog" && column === "ready") return "status";
   if (status === "ready" && column === "backlog") return "status";
   if (status === "ready" && column === "in_progress") {
     return taskMasterEnabled ? "claim" : "refuse";
   }
-  if (status === "claimed" && column === "ready") return "unclaim";
   return "refuse";
 }
-
-/** The drop target "front of the queue": before everything queued, hidden tasks included. */
-export const FRONT_OF_QUEUE = -1;
 
 /** The last card a column shows, the dragged one aside. */
 function lastShown(scope: Task[], status: TaskStatus, draggedId: number): Task | undefined {
   return orderTasksForColumn(scope, status)
     .filter((t) => t.id !== draggedId)
     .at(-1);
-}
-
-/**
- * The queued task a claim goes before, or null for the back of the queue.
- * `before` is what the column reported: a queued task, FRONT_OF_QUEUE, or null
- * for below the last card of `scope`, the list it rendered from (filtered, or
- * one lane).
- */
-export function claimBeforeId(
-  allTasks: Task[],
-  scope: Task[],
-  draggedId: number,
-  before: number | null,
-): number | null {
-  const queued = orderTasksForColumn(allTasks, "claimed");
-  if (before === FRONT_OF_QUEUE) return queued[0]?.id ?? null;
-  if (before !== null) return before;
-  const last = lastShown(scope, "claimed", draggedId);
-  return last ? (queued[queued.indexOf(last) + 1]?.id ?? null) : null;
 }
 
 const isOpen = (t: Task) =>
@@ -143,16 +121,15 @@ export function withQueuePlaces(tasks: readonly Task[]): Task[] {
 }
 
 /** The columns whose order is the queue's (shared/task-queue-order.ts). */
-export const isQueueStatus = (status: TaskStatus): status is "ready" | "claimed" =>
-  status === "ready" || status === "claimed";
+export const isQueueStatus = (status: TaskStatus): status is "ready" => status === "ready";
 
 // Groups + orders tasks by their persisted boardOrder (Phase 6's own
 // render/ordering tier, distinct from status). Unlike kanban.ts's sessions
 // (which have no server-side order at all, hence its own client-only
 // `kanbanOrder`), a task's order is already a real column — this just sorts
 // by it, with `id` as a stable tiebreaker for equal/default boardOrder
-// values (e.g. two tasks both left at the 0 default). Ready and Claimed follow
-// the queue's order instead.
+// values (e.g. two tasks both left at the 0 default). Ready follows the queue's
+// order instead.
 export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
   if (isQueueStatus(status)) {
     const column = tasks.filter((t) => t.status === status);
@@ -176,8 +153,7 @@ export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
 
 /**
  * The timestamp that means "how long has this been in this status": the card's
- * age, and what "Sort by: Time in status" compares. queuedAt for claimed (queued
- * for a slot; claimedAt is null until dispatch starts it), claimedAt for
+ * age, and what "Sort by: Time in status" compares. claimedAt for
  * in_progress (the current worker spell), reviewingAt while reviewing,
  * completedAt once settled, createdAt otherwise. A failed task falls in that
  * last group for want of a failedAt column, so the card says "created".
@@ -185,7 +161,6 @@ export function orderTasksForColumn(tasks: Task[], status: TaskStatus): Task[] {
 export function statusTimestamp(task: Task): string | null {
   switch (task.status) {
     case "claimed":
-      return task.queuedAt;
     case "in_progress":
       return task.claimedAt;
     case "reviewing":
@@ -233,12 +208,10 @@ function compareBySort(sort: TaskSort): (a: Task, b: Task) => number {
   };
 }
 
-// What one board column lists: the tasks of its status, plus Claimed ones in In
-// progress (after the running ones: queued work is waiting behind them). Each group
-// keeps its own order (orderTasksForColumn).
-// `unblocks` (the "Unblocks others" filter) lists the highest count first instead,
-// and a `sort` other than queue order replaces both. Either stays inside the same
-// groups: running before queued, proposals before the backlog.
+// What one board column lists. The order is the column's own
+// (orderTasksForColumn); `unblocks` (the "Unblocks others" filter) lists the
+// highest count first instead, and a `sort` other than queue order replaces both.
+// Proposals stay ahead of the backlog.
 export function boardColumnTasks(
   tasks: Task[],
   columnId: TaskStatus,
@@ -249,14 +222,10 @@ export function boardColumnTasks(
     sort.by !== "queue"
       ? compareBySort(sort)
       : unblocks && ((a: Task, b: Task) => (unblocks.get(b.id) ?? 0) - (unblocks.get(a.id) ?? 0));
-  const ordered = (status: TaskStatus) => {
-    const list = orderTasksForColumn(tasks, status);
-    if (!compare) return list;
-    const proposed = (t: Task) => (status === "backlog" && t.proposalState === "proposed" ? 0 : 1);
-    return list.sort((a, b) => proposed(a) - proposed(b) || compare(a, b));
-  };
-  if (columnId !== "in_progress") return ordered(columnId);
-  return [...ordered("in_progress"), ...ordered("claimed")];
+  const list = orderTasksForColumn(tasks, columnId);
+  if (!compare) return list;
+  const proposed = (t: Task) => (columnId === "backlog" && t.proposalState === "proposed" ? 0 : 1);
+  return list.sort((a, b) => proposed(a) - proposed(b) || compare(a, b));
 }
 
 const awaitsWork = (t: Task) => t.archivedAt === null && t.proposalState !== "proposed";
@@ -277,15 +246,12 @@ export function canStartNow(t: Task, now = Date.now()): boolean {
 }
 
 /**
- * Each claimable queued task's place in line, starting at 1: "Do next" tasks
- * (and what they wait for) first, whether queued or Ready; then Claimed tasks in
- * the order dispatch takes them, then Ready ones in the order auto-claim does.
- * A task the sweeps would skip now (archived, unapproved, blocked, a Ready one
- * not yet checked, rate-limit parked, in a project with auto-claim off, held or
- * failing at dispatch) has no place.
- * One exception: a task waiting only for capacity (a full host or project, or
- * the review limit) keeps its number, though a later task or retry can start
- * before it.
+ * Each startable Ready task's place in line, starting at 1, in the order the
+ * start sweep takes them. A task it would skip now (archived, unapproved,
+ * blocked or not yet checked, rate-limit parked, held or failing at its start,
+ * or a new one in a project with auto-claim off) has no place. One exception: a
+ * task waiting only for capacity (a full host or project, or the review limit)
+ * keeps its number, though a later task can start before it.
  */
 export function queuePositions(
   tasks: Task[],
@@ -293,23 +259,15 @@ export function queuePositions(
   autoClaimOff: ReadonlySet<number> = new Set(),
 ): Map<number, number> {
   const placed = tasks.some((t) => t.queue === undefined) ? withQueuePlaces(tasks) : tasks;
-  // Every dispatch hold leaves its reason on the row.
-  const claimed = orderTasksForColumn(placed, "claimed").filter(
+  const line = orderTasksForColumn(placed, "ready").filter(
     (t) =>
-      awaitsWork(t) &&
-      t.blockedState !== "blocked" &&
-      (t.failureReason === null || isSlotWaitDetail(t.failureReason)),
+      canStartNow(t, now) &&
+      (isQueued(t) || !autoClaimOff.has(t.projectId)) &&
+      // Every start hold leaves its reason on the row.
+      (t.failureReason === null ||
+        t.failureReason === RATE_LIMIT_PARK_REASON ||
+        isSlotWaitDetail(t.failureReason)),
   );
-  const ready = orderTasksForColumn(placed, "ready").filter(
-    (t) => canStartNow(t, now) && !autoClaimOff.has(t.projectId),
-  );
-  // Auto-claim queues a marked Ready task even while the slots are full.
-  const marked = (t: Task) => t.queue?.doNextFor != null;
-  const line = [
-    ...[...claimed, ...ready].filter(marked).sort((a, b) => a.queue!.rank - b.queue!.rank),
-    ...claimed.filter((t) => !marked(t)),
-    ...ready.filter((t) => !marked(t)),
-  ];
   return new Map(line.map((t, i) => [t.id, i + 1]));
 }
 
@@ -396,7 +354,7 @@ export function dropIndex(
 }
 
 /**
- * A drop on a Ready or queued column as the place endpoint takes it: before a
+ * A drop on the Ready column as the place endpoint takes it: before a
  * task, or after the last one shown. Empty is the bottom.
  */
 export function dropNeighbour(
@@ -411,7 +369,7 @@ export function dropNeighbour(
 }
 
 // Phone board: four segments instead of one chip per status. Active folds In
-// Progress (which already holds the queued tasks) and Reviewing, Done folds
+// Progress and Reviewing, Done folds
 // Failed and Cancelled, so the control fits a 390px phone without scrolling. A segment shows
 // all of its statuses' columns, stacked (mobile.css stacks .kanban-unified-columns).
 export type PhoneSegmentId = "backlog" | "ready" | "active" | "done";

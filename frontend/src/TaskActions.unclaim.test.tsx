@@ -11,7 +11,7 @@ import { ApiError, api, DEFAULT_SETTINGS } from "./api/index.js";
 import { makeProject, makeTask } from "./test/fixtures.js";
 
 const NOTE = "Auto-claim can queue this again. Move it to Backlog to keep it out.";
-const queued = makeTask({ id: 1, status: "claimed" });
+const queued = makeTask({ id: 1, status: "ready", queuedAt: "2026-01-01T00:00:00.000Z" });
 const realUnclaim = useDashboardStore.getState().unclaimTask;
 const unclaimTask = vi.fn(async () => makeTask({ id: 1, status: "ready" }));
 const onError = vi.fn();
@@ -24,10 +24,19 @@ beforeEach(() => {
 describe("Back to Ready buttons", () => {
   it.each([
     ["a queued task", queued],
-    ["a retry waiting for its host", makeTask({ id: 1, status: "claimed", retryHostId: "mac" })],
+    [
+      "a retry waiting for its host",
+      makeTask({
+        id: 1,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        retryHostId: "mac",
+      }),
+    ],
   ])("unclaims %s from the task actions, by keyboard too", async (_what, task) => {
     const user = userEvent.setup();
     render(<TaskActions task={task} />);
+    expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
     screen.getByRole("button", { name: "Back to Ready" }).focus();
     await user.keyboard("{Enter}");
     expect(unclaimTask).toHaveBeenCalledExactlyOnceWith(1);

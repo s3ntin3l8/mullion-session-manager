@@ -20,7 +20,7 @@ const { closeDb } = await import("../../src/db/client.js");
 const { tasks, sessions, sessionEvents, hosts, projects } = await import("../../src/db/schema.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { defaultDeriveStatusInfo } = await import("../../src/services/session-status.js");
-const { enqueueTask } = await import("../../src/services/task-claim.js");
+const { claimTask } = await import("../../src/services/task-claim.js");
 const { parkRateLimitedTask, PARKABLE_RATE_LIMIT_STATUSES } =
   await import("../../src/services/task-rate-limit-park.js");
 const { readRateLimitReset } = await import("../../src/services/rate-limit-reset.js");
@@ -154,10 +154,10 @@ describe("parkRateLimitedTask (#2940)", () => {
     expect(row.rateLimitUntil?.toISOString()).toBe(reset.toISOString());
     expect(await parkRateLimitedTask(app, row, session.id, projectId)).toBe(false);
 
-    const claimed = await enqueueTask(app, task.id, { auto: false });
+    const claimed = await claimTask(app, task.id);
     expect(claimed.ok).toBe(true);
     const after = load();
-    expect(after.status).toBe("claimed");
+    expect(after.status).toBe("ready");
     expect(after.rateLimitUntil).toBeNull();
     expect(after.resumeQueued).toBe(true);
     expect(after.branchName).toBe("mullion/task-1-park-me");

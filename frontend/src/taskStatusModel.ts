@@ -129,6 +129,9 @@ export function taskStatusBadge(
     | "prNumber"
     | "rateLimitUntil"
     | "endedSupersededAt"
+    | "queuedAt"
+    | "resumeQueued"
+    | "waitKind"
   >,
 ): { label: string; tone: StatusBadgeTone } {
   if (isRateLimitParked(task)) return { label: "RATE LIMITED", tone: "warn" };
@@ -140,8 +143,11 @@ export function taskStatusBadge(
     case "backlog":
       return { label: "BACKLOG", tone: "neutral" };
     case "ready":
-      return task.blockedState === "blocked"
-        ? { label: "BLOCKED", tone: "warn" }
+      if (task.blockedState === "blocked") return { label: "BLOCKED", tone: "warn" };
+      if (isFileOverlapHeld(task)) return { label: "READY", tone: "neutral" };
+      if (task.failureReason) return { label: "WAITING", tone: "warn" };
+      return task.queuedAt || task.resumeQueued || task.waitKind === "slot"
+        ? { label: "QUEUED", tone: "warn" }
         : { label: "READY", tone: "neutral" };
     case "claimed":
       return task.failureReason
@@ -261,6 +267,9 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       if (task.blockedState === "unresolved") {
         return { lead: "Checking what this task depends on before it can start." };
       }
+      if (task.failureReason) return { lead: `Waiting: ${task.failureReason}` };
+      if (task.queuedAt || task.resumeQueued || task.waitKind === "slot")
+        return { lead: "Queued. Waiting for a free slot." };
       if (!paused && !projectOff && task.claimPacingReason) {
         return { lead: `Claiming slowed: ${task.claimPacingReason}.` };
       }
@@ -273,11 +282,6 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       };
     }
     case "claimed":
-      if (isFileOverlapHeld(task)) return { lead: `${task.failureReason}.` };
-      if (task.failureReason) return { lead: `Waiting: ${task.failureReason}` };
-      return task.sessionId === null
-        ? { lead: "Queued. Waiting for a free slot." }
-        : { lead: "A worker is starting on it." };
     case "in_progress":
       return { lead: "A worker is working on it. The review starts when it finishes." };
     case "reviewing": {

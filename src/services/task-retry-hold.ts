@@ -111,7 +111,7 @@ export function holdRetry(
       retryHostId: waitHostId,
       retryStrandedOnHost: strandedOnHost,
     })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
     .run();
   if (written.changes > 0) {
     app.log.info(

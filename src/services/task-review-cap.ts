@@ -134,9 +134,7 @@ export function refreshReviewCapHolds(app: FastifyInstance): boolean {
   const held = app.db
     .select({ id: tasks.id, projectId: tasks.projectId, failureReason: tasks.failureReason })
     .from(tasks)
-    .where(
-      and(eq(tasks.status, "claimed"), like(tasks.failureReason, `${REVIEW_CAP_WAIT_PREFIX}%`)),
-    )
+    .where(and(eq(tasks.status, "ready"), like(tasks.failureReason, `${REVIEW_CAP_WAIT_PREFIX}%`)))
     .all();
   if (held.length === 0) return false;
   const reached = reviewCapReached(app);
@@ -146,7 +144,7 @@ export function refreshReviewCapHolds(app: FastifyInstance): boolean {
     app.db
       .update(tasks)
       .set({ failureReason: detail, dispatchHeld: detail !== null })
-      .where(and(eq(tasks.id, row.id), eq(tasks.status, "claimed")))
+      .where(and(eq(tasks.id, row.id), eq(tasks.status, "ready")))
       .run();
     broadcastTaskEvent({
       taskId: row.id,

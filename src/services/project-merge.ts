@@ -53,6 +53,10 @@ type ProjectRow = typeof projects.$inferSelect;
 
 /** Task statuses that mean a worker is (or was just) on the task. */
 const LIVE_TASK_STATUSES = ["claimed", "in_progress", "reviewing"];
+/** Also a `ready` or `backlog` task that continues earlier work: its branch carries commits. */
+const isLive = (t: { status: string; resumeQueued: boolean }) =>
+  LIVE_TASK_STATUSES.includes(t.status) ||
+  ((t.status === "ready" || t.status === "backlog") && t.resumeQueued);
 
 /** Settings copied from the duplicate only where the survivor's value is null.
  * `allowCrossProjectSpawn` is deliberately not here: it widens what a session may do,
@@ -129,10 +133,15 @@ function mergedHostCwds(survivor: ProjectRow, duplicate: ProjectRow): Record<str
 function liveTaskClash(app: FastifyInstance, survivorId: number, duplicateId: number) {
   const live = (id: number) =>
     app.db
-      .select({ issueNumber: tasks.issueNumber })
+      .select({
+        issueNumber: tasks.issueNumber,
+        status: tasks.status,
+        resumeQueued: tasks.resumeQueued,
+      })
       .from(tasks)
-      .where(and(eq(tasks.projectId, id), inArray(tasks.status, LIVE_TASK_STATUSES)))
+      .where(eq(tasks.projectId, id))
       .all()
+      .filter(isLive)
       .map((t) => t.issueNumber)
       .filter((n): n is number => n !== null);
   const mine = new Set(live(survivorId));
@@ -189,7 +198,7 @@ function checkMergeable(
 
 function countRows(app: FastifyInstance, projectId: number): MergeCounts {
   const taskRows = app.db
-    .select({ status: tasks.status })
+    .select({ status: tasks.status, resumeQueued: tasks.resumeQueued })
     .from(tasks)
     .where(eq(tasks.projectId, projectId))
     .all();
@@ -205,7 +214,7 @@ function countRows(app: FastifyInstance, projectId: number): MergeCounts {
     .get();
   return {
     tasks: taskRows.length,
-    liveTasks: taskRows.filter((t) => LIVE_TASK_STATUSES.includes(t.status)).length,
+    liveTasks: taskRows.filter(isLive).length,
     sessions: sessionRows.length,
     runningSessions: sessionRows.filter((s) => s.status === "active").length,
     previews: previewCount?.n ?? 0,
@@ -557,7 +566,7 @@ export function mergeProjects(
     const now = new Date();
     const dupTasks = tx.select().from(tasks).where(eq(tasks.projectId, from)).all();
     for (const t of dupTasks) {
-      const live = LIVE_TASK_STATUSES.includes(t.status);
+      const live = isLive(t);
       const clash =
         t.issueNumber === null
           ? undefined

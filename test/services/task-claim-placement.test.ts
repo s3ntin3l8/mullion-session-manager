@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
-import { fakeSessionBackend } from "../helpers/task-claim.js";
+import { fakeSessionBackend, markStart } from "../helpers/task-claim.js";
 import { detectedClis } from "../helpers/detected-clis.js";
 
 // Same fakes as test/routes/tasks.test.ts — claimTask spawns a real
@@ -55,7 +55,7 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { tasks, projects, hosts } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
@@ -98,23 +98,13 @@ describe("claimTask", () => {
     return row;
   }
 
-  // Task-claim queueing (rate-limit-storm fix) — the old single-phase
-  // `claimTask` split into `enqueueTask` (reservation, agent resolution,
-  // no-seed-channel refusal) and `dispatchClaimedTask` (worktree creation,
-  // base-ref resolution, session spawn). Most of this describe block's
-  // tests exercise the combined end-to-end behavior the old function had;
-  // this helper reproduces that by running both steps and returning
-  // dispatch's outcome (or enqueue's own failure, unchanged shape, if it
-  // never got that far). Tests that need to inspect the INTERMEDIATE
-  // "claimed but not yet dispatched" state call enqueueTask/
-  // dispatchClaimedTask separately instead.
+  // A person's start followed by its dispatch.
   async function claimAndDispatch(
     app: Awaited<ReturnType<typeof buildApp>>,
     taskId: number,
-    opts: { auto: boolean; agent?: string | null; reviewAgent?: string | null },
+    opts: { agent?: string | null; reviewAgent?: string | null } = {},
   ) {
-    const enqueued = await enqueueTask(app, taskId, opts);
-    if (!enqueued.ok) return enqueued;
+    await markStart(app, taskId, opts);
     return dispatchClaimedTask(app, taskId);
   }
 
@@ -231,11 +221,11 @@ describe("claimTask", () => {
       void linux;
       holdHost(mac, "mac");
 
-      const held = await claimAndDispatch(app, task.id, { auto: false });
+      const held = await claimAndDispatch(app, task.id);
 
       expect(held).toMatchObject({ ok: false, reason: "placement-held" });
       expect(getTask(app, task.id)).toMatchObject({
-        status: "claimed",
+        status: "ready",
         failureReason: expect.stringMatching(/^host .* is being updated$/),
         dispatchFailingSince: null,
       });
@@ -256,7 +246,7 @@ describe("claimTask", () => {
         "Platform: darwin\nBuild the iOS target.",
       );
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       const row = getTask(app, task.id);
@@ -279,7 +269,7 @@ describe("claimTask", () => {
     it("leaves a task with no directive exactly as before — the least-loaded host, no requirement recorded", async () => {
       const { app, mac, task } = await setup("req-none", "Just do the work.");
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       const row = getTask(app, task.id);
@@ -309,7 +299,7 @@ describe("claimTask", () => {
           ...NO_VERSION,
         });
 
-        const outcome = await claimAndDispatch(app, task.id, { auto: false });
+        const outcome = await claimAndDispatch(app, task.id);
 
         expect(outcome.ok).toBe(true);
         expect((await sessionOf(app, task.id))?.hostId).toBe(mac);
@@ -340,7 +330,7 @@ describe("claimTask", () => {
           ...NO_VERSION,
         });
 
-        const outcome = await claimAndDispatch(app, task.id, { auto: false });
+        const outcome = await claimAndDispatch(app, task.id);
 
         expect(outcome.ok).toBe(true);
         expect((await sessionOf(app, task.id))?.hostId).toBe(mac);
@@ -361,7 +351,7 @@ describe("claimTask", () => {
         });
         app.hostAgentTracker?.record(linux, { capabilities: null, clis: null, ...NO_VERSION });
 
-        const outcome = await claimAndDispatch(app, task.id, { auto: false });
+        const outcome = await claimAndDispatch(app, task.id);
 
         expect(outcome.ok).toBe(true);
         const session = await sessionOf(app, task.id);
@@ -394,7 +384,7 @@ describe("claimTask", () => {
           ...NO_VERSION,
         });
 
-        const outcome = await claimAndDispatch(app, task.id, { auto: false });
+        const outcome = await claimAndDispatch(app, task.id);
 
         // Not held: a host known to lack the CLI never gains it by waiting.
         expect(outcome).toMatchObject({ ok: false, reason: "placement-refused" });
@@ -409,7 +399,7 @@ describe("claimTask", () => {
         placement: "pinned",
       });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       expect((await sessionOf(app, task.id))?.hostId).toBe(mac);
@@ -425,7 +415,7 @@ describe("claimTask", () => {
         .where(eq(tasks.id, task.id))
         .run();
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       expect(getTask(app, task.id).placementRequirement).toBe(JSON.stringify({ hostId: linux }));
@@ -443,7 +433,7 @@ describe("claimTask", () => {
         .where(eq(tasks.id, task.id))
         .run();
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-refused" });
       expect(getTask(app, task.id).status).toBe("failed");
@@ -459,7 +449,7 @@ describe("claimTask", () => {
       // A `Host: localhost` in an HTTP example is the likely accident.
       const { app, task } = await setup("req-host-source", "curl -H 'x'\nHost: localhost");
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-refused" });
       expect(getTask(app, task.id).failureReason).toContain("the `Host:` line in its issue body");
@@ -482,11 +472,11 @@ describe("claimTask", () => {
         detail: "boom",
       });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
       // Released for retry - and the column describes THIS attempt: none.
-      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).status).toBe("ready");
       expect(getTask(app, task.id).placementRequirement).toBeNull();
 
       await app.close();
@@ -499,7 +489,7 @@ describe("claimTask", () => {
       });
       const infoSpy = vi.spyOn(app.log, "info");
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-refused" });
       const row = getTask(app, task.id);
@@ -520,7 +510,7 @@ describe("claimTask", () => {
       expect(infoSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           taskId: task.id,
-          from: "claimed",
+          from: "ready",
           to: "failed",
           via: "placement-refusal",
         }),
@@ -599,7 +589,7 @@ describe("claimTask", () => {
     it("places an unattended task only on a host the platform flag allows, though another is less loaded", async () => {
       const { app, mac, task } = await setup(null, { platform: ["darwin"], allowBurst: false });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       const row = getTask(app, task.id);
@@ -621,7 +611,7 @@ describe("claimTask", () => {
         allowBurst: false,
       });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       const { sessions } = await import("../../src/db/schema.js");
@@ -639,11 +629,11 @@ describe("claimTask", () => {
       const { app, mac, task, fakeBackend } = await setup(null, { platform: ["darwin"] });
       app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, mac)).run();
 
-      const held = await claimAndDispatch(app, task.id, { auto: false });
+      const held = await claimAndDispatch(app, task.id);
 
       expect(held).toMatchObject({ ok: false, reason: "placement-held" });
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.dispatchHeld).toBe(true);
       expect(row.failureReason).toContain("placement flags");
       // It does not name the fleet.
@@ -661,7 +651,7 @@ describe("claimTask", () => {
     it("fails the task for good when no host could ever satisfy the flag, instead of using the project's host", async () => {
       const { app, task, fakeBackend } = await setup(null, { platform: ["win32"] });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-refused" });
       const row = getTask(app, task.id);
@@ -682,10 +672,10 @@ describe("claimTask", () => {
         .run();
       app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, mac)).run();
 
-      const held = await claimAndDispatch(app, task.id, { auto: false });
+      const held = await claimAndDispatch(app, task.id);
 
       expect(held).toMatchObject({ ok: false, reason: "placement-held" });
-      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).status).toBe("ready");
       expect(getTask(app, task.id).failureReason).not.toContain(mac);
       expect(fakeBackend.createWorktree).not.toHaveBeenCalled();
 
@@ -704,7 +694,7 @@ describe("claimTask", () => {
         .where(eq(tasks.id, task.id))
         .run();
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       const { sessions } = await import("../../src/db/schema.js");
@@ -720,7 +710,7 @@ describe("claimTask", () => {
   });
 
   // Issue #2006 / #1997 — a required host that EXISTS but is not eligible yet
-  // holds the task (still `claimed`, reason on it) instead of failing it; a
+  // holds the task (still `ready`, reason on it) instead of failing it; a
   // dispatch that fails keeps the start of its failure run on the row.
   describe("a task waiting to dispatch (#2006, #1997)", () => {
     const MAC_CWD = "/Users/me/proj";
@@ -778,12 +768,12 @@ describe("claimTask", () => {
       park(app, mac, true);
       const infoSpy = vi.spyOn(app.log, "info");
 
-      const held = await claimAndDispatch(app, task.id, { auto: false });
+      const held = await claimAndDispatch(app, task.id);
 
       expect(held).toMatchObject({ ok: false, reason: "placement-held" });
       const row = getTask(app, task.id);
       // Still queued, with the reason where the board can show it.
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.failureReason).toContain("requires platform darwin");
       expect(row.failureReason).toContain("not eligible right now");
       expect(row.dispatchFailingSince).toBeInstanceOf(Date);
@@ -833,7 +823,7 @@ describe("claimTask", () => {
           lastCheckedAt: null,
         });
 
-        const held = await claimAndDispatch(app, task.id, { auto: false });
+        const held = await claimAndDispatch(app, task.id);
 
         expect(held).toMatchObject({
           reason: "placement-held",
@@ -860,7 +850,7 @@ describe("claimTask", () => {
           lastCheckedAt: null,
         });
 
-        await expect(claimAndDispatch(app, task.id, { auto: false })).resolves.toMatchObject({
+        await expect(claimAndDispatch(app, task.id)).resolves.toMatchObject({
           ok: true,
         });
         await app.close();
@@ -876,11 +866,11 @@ describe("claimTask", () => {
         unreadable: true,
       });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-held" });
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.dispatchHeld).toBe(true);
       expect(row.failureReason).toContain("could not be checked just now");
       expect(row.failureReason).not.toContain("registered but not eligible");
@@ -891,7 +881,7 @@ describe("claimTask", () => {
     it("drops a stale hold once the host is back, so its wait and wording do not outlive it", async () => {
       const { app, mac, task, fakeBackend } = await setup("Platform: darwin");
       park(app, mac, true);
-      await claimAndDispatch(app, task.id, { auto: false });
+      await claimAndDispatch(app, task.id);
       // The task has been held for two hours...
       const longAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
       app.db
@@ -930,7 +920,7 @@ describe("claimTask", () => {
       const events = await import("../../src/services/task-events.js");
       const spy = vi.spyOn(events, "broadcastTaskEvent");
 
-      await claimAndDispatch(app, task.id, { auto: false });
+      await claimAndDispatch(app, task.id);
       await dispatchClaimedTask(app, task.id);
       await dispatchClaimedTask(app, task.id);
 
@@ -944,7 +934,7 @@ describe("claimTask", () => {
     it("still fails at once when NO host could ever match (no host of that platform)", async () => {
       const { app, task } = await setup("Platform: freebsd");
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "placement-refused" });
       const row = getTask(app, task.id);
@@ -962,11 +952,11 @@ describe("claimTask", () => {
         detail: "boom",
       });
 
-      await expect(claimAndDispatch(app, task.id, { auto: false })).resolves.toMatchObject({
+      await expect(claimAndDispatch(app, task.id)).resolves.toMatchObject({
         reason: "worktree-failed",
       });
       const first = getTask(app, task.id);
-      expect(first.status).toBe("claimed");
+      expect(first.status).toBe("ready");
       expect(first.failureReason).toContain("worktree creation failed");
       expect(first.dispatchFailingSince).toBeInstanceOf(Date);
 
@@ -1004,11 +994,10 @@ describe("claimTask", () => {
         .where(eq(tasks.id, task.id))
         .run();
 
-      const enqueued = await enqueueTask(app, task.id, { auto: false });
+      await markStart(app, task.id);
 
-      expect(enqueued.ok).toBe(true);
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.failureReason).toBeNull();
       expect(row.dispatchFailingSince).toBeNull();
 
@@ -1065,7 +1054,7 @@ describe("claimTask", () => {
         value: { baseRef: "origin/main", sha: "deadbeefcafe" },
       });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       expect(baseRefSpy).toHaveBeenCalledTimes(1);
@@ -1090,11 +1079,11 @@ describe("claimTask", () => {
         detail: "connection refused",
       });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.sessionId).toBeNull();
       expect(row.failureReason).toBe(
         "could not resolve the base ref on host mac-1: connection refused",
@@ -1116,7 +1105,7 @@ describe("claimTask", () => {
         reason: "unsupported",
       } as never);
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({
         ok: false,
@@ -1127,7 +1116,7 @@ describe("claimTask", () => {
       // with no branch to resume could not be retried afterwards. It stays
       // queued, so the dispatch backoff picks it up once the host is upgraded.
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.sessionId).toBeNull();
       expect(row.failureReason).toBe("host mac-1 is too old to resolve a base ref — upgrade it");
       expect(fakeBackend.createWorktree).not.toHaveBeenCalled();
@@ -1168,11 +1157,11 @@ describe("claimTask", () => {
         value: { baseRef: "origin/main", sha: "deadbeefcafe" },
       });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.failureReason).toBe(
         "worktree creation failed on host mac-1: fatal: invalid reference: deadbeefcafe",
       );

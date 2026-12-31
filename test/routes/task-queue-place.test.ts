@@ -15,7 +15,8 @@ import {
 } from "../helpers/tasks-routes-harness.js";
 import { eq } from "drizzle-orm";
 import { tasks } from "../../src/db/schema.js";
-import { claimOrderFromDb } from "../../src/services/task-claim-order.js";
+import { readOpenQueueTasks, sortByPlace } from "../../src/services/task-claim-order.js";
+import { queueOrder } from "../../src/shared/task-queue-order.js";
 import { DELETE, GET, POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 
@@ -60,11 +61,11 @@ describe("queue position and Do next routes", () => {
 
   const row = (app: TestApp, id: number) =>
     app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
-  const order = (app: TestApp, status: "ready" | "claimed") =>
-    claimOrderFromDb(
-      app,
-      app.db.select({ id: tasks.id }).from(tasks).where(eq(tasks.status, status)).all(),
-    ).map((t) => t.id);
+  const order = (app: TestApp) => {
+    const open = readOpenQueueTasks(app.db);
+    const ready = open.filter((t) => t.status === "ready");
+    return sortByPlace(ready, queueOrder(open)).map((t) => t.id);
+  };
   const place = (app: TestApp, id: number, body: object) =>
     POST(app, `/api/tasks/${id}/place`, body);
   const mark = (app: TestApp, id: number) => POST(app, `/api/tasks/${id}/do-next`);
@@ -77,7 +78,7 @@ describe("queue position and Do next routes", () => {
     expect(res.json()).toEqual({ notice: null });
     const later = await add({ boardOrder: 99 });
 
-    expect(order(app, "ready")).toEqual([a.id, c.id, b.id, later.id]);
+    expect(order(app)).toEqual([a.id, c.id, b.id, later.id]);
     expect(row(app, b.id).placedByHand).toBe(false);
   });
 
@@ -87,36 +88,14 @@ describe("queue position and Do next routes", () => {
     const fresh = await add({ status: "backlog" });
 
     expect((await place(app, fresh.id, { beforeTaskId: a.id })).statusCode).toBe(200);
-    expect(order(app, "ready")).toEqual([fresh.id, a.id]);
-    app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, fresh.id)).run();
+    expect(order(app)).toEqual([fresh.id, a.id]);
+    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, fresh.id)).run();
     expect(row(app, fresh.id).placedByHand).toBe(false);
-  });
-
-  it("puts a claim dropped before a queued task directly before it", async () => {
-    const { app, add } = await setup();
-    const q1 = await add({ status: "claimed" });
-    const q2 = await add({ status: "claimed" });
-    const ready = await add({ placedByHand: true });
-
-    await POST(app, `/api/tasks/${ready.id}/claim`, { beforeTaskId: q2.id });
-
-    expect(order(app, "claimed")).toEqual([q1.id, ready.id, q2.id]);
-  });
-
-  it("says why a claim did not land where it was dropped", async () => {
-    const { app, add } = await setup();
-    const urgent = await add({ status: "claimed", body: "Priority: high" });
-    const ready = await add();
-
-    const res = await POST(app, `/api/tasks/${ready.id}/claim`, { beforeTaskId: urgent.id });
-
-    expect(res.json().queueNotice).toBe("Priority: normal stays below high tasks");
-    expect(order(app, "claimed")).toEqual([urgent.id, ready.id]);
   });
 
   it("writes nothing when the neighbour has left the column", async () => {
     const { app, add } = await setup();
-    const gone = await add({ status: "claimed" });
+    const gone = await add({ status: "in_progress" });
     const fresh = await add({ status: "backlog" });
 
     const res = await place(app, fresh.id, { beforeTaskId: gone.id });
@@ -175,12 +154,17 @@ describe("queue position and Do next routes", () => {
       fs.mkdtempSync(`${os.tmpdir()}/no-git-`),
       "bare",
     );
-    const task = await add({ projectId, status: "claimed", doNextAt: new Date() });
+    const task = await add({
+      projectId,
+      status: "ready",
+      queuedAt: new Date(),
+      doNextAt: new Date(),
+    });
 
     app.config.MULLION_TASK_MAX_CONCURRENT = 1;
     await dispatchQueuedTasks(app);
 
-    expect(row(app, task.id)).toMatchObject({ status: "claimed" });
+    expect(row(app, task.id)).toMatchObject({ status: "ready" });
     expect(row(app, task.id).failureReason).not.toBeNull();
     expect(row(app, task.id).doNextAt).not.toBeNull();
   });
@@ -191,10 +175,10 @@ describe("queue position and Do next routes", () => {
       issueNumber: n,
       htmlUrl: `https://github.com/o/r/issues/${n}`,
     });
-    const older = await add({ status: "claimed" });
-    const blocker = await add({ status: "claimed", ...issue(1) });
+    const older = await add({ status: "ready", queuedAt: new Date() });
+    const blocker = await add({ status: "ready", queuedAt: new Date(), ...issue(1) });
     const marked = await add({
-      status: "claimed",
+      queuedAt: new Date(),
       ...issue(2),
       doNextAt: new Date(),
       dependencyCount: 1,
@@ -204,14 +188,14 @@ describe("queue position and Do next routes", () => {
     app.config.MULLION_TASK_MAX_CONCURRENT = 1;
     await dispatchQueuedTasks(app);
     expect(row(app, blocker.id).status).toBe("in_progress");
-    expect(row(app, marked.id).status).toBe("claimed");
+    expect(row(app, marked.id).status).toBe("ready");
 
     app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, blocker.id)).run();
     // As a blocker refresh does once GitHub reports it closed.
     app.db.update(tasks).set({ blockedBy: "[]" }).where(eq(tasks.id, marked.id)).run();
     await dispatchQueuedTasks(app);
     expect(row(app, marked.id).status).toBe("in_progress");
-    expect(row(app, older.id).status).toBe("claimed");
+    expect(row(app, older.id).status).toBe("ready");
     // Kept while it runs.
     expect(row(app, marked.id).doNextAt).not.toBeNull();
   });

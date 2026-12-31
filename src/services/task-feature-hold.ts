@@ -123,7 +123,7 @@ export function holdQueuedForFeatureBuild(
   const written = app.db
     .update(tasks)
     .set({ failureReason: detail })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
     .run();
   if (written.changes > 0) {
     broadcastTaskEvent({

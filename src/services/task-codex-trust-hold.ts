@@ -50,7 +50,7 @@ export function codexTrustHold(
             dispatchHeld: true,
             dispatchFailingSince: null,
           })
-          .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+          .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
           .run();
         if (written.changes > 0) {
           app.log.info(
@@ -73,7 +73,7 @@ export function codexTrustHold(
     const cleared = app.db
       .update(tasks)
       .set({ failureReason: null, dispatchHeld: false, dispatchFailingSince: null })
-      .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+      .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
       .run();
     if (cleared.changes > 0) {
       broadcastTaskEvent({

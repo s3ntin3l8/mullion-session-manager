@@ -10,7 +10,6 @@ export type TaskGroupId =
   | "proposed"
   | "backlog"
   | "running"
-  | "queued"
   | "can-start"
   | "on-hold"
   | "blocked"
@@ -25,7 +24,7 @@ export type TaskGroupId =
 export interface TaskGroupDef {
   id: TaskGroupId;
   title: string;
-  /** Never drawn with a heading: the running tasks above "Queued". */
+  /** Never drawn with a heading: the running tasks. */
   untitled?: boolean;
   /** Keeps its heading when it is the column's only group. */
   headingAlone?: boolean;
@@ -62,8 +61,6 @@ export function taskGroup(t: Task): TaskGroupId | null {
     case "ready":
       if (canStartNow(t)) return "can-start";
       return t.blockedState === "blocked" ? "blocked" : "on-hold";
-    case "claimed":
-      return "queued";
     case "in_progress":
       return "running";
     case "reviewing":
@@ -83,10 +80,7 @@ const COLUMN_GROUPS: Partial<Record<TaskStatus, readonly TaskGroupDef[]>> = {
     { id: "proposed", title: "Proposed by Mullion", headingAlone: true },
     { id: "backlog", title: "Backlog" },
   ],
-  in_progress: [
-    { id: "running", title: "Running", untitled: true },
-    { id: "queued", title: "Queued (top runs next)" },
-  ],
+  in_progress: [{ id: "running", title: "Running", untitled: true }],
   ready: [
     { id: "can-start", title: "Can start" },
     { id: "on-hold", title: "On hold", startsFolded: true },

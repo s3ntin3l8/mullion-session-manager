@@ -40,8 +40,6 @@ const { isBlockedHoldDetail } = await import("../../src/services/task-blocked-ho
 
 type TaskValues = Partial<typeof tasks.$inferInsert>;
 
-const { claimOrderFromDb } = await import("../../src/services/task-claim-order.js");
-
 describe("task prerequisites (#4218)", () => {
   setupTasksRouteTestLifecycle("task-prerequisites-test");
 
@@ -211,7 +209,7 @@ describe("task prerequisites (#4218)", () => {
 
   it("queues a chain in order and a sweep starts only the first", async () => {
     const { app, add } = await setup();
-    const ahead = await add(50, [], { status: "claimed", boardOrder: 0 });
+    const ahead = await add(50, [], { status: "ready", queuedAt: new Date(), boardOrder: 0 });
     const a = await add(1, [], { status: "backlog" });
     const b = await add(2, [1]);
     const top = await add(3, [2]);
@@ -225,19 +223,8 @@ describe("task prerequisites (#4218)", () => {
 
     const res = await claim(app, top.id, {
       prerequisiteTaskIds: [b.id, a.id],
-      beforeTaskId: ahead.id,
     });
     expect(res.statusCode).toBe(202);
-    const queue = claimOrderFromDb(
-      app,
-      app.db
-        .select()
-        .from(tasks)
-        .where(sql`${tasks.status} in ('claimed', 'in_progress')`)
-        .all(),
-    ).map((t) => t.issueNumber);
-    expect(queue).toEqual([1, 2, 3, 50]);
-
     await dispatchQueuedTasks(app);
     await vi.waitFor(async () => expect((await readTaskRow(app, a.id)).sessionId).not.toBeNull());
     for (const waiting of [b, top]) {
@@ -285,7 +272,7 @@ describe("task prerequisites (#4218)", () => {
     const top = await add(3, [2]);
     app.db.run(
       sql.raw(
-        `CREATE TRIGGER refuse_claim BEFORE UPDATE OF status ON tasks WHEN NEW.id = ${b.id} BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+        `CREATE TRIGGER refuse_claim BEFORE UPDATE OF queued_at ON tasks WHEN NEW.id = ${b.id} BEGIN SELECT RAISE(ABORT, 'refused'); END`,
       ),
     );
     try {
@@ -296,7 +283,7 @@ describe("task prerequisites (#4218)", () => {
     } finally {
       app.db.run(sql`DROP TRIGGER refuse_claim`);
     }
-    expect((await readTaskRow(app, a.id)).status).toBe("claimed");
+    expect((await readTaskRow(app, a.id)).status).toBe("ready");
     expect((await readTaskRow(app, b.id)).status).toBe("ready");
     expect((await readTaskRow(app, top.id)).status).toBe("ready");
   });
@@ -306,14 +293,15 @@ describe("task prerequisites (#4218)", () => {
     await connectPat(app, "t");
     blockedByMock.mockRejectedValue(new Error("GitHub is down"));
     const task = await add(1, [], {
-      status: "claimed",
+      status: "ready",
+      queuedAt: new Date(),
       dependencyCount: null,
       blockedBy: null,
     });
 
     await dispatchQueuedTasks(app);
     expect(await readTaskRow(app, task.id)).toMatchObject({
-      status: "claimed",
+      status: "ready",
       sessionId: null,
       failureReason: "Waiting to check this task's blockers on GitHub",
       dispatchFailingSince: null,
@@ -342,7 +330,8 @@ describe("task prerequisites (#4218)", () => {
       projectId,
       issueNumber: 1,
       title: "t",
-      status: "claimed",
+      status: "ready",
+      queuedAt: new Date(),
       dependencyCount: null,
     });
 

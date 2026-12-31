@@ -1,35 +1,32 @@
-// Task-claim queueing (rate-limit-storm fix) — the scheduler half of the
-// claim/dispatch split (task-claim.ts). `enqueueTask` and `enqueueRetry`
-// (task-retry.ts) write "claimed" unconditionally; this module is what actually turns a queued
-// row into a running worker, respecting MULLION_TASK_MAX_CONCURRENT.
+// The one start sweep: walks the `ready` tasks in queue order
+// (shared/task-queue-order.ts) and starts each one that can start now, within
+// MULLION_TASK_MAX_CONCURRENT. Which of them are in the queue at all is
+// task-start-check.ts's isInStartQueue.
 //
 // Two triggers call `dispatchQueuedTasks`:
-//   - task-watcher.ts's poll tick (MULLION_TASK_POLL_INTERVAL, default 60s)
-//     — the backstop, guaranteeing eventual dispatch even if every
-//     opportunistic trigger below is somehow missed.
-//   - the opportunistic hook registered below, off task-state.ts's
-//     `recordTaskTransition` — fires the moment a task joins the queue
-//     (`to === "claimed"`) or a worker slot frees (`from === "in_progress"`),
-//     so a claim with room right now doesn't wait for the next tick.
+//   - task-watcher.ts's poll tick (MULLION_TASK_POLL_INTERVAL, default 60s),
+//     the backstop;
+//   - task-state.ts's transition listener and a claim (task-claim-request.ts),
+//     registered below: a task became startable or a worker slot freed.
 //
-// Registered here, not imported by task-state.ts: task-claim.ts already
-// imports FROM task-state.ts (recordTaskTransition, CONCURRENCY_CAPPED_STATUSES),
-// so task-state.ts importing this module's dispatch function back would be
-// an import cycle. registerTaskTransitionListener is task-state.ts's own
-// generic escape hatch for exactly this shape of problem — see its doc
-// comment there.
-import { eq } from "drizzle-orm";
+// Registered here, not imported by task-state.ts, which this module's own
+// imports depend on: that would be a cycle.
+import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { tasks } from "../db/schema.js";
+import { projects, tasks } from "../db/schema.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { countSlots } from "./task-slot-usage.js";
 import { settleFeatureSlots } from "./task-child-slots.js";
-import { claimOrderFromDb } from "./task-claim-order.js";
-import { dispatchClaimedTask, dispatchQueuedRetry, failQueuedTask } from "./task-claim.js";
-import { dependencyGate } from "./task-dependencies.js";
-import { createOverlapGate, recordOverlapHold, type OverlapGate } from "./task-file-overlap.js";
+import { readQueuePlaces, sortByPlace } from "./task-claim-order.js";
+import { dispatchClaimedTask } from "./task-claim-dispatch.js";
+import { dispatchQueuedRetry } from "./task-claim-retry.js";
+import { clearClaimPacing, startClaimPacing } from "./task-claim-pacing-sweep.js";
+import { onStartRequest } from "./task-claim-request.js";
+import { commandSupportsSeed, resolveAgentCommand } from "./task-agent-resolve.js";
+import { isInStartQueue } from "./task-start-check.js";
+import { createOverlapGate, isParkResume, recordOverlapHold } from "./task-file-overlap.js";
 import { proposalBlocksRun } from "./task-proposal.js";
-import { sendBackEditedProposal } from "./task-queue-fail.js";
+import { failQueuedTask, sendBackEditedProposal } from "./task-queue-fail.js";
 import { registerTaskTransitionListener } from "./task-state.js";
 import { refreshReviewCapHolds } from "./task-review-cap.js";
 import { isTaskBusy, resetTaskWorkForTests, runTaskWork } from "./task-slow-work.js";
@@ -62,6 +59,8 @@ const DISPATCH_GIVE_UP_AFTER_MS = 6 * 60 * 60 * 1000;
 // safe direction (retrying sooner, never a correctness issue) for an
 // already-rare, already-pathological case.
 const DISPATCH_BACKOFF_MAX_ENTRIES = 500;
+// GitHub blocker reads one sweep may make.
+const MAX_DEPENDENCY_CHECKS_PER_SWEEP = 20;
 const dispatchBackoffState = new Map<number, { nextAttemptAt: number; attempts: number }>();
 
 function dispatchBackoffMs(attempts: number): number {
@@ -122,13 +121,25 @@ type PendingDispatches = {
   hostIds: Set<string>;
   /** A sweep passed over a task because its host was busy. */
   hostSkipped: boolean;
+  /** The last poll's, for its dependency checks and the pass that follows it. */
+  githubContext: GithubContext;
+  refreshed: Set<number>;
+  /** Called once the running sweep has been through the queue. */
+  swept: (() => void)[];
 };
+type GithubContext = Map<number, { owner: string; repo: string; token: string }>;
 const pendingByApp = new WeakMap<FastifyInstance, PendingDispatches>();
 
 function pendingDispatches(app: FastifyInstance): PendingDispatches {
   let pending = pendingByApp.get(app);
   if (!pending) {
-    pending = { hostIds: new Set(), hostSkipped: false };
+    pending = {
+      hostIds: new Set(),
+      hostSkipped: false,
+      githubContext: new Map(),
+      refreshed: new Set(),
+      swept: [],
+    };
     pendingByApp.set(app, pending);
   }
   return pending;
@@ -151,30 +162,32 @@ export function resetDispatchStateForTests(): void {
   resetTaskWorkForTests();
 }
 
+export interface SweepOptions {
+  githubContext?: GithubContext;
+  /** Filled with the tasks whose blockers this pass read. */
+  refreshed?: Set<number>;
+  onSwept?: () => void;
+}
+
 /**
- * Dispatches as many queued ("claimed") tasks as there is room for, in
- * `claimOrder` order (task-claim-order.ts) — the same ordering
- * `autoClaimReadyTasks` (task-watcher.ts) uses for the `ready` backlog.
- *
- * Stops as soon as capacity is gone (mirrors autoClaimReadyTasks' own
- * "stop the sweep at capacity" posture) or the queue is exhausted. A task
- * still inside its own backoff window (see above) is skipped, not
- * counted against capacity, and not treated as blocking later candidates —
- * this is the fix for a real bug caught during design: without per-task
- * backoff, a task whose dispatch fails deterministically (a dirty
- * leftover worktree, an unreachable host) would release back to "claimed"
- * via `dispatchClaimedTask`'s own release(), which fires a
- * `from: "in_progress", to: "claimed"` transition — matching this
- * function's own opportunistic trigger condition and re-invoking this same
- * sweep immediately, retrying the identical failure forever.
+ * Starts as many queued tasks as there is room for, in queue order. A task
+ * inside its own backoff window is skipped and blocks no later one; without
+ * that, a start that fails deterministically would release back to `ready`,
+ * trigger this sweep and fail again, forever.
  *
  * One slow host does not hold up the others (#4332): a sweep moves on as soon
- * as a dispatch has its slot. The returned promise still settles only once the
- * dispatches that took a slot have finished, but the guard is released before
- * that wait, so a later trigger sweeps at once. The periodic caller
- * (task-watcher.ts) therefore does not await it.
+ * as a start has its slot. The returned promise still settles only once the
+ * starts that took a slot have finished, but the guard is released before that
+ * wait, so a later trigger sweeps at once. `onSwept` fires at that point.
  */
-export async function dispatchQueuedTasks(app: FastifyInstance): Promise<void> {
+export async function dispatchQueuedTasks(
+  app: FastifyInstance,
+  options: SweepOptions = {},
+): Promise<void> {
+  const pending = pendingDispatches(app);
+  if (options.githubContext) pending.githubContext = options.githubContext;
+  if (options.refreshed) pending.refreshed = options.refreshed;
+  if (options.onSwept) pending.swept.push(options.onSwept);
   if (sweepInFlight) {
     sweepPending = true;
     return;
@@ -188,6 +201,7 @@ export async function dispatchQueuedTasks(app: FastifyInstance): Promise<void> {
     } while (sweepPending);
   } finally {
     sweepInFlight = false;
+    for (const done of pending.swept.splice(0)) done();
   }
   await Promise.all(started);
 }
@@ -197,64 +211,102 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
   const pending = pendingDispatches(app);
   const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
   const now = Date.now();
-  const queued = app.db
-    .select({
-      id: tasks.id,
-      status: tasks.status,
-      resumeQueued: tasks.resumeQueued,
-      queuedAt: tasks.queuedAt,
-      projectId: tasks.projectId,
-      title: tasks.title,
-      body: tasks.body,
-      proposalState: tasks.proposalState,
-      approvedBodySha: tasks.approvedBodySha,
-      boardOrder: tasks.boardOrder,
-      issueNumber: tasks.issueNumber,
-      htmlUrl: tasks.htmlUrl,
-      blockedBy: tasks.blockedBy,
-      dependencyCount: tasks.dependencyCount,
-    })
+  const ready = app.db
+    .select()
     .from(tasks)
-    .where(eq(tasks.status, "claimed"))
+    .where(and(eq(tasks.status, "ready"), isNull(tasks.archivedAt)))
     .all();
-
   const fileOverlap = createOverlapGate(app);
-  const ordered = claimOrderFromDb(app, queued);
-  for (const [index, queuedTask] of ordered.entries()) {
-    const { id: taskId, resumeQueued } = queuedTask;
+  // #4158 — every ready card's hold reason stays current, queued or not, and
+  // while the sweep is at capacity.
+  const holdOverlaps = async (rows: typeof ready) => {
+    for (const row of rows) {
+      if (!isTaskBusy(row.id)) recordOverlapHold(app, row, await fileOverlap.check(row));
+    }
+  };
+  await holdOverlaps(ready);
+
+  const projectById = new Map(
+    app.db
+      .select()
+      .from(projects)
+      .all()
+      .map((p) => [p.id, p]),
+  );
+  const queue = ready.filter((row) => {
+    const project = projectById.get(row.projectId);
+    return project !== undefined && isInStartQueue(app, row, project);
+  });
+  if (queue.length === 0) {
+    clearClaimPacing(app);
+    return;
+  }
+  const ordered = sortByPlace(queue, readQueuePlaces(app));
+  // #4159 — host load, provider quota and rate-limit parks can lower (never
+  // raise) how many NEW tasks start automatically.
+  const pacing = startClaimPacing(app, Math.max(maxConcurrent - countSlots(app.db).total, 1));
+  let dependencyChecks = 0;
+
+  for (const [index, row] of ordered.entries()) {
+    const { id: taskId, resumeQueued } = row;
     if (isTaskBusy(taskId) || isBackedOff(taskId, now)) continue;
 
-    // A queued task whose proposal was edited after approval goes back to the
-    // backlog for a fresh Approve instead of starting on text no human saw.
-    if (proposalBlocksRun(queuedTask)) {
-      sendBackEditedProposal(app, { id: taskId, projectId: queuedTask.projectId });
+    // A task whose proposal was edited after approval goes back to the backlog
+    // for a fresh Approve instead of starting on text no human saw.
+    if (proposalBlocksRun(row)) {
+      sendBackEditedProposal(app, row);
       continue;
     }
 
-    // Re-checked every iteration, not hoisted above the loop — a prior
-    // iteration in THIS sweep may have just filled the last slot.
-    const inFlight = countSlots(app.db).total;
-    if (inFlight >= maxConcurrent) {
-      await refreshOverlapHolds(app, fileOverlap, ordered.slice(index));
-      return;
+    // Re-checked every iteration — a prior one may have filled the last slot.
+    if (countSlots(app.db).total >= maxConcurrent) {
+      await holdOverlaps(ordered.slice(index));
+      break;
     }
 
-    // A queued retry resumes its preserved branch (task-retry.ts) instead of
-    // cutting a fresh worktree. Its failures are terminal — the row is
-    // already `failed` with the reason (Retry again is the human's call) —
-    // so there is nothing to back off.
-    // Issue #4329 — runTaskWork marks the task busy until its dispatch settles,
+    // Only a new task nobody asked for is paced, and refused an agent that
+    // cannot take the prompt: it would sit there with no instructions.
+    const automatic = row.queuedAt === null && !resumeQueued && !isParkResume(row);
+    if (automatic) {
+      const command = resolveAgentCommand(app, {
+        taskAgent: row.agent,
+        issueBody: row.body,
+        projectDefaultAgent: projectById.get(row.projectId)!.defaultAgent,
+      });
+      if (!commandSupportsSeed(command)) {
+        app.log.warn(
+          { taskId },
+          `[task-dispatch] the resolved agent (${command}) can't receive an initial prompt, not starting it by itself`,
+        );
+        continue;
+      }
+    }
+    const paced = automatic ? pacing.check(taskId) : null;
+    if (paced?.held) continue;
+
+    // Issue #4329 — runTaskWork marks the task busy until its start settles,
     // so every sweep skips it, and bounds the wait for one that is slow before
     // it reserves. Issue #4332 — a reserved one is not waited for at all.
     let reservedHost: string | null = null;
     let signalReserved!: () => void;
     const reserved = new Promise<void>((resolve) => (signalReserved = resolve));
+    // A queued retry resumes its preserved branch (task-retry.ts) instead of
+    // cutting a fresh worktree. Its failures are terminal — the row is already
+    // `failed` with the reason — so there is nothing to back off.
     const dispatch = resumeQueued ? dispatchQueuedRetry : dispatchClaimedTask;
     let settled: Promise<void> = Promise.resolve();
     let stop = false;
     const waited = runTaskWork(app, taskId, () => {
       settled = dispatch(app, taskId, {
         fileOverlap,
+        blockers: {
+          known: pending.githubContext.get(row.projectId),
+          mayRead: () => {
+            if (++dependencyChecks > MAX_DEPENDENCY_CHECKS_PER_SWEEP) return false;
+            pending.refreshed.add(taskId);
+            return true;
+          },
+        },
         isHostBusy: (hostId) => pending.hostIds.has(hostId),
         onReserved: (hostId) => {
           reservedHost = hostId;
@@ -271,7 +323,7 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
       return settled;
     });
     await Promise.race([waited, reserved]);
-    if (stop) return;
+    if (stop) break;
     const done = settled.then(
       async () => {
         if (reservedHost === null || !pending.hostSkipped) return;
@@ -282,33 +334,21 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
         app.log.error({ err, taskId }, "[task-dispatch] dispatch failed");
       },
     );
-    // Only a dispatch that has its slot is part of this call's result; one still
+    // Only a start that has its slot is part of this call's result; one still
     // slow before that is left running (#4329).
-    if (reservedHost !== null) started.push(done);
+    if (reservedHost !== null) {
+      paced?.claimed();
+      started.push(done);
+    }
     // Left behind by the race; a failure is logged through `settled` above.
     void waited.catch(() => {});
   }
-}
-
-/** #4354 — the sweep is at capacity, but the hold reason of each task it did
- * not reach stays current. A blocked task keeps its blocker's text. */
-async function refreshOverlapHolds(
-  app: FastifyInstance,
-  fileOverlap: OverlapGate,
-  rest: (Parameters<typeof dependencyGate>[0] & {
-    id: number;
-    status: string;
-    projectId: number;
-    issueNumber: number | null;
-    body: string | null;
-    resumeQueued: boolean;
-    queuedAt: Date | null;
-  })[],
-): Promise<void> {
-  for (const task of rest) {
-    // A retry or resume does not ask for blockers, at dispatch or here.
-    if (isTaskBusy(task.id) || (!task.resumeQueued && dependencyGate(task) !== "clear")) continue;
-    recordOverlapHold(app, task, await fileOverlap.check(task));
+  pacing.finish();
+  if (dependencyChecks > MAX_DEPENDENCY_CHECKS_PER_SWEEP) {
+    app.log.warn(
+      { checked: MAX_DEPENDENCY_CHECKS_PER_SWEEP },
+      "[task-dispatch] more ready tasks needed a dependency check than this sweep's cap allows — remainder deferred to a later sweep",
+    );
   }
 }
 
@@ -392,7 +432,7 @@ function handleOutcome(
   if (outcome.reason === "checkout-failed") {
     // Issue #3194 — a RE-PLACED retry whose checkout could not be prepared
     // (the clone on the replacement host failed). This is the ONE
-    // queued-retry failure that does not fail the row: it stays `claimed`
+    // queued-retry failure that does not fail the row: it stays `ready`
     // and the next sweep tries the clone again — so the 6-hour give-up is
     // the only thing that ends it, and it has to be evaluated HERE (the
     // generic queued-retry branch below never reaches it).
@@ -501,7 +541,7 @@ function giveUpIfOverdue(app: FastifyInstance, taskId: number, now: number): boo
     .from(tasks)
     .where(eq(tasks.id, taskId))
     .all();
-  if (!row || row.status !== "claimed" || row.since === null) return false;
+  if (!row || row.status !== "ready" || row.since === null) return false;
   // Issue #3194 — a retry waiting for its original host is NEVER given up on:
   // the preserved branch is on that host and not on origin, so failing the
   // task would free nothing. Every other placement wait keeps the 6h bound.
@@ -616,9 +656,9 @@ function scheduleDispatchSweep(app: FastifyInstance): void {
 
 registerTaskTransitionListener((app, { from, to }) => {
   // Leaving `reviewing` can lift the review limit (task-review-cap.ts).
-  if (to !== "claimed" && from !== "in_progress" && from !== "reviewing") return;
+  if (to !== "ready" && from !== "in_progress" && from !== "reviewing") return;
   // Deferred via setImmediate, not called inline — recordTaskTransition
-  // runs synchronously inside enqueueTask/dispatchClaimedTask's own
+  // runs synchronously inside a claim's or a start's own
   // transactions (better-sqlite3), and dispatchQueuedTasks's own DB reads
   // are ALSO synchronous up to its first real I/O call. Calling it inline
   // here would let dispatch's reservation transaction run nested inside
@@ -626,9 +666,11 @@ registerTaskTransitionListener((app, { from, to }) => {
   // manual claim's HTTP response could nondeterministically already
   // reflect a dispatch that raced ahead of it, depending on how fast the
   // local git/worktree calls happen to complete. Deferring to the next
-  // tick makes the split deterministic: the triggering call (enqueueTask,
+  // tick makes the split deterministic: the triggering call (a claim,
   // a route handler's response, a reconciler pass) always finishes and
   // returns its own consistent snapshot BEFORE any dispatch attempt for
   // the slot it just affected can start.
   scheduleDispatchSweep(app);
 });
+
+onStartRequest(scheduleDispatchSweep);

@@ -33,6 +33,7 @@ import {
   canRetry,
   canUnclaim,
   isFinished,
+  isQueued,
 } from "./taskActionRules.js";
 import { isFeatureHeld } from "./featureBuild.js";
 import { TaskFeatureStart } from "./unified-board/FeatureBuildControl.js";
@@ -292,11 +293,46 @@ export function TaskActions({
     );
   }
 
+  // #4217 — out of the queue again. Not gated on Task Master: it starts nothing.
+  const unclaim = canUnclaim(task) ? (
+    <button className="notif-gate-btn" disabled={submitting} onClick={() => void actions.unclaim()}>
+      Back to Ready
+    </button>
+  ) : null;
+
+  // #3194 — a retry that is WAITING for its original host. "Start fresh" is
+  // offered for ANY such wait, because the operator is the only one who can
+  // abandon the preserved branch (it stays on that host, with its commits)
+  // and run the task from scratch.
+  const startFresh =
+    task.status === "ready" && task.retryHostId ? (
+      <>
+        <button
+          className="notif-gate-btn notif-gate-deny"
+          disabled={submitting || !taskMasterEnabled}
+          onClick={async () => {
+            setSubmitting(true);
+            setError(null);
+            try {
+              await startFreshTask(task.id);
+            } catch (err) {
+              setError(err instanceof ApiError ? err.message : "Failed to start the task fresh");
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+        >
+          Start fresh
+        </button>
+        <span className="task-detail-hint">{startFreshHint(task.retryHostId ?? "its host")}</span>
+      </>
+    ) : null;
+
   if (canMoveToBacklog(task)) {
     return (
       <div className="task-detail-actions">
         <TaskFeatureStart task={task} />
-        {!isFeatureHeld(task) && (
+        {!isFeatureHeld(task) && !isQueued(task) && (
           <button
             className="notif-gate-btn notif-gate-approve"
             disabled={submitting || !canClaim(task, taskMasterEnabled)}
@@ -305,7 +341,9 @@ export function TaskActions({
             Claim
           </button>
         )}
+        {unclaim}
         {doNext}
+        {startFresh}
         {/* One secondary() so the overflow menu is a single popover. */}
         {secondary((close) => (
           <>
@@ -343,64 +381,6 @@ export function TaskActions({
           </button>
         )}
         {archive}
-        {disabledHint && <span className="task-detail-hint">{disabledHint}</span>}
-        {error && <span className="task-detail-error">{error}</span>}
-      </div>
-    );
-  }
-
-  // #3194 — a retry that is WAITING for its original host. "Start fresh" is
-  // offered for ANY such wait, because the operator is the only one who can
-  // abandon the preserved branch (it stays on that host, with its commits)
-  // and run the task from scratch. Only a wait whose branch is CONFIRMED
-  // stranded on that host — not on origin — is deliberately never failed for
-  // waiting; every other wait keeps the dispatch give-up.
-  // #4217 — out of the queue again. Not gated on Task Master: it starts nothing.
-  const unclaim = (
-    <>
-      <TaskFeatureStart task={task} />
-      <button
-        className="notif-gate-btn"
-        disabled={submitting}
-        onClick={() => void actions.unclaim()}
-      >
-        Back to Ready
-      </button>
-    </>
-  );
-  if (canUnclaim(task) && !task.retryHostId) {
-    return (
-      <div className="task-detail-actions">
-        {unclaim}
-        {doNext}
-        {error && <span className="task-detail-error">{error}</span>}
-      </div>
-    );
-  }
-
-  if (task.status === "claimed") {
-    return (
-      <div className="task-detail-actions">
-        {unclaim}
-        {doNext}
-        <button
-          className="notif-gate-btn notif-gate-deny"
-          disabled={submitting || !taskMasterEnabled}
-          onClick={async () => {
-            setSubmitting(true);
-            setError(null);
-            try {
-              await startFreshTask(task.id);
-            } catch (err) {
-              setError(err instanceof ApiError ? err.message : "Failed to start the task fresh");
-            } finally {
-              setSubmitting(false);
-            }
-          }}
-        >
-          Start fresh
-        </button>
-        <span className="task-detail-hint">{startFreshHint(task.retryHostId ?? "its host")}</span>
         {disabledHint && <span className="task-detail-hint">{disabledHint}</span>}
         {error && <span className="task-detail-error">{error}</span>}
       </div>

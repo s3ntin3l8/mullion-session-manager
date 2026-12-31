@@ -28,7 +28,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { upsertIssueTask } = await import("../../src/services/task-watcher.js");
-const { enqueueTask } = await import("../../src/services/task-claim.js");
+const { claimTask } = await import("../../src/services/task-claim.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { dispatchQueuedTasks } = await import("../../src/services/task-dispatch.js");
 const { proposalContentSha, proposalBlocksRun } =
@@ -232,7 +232,7 @@ describe("proposed tasks (own-bot issues)", () => {
       const i = issue();
       upsertIssueTask(app, projectId, i, BOT);
       const id = row(i.number)!.id;
-      expect(await enqueueTask(app, id, { auto: false })).toMatchObject({
+      expect(await claimTask(app, id)).toMatchObject({
         ok: false,
         reason: "not-ready",
       });
@@ -241,7 +241,7 @@ describe("proposed tasks (own-bot issues)", () => {
         .set({ proposalState: "approved", approvedBodySha: "stale", status: "ready" })
         .where(eq(tasks.id, id))
         .run();
-      expect(await enqueueTask(app, id, { auto: false })).toMatchObject({ ok: false });
+      expect(await claimTask(app, id)).toMatchObject({ ok: false });
     });
 
     it("retry refuses a dismissed proposal", async () => {
@@ -262,7 +262,8 @@ describe("proposed tasks (own-bot issues)", () => {
         .set({
           proposalState: "approved",
           approvedBodySha: proposalContentSha(i.title, "the approved body"),
-          status: "claimed",
+          status: "ready",
+          queuedAt: new Date(),
         })
         .where(eq(tasks.id, id))
         .run();

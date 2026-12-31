@@ -233,8 +233,8 @@ Eight states:
 
 ```
 backlog     → ready, failed, cancelled
-ready       → claimed, backlog, failed, cancelled
-claimed     → in_progress, reviewing, failed, ready (unclaim)
+ready       → in_progress, claimed, backlog, failed, cancelled
+claimed     → in_progress, reviewing, failed, ready
 in_progress → reviewing, failed
 reviewing   → done, in_progress, failed
 done        → reviewing   (only for a check that first went red after approve)
@@ -242,11 +242,10 @@ failed      → backlog, ready
 cancelled   → backlog, ready, claimed   (Retry, or the label coming back)
 ```
 
-`claimed` is the **queue** state (task-claim queueing, rate-limit-storm
-fix) — a task a human clicked Claim on, or auto-claim picked up, that is
-waiting for a free concurrency slot. It never holds a session; see the
-`claimed → in_progress` bullet below and Concurrency (the Safety envelope's
-"Max concurrent autonomous workers" row) for the full design.
+There is one queue, and it is `ready` (`#4917`): a task stays there until a
+worker starts, then goes to `in_progress`. **Claim** marks a `ready` task as
+started by a person, so it starts even while auto-claim is paused or off for
+its project. `claimed` is no longer written.
 
 - **A locally-created task** starts in `backlog`; dragging it to `ready` on
   the board is the interactive "make this claimable" trigger.
@@ -284,21 +283,23 @@ waiting for a free concurrency slot. It never holds a session; see the
 - **Feature mode** builds a whole epic as one task, for an epic that describes
   one feature (not one that collects issues of an area). See
   [Feature builds](#feature-builds).
-- **Ready tasks are claimed, and queued ones dispatched, in this order**
+- **Ready tasks start in this order**
   (`shared/task-queue-order.ts`, which the board uses too):
   1. tasks marked **Do next**, the earliest mark first, each with the tasks it
      waits for ahead of it (see "Do next" below);
-  2. the issue body's `Priority:` directive: `high`, then `normal` (also what a
+  2. tasks that continue earlier work (a retry, or a resume after a usage
+     limit);
+  3. the issue body's `Priority:` directive: `high`, then `normal` (also what a
      body without the line means), then `low`;
-  3. the project's priority: `high`, `normal` (the default), `low`. So a
+  4. the project's priority: `high`, `normal` (the default), `low`. So a
      `Priority: high` task of a low project starts before a normal task of a
      high project;
-  4. tasks placed by hand (a card dropped in Ready or among the queued ones), in
+  5. tasks placed by hand (a card dropped in Ready), in
      the order they were put;
-  5. the others by how many open tasks (not `done`, `failed`, `cancelled` or
+  6. the others by how many open tasks (not `done`, `failed`, `cancelled` or
      archived) are `blocked_by` this task's issue, most first, as last read from
      GitHub;
-  6. their position at the end of the column (`boardOrder`), then task id.
+  7. their position at the end of the column (`boardOrder`), then task id.
 
   `Priority:` is matched like the other directives: key and value
   case-insensitive, alone on its line, ignored inside a fenced code block,
@@ -320,12 +321,10 @@ waiting for a free concurrency slot. It never holds a session; see the
 - **Do next for an epic** (#4490) marks an epic: in its lane header when the
   board is grouped by epic, at the epic link in a task's detail, and in the
   epic's own view in the right sidebar (`POST`/`DELETE /api/epic-marks`). The
-  mark is stored per repository and issue number. Every Ready or queued task of
+  mark is stored per repository and issue number. Every Ready task of
   the epic, tasks added later included, ranks as marked at that time, and so do
   the tasks they wait for; among themselves they keep the normal order, and a
-  task marked by itself keeps its own time. While the slots are full they are
-  queued like other marked tasks, but no more tasks wait in the queue for one
-  epic than there are worker slots in total (`maxConcurrent`). Only the epic's
+  task marked by itself keeps its own time. Only the epic's
   direct tasks count, not those of sub-epics. Backlog tasks are not moved; the
   marker says how many are left there. The mark is removed by hand, or when the
   epic is closed. Its cards read "Do next", name the epic in the tooltip and
@@ -337,71 +336,57 @@ waiting for a free concurrency slot. It never holds a session; see the
   hand-placed flag and mark in one transaction. A task that has changed since (a
   worker started, a sweep or another browser moved it) is left alone, and the
   message says how many could not be restored (and, separately, an epic's mark
-  that changed since). A task the claim pass queued
-  because of the mark, and that has not started, goes back too. A second action
+  that changed since). A second action
   replaces the message. Claiming, retrying and archiving have no undo. The
   record is in memory, so a restart ends it.
 
 - **Do next** (#4228) puts a task above all others, together with what it waits
   for, directly or through other tasks. It is in a card's ⋯ menu, the task
-  detail and the actions for selected cards, for Ready and queued tasks and for
+  detail and the actions for selected cards, for Ready tasks and for
   a Backlog task that may move to Ready (which it then does);
   `POST`/`DELETE /api/tasks/:id/do-next`. Marking again keeps the first time.
   The pulled-up tasks are worked out from the blockers, not stored: removing the
-  mark undoes it, and their cards read "Needed for #N". Auto-claim queues a
-  marked Ready task, and the Ready tasks it waits for, even while every slot
-  (global or host) is full, so dispatch takes it when the next one is free; marking runs that claim
-  at once rather than at the next poll. It never starts a task
-  beyond a limit, and every other hold stays (paused auto-claim, a project with
+  mark undoes it, and their cards read "Needed for #N". The mark only orders: it starts
+  nothing by itself and never goes beyond a limit, and every hold stays (paused auto-claim, a project with
   auto-claim off or at its limit, the review limit, open blockers, file overlap,
   a usage limit). A task it waits for in Backlog is not moved; the card names it.
-  The mark survives a failed dispatch and a wait for a usage limit, and is
+  The mark survives a failed start and a wait for a usage limit, and is
   cleared when the task goes to `reviewing`, `done`, `failed`, `cancelled` or
   `backlog`.
 
-- **Claiming a blocked task queues it, and can queue what it waits for**
-  (#4218). The task stays `claimed` until its GitHub blockers close. When some of
-  them would not start by themselves (or cannot be queued), Claim first opens
-  "#N is waiting for K other tasks": the prerequisites in run order, with the
-  `ready` ones ticked, along with any Backlog one they need. **Queue all** queues the ticked
-  ones ahead of the task; **Only #N** claims just the task, which then waits.
-  A task whose blockers cannot be read from GitHub is held too, not started (a
-  project without a repository or token is the exception).
+- **Claiming a blocked task is accepted, and can claim what it waits for**
+  (#4218). The task stays `ready`, marked, until its GitHub blockers close. When
+  some of them would not start by themselves (or cannot be claimed), Claim first
+  opens "#N is waiting for K other tasks": the prerequisites in run order, with
+  the `ready` ones ticked, along with any Backlog one they need. **Queue all**
+  claims the ticked ones and then the task; **Only #N** claims just the task,
+  which then waits. A task whose blockers cannot be read from GitHub is held
+  too, not started (a project without a repository or token is the exception).
 
-- **One check decides whether a task can start now**, for auto-claim and for
-  the start itself: approval, a feature build, the provider quota, the
-  `maxConcurrent`, project and review limits, GitHub blockers, file overlap,
-  and a host that has a free worker slot, is online and is neither overloaded
-  nor being updated. Auto-claim takes a `ready` task only when the answer is
-  yes, and a task it takes counts for the ones after it (total, project and
-  host). A task that cannot start stays `ready`; one full host does not hold up
-  a later task that fits another. A manual claim is always accepted and waits
-  in `claimed`.
-
-- **`claimed` is the queue, not a reconciler-observed transient state**
-  (task-claim queueing, rate-limit-storm fix — see the Safety envelope
-  below for the full design). A manual claim or an auto-claim candidate
-  always enters `claimed` unconditionally (`task-claim.ts`'s
-  `enqueueTask`), with no session yet. **`claimed → in_progress`** fires
-  the moment `dispatchClaimedTask` reserves a free concurrency slot —
-  inside the same transaction that flips the status, before the
-  worktree/session are created — either off `task-dispatch.ts`'s
-  opportunistic hook (any transition that just freed a slot or just queued
-  a task) or its periodic sweep on the watcher's own poll tick. There is no
-  longer a window where a `claimed` row has a live session: dispatch
-  commits the status flip first.
+- **One sweep starts tasks** (`task-dispatch.ts`), on the poll tick and when a
+  slot frees or a task becomes startable. It walks the `ready` tasks in queue
+  order and starts each one that can start now: approval, a feature build, the
+  provider quota, the `maxConcurrent`, project and review limits, GitHub
+  blockers, file overlap, and a host that has a free worker slot, is online and
+  is neither overloaded nor being updated. A task is in the queue when its
+  project has auto-claim on and auto-claim is not paused, or a person claimed
+  it, or it continues earlier work. Pacing by host load and quota applies only
+  to new, automatically started tasks. A task that cannot start stays `ready`;
+  one full host does not hold up a later task that fits another. The move to
+  `in_progress` and the slot check happen in one transaction, before the
+  worktree and session are created. A start that fails goes back to `ready`.
 
   **Retry goes through the same queue.** `POST /api/tasks/:id/retry`
-  (`failed → claimed`, then `claimed → in_progress`, below) calls
+  (`failed → ready`, then `ready → in_progress`) calls
   `enqueueRetry` (`task-retry.ts`): it kills the failed task's old session,
-  then in one transaction moves the row to `claimed` with `resumeQueued`
-  set, and answers `202`. The same dispatch sweep then picks it up and calls
-  `dispatchQueuedRetry` (`task-claim.ts`) instead of `dispatchClaimedTask`:
-  the same cap-checked `claimed → in_progress` reservation, then it resumes
+  then in one transaction moves the row to `ready` with `resumeQueued`
+  set, and answers `202`. The start sweep then picks it up and calls
+  `dispatchQueuedRetry` (`task-claim-retry.ts`) instead of `dispatchClaimedTask`:
+  the same cap-checked `ready → in_progress` reservation, then it resumes
   the preserved worktree and spawns the session. A full cap therefore
   delays a retry, it does not refuse it. One that wins its slot but fails to
   resume the worktree or spawn a session ends `failed` with the reason (`via:
-"retry-release"`), never stuck at `claimed` with nothing behind it.
+"retry-release"`).
 
   **A rate-limit park's resume is not a Retry** (`#3809`, `#3841`). A park
   (`in_progress → ready`; see the "Longest rate-limit park" setting) keeps
@@ -479,7 +464,7 @@ waiting for a free concurrency slot. It never holds a session; see the
   preserved `mullion/task-<id>-<slug>` branch (see Worktree lifecycle below for
   why that branch survives a failure) into a fresh worktree and spawns a
   new session there, so committed-but-unfinished work isn't lost. See the
-  `claimed → in_progress` bullet above for how Retry's own reservation
+  **One sweep** bullet above for how Retry's own reservation
   differs from a fresh claim's. This is a dedicated route
   (`POST /api/tasks/:id/retry`), not the `failed → backlog`/`ready` table
   edges — those two remain legal but have their own separate, automatic
@@ -488,7 +473,7 @@ waiting for a free concurrency slot. It never holds a session; see the
   otherwise have required for a task Retry can actually resume. Gated on
   Task Master being enabled, same as Claim, since it also spawns a session.
   Retry is **queued**, like a claim: the route answers `202` with the task
-  row and the task waits in `claimed` (`resumeQueued`) until the dispatch
+  row and the task waits in `ready` (`resumeQueued`) until the dispatch
   sweep finds a free concurrency slot, so a full cap delays a retry instead
   of refusing it. The budget clock starts at dispatch, not while queued. A
   task copy that a
@@ -2372,11 +2357,10 @@ derived from the task's id and a sanitized title slug via
 for the shape. The id sits in the name so two tasks titled the same
 under one project still get distinct branches and directories; the
 slug makes them self-describing in `git branch` and on the GitHub PR
-header. Both are stamped onto the task row at claim/enqueue time (not
-eagerly at task creation), but not actually created on disk until
-dispatch (task-claim queueing, rate-limit-storm fix — see
-`enqueueTask`/`dispatchClaimedTask`). The slug is frozen at claim
-time: title edits after claim do NOT rename the branch. It's
+header. Both are recorded on the task row when the start reserves the
+task (not at task creation or Claim), before anything exists on disk (see
+`dispatchClaimedTask`). The slug is frozen then: a title edit before the
+start changes it, a later one does NOT rename the branch. It's
 removed only once its task reaches `done` or `failed` — never on session
 death alone — and only when `getGitStatus` reports the tree clean; a
 refusal leaves the path on the task row rather than destroying anything

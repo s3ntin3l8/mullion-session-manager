@@ -4,8 +4,6 @@ import {
   TASK_COLUMNS,
   statusLabel,
   dropAction,
-  claimBeforeId,
-  FRONT_OF_QUEUE,
   orderTasksForColumn,
   computeTaskReorder,
   queuePositions,
@@ -144,7 +142,7 @@ describe("dropAction", () => {
   const allowed: Partial<Record<TaskStatus, Partial<Record<TaskStatus, string>>>> = {
     backlog: { backlog: "reorder", ready: "status" },
     ready: { ready: "reorder", backlog: "status", in_progress: "claim" },
-    claimed: { in_progress: "reorder", ready: "unclaim" },
+    claimed: {},
     reviewing: { reviewing: "reorder" },
     done: { done: "reorder" },
     failed: { failed: "reorder" },
@@ -160,29 +158,6 @@ describe("dropAction", () => {
       expect(dropAction(from, to, false)).toBe(expected === "claim" ? "refuse" : expected);
     },
   );
-});
-
-describe("claimBeforeId", () => {
-  const all = [
-    makeTask({ id: 1, status: "in_progress" }),
-    makeTask({ id: 2, status: "claimed", boardOrder: 0 }),
-    makeTask({ id: 3, status: "claimed", boardOrder: 1 }),
-  ];
-  const filtered = all.filter((t) => t.id !== 2);
-
-  it("is the front of the whole queue above or on the running cards and on the divider", () => {
-    expect(claimBeforeId(all, filtered, 4, FRONT_OF_QUEUE)).toBe(2);
-    expect(claimBeforeId([], [], 4, FRONT_OF_QUEUE)).toBeNull();
-  });
-
-  it("is the card named, else the one after the last card shown", () => {
-    expect(claimBeforeId(all, all, 4, 3)).toBe(3);
-    expect(claimBeforeId(all, all, 4, null)).toBeNull();
-    // Task 3 is hidden: below task 2 is before it, not at the back.
-    const firstOnly = all.filter((t) => t.id !== 3);
-    expect(claimBeforeId(all, firstOnly, 4, null)).toBe(3);
-    expect(claimBeforeId([], [], 4, null)).toBeNull();
-  });
 });
 
 describe("orderTasksForColumn", () => {
@@ -386,18 +361,6 @@ describe("Claimed folded into In progress (#2841)", () => {
     }
   });
 
-  it("lists running tasks before queued ones, each group in boardOrder", () => {
-    const tasks = [
-      makeTask({ id: 1, status: "claimed", boardOrder: 0 }),
-      makeTask({ id: 2, status: "in_progress", boardOrder: 9 }),
-      makeTask({ id: 3, status: "claimed", boardOrder: 1 }),
-      makeTask({ id: 4, status: "in_progress", boardOrder: 2 }),
-      makeTask({ id: 5, status: "ready" }),
-    ];
-    expect(boardColumnTasks(tasks, "in_progress").map((t) => t.id)).toEqual([4, 2, 1, 3]);
-    expect(boardColumnTasks(tasks, "ready").map((t) => t.id)).toEqual([5]);
-  });
-
   it("folds the claimed count into In progress", () => {
     const counts = {
       backlog: 1,
@@ -459,27 +422,23 @@ describe("openingPhoneSegment", () => {
 describe("queuePositions", () => {
   const now = Date.parse("2026-01-01T00:00:00Z");
 
-  it("numbers claimed tasks first, then ready ones, each in board order", () => {
+  it("numbers queued and startable Ready tasks in board order", () => {
     const positions = queuePositions(
       [
-        makeTask({ id: 1, status: "ready", boardOrder: 1 }),
-        makeTask({ id: 2, status: "ready", boardOrder: 0 }),
-        makeTask({ id: 3, status: "claimed", boardOrder: 9 }),
-        makeTask({ id: 4, status: "in_progress", boardOrder: 0 }),
-        makeTask({ id: 5, status: "backlog", boardOrder: 0 }),
+        makeTask({ id: 1, status: "ready", boardOrder: 2 }),
+        makeTask({ id: 2, status: "ready", boardOrder: 1, queuedAt: "2026-01-01T00:00:00.000Z" }),
       ],
       now,
     );
     expect([...positions]).toEqual([
-      [3, 1],
-      [2, 2],
-      [1, 3],
+      [2, 1],
+      [1, 2],
     ]);
   });
 
   it("keeps the place of a task that only waits for a slot on a full host", () => {
     const failureReason = `${WORKER_SLOT_WAIT_PREFIX}dev-1`;
-    const positions = queuePositions([makeTask({ id: 1, status: "claimed", failureReason })], now);
+    const positions = queuePositions([makeTask({ id: 1, status: "ready", failureReason })], now);
     expect(positions.get(1)).toBe(1);
   });
 
@@ -493,8 +452,8 @@ describe("queuePositions", () => {
         makeTask({ id: 3, status: "ready", rateLimitUntil: future }),
         makeTask({ id: 4, status: "ready", archivedAt: past }),
         makeTask({ id: 5, status: "ready", proposalState: "proposed" }),
-        makeTask({ id: 6, status: "claimed", failureReason: "dispatch failed" }),
-        makeTask({ id: 8, status: "claimed", blockedState: "blocked" }),
+        makeTask({ id: 6, status: "ready", failureReason: "dispatch failed" }),
+        makeTask({ id: 8, status: "ready", blockedState: "blocked" }),
         makeTask({ id: 7, status: "ready", rateLimitUntil: past }),
       ],
       now,
@@ -506,7 +465,7 @@ describe("queuePositions", () => {
 describe("queuePositions for a full project (#4215)", () => {
   it("keeps the place of a task waiting for a slot in its project", () => {
     const failureReason = PROJECT_SLOT_WAIT_DETAIL;
-    const positions = queuePositions([makeTask({ id: 1, status: "claimed", failureReason })]);
+    const positions = queuePositions([makeTask({ id: 1, status: "ready", failureReason })]);
     expect(positions.get(1)).toBe(1);
   });
 });
@@ -546,19 +505,17 @@ describe("boardColumnTasks with Sort by", () => {
     },
   );
 
-  it("keeps proposals before the backlog and running tasks before queued ones", () => {
+  it("keeps proposals before the backlog", () => {
     const tasks = [
       makeTask({ id: 1, status: "backlog", issueNumber: 9 }),
       makeTask({ id: 2, status: "backlog", issueNumber: 1, proposalState: "proposed" }),
       makeTask({ id: 3, status: "backlog", issueNumber: null, proposalState: "proposed" }),
-      makeTask({ id: 4, status: "claimed", issueNumber: 30 }),
-      makeTask({ id: 5, status: "claimed", issueNumber: 40 }),
       makeTask({ id: 6, status: "in_progress", issueNumber: 2 }),
       makeTask({ id: 7, status: "in_progress", issueNumber: 3 }),
     ];
     const sort: TaskSort = { by: "issue", dir: "newest" };
     expect(ids(tasks, "backlog", sort)).toEqual([2, 3, 1]);
-    expect(ids(tasks, "in_progress", sort)).toEqual([7, 6, 5, 4]);
+    expect(ids(tasks, "in_progress", sort)).toEqual([7, 6]);
   });
 
   it("replaces the unblocks order, and leaves it alone in queue order", () => {
@@ -583,7 +540,6 @@ describe("boardColumnTasks with Sort by", () => {
   it.each([
     ["backlog", "createdAt"],
     ["ready", "createdAt"],
-    ["claimed", "queuedAt"],
     ["in_progress", "claimedAt"],
     ["reviewing", "reviewingAt"],
     ["done", "completedAt"],

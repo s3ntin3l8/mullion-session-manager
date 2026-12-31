@@ -137,7 +137,15 @@ beforeEach(() => {
 
 describe("a card for a retry waiting for its host (#3194)", () => {
   it("offers 'Start fresh', saying that the commits stay on that host", () => {
-    tasks = [makeTask({ id: 1, status: "claimed", sessionId: null, retryHostId: "macbook" })];
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        sessionId: null,
+        retryHostId: "macbook",
+      }),
+    ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     const button = screen.getByRole("button", { name: "Start fresh" });
     expect(button.getAttribute("title")).toContain("macbook");
@@ -146,7 +154,15 @@ describe("a card for a retry waiting for its host (#3194)", () => {
 
   it("starts the task fresh when the button is clicked", async () => {
     const user = userEvent.setup();
-    tasks = [makeTask({ id: 1, status: "claimed", sessionId: null, retryHostId: "macbook" })];
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        sessionId: null,
+        retryHostId: "macbook",
+      }),
+    ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Start fresh" }));
     expect(startFreshTask).toHaveBeenCalledWith(1);
@@ -155,14 +171,30 @@ describe("a card for a retry waiting for its host (#3194)", () => {
   it("reports a refused 'Start fresh' on the card instead of failing silently", async () => {
     const user = userEvent.setup();
     startFreshTask.mockRejectedValueOnce(new ApiError("This task is not waiting for a host", 409));
-    tasks = [makeTask({ id: 1, status: "claimed", sessionId: null, retryHostId: "macbook" })];
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        sessionId: null,
+        retryHostId: "macbook",
+      }),
+    ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     await user.click(screen.getByRole("button", { name: "Start fresh" }));
     expect(await screen.findByText("This task is not waiting for a host")).toBeInTheDocument();
   });
 
   it("does not offer it for a task that is not waiting for a host", () => {
-    tasks = [makeTask({ id: 1, status: "claimed", sessionId: null, retryHostId: null })];
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        sessionId: null,
+        retryHostId: null,
+      }),
+    ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Start fresh" })).toBeNull();
     // The ordinary queued hint still shows.
@@ -177,7 +209,8 @@ describe("a card for a retry waiting for its host (#3194)", () => {
     tasks = [
       makeTask({
         id: 1,
-        status: "claimed",
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
         sessionId: null,
         retryHostId: null,
         failureReason: "preparing a checkout on linux",
@@ -195,7 +228,8 @@ describe("a card for a retry waiting for its host (#3194)", () => {
     tasks = [
       makeTask({
         id: 1,
-        status: "claimed",
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
         sessionId: null,
         abandonedBranches: JSON.stringify([
           { hostId: "macbook", branch: "mullion/task-1-start-fresh" },
@@ -212,7 +246,8 @@ describe("a card for a retry waiting for its host (#3194)", () => {
     tasks = [
       makeTask({
         id: 1,
-        status: "claimed",
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
         sessionId: null,
         abandonedBranches: JSON.stringify([
           { hostId: "macbook", branch: "mullion/task-1-start-fresh" },
@@ -230,7 +265,9 @@ describe("a card for a retry waiting for its host (#3194)", () => {
   });
 
   it("says nothing about an abandoned branch when there is none", () => {
-    tasks = [makeTask({ id: 1, status: "claimed", sessionId: null })];
+    tasks = [
+      makeTask({ id: 1, status: "ready", queuedAt: "2026-01-01T00:00:00.000Z", sessionId: null }),
+    ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(screen.queryByText(/Abandoned branch/)).toBeNull();
   });

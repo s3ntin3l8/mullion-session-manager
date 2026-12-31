@@ -44,7 +44,8 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { claimTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { tasks, projects, sessions } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const hostGitModule = await import("../../src/services/host-git.js");
@@ -156,7 +157,7 @@ describe("a task's host choice (hostOverride)", () => {
   }
 
   async function claimAndDispatch(app: Awaited<ReturnType<typeof buildApp>>, taskId: number) {
-    const enqueued = await enqueueTask(app, taskId, { auto: false });
+    const enqueued = await claimTask(app, taskId);
     if (!enqueued.ok) return enqueued;
     return dispatchClaimedTask(app, taskId);
   }

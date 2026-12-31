@@ -7,11 +7,10 @@ import {
   effectivePlacementRequirement,
   serializePlacementRequirement,
 } from "./task-placement-resolve.js";
-import { failQueuedTask } from "./task-queue-fail.js";
+import { failQueuedTask, sendBackEditedProposal } from "./task-queue-fail.js";
+import { agentChangeModelClears } from "./task-model-patch.js";
 import { isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 
-// Re-exported: task-dispatch.ts (the give-up) and task-retry.ts (the
-// no-branch refusal) call it through task-claim.ts's own surface.
 import { unknownOutcomeMessage } from "./session-backend.js";
 import { clearOrphanedCheckout } from "./checkout-removal.js";
 import { resolveHostBaseRef } from "./host-git.js";
@@ -24,9 +23,8 @@ import { broadcastTaskEvent } from "./task-events.js";
 
 import { type DispatchHooks, type DispatchTaskOutcome } from "./task-claim-types.js";
 import { holdForWorkerSlot } from "./task-worker-slots.js";
-import { hostLabel, startCheck } from "./task-start-check.js";
+import { hostLabel, isInStartQueue, startCheck } from "./task-start-check.js";
 import { createOverlapGate } from "./task-file-overlap.js";
-import { sendBackEditedProposal } from "./task-queue-fail.js";
 import { CLEARED_BUDGET } from "./task-budget.js";
 import {
   readyHost,
@@ -41,22 +39,11 @@ import { recordTaskTransition } from "./task-state.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 
 /**
- * Task-claim queueing (rate-limit-storm fix) — the half of the old
- * `claimTask` that actually spawns a worker: reservation (now JUST the
- * concurrency-cap check + the "claimed" -> "in_progress" flip, since
- * `enqueueTask` above already did everything else) followed by the same
- * orphan-clear/base-ref/createSessionRecord sequence that function always
- * had.
+ * Starts a queued `ready` task: the reservation (`reserveStart`,
+ * task-claim-steps.ts), then orphan-clear, base ref and `createSessionRecord`.
  *
- * The reservation itself is `reserveStart` (task-claim-steps.ts).
- *
- * On failure, `release()` returns the task to "claimed" (its queue
- * position), NOT "ready" — an enqueue was a real, unconditional commitment;
- * a transient dispatch failure (a dirty leftover worktree, a briefly
- * unreachable host) shouldn't cost the task its place in line. The caller
- * (task-dispatch.ts) is responsible for backing off a task that keeps
- * failing dispatch, so this doesn't retry the identical failure in a tight
- * loop — see that module's own doc comment.
+ * On failure the task goes back to `ready` and keeps its "started by a person"
+ * mark. task-dispatch.ts backs off a task that keeps failing.
  */
 export async function dispatchClaimedTask(
   app: FastifyInstance,
@@ -74,14 +61,16 @@ async function dispatchToHost(
   taskId: number,
   hooks: DispatchHooks,
 ): Promise<DispatchTaskOutcome> {
-  const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
+  const [row] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   // A queued retry (resumeQueued) belongs to dispatchQueuedRetry.
-  if (!task || task.status !== "claimed" || task.sessionId !== null || task.resumeQueued) {
+  if (!row || row.sessionId !== null || row.resumeQueued) {
     return { ok: false, reason: "not-queued" };
   }
 
-  const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
-  if (!project) return { ok: false, reason: "not-queued" };
+  const [project] = app.db.select().from(projects).where(eq(projects.id, row.projectId)).all();
+  if (!project || !isInStartQueue(app, row, project)) return { ok: false, reason: "not-queued" };
+  const modelClears = agentChangeModelClears(app, row, project, {});
+  const task = { ...row, ...modelClears };
 
   const branchName =
     task.branchName ??
@@ -152,7 +141,7 @@ async function dispatchToHost(
           dispatchFailingSince: failingSince ?? new Date(),
           dispatchHeld: true,
         })
-        .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
+        .where(and(eq(tasks.id, taskId), eq(tasks.status, "ready")))
         .run();
       // Nothing matched when something else moved the row first (the write is
       // conditional on `claimed`): then there is nothing to tell the board.
@@ -178,7 +167,7 @@ async function dispatchToHost(
   }
 
   const gate = hooks.fileOverlap ?? createOverlapGate(app);
-  const check = await startCheck(app, task, project, { overlap: gate, atStart: true });
+  const check = await startCheck(app, task, project, { overlap: gate, blockers: hooks.blockers });
   if (!check.ok) {
     const { wait } = check;
     if (wait.record === "edited") return sendBackEditedProposal(app, task);
@@ -187,9 +176,9 @@ async function dispatchToHost(
     return wait.outcome;
   }
   const { command } = check;
-  // A placement refusal comes before any worktree is cut, so the branch and path
-  // stamped at claim time name nothing that exists; clearing them makes Retry
-  // refuse cleanly rather than try to resume them.
+  // A placement refusal comes before any worktree is cut, so a branch and path
+  // left on the row name nothing that exists; clearing them makes Retry start
+  // fresh rather than try to resume them.
   if (check.refusal) {
     return refuseClaim(check.refusal, null, { worktreePath: null, branchName: null });
   }
@@ -229,7 +218,7 @@ async function dispatchToHost(
     const cleared = app.db
       .update(tasks)
       .set({ failureReason: null, dispatchFailingSince: null, dispatchHeld: false })
-      .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
+      .where(and(eq(tasks.id, taskId), eq(tasks.status, "ready")))
       .run();
     failingSince = null;
     if (cleared.changes > 0) {
@@ -261,10 +250,12 @@ async function dispatchToHost(
 
   const reservation = await reserveStart(app, {
     task,
+    project,
     hostId: placement.hostId,
     hooks,
     fileOverlap: gate,
     dispatchReservation: "claim",
+    fields: { ...modelClears, branchName, worktreePath: predictedWorktreePath },
   });
   if (!reservation.reserved) {
     const { outcome } = reservation;
@@ -274,19 +265,10 @@ async function dispatchToHost(
     return outcome;
   }
 
-  // Mirrors enqueueTask's release() — puts the reservation back rather than
-  // leaving an "in_progress" row with no session behind it. Releases to
-  // "claimed" (see this function's own doc comment), not "ready" —
-  // worktreePath/branchName are deliberately LEFT AS-IS (they're the
-  // queue's still-correct predicted path, needed for the next dispatch
-  // attempt's own orphan-clearing). baseSha/seedDelivered ARE nulled, same
-  // belt-and-suspenders reasoning as enqueueTask's release() below: no path
-  // in this codebase today lands a genuinely-committed prior spell's values
-  // back on a "claimed" row, but a "claimed" row must never carry them
-  // forward regardless — only the commit in startWorkerSession ever WRITES
-  // them.
+  // Puts the reservation back. The branch and path stay: the next attempt's
+  // orphan-clear looks there.
   function release(reason: string): void {
-    releaseStart(app, task, reason, "claimed", {
+    releaseStart(app, task, reason, "ready", {
       claimedAt: null,
       ...CLEARED_BUDGET,
       startedAt: null,
@@ -301,7 +283,7 @@ async function dispatchToHost(
       seedDelivered: null,
     });
   }
-  // #4436 — "claimed" would dispatch a killed launch again. No branch is left,
+  // #4436 — "ready" would start a killed launch again. No branch is left,
   // so a human's Retry starts it fresh.
   function failKilled(reason: string): void {
     const failed = {
@@ -334,9 +316,7 @@ async function dispatchToHost(
     return { ok: false, reason: "worktree-failed", detail };
   }
 
-  // Same throw/rollback posture as the old claimTask — see its own doc
-  // comment (still on enqueueTask above) for why this try/catch exists and
-  // what `committed` guards.
+  // A throw before the row names the session gives the slot back.
   let committed = false;
   try {
     // The PLACEMENT host — the worktree is cut there, so that is where a

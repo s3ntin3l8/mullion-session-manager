@@ -24,14 +24,14 @@ import {
   type TaskRow,
 } from "../services/task-store.js";
 import * as mergeHuman from "../services/task-merge-human.js";
-import { enqueueTask } from "../services/task-claim.js";
+import { claimTask } from "../services/task-claim.js";
 import { unclaimTask } from "../services/task-unclaim.js";
 import { recordUndo, undoTokenOf, type UndoQuery } from "../services/task-undo.js";
 import { enqueueRetry } from "../services/task-retry.js";
 import { startFreshTask } from "../services/task-start-fresh.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { withTaskDerived } from "../services/task-row-derive.js";
-import { withWaitKind } from "../services/task-wait-kind.js";
+import { queueWaitKind } from "../services/task-start-check.js";
 import { recordTaskTransition, type TaskStatus } from "../services/task-state.js";
 import { isIssueStillTrackable } from "../services/task-github-sync.js";
 import { dependencyGate, parseBlockedBy } from "../services/task-dependencies.js";
@@ -121,9 +121,8 @@ interface ClaimTaskBody {
   reviewAgent?: string | null;
 }
 
-// #4218 — only the claim takes a queue position and prerequisites to queue first.
+// #4218 — only the claim takes prerequisites to claim first.
 interface ClaimAtBody extends ClaimTaskBody {
-  beforeTaskId?: number | null;
   prerequisiteTaskIds?: number[];
 }
 
@@ -209,13 +208,11 @@ const claimTaskSchema = {
 
 const retryTaskSchema = claimTaskSchema;
 
-// Claim alone takes a queue position: the board's drop on In progress.
 const claimAtSchema = {
   body: {
     ...claimTaskSchema.body,
     properties: {
       ...claimTaskSchema.body.properties,
-      beforeTaskId: { type: ["integer", "null"] },
       prerequisiteTaskIds: { type: "array", maxItems: 50, items: { type: "integer" } },
     },
   },
@@ -424,10 +421,11 @@ export async function tasksRoute(app: FastifyInstance) {
       });
       const taskMaster = resolveTaskMasterConfig(app);
       const taskMasterEnabled = taskMaster.enabled;
+      const waitKind = queueWaitKind(app);
       return rows.map((row) =>
         withClaimPacing(
           app,
-          withWaitKind(
+          waitKind(
             withBlockedState(
               withApprovalState(
                 app,
@@ -453,7 +451,7 @@ export async function tasksRoute(app: FastifyInstance) {
     return row
       ? withClaimPacing(
           app,
-          withWaitKind(
+          queueWaitKind(app)(
             withBlockedState(
               withApprovalState(
                 app,
@@ -821,8 +819,10 @@ export async function tasksRoute(app: FastifyInstance) {
       // #1014 — force additionally allows a LOCAL failed task (previously
       // not deletable at all: TaskDetail.tsx never even rendered a Delete
       // button for one). Every other locally-creatable state is unaffected.
+      // A task waiting to continue earlier work keeps its branch: force only.
       const locallyDeletable =
-        LOCAL_CREATABLE_STATUSES.includes(existing.status as LocalCreatableStatus) ||
+        (LOCAL_CREATABLE_STATUSES.includes(existing.status as LocalCreatableStatus) &&
+          (!existing.resumeQueued || opts.force === true)) ||
         existing.status === "done" ||
         (existing.status === "cancelled" &&
           (existing.branchName === null || opts.force === true)) ||
@@ -1311,20 +1311,9 @@ export async function tasksRoute(app: FastifyInstance) {
     },
   );
 
-  // Phase 6 (6.2/#215) — thin wrapper over task-claim.ts's shared
-  // orchestration (also used by task-watcher.ts's auto-claim sweep), which
-  // owns the agent-resolution/seed logic. This handler's only job is
-  // mapping EnqueueTaskOutcome to an HTTP response.
-  //
-  // Task-claim queueing (rate-limit-storm fix) — claiming now unconditionally
-  // ENQUEUES the task (status -> "claimed") and returns 202, rather than
-  // reserving-and-spawning synchronously and returning 201 with the new
-  // session. A manual claim can therefore no longer 429 on the concurrency
-  // cap at all — see task-claim.ts's enqueueTask/dispatchClaimedTask split.
-  // Dispatch (the actual worktree/session spawn) happens asynchronously,
-  // off task-dispatch.ts's opportunistic hook or its periodic sweep; the
-  // caller observes it via GET /api/tasks (or /ws/tasks) once it happens,
-  // not synchronously on this response.
+  // Phase 6 (6.2/#215) — thin wrapper over task-claim.ts's claimTask. Claiming
+  // only marks the task and returns 202, so it never fails on a full queue: the
+  // start sweep spawns the worker, and the board sees it over /ws/tasks.
   //
   // Task-Master-enabled-gated (independent review, PR #471; settings
   // override added by the Settings UI follow-up — see task-config.ts):
@@ -1352,9 +1341,7 @@ export async function tasksRoute(app: FastifyInstance) {
       // #4218 — the chosen prerequisites go into the queue first.
       let queuedFirst = 0;
       if (body.prerequisiteTaskIds?.length) {
-        const queued = await queuePrerequisites(app, taskId, body.prerequisiteTaskIds, {
-          beforeTaskId: body.beforeTaskId,
-        });
+        const queued = await queuePrerequisites(app, taskId, body.prerequisiteTaskIds);
         if (!queued.ok) {
           if (queued.reason === "not-found") return reply.notFound();
           if (queued.reason === "not-a-prerequisite") return reply.badRequest(queued.detail);
@@ -1362,11 +1349,9 @@ export async function tasksRoute(app: FastifyInstance) {
         }
         queuedFirst = queued.queued;
       }
-      const outcome = await enqueueTask(app, taskId, {
-        auto: false,
+      const outcome = await claimTask(app, taskId, {
         agent: body.agent,
         reviewAgent: body.reviewAgent,
-        beforeTaskId: body.beforeTaskId,
       });
       if (!outcome.ok) {
         if (queuedFirst > 0) {
@@ -1382,15 +1367,11 @@ export async function tasksRoute(app: FastifyInstance) {
             return reply.conflict(outcome.detail ?? "Task is not ready");
           case "archived":
             return reply.conflict(outcome.detail ?? "Task is archived");
-          case "no-seed-channel":
-            return reply.badRequest(outcome.detail ?? "Resolved agent can't receive a seed prompt");
         }
       }
 
       reply.code(202);
-      const row = selectTaskRow(taskId);
-      const queueNotice = outcome.ok ? outcome.queueNotice : null;
-      return row && queueNotice ? { ...row, queueNotice } : row;
+      return selectTaskRow(taskId);
     },
   );
 

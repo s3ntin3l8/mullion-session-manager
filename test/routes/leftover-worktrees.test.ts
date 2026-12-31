@@ -237,7 +237,7 @@ describe("POST /api/storage/leftover-worktrees/remove", () => {
     const projectId = addProject({ cwd });
     app.db
       .insert(tasks)
-      .values({ id: 7, projectId, title: "t", status: "in_progress", worktreePath: null })
+      .values({ id: 7, projectId, title: "t", status: "reviewing", worktreePath: null })
       .run();
     trackPreviewWorktree(1, { worktreePath: preview } as never);
     try {

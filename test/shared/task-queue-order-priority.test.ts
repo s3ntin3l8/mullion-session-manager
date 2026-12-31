@@ -67,7 +67,7 @@ describe("project priority", () => {
 });
 
 describe("a marked epic", () => {
-  it("ranks its Ready and queued tasks, and what they wait for, at the epic's time", () => {
+  it("ranks its Ready tasks, and what they wait for, at the epic's time", () => {
     const all = [
       task(1),
       // Outside the epic, needed by 3.
@@ -77,7 +77,7 @@ describe("a marked epic", () => {
         dependencyCount: 1,
         blockers: [{ owner: "o", repo: "r", number: 2 }],
       }),
-      task(4, { ...inEpic(50), status: "claimed" }),
+      task(4, inEpic(50)),
       task(5, { ...inEpic(50), status: "backlog" }),
     ];
     const places = queueOrder(all);

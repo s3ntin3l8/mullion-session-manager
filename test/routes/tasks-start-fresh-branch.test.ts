@@ -120,7 +120,7 @@ describe("a 'Start fresh' claim does not collide with the branch it abandoned (#
       .values({
         projectId,
         title: "start fresh",
-        status: "claimed",
+        status: "ready",
         resumeQueued: true,
         // The host the retry waits for — and the host the branch was
         // abandoned on. "local" is this install's own host, which is where
@@ -156,13 +156,8 @@ describe("a 'Start fresh' claim does not collide with the branch it abandoned (#
       const res = await POST(app, `/api/tasks/${task.id}/start-fresh`);
       expect(res.statusCode).toBe(202);
 
-      // The abandoned branch is recorded on the ROW, not only in the
-      // transition context: the claim path reads it from there. The row's
-      // own branch name is the re-queued claim's — never the abandoned one.
-      const afterFresh = getTask(app, task.id);
-      expect(afterFresh.abandonedBranches).toContain(abandoned);
-      expect(afterFresh.branchName).not.toBe(abandoned);
-      expect(afterFresh.branchName).toBe(`${abandoned}-attempt-2`);
+      // Recorded on the row: the next start reads it from there.
+      expect(getTask(app, task.id).abandonedBranches).toContain(abandoned);
 
       // The dispatch tick picks the re-queued task up.
       await dispatchQueuedTasks(app);

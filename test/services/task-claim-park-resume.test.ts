@@ -1,5 +1,5 @@
 // #3809 / #3841 — auto-return and Reject rounds keep their own prompts
-// through parkRateLimitedTask → enqueueTask → dispatchQueuedRetry.
+// through parkRateLimitedTask → markStart → dispatchQueuedRetry.
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -40,6 +40,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 // A re-placed resume: the test below flips `replaceRetry.on` so the retry's
 // host decision says "replace" (onto the same host, checked out from origin).
+import { markStart } from "../helpers/task-claim.js";
 const replaceRetry = vi.hoisted(() => ({ on: false, calls: 0 }));
 vi.mock("../../src/services/task-retry-host.js", async (importOriginal) => {
   const actual = await importOriginal<typeof RetryHost>();
@@ -63,7 +64,8 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, sessions, projects } = await import("../../src/db/schema.js");
-const { enqueueTask, dispatchQueuedRetry } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
+const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { autoReturnTask } = await import("../../src/services/task-reconciler-auto-return.js");
 const { parkRateLimitedTask, parkResumeSeed } =
@@ -175,10 +177,10 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(load()).toMatchObject({ status: "ready", resumeQueued: true });
 
     // The claim's reservation clears every other park sign…
-    expect((await enqueueTask(app, id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, id)).ok).toBe(true);
     expect(load()).toMatchObject({ failureReason: null, rateLimitUntil: null });
     // …and the queued resume is started (by the sweep, or by this call).
-    if (load().status === "claimed") await dispatchQueuedRetry(app, id);
+    if (load().status === "ready") await dispatchQueuedRetry(app, id);
     await waitForTaskRunning(app, id);
   }
 
@@ -387,7 +389,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     expect(ctx.load().resumeSeedPrompt).toBeNull();
     // The reason outlives the seed, and must not pick a model on its own.
     expect(ctx.load().resumeRoundReason).toBe("ci");
-    if (ctx.load().status === "claimed") await dispatchQueuedRetry(ctx.app, ctx.id);
+    if (ctx.load().status === "ready") await dispatchQueuedRetry(ctx.app, ctx.id);
     await waitForTaskRunning(ctx.app, ctx.id);
 
     expect(ctx.lastPrompt()).toContain("This is a retry");
@@ -464,13 +466,10 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       })
       .where(eq(tasks.id, ctx.id))
       .run();
-    const cap = ctx.app.config as { MULLION_TASK_MAX_CONCURRENT: number };
-    const before = cap.MULLION_TASK_MAX_CONCURRENT;
-    cap.MULLION_TASK_MAX_CONCURRENT = 0;
+    await markStart(ctx.app, ctx.id);
 
-    expect((await enqueueTask(ctx.app, ctx.id, { auto: false })).ok).toBe(true);
+    expect((await dispatchClaimedTask(ctx.app, ctx.id)).ok).toBe(true);
 
-    expect(ctx.load()).toMatchObject({ status: "claimed", resumeSeedPrompt: null });
-    cap.MULLION_TASK_MAX_CONCURRENT = before;
+    expect(ctx.load()).toMatchObject({ status: "in_progress", resumeSeedPrompt: null });
   });
 });

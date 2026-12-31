@@ -95,7 +95,7 @@ export function holdForWorkerSlot(
   const written = app.db
     .update(tasks)
     .set({ failureReason: detail, dispatchHeld: true, dispatchFailingSince: null, ...extra })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
     .run();
   if (written.changes === 0) return;
   app.log.info({ taskId: task.id }, `task dispatch: ${detail} — holding the task`);

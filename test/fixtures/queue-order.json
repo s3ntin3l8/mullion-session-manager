@@ -15,10 +15,7 @@
       "blockedBy": [7],
       "doNextAt": "2026-01-01T00:00:00.000Z"
     },
-    { "id": 9, "status": "claimed", "boardOrder": 1 },
-    { "id": 10, "status": "claimed", "boardOrder": 0, "body": "Priority: low" },
-    { "id": 11, "status": "claimed", "boardOrder": 2, "body": "```\nPriority: high\n```" }
+    { "id": 9, "status": "ready", "boardOrder": 1, "resumeQueued": true }
   ],
-  "ready": [7, 8, 4, 3, 5, 2, 6, 1],
-  "claimed": [9, 11, 10]
+  "ready": [7, 8, 9, 4, 3, 5, 2, 6, 1]
 }

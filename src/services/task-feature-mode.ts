@@ -1,7 +1,7 @@
 // #4619 — starting a feature build: one task that builds a whole epic. People
 // only (routes/task-batch-routes.ts); task-feature-hold.ts holds the
 // sub-issues. Cancelling the epic's task ends it (task-github-sync.ts).
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks, type TaskStatus } from "../db/schema.js";
 import { parseParentIssueUrl } from "./github.js";
@@ -14,7 +14,7 @@ import { proposalBlocksRun } from "./task-proposal.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
 import { isIssueUrl, isUnstarted } from "./task-feature-hold.js";
 import { upsertIssueTask } from "./task-watcher.js";
-import { enqueueTask } from "./task-claim.js";
+import { claimTask } from "./task-claim.js";
 import { recordTaskTransition } from "./task-state.js";
 import { nextBoardOrder } from "./task-store.js";
 import { broadcastTaskEvent } from "./task-events.js";
@@ -42,6 +42,11 @@ interface RawIssue {
 }
 
 const BUSY_STATUSES = ["claimed", "in_progress", "reviewing"];
+/** A `ready` task a person started, or one that continues earlier work. */
+const QUEUED = and(
+  eq(tasks.status, "ready"),
+  or(isNotNull(tasks.queuedAt), eq(tasks.resumeQueued, true)),
+);
 
 const refused = (detail: string) => ({ ok: false, reason: "refused", detail }) as const;
 
@@ -98,7 +103,7 @@ function refusal(
   const busy = db
     .select({ id: tasks.id, issueNumber: tasks.issueNumber })
     .from(tasks)
-    .where(and(subIssueTasks(repo, number, urls), inArray(tasks.status, BUSY_STATUSES)))
+    .where(and(subIssueTasks(repo, number, urls), or(inArray(tasks.status, BUSY_STATUSES), QUEUED)))
     .all();
   if (busy.length === 0) return null;
   const names = busy.map((t) => `#${t.issueNumber ?? t.id}`).join(", ");
@@ -209,6 +214,8 @@ export async function startFeatureBuild(
         featureMode: true,
         subIssueTotal: subIssues.length,
         subIssueCompleted: subIssues.length - open.length,
+        // A mark left by an earlier claim would refuse the claim below.
+        queuedAt: null,
         ...(epic.status === "ready"
           ? {}
           : {
@@ -238,7 +245,7 @@ export async function startFeatureBuild(
   }
 
   // No await since the transaction, so no sweep can take the task first.
-  const queued = await enqueueTask(app, epic.id, { auto: false });
+  const queued = await claimTask(app, epic.id);
   if (!queued.ok) {
     release(app, epic.id);
     return refused(queued.detail ?? queued.reason);

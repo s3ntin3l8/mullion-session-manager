@@ -500,7 +500,7 @@ describe("failReviewingGate — failure diagnostics", () => {
         "failed",
       );
       expect(row()).toMatchObject({
-        status: "claimed",
+        status: "ready",
         branchName: "mullion/task-999",
         worktreePath: "/tmp/mullion-task-worktree",
       });
@@ -544,7 +544,7 @@ describe("failReviewingGate — failure diagnostics", () => {
         "failed",
       );
       expect(row()).toMatchObject({
-        status: "claimed",
+        status: "ready",
         branchName: "mullion/task-999",
         worktreePath: "/tmp/mullion-task-worktree",
       });
@@ -596,7 +596,7 @@ describe("failReviewingGate — failure diagnostics", () => {
         "failed",
       );
       expect(row()).toMatchObject({
-        status: "claimed",
+        status: "ready",
         branchName: "mullion/task-999",
         worktreePath: "/tmp/mullion-task-worktree",
       });

@@ -130,10 +130,6 @@ interface TrackedTaskRow {
   status: string;
 }
 
-// The `where` the auto-claim ready-tasks query was last built with, so a test
-// can assert on its predicate (the mock below otherwise ignores it).
-let lastReadyTasksWhere: unknown;
-
 function mockApp(
   rows: { id: number; cwd: string; hostId: string }[],
   inserted: InsertedTaskRow[],
@@ -163,8 +159,8 @@ function mockApp(
       // calls `.all()` directly with no `.where()` in its chain — that's
       // `rows`. Everything past `.where()` is told apart by CHAIN SHAPE and,
       // for a full-row `select()`, by the status the condition asks for:
-      // `ready` is the auto-claim sweep's own query, `claimed` its queued
-      // rows, anything else the read-back's trackedNonTerminal query. Every
+      // `ready` is the start sweep's own query, anything else the read-back's
+      // trackedNonTerminal query. Every
       // readyTasks row defaults to `issueNumber: null` (dependencyGate's "local
       // task, always clear" case).
       //
@@ -191,10 +187,8 @@ function mockApp(
                 if (projection !== undefined && !("doNextAt" in projection)) return [];
                 if (projection === undefined) {
                   const { params } = new SQLiteSyncDialect().sqlToQuery(cond as SQL);
-                  if (params.length === 1 && params[0] === "claimed") return [];
                   if (params.length !== 1 || params[0] !== "ready") return trackedNonTerminal;
                 }
-                if (projection === undefined) lastReadyTasksWhere = cond;
                 return readyTasks.map((t) => ({
                   projectId: 1,
                   issueNumber: null,
@@ -1113,181 +1107,5 @@ describe("startTaskWatcher", () => {
     vi.advanceTimersByTime(300_000);
     expect(mockListLabeledIssues).not.toHaveBeenCalled();
     vi.useRealTimers();
-  });
-
-  describe("auto-claim (6.2/#215)", () => {
-    it("claims every ready task via task-claim.ts's shared orchestration, auto: true", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      const readyTasks = [{ id: 10 }, { id: 11 }];
-      const app = mockApp([], [], [], readyTasks);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 10, {
-        auto: true,
-        overlapCheckedAt: expect.any(Date),
-      });
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 11, {
-        auto: true,
-        overlapCheckedAt: expect.any(Date),
-      });
-
-      cleanup();
-      vi.useRealTimers();
-    });
-
-    it("does not auto-claim a task held until a future rate-limit reset (#2940)", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      vi.useFakeTimers();
-      const future = new Date(Date.now() + 60 * 60 * 1000);
-      const past = new Date(Date.now() - 60 * 60 * 1000);
-      const readyTasks = [
-        { id: 70, rateLimitUntil: future },
-        { id: 71, rateLimitUntil: null },
-        { id: 72, rateLimitUntil: past },
-      ];
-      const app = mockApp([], [], [], readyTasks);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(mockEnqueueTask).not.toHaveBeenCalledWith(app, 70, {
-        auto: true,
-        overlapCheckedAt: expect.any(Date),
-      });
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 71, {
-        auto: true,
-        overlapCheckedAt: expect.any(Date),
-      });
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 72, {
-        auto: true,
-        overlapCheckedAt: expect.any(Date),
-      });
-
-      cleanup();
-      vi.useRealTimers();
-    });
-
-    it("only selects unarchived ready tasks — an archived one must never be auto-claimed", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      const app = mockApp([], [], [], [{ id: 12 }]);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      const sqlText = new SQLiteSyncDialect().sqlToQuery(lastReadyTasksWhere as SQL).sql;
-      expect(sqlText).toContain('"archived_at" is null');
-      expect(sqlText).toContain('"status"');
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 12, {
-        auto: true,
-        overlapCheckedAt: expect.any(Date),
-      });
-
-      cleanup();
-      vi.useRealTimers();
-    });
-
-    it("runs even when no GitHub token is configured — a local task needs no GitHub connection", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      const readyTasks = [{ id: 20 }];
-      const app = mockApp([], [], [], readyTasks);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(mockEnqueueTask).toHaveBeenCalledWith(app, 20, {
-        auto: true,
-        overlapCheckedAt: expect.any(Date),
-      });
-
-      cleanup();
-      vi.useRealTimers();
-    });
-
-    it("skips entirely when settings.taskMaster.autoClaimPaused is true", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      mockGetStoredSettings.mockReturnValue({
-        taskMaster: {
-          autoClaimPaused: true,
-          enabled: "inherit",
-          maxConcurrent: -1,
-          budgetMinutes: -1,
-          progressCommentMinutes: -1,
-        },
-      });
-      const readyTasks = [{ id: 30 }];
-      const app = mockApp([], [], [], readyTasks);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(mockEnqueueTask).not.toHaveBeenCalled();
-
-      cleanup();
-      vi.useRealTimers();
-    });
-
-    it("logs an enqueue failure outcome at warn", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      mockEnqueueTask.mockResolvedValue({ ok: false, reason: "no-seed-channel" });
-      const readyTasks = [{ id: 41 }];
-      const app = mockApp([], [], [], readyTasks);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(app.log.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ taskId: 41, reason: "no-seed-channel" }),
-        expect.stringContaining("auto-claim"),
-      );
-
-      cleanup();
-      vi.useRealTimers();
-    });
-
-    it("logs an unknown Priority: value at warn", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      mockEnqueueTask.mockResolvedValue({ ok: true });
-      const app = mockApp([], [], [], [{ id: 42, body: "Priority: urgent" }]);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(app.log.warn).toHaveBeenCalledWith(
-        { taskId: 42, priority: "urgent" },
-        expect.stringContaining("Priority:"),
-      );
-
-      cleanup();
-      vi.useRealTimers();
-    });
-
-    it("isolates an enqueueTask rejection on one task so a sibling still gets attempted", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      mockEnqueueTask.mockRejectedValueOnce(new Error("boom")).mockResolvedValueOnce({ ok: true });
-      const readyTasks = [{ id: 50 }, { id: 51 }];
-      const app = mockApp([], [], [], readyTasks);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(mockEnqueueTask).toHaveBeenCalledTimes(2);
-      expect(app.log.error).toHaveBeenCalledWith(
-        expect.objectContaining({ taskId: 50 }),
-        expect.stringContaining("threw unexpectedly"),
-      );
-
-      cleanup();
-      vi.useRealTimers();
-    });
   });
 });

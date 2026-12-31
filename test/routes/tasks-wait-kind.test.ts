@@ -35,29 +35,31 @@ const quota = quotaHoldDetail({
   since: new Date(),
   resetAt: inAnHour,
 });
-const claimed = (failureReason: string | null) => ({ status: "claimed" as const, failureReason });
+const queued = (failureReason: string | null) => ({
+  status: "ready" as const,
+  queuedAt: new Date(),
+  failureReason,
+});
 
 const CASES = [
-  ["blocker", "ready with a blocker", { status: "ready", ...open }],
-  ["blocker", "claimed with a blocker", { ...claimed("Waiting for #12 to close"), ...open }],
-  ["blocker-check", "ready, unchecked", { status: "ready", ...unchecked }],
-  ["blocker-check", "claimed, unchecked", { ...claimed(null), ...unchecked }],
-  ["slot", "no reason (global cap)", claimed(null)],
-  ["slot", "a full host", claimed(workerSlotWaitDetail(["build-1"]))],
-  ["slot", "the review limit", claimed(reviewCapDetail(2, 2))],
-  ["slot", "a full project", claimed(PROJECT_SLOT_WAIT_DETAIL)],
-  ["slot", "a blocker hold whose blocker closed", claimed("Waiting for #12 to close")],
-  ["limit", "a quota hold", claimed(quota)],
+  ["blocker", "with a blocker", { status: "ready", ...open }],
+  ["blocker-check", "unchecked", { status: "ready", ...unchecked }],
+  ["slot", "no reason (global cap)", queued(null)],
+  ["slot", "a full host", queued(workerSlotWaitDetail(["build-1"]))],
+  ["slot", "the review limit", queued(reviewCapDetail(2, 2))],
+  ["slot", "a full project", queued(PROJECT_SLOT_WAIT_DETAIL)],
+  ["slot", "a blocker hold whose blocker closed", queued("Waiting for #12 to close")],
+  ["limit", "a quota hold", queued(quota)],
   ["limit", "a rate-limit park", { status: "ready", rateLimitUntil: inAnHour }],
-  ["limit", "the park reason", claimed(RATE_LIMIT_PARK_REASON)],
-  ["other", "Codex trust", claimed(CODEX_TRUST_HOLD_DETAIL)],
-  ["other", "a part held for its feature build", claimed(`${FEATURE_HOLD_PREFIX}7`)],
-  ["other", "a planned epic", claimed("Planned feature build: use Build as one feature")],
-  ["other", "a checkout being prepared", claimed(describePreparing("build-1"))],
-  ["other", "a failed attempt", claimed("worktree creation failed")],
+  ["slot", "the park reason", queued(RATE_LIMIT_PARK_REASON)],
+  ["other", "Codex trust", queued(CODEX_TRUST_HOLD_DETAIL)],
+  ["other", "a part held for its feature build", queued(`${FEATURE_HOLD_PREFIX}7`)],
+  ["other", "a planned epic", queued("Planned feature build: use Build as one feature")],
+  ["other", "a checkout being prepared", queued(describePreparing("build-1"))],
+  ["other", "a failed attempt", queued("worktree creation failed")],
   [null, "a ready task that can start", { status: "ready" }],
   [
-    null,
+    "slot",
     "a past rate-limit reset",
     {
       status: "ready",
@@ -96,6 +98,21 @@ describe("tasks route: waitKind", () => {
 
     const one = await GET(app, `/api/tasks/${ids[0]}`);
     expect(one.json()).toMatchObject({ waitKind: "blocker" });
+    await app.close();
+  });
+
+  it("reads an automatically queued task as waiting for a slot when all are taken", async () => {
+    const app = await buildTestApp();
+    const config = app.config as {
+      MULLION_TASK_MASTER_ENABLED: boolean;
+      MULLION_TASK_MAX_CONCURRENT: number;
+    };
+    config.MULLION_TASK_MASTER_ENABLED = true;
+    config.MULLION_TASK_MAX_CONCURRENT = 0;
+    const projectId = await createTaskProject(app, "/tmp/demo-wait-full", "demo-wait-full");
+    const { id } = await insertTaskRow(app, { projectId, title: "t", status: "ready" });
+
+    expect((await GET(app, `/api/tasks/${id}`)).json()).toMatchObject({ waitKind: "slot" });
     await app.close();
   });
 });

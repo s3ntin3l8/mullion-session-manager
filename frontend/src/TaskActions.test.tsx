@@ -180,7 +180,16 @@ describe("TaskActions' Start fresh on a waiting retry", () => {
   });
 
   it("offers it, saying that the commits stay on the host it waits for", () => {
-    render(<TaskActions task={makeTask({ id: 7, status: "claimed", retryHostId: "macbook" })} />);
+    render(
+      <TaskActions
+        task={makeTask({
+          id: 7,
+          status: "ready",
+          queuedAt: "2026-01-01T00:00:00.000Z",
+          retryHostId: "macbook",
+        })}
+      />,
+    );
     expect(screen.getByRole("button", { name: "Start fresh" })).toBeInTheDocument();
     expect(screen.getByText(/commits stay there/)).toBeInTheDocument();
   });
@@ -188,20 +197,42 @@ describe("TaskActions' Start fresh on a waiting retry", () => {
   it("starts the task fresh when clicked", async () => {
     const user = userEvent.setup();
     startFreshTask.mockResolvedValue(undefined);
-    render(<TaskActions task={makeTask({ id: 7, status: "claimed", retryHostId: "macbook" })} />);
+    render(
+      <TaskActions
+        task={makeTask({
+          id: 7,
+          status: "ready",
+          queuedAt: "2026-01-01T00:00:00.000Z",
+          retryHostId: "macbook",
+        })}
+      />,
+    );
     await user.click(screen.getByRole("button", { name: "Start fresh" }));
     expect(startFreshTask).toHaveBeenCalledWith(7);
   });
 
   it("is not offered for a task that is not waiting for a host", () => {
-    render(<TaskActions task={makeTask({ id: 7, status: "claimed" })} />);
+    render(
+      <TaskActions
+        task={makeTask({ id: 7, status: "ready", queuedAt: "2026-01-01T00:00:00.000Z" })}
+      />,
+    );
     expect(screen.queryByRole("button", { name: "Start fresh" })).toBeNull();
   });
 
   it("reports the API's own reason and re-enables the button", async () => {
     const user = userEvent.setup();
     startFreshTask.mockRejectedValueOnce(new ApiError("This task is not waiting for a host", 409));
-    render(<TaskActions task={makeTask({ id: 7, status: "claimed", retryHostId: "macbook" })} />);
+    render(
+      <TaskActions
+        task={makeTask({
+          id: 7,
+          status: "ready",
+          queuedAt: "2026-01-01T00:00:00.000Z",
+          retryHostId: "macbook",
+        })}
+      />,
+    );
     await user.click(screen.getByRole("button", { name: "Start fresh" }));
     expect(await screen.findByText(/not waiting for a host/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start fresh" })).not.toBeDisabled();
@@ -210,7 +241,16 @@ describe("TaskActions' Start fresh on a waiting retry", () => {
   it("falls back to a generic message when the failure is not an API error", async () => {
     const user = userEvent.setup();
     startFreshTask.mockRejectedValueOnce(new Error("network down"));
-    render(<TaskActions task={makeTask({ id: 7, status: "claimed", retryHostId: "macbook" })} />);
+    render(
+      <TaskActions
+        task={makeTask({
+          id: 7,
+          status: "ready",
+          queuedAt: "2026-01-01T00:00:00.000Z",
+          retryHostId: "macbook",
+        })}
+      />,
+    );
     await user.click(screen.getByRole("button", { name: "Start fresh" }));
     expect(await screen.findByText("Failed to start the task fresh")).toBeInTheDocument();
   });

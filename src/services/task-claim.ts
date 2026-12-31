@@ -1,97 +1,36 @@
+// Claiming: a person's "start this task". It only sets the mark on the `ready`
+// row (`queuedAt`); the sweep (task-dispatch.ts) starts the worker when it can.
 import { and, eq, isNull } from "drizzle-orm";
-import { proposalBlocksRun } from "./task-proposal.js";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
-// createSessionRecord/withLiveStatus are pure business logic, filed under
-// services/ (session-lifecycle.ts/session-live-info.ts) precisely so a
-// service can reuse them directly rather than reaching into routes/ — see
-// those files' own doc comments for the createSessionRecord/killSession and
-// buildLiveInfo/withLiveInfo/withLiveStatus split.
+import { proposalBlocksRun } from "./task-proposal.js";
 import { featureBuildHold } from "./task-feature-hold.js";
-import { modelFamily, resolveTaskModelPatch } from "./task-model-patch.js";
-
-// Re-exported: task-dispatch.ts (the give-up) and task-retry.ts (the
-// no-branch refusal) call it through task-claim.ts's own surface.
-export { failQueuedTask } from "./task-queue-fail.js";
-import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
-import { abandonedBranchNames, abandonedBranchesOf } from "../shared/abandoned-branches.js";
-import { recordTaskTransition } from "./task-state.js";
-import {
-  resolveAgentCommand,
-  commandSupportsSeed,
-  workerAgentPinned,
-} from "./task-agent-resolve.js";
-import { CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
-export { CODEX_TRUST_HOLD_DETAIL };
-import { syncTaskTransition } from "./task-github-sync.js";
+import { agentChangeModelClears } from "./task-model-patch.js";
+import { resolveAgentCommand } from "./task-agent-resolve.js";
 import { resolveQuarantinedTaskTarget } from "./task-runway-hold.js";
-import { nextBoardOrder } from "./task-store.js";
-import { placeInColumn } from "./task-queue-place.js";
+import { broadcastTaskEvent } from "./task-events.js";
+import { requestStart } from "./task-claim-request.js";
 
-export type EnqueueTaskOutcome =
-  // `queueNotice` says why the task did not land at `beforeTaskId`.
-  | { ok: true; task: typeof tasks.$inferSelect; queueNotice: string | null }
+export type ClaimTaskOutcome =
+  | { ok: true; task: typeof tasks.$inferSelect }
   | {
       ok: false;
-      reason: "not-found" | "not-ready" | "archived" | "no-seed-channel" | "feature-held";
+      reason: "not-found" | "not-ready" | "archived" | "feature-held";
       detail?: string;
     };
 
 /**
- * Task-claim queueing (rate-limit-storm fix) — `claimTask` used to reserve
- * (cap-check + status flip) and spawn (worktree + session) as one atomic
- * unit, which meant a claim past capacity had to be REJECTED with a 429:
- * there was no state that meant "accepted, but not started yet." Splitting
- * that into `enqueueTask` (this function) and `dispatchClaimedTask` (below)
- * makes "claimed" that state — every manual claim now succeeds
- * unconditionally and waits for `dispatchClaimedTask` to actually spawn it,
- * called either by task-dispatch.ts's opportunistic hook (fires off
- * task-state.ts's recordTaskTransition, see there) or its periodic sweep
- * off the task-watcher tick.
- *
- * `auto` still distinguishes a human clicking Claim from the watcher's
- * autonomous sweep for exactly one thing: a manual claim still queues even
- * when the resolved agent has no seed-delivery channel (the human is
- * present and can paste the prompt in themselves once it starts), but an
- * autonomous claim refuses to even queue rather than eventually spawning an
- * agent with silently no instructions at all.
- *
- * `agent`/`reviewAgent` overrides are persisted onto the row HERE, at
- * enqueue time — not held in a closure until dispatch, which may run in an
- * entirely separate call (a different tick, possibly after a process
- * restart). `dispatchClaimedTask` reads them back off the row exactly the
- * way this function used to read `opts.agent ?? task.agent` at call time.
- *
- * `worktreePath`/`branchName` are stamped here too, before anything is
- * created on disk (independent review, PR #476, predating the queue split)
- * — `task-worktree-sweep.ts`'s orphan sweep computes "orphan" in part as
- * "on disk, but not referenced by any non-terminal task's `worktreePath`,"
- * so a task must be DB-visibly claimed with its future path already
- * recorded before that path exists, not after. The queue makes this
- * predicted-but-not-yet-real window last far longer than before (a task can
- * now sit "claimed" for the queue's entire depth, not just the time it
- * takes to spawn) — safe only because the sweep's still-needed rule already
- * includes "claimed".
+ * A claim is never refused for a full queue, a quarantined agent or one with no
+ * seed channel: a person is present. Only the auto-claim sweep skips those.
+ * `agent`/`reviewAgent` overrides are stored on the row for the start to read.
  */
-export async function enqueueTask(
+export async function claimTask(
   app: FastifyInstance,
   taskId: number,
-  opts: {
-    auto: boolean;
-    agent?: string | null;
-    reviewAgent?: string | null;
-    /** Queue directly before this task, while it is still `claimed`. */
-    beforeTaskId?: number | null;
-    /**
-     * #4567 — when auto-claim read who holds which file. A resume is queued as
-     * of then, so a task that started since is one it still waits for.
-     */
-    overlapCheckedAt?: Date;
-  },
-): Promise<EnqueueTaskOutcome> {
+  opts: { agent?: string | null; reviewAgent?: string | null } = {},
+): Promise<ClaimTaskOutcome> {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   if (!task) return { ok: false, reason: "not-found" };
-
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-found" };
 
@@ -104,40 +43,18 @@ export async function enqueueTask(
       detail: "Task was filed by Mullion and needs a human Approve before it can run",
     };
   }
-
-  // An archived task is off the board for good (a merged-away project's
-  // superseded copy, say) — claiming it would start a duplicate worker. A
-  // human's explicit Claim of an archived task that no merge superseded is the
-  // exception: it un-archives it (the reservation below clears archivedAt).
-  const unarchiveOnClaim = opts.auto !== true && task.supersededAt === null;
-  if (task.archivedAt && !unarchiveOnClaim) {
+  // An archived task that no merge superseded is un-archived by a claim.
+  if (task.archivedAt && task.supersededAt !== null) {
     return { ok: false, reason: "archived", detail: "Task is archived and cannot be claimed" };
   }
 
-  const effectiveAgent = opts.agent !== undefined ? opts.agent : task.agent;
-  // Issue #2491 — an agent change made through this path bypasses the PATCH
-  // route, so drop a task-level model the new agent family cannot take here.
-  const agentChangeModelPatch = agentChangeModelClears(app, task, project, opts);
-
   const command = resolveAgentCommand(app, {
-    taskAgent: effectiveAgent,
+    taskAgent: opts.agent !== undefined ? opts.agent : task.agent,
     issueBody: task.body,
     projectDefaultAgent: project.defaultAgent,
   });
-  const seedCapable = commandSupportsSeed(command);
-  if (!seedCapable && opts.auto) {
-    return {
-      ok: false,
-      reason: "no-seed-channel",
-      detail: `The resolved agent (${command}) can't receive an initial prompt — refusing to auto-claim with no instructions. Claim manually instead.`,
-    };
-  }
-
-  // Issue #29 — a MANUAL claim of an agent whose provider is out of quota is
-  // not refused: a human is present, and may know the quota recovered. It is
-  // logged instead. (Auto-claim asks task-start-check.ts.) Issue #2054 — for
-  // opencode the model's provider is checked alongside the bare agent.
-  const heldBy = opts.auto ? null : resolveQuarantinedTaskTarget(app, command, task);
+  // Issue #29 — a human may know the quota recovered: logged, not refused.
+  const heldBy = resolveQuarantinedTaskTarget(app, command, task);
   if (heldBy !== null) {
     app.log.warn(
       { agent: heldBy.target, reason: heldBy.reason },
@@ -145,179 +62,47 @@ export async function enqueueTask(
     );
   }
 
-  // Derive the branch name through deriveTaskBranchName (git-worktree.ts)
-  // so the shape is owned in one place. The id is in the name for
-  // uniqueness (issueNumber is nullable — every local task shares NULL),
-  // and the title-slug makes the branch self-describing in `git branch`
-  // and on the GitHub PR header. Frozen at claim time — title edits after
-  // claim do NOT rename the branch.
-  //
-  // Issue #3229 — a task whose "Start fresh" abandoned a branch gets a name
-  // of its own (an `-attempt-<n>` suffix): the abandoned branch keeps the
-  // commits on the host it was left on, and this claim must not land on the
-  // same name — the claim's orphan-clear would delete that branch, and the
-  // only copy of the worker's commits with it.
-  const branchName = deriveTaskBranchName(task, {
-    avoid: abandonedBranchNames(abandonedBranchesOf(task)),
-  });
-  const predictedWorktreePath = deriveWorktreePath(project.cwd, branchName);
+  const patch: Partial<typeof tasks.$inferInsert> = {
+    queuedAt: new Date(),
+    rateLimitUntil: null,
+    rateLimitMessage: null,
+    failureReason: null,
+    archivedAt: null,
+    dispatchFailingSince: null,
+    dispatchHeld: false,
+    ...agentChangeModelClears(app, task, project, opts),
+  };
+  if (opts.agent !== undefined) patch.agent = opts.agent;
+  if (opts.reviewAgent !== undefined) patch.reviewAgent = opts.reviewAgent;
 
-  let queueNotice: string | null = null;
-  const reserved = app.db.transaction((tx) => {
+  const refused = app.db.transaction((tx): ClaimTaskOutcome | null => {
     const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
-    if (current?.archivedAt && !unarchiveOnClaim)
-      return { reserved: false as const, archived: true as const };
-    if (!current || current.status !== "ready") {
-      return { reserved: false as const, currentStatus: current?.status };
+    if (current?.status !== "ready" || current.queuedAt !== null) {
+      const detail =
+        current?.status === "ready"
+          ? "Task is already queued"
+          : `Task is not ready (status: ${current?.status ?? "unknown"})`;
+      return { ok: false, reason: "not-ready", detail };
     }
-    // #4619 — inside the reservation, so a feature build that starts alongside
-    // either sees this claim or is seen by it.
     const featureHeld = featureBuildHold(tx, current);
-    if (featureHeld !== null) return { reserved: false as const, featureHeld };
-    const keptBranch = current.resumeQueued === true ? current.branchName : null;
-    const patch: Partial<typeof tasks.$inferInsert> = {
-      status: "claimed",
-      // Back of the queue, so nothing already waiting is overtaken. Auto-claim
-      // walks "ready" top-down, which keeps the order between those it takes.
-      // Only a drop on the board (`beforeTaskId`) asks for another place.
-      boardOrder: nextBoardOrder(tx, "claimed"),
-      queuedAt: (keptBranch !== null && opts.overlapCheckedAt) || new Date(),
-      resumeQueued: keptBranch !== null,
-      worktreePath: keptBranch !== null ? current.worktreePath : predictedWorktreePath,
-      branchName: keptBranch ?? branchName,
-      rateLimitUntil: null,
-      rateLimitMessage: null,
-      failureReason: null,
-      archivedAt: null,
-      dispatchFailingSince: null,
-      dispatchHeld: false,
-      // Issue #3194 — a fresh claim is not waiting for any host: the markers
-      // that exempt a waiting retry from the 6-hour give-up (and that offer
-      // "Start fresh") are dropped here, so a row that somehow carried them
-      // into a new claim cannot ride them into a second wait.
-      retryHostId: null,
-      retryStrandedOnHost: false,
-      // #3809 — a kept branch is a park's resume, and keeps the interrupted
-      // round's seed for dispatchQueuedRetry. A fresh claim is a new spell:
-      // a marker left on the row must not ride into it.
-      ...(keptBranch === null ? { resumeSeedPrompt: null } : {}),
-    };
-    if (opts.agent !== undefined) patch.agent = opts.agent;
-    if (opts.reviewAgent !== undefined) patch.reviewAgent = opts.reviewAgent;
-    Object.assign(patch, agentChangeModelPatch);
+    if (featureHeld !== null) return { ok: false, reason: "feature-held", detail: featureHeld };
     tx.update(tasks)
       .set(patch)
-      .where(
-        and(
-          eq(tasks.id, taskId),
-          eq(tasks.status, "ready"),
-          ...(unarchiveOnClaim ? [] : [isNull(tasks.archivedAt)]),
-        ),
-      )
+      .where(and(eq(tasks.id, taskId), eq(tasks.status, "ready"), isNull(tasks.sessionId)))
       .run();
-    // After the status write, which clears the flag. A target that has left
-    // the queue leaves the task at the back.
-    if (opts.beforeTaskId != null) {
-      const target = { beforeTaskId: opts.beforeTaskId };
-      queueNotice = placeInColumn(tx, taskId, "claimed", target)?.notice ?? null;
-    }
-    return { reserved: true as const };
+    return null;
   });
+  if (refused) return refused;
 
-  if (!reserved.reserved) {
-    // Archived between the pre-check above and this transaction.
-    if ("archived" in reserved) {
-      return { ok: false, reason: "archived", detail: "Task is archived and cannot be claimed" };
-    }
-    if ("featureHeld" in reserved) {
-      return { ok: false, reason: "feature-held", detail: reserved.featureHeld };
-    }
-    return {
-      ok: false,
-      reason: "not-ready",
-      detail: `Task is not ready (status: ${reserved.currentStatus ?? "unknown"})`,
-    };
-  }
-
-  const [queuedRow] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
-  recordTaskTransition(app, {
-    taskId,
-    projectId: project.id,
-    from: "ready",
-    to: "claimed",
-    via: opts.auto ? "auto-claim-queue" : "claim-queue",
-    context: { auto: opts.auto },
-  });
-
-  // Fire-and-forget, same reasoning as the old claimTask's own sync call
-  // (still below, on dispatchClaimedTask's success — this is the "claimed"
-  // half only). No sessionId/worktreePath/agentCommand yet — those don't
-  // exist until dispatch.
-  void syncTaskTransition(app, { ...task, status: "claimed" }, project, "claimed");
-
-  return { ok: true, task: queuedRow, queueNotice };
+  broadcastTaskEvent({ taskId, projectId: project.id, kind: "queue", ts: Date.now() });
+  requestStart(app);
+  const [row] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
+  return { ok: true, task: row };
 }
 
-export { capDetail, TASK_LAUNCH_NEEDS, type DispatchTaskOutcome } from "./task-claim-types.js";
-export { dispatchClaimedTask } from "./task-claim-dispatch.js";
-export { dispatchQueuedRetry } from "./task-claim-retry.js";
-
 /**
- * #2292 — the refusal a Retry returns for a task copy that a project merge
- * superseded. It is a 409 from `POST /api/tasks/:id/retry` (routes/tasks.ts
- * maps the outcome reason).
- *
- * It has to explain WHY, because the row on the board looks like any other
- * `failed` task: without this, "Retry did nothing" reads like a bug.
- *
- * It lives HERE, not beside the merge's own wording (task-supersede.ts):
- * `enqueueRetry` (task-retry.ts), which returns it, already fans out to a
- * long list of modules, and an import added only for one string would widen
- * that coupling for no reason.
+ * #2292 — the 409 a Retry returns for a task copy that a project merge
+ * superseded. It has to explain why, or "Retry did nothing" reads like a bug.
  */
 export const SUPERSEDED_RETRY_DETAIL =
   "This task's copy was superseded by a project merge — another task now owns the issue, so retrying it would start a duplicate worker.";
-
-// Issue #2491 — the task-level model columns a claim/retry-time agent change
-// must clear (an opencode `provider/model` does not fit a codex worker).
-// Two triggers: an explicit agent/reviewAgent in `opts` (the PATCH route's
-// family rule), and a worker family that no longer matches the one the task
-// last ran under (`task.agentCommand`) — e.g. the project default agent
-// changed between a failure and a bare retry. An unknown project fails open.
-// Only agent fields are passed to the resolver, so its `{ error }` arm is
-// unreachable here and is treated as "nothing to clear".
-export function agentChangeModelClears(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-  project: typeof projects.$inferSelect,
-  opts: { agent?: string | null; reviewAgent?: string | null },
-): Partial<typeof tasks.$inferInsert> {
-  const patch: Partial<typeof tasks.$inferInsert> = {};
-  if (opts.agent !== undefined || opts.reviewAgent !== undefined) {
-    const resolved = resolveTaskModelPatch(app, task, project, {
-      agent: opts.agent,
-      reviewAgent: opts.reviewAgent,
-    });
-    if ("patch" in resolved) Object.assign(patch, resolved.patch);
-  }
-  // Drift only happens when no explicit agent pins the worker: a pinned agent
-  // means the stored override was validated against it (the PATCH route), so
-  // `agentCommand` (the LAST run's worker) being stale must not wipe it.
-  const effectiveAgent = opts.agent !== undefined ? opts.agent : task.agent;
-  if (
-    task.agentCommand !== null &&
-    (task.modelOverride || task.smallModelOverride) &&
-    !workerAgentPinned(effectiveAgent)
-  ) {
-    const next = resolveAgentCommand(app, {
-      taskAgent: effectiveAgent,
-      issueBody: task.body,
-      projectDefaultAgent: project.defaultAgent,
-    });
-    if (modelFamily(next) !== modelFamily(task.agentCommand)) {
-      if (task.modelOverride) patch.modelOverride = null;
-      if (task.smallModelOverride) patch.smallModelOverride = null;
-    }
-  }
-  return patch;
-}

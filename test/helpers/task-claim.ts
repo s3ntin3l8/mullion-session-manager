@@ -1,4 +1,6 @@
 import { vi } from "vitest";
+import { eq } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
 import type { SessionBackend } from "../../src/services/session-backend.js";
 import { nullTaskFileReads } from "./null-task-file-reads.js";
 import { inertBranchOps } from "./inert-branch-ops.js";
@@ -74,3 +76,25 @@ export function fakeSessionBackend(overrides: Partial<SessionBackend>): SessionB
 
 // The one-commit fixture repo; the shared copy lives in git-fixture-repo.ts.
 export { fixtureGit as git, createGitRepo } from "./git-fixture-repo.js";
+
+type StartAgents = { agent?: string | null; reviewAgent?: string | null };
+
+/** A person's start without `claimTask`'s own sweep, so the test can dispatch
+ * the task itself and read the outcome. */
+export async function markStart(app: FastifyInstance, taskId: number, opts: StartAgents = {}) {
+  const { tasks } = await import("../../src/db/schema.js");
+  app.db
+    .update(tasks)
+    .set({
+      queuedAt: new Date(),
+      rateLimitUntil: null,
+      failureReason: null,
+      dispatchFailingSince: null,
+      dispatchHeld: false,
+      ...(opts.agent !== undefined ? { agent: opts.agent } : {}),
+      ...(opts.reviewAgent !== undefined ? { reviewAgent: opts.reviewAgent } : {}),
+    })
+    .where(eq(tasks.id, taskId))
+    .run();
+  return { ok: true as const };
+}

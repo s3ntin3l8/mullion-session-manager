@@ -212,7 +212,7 @@ describe("tasks.retry/start/close/archive/unarchive control-socket ops (#3173)",
     });
   });
 
-  it("tasks.retry moves a failed task with branchName to claimed and syncs the GitHub label", async () => {
+  it("tasks.retry queues a failed task with branchName in Ready", async () => {
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
     app = await buildTestApp();
     await app.ready();
@@ -237,14 +237,8 @@ describe("tasks.retry/start/close/archive/unarchive control-socket ops (#3173)",
       id: 1,
       ok: true,
       status: 202,
-      result: { id: task.id, status: "claimed" },
+      result: { id: task.id, status: "ready", resumeQueued: true },
     });
-    expect(mockSyncTaskTransition).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ id: task.id }),
-      expect.objectContaining({ id: projectId }),
-      "claimed",
-    );
   });
 
   it("tasks.retry refuses a non-failed transition with 409 and carries the route message", async () => {
@@ -299,7 +293,7 @@ describe("tasks.retry/start/close/archive/unarchive control-socket ops (#3173)",
       id: 1,
       ok: true,
       status: 202,
-      result: { id: readyTask.id, status: "claimed" },
+      result: { id: readyTask.id, status: "ready", queuedAt: expect.anything() },
     });
 
     await dispatch(app, conn, { id: 2, op: "tasks.start", body: { taskId: doneTask.id } });

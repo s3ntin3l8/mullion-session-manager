@@ -107,7 +107,7 @@ describe("recovery of a dispatch the server stopped in (#4408)", () => {
         issueNumber: 1,
         title: "t",
         body: "do it",
-        status: "claimed",
+        status: "ready",
         queuedAt: new Date(),
         ...values,
       })
@@ -262,7 +262,7 @@ describe("recovery of a dispatch the server stopped in (#4408)", () => {
     expect(row(id).status).toBe("in_progress");
 
     await retryStrandedDispatches(app!);
-    expect(row(id).status).toBe("claimed");
+    expect(row(id).status).toBe("ready");
   });
 
   it("ends the unlinked worker before the task is dispatched again", async () => {

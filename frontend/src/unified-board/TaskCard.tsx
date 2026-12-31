@@ -1,3 +1,4 @@
+import { isQueued } from "../taskActionRules.js";
 import { useRef, useState } from "react";
 import type { CSSProperties, DragEvent, MouseEvent } from "react";
 import { useDashboardStore } from "../store/index.js";
@@ -48,6 +49,7 @@ import { roundLabel } from "../lib/roundLabels.js";
 import { reviewProviderLimitText } from "./reviewProviderLimit.js";
 import {
   isFileOverlapHeld,
+  rateLimitParkPhase,
   isQuotaExhausted,
   quotaExhaustedText,
   rateLimitParkStripText,
@@ -354,7 +356,6 @@ export function TaskCard({
       data-task-id={task.id}
       // Read by dropPlacement.ts.
       data-proposed={isProposal ? "" : undefined}
-      data-running={task.status === "in_progress" ? "" : undefined}
       draggable={!selecting && !isProposal && task.status !== "in_progress"}
       onDragStart={onDragStart}
       onPointerDown={hold.onPointerDown}
@@ -734,8 +735,9 @@ export function TaskCard({
           {task.aheadHoldNote}
         </div>
       )}
-      {task.status === "claimed" &&
+      {task.status === "ready" &&
         task.failureReason &&
+        !rateLimitParkPhase(task) &&
         !isFileOverlapHeld(task) &&
         !isFeatureHeld(task) && (
           <div className="task-card-dispatch-reason" title={task.failureReason}>
@@ -979,11 +981,8 @@ export function TaskCard({
       {task.status === "ready" && !taskMasterEnabled && (
         <div className="task-card-hint">Claiming is disabled — Task Master is off</div>
       )}
-      {/* Task-claim queueing (rate-limit-storm fix) — a queued card renders
-          with no session strip above (sessionId is null until dispatch),
-          which otherwise looks identical to a genuinely stuck claimed task
-          whose session was reaped. This is the "waiting for a slot" tell,
-          following the same hint pattern as the ready/disabled case above.
+      {/* The "waiting for a slot" tell of a queued card, following the same hint
+          pattern as the ready/disabled case above.
 
           Issue #3194 — the hint is for a task that is genuinely QUEUED, so
           it is suppressed as soon as the card has something more to say:
@@ -992,13 +991,9 @@ export function TaskCard({
           (whose "Not dispatched yet: …" notice above already says why it
           has not started — the two together read as two contradictory
           statements about the same card). */}
-      {task.status === "claimed" &&
-        task.sessionId === null &&
-        !task.retryHostId &&
-        !task.failureReason &&
-        !isFeatureHeld(task) && (
-          <div className="task-card-hint task-card-queued">Queued — waiting for a free slot</div>
-        )}
+      {isQueued(task) && !task.retryHostId && !task.failureReason && !isFeatureHeld(task) && (
+        <div className="task-card-hint task-card-queued">Queued — waiting for a free slot</div>
+      )}
       {/* #3194 — a retry waiting for its ORIGINAL host: the card offers
           "Start fresh" for ANY wait for that host, because the operator is
           the only one who can abandon the preserved branch (it stays on that
@@ -1054,7 +1049,7 @@ export function TaskCard({
           {proposalError}
         </div>
       )}
-      {task.status === "claimed" && Boolean(task.retryHostId) && (
+      {task.status === "ready" && Boolean(task.retryHostId) && (
         <button
           type="button"
           className="task-card-hint task-card-start-fresh"

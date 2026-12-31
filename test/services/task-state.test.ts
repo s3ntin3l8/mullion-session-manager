@@ -14,6 +14,7 @@ const LEGAL: [TaskStatus, TaskStatus][] = [
   ["backlog", "failed"],
   ["backlog", "cancelled"],
   ["ready", "claimed"],
+  ["ready", "in_progress"],
   ["ready", "backlog"],
   ["ready", "failed"],
   ["ready", "cancelled"],

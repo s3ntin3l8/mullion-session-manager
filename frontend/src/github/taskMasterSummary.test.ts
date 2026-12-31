@@ -10,7 +10,9 @@ describe("taskBucket", () => {
     expect(taskBucket(t({ status: "ready" }))).toBe("ready");
     expect(taskBucket(t({ status: "in_progress" }))).toBe("running");
     expect(taskBucket(t({ status: "claimed" }))).toBe("running");
-    expect(taskBucket(t({ status: "claimed", failureReason: "host offline" }))).toBe("waiting");
+    expect(
+      taskBucket(t({ status: "ready", resumeQueued: true, failureReason: "host offline" })),
+    ).toBe("waiting");
     expect(taskBucket(t({ status: "reviewing" }))).toBe("reviewing");
     expect(taskBucket(t({ status: "reviewing", approvalState: "awaiting-human" }))).toBe(
       "awaitingApproval",

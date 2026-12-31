@@ -272,45 +272,6 @@ describe("dropping between cards", () => {
     expect(screen.getByText(/Reordering is off/)).toBeInTheDocument();
   });
 
-  describe("In progress", () => {
-    beforeEach(() => {
-      tasks = [
-        makeTask({ id: 1, title: "running", status: "in_progress" }),
-        makeTask({ id: 2, title: "queued-a", status: "claimed", boardOrder: 0 }),
-        makeTask({ id: 3, title: "queued-b", status: "claimed", boardOrder: 1 }),
-        ready(4, "waiting"),
-      ];
-    });
-
-    it("draws the front of the queue at the divider, never among running cards", () => {
-      renderBoard();
-      start("waiting", 4);
-      over(card("running"), 4, "upper");
-      expect(lines()).toEqual([["Queued (top runs next)", "after"]]);
-      over(card("queued-a"), 4, "lower");
-      expect(lines()).toEqual([["queued-b", "before"]]);
-      dropOnHalf(card("queued-b"), drag(4), "lower");
-      expect(claimTask).toHaveBeenCalledExactlyOnceWith(4, { beforeTaskId: null });
-    });
-
-    it("asks nothing when the first queued card is dropped on the running one", () => {
-      renderBoard();
-      start("queued-a", 2);
-      over(card("running"), 2, "lower");
-      expect(lines()).toEqual([]);
-      dropOnHalf(card("running"), drag(2), "lower");
-      expect(placeTask).not.toHaveBeenCalled();
-    });
-
-    it("puts the line under the last running card when nothing is queued", () => {
-      tasks = tasks.filter((t) => t.status !== "claimed");
-      renderBoard();
-      start("waiting", 4);
-      over(card("running"), 4, "upper");
-      expect(lines()).toEqual([["running", "after"]]);
-    });
-  });
-
   it("scrolls a list while a card is dragged near its edge", () => {
     renderBoard();
     start("one", 1);

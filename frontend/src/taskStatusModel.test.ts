@@ -47,7 +47,7 @@ function task(over: Partial<Task> = {}): Task {
     reviewFindings: null,
     approvalState: null,
     autoReturnCapped: false,
-    queuedAt: "q",
+    queuedAt: null,
     claimedAt: "c",
     startedAt: "s",
     reviewingAt: "r",
@@ -78,9 +78,9 @@ describe("taskStatusBadge", () => {
   it("reads blocked, queued, waiting and merged states", () => {
     expect(taskStatusBadge(task({ blockedState: "blocked" })).label).toBe("BLOCKED");
     expect(taskStatusBadge(task()).label).toBe("READY");
-    expect(taskStatusBadge(task({ status: "claimed" })).label).toBe("QUEUED");
-    expect(taskStatusBadge(task({ status: "claimed", sessionId: 3 })).label).toBe("IN PROGRESS");
-    expect(taskStatusBadge(task({ status: "claimed", failureReason: "host offline" })).label).toBe(
+    expect(taskStatusBadge(task({ status: "ready", queuedAt: "q" })).label).toBe("QUEUED");
+    expect(taskStatusBadge(task({ waitKind: "slot" })).label).toBe("QUEUED");
+    expect(taskStatusBadge(task({ status: "ready", failureReason: "host offline" })).label).toBe(
       "WAITING",
     );
     expect(taskStatusBadge(task({ status: "done", mergedAt: "x" })).label).toBe("MERGED");
@@ -95,7 +95,7 @@ describe("taskStatusBadge", () => {
 describe("statusSince", () => {
   it("picks the timestamp of the current status", () => {
     expect(statusSince(task({ status: "reviewing" }))).toBe("r");
-    expect(statusSince(task({ status: "ready" }))).toBe("q");
+    expect(statusSince(task({ status: "ready", queuedAt: "q" }))).toBe("q");
     expect(statusSince(task({ status: "backlog" }))).toBeNull();
   });
 });
@@ -127,11 +127,10 @@ describe("taskNextStep", () => {
     expect(taskNextStep(paced).lead).toBe("Claiming slowed: host load 1.3 per core.");
     expect(taskNextStep(paced, { autoClaimPaused: true }).lead).toMatch(/paused/);
     expect(taskNextStep(paced, { projectAutoClaimOff: true }).lead).toMatch(/off for this project/);
-    expect(taskNextStep(task({ status: "claimed", failureReason: "host offline" })).lead).toBe(
+    expect(taskNextStep(task({ status: "ready", failureReason: "host offline" })).lead).toBe(
       "Waiting: host offline",
     );
-    expect(taskNextStep(task({ status: "claimed" })).lead).toMatch(/free slot/);
-    expect(taskNextStep(task({ status: "claimed", sessionId: 1 })).lead).toMatch(/starting/);
+    expect(taskNextStep(task({ status: "ready", queuedAt: "q" })).lead).toMatch(/free slot/);
     expect(taskNextStep(task({ status: "in_progress" })).lead).toMatch(/working/);
     expect(taskNextStep(task({ status: "reviewing", autoReturnCapped: true })).lead).toMatch(
       /limit/,
@@ -263,26 +262,12 @@ describe("rate-limit park (#2940, #3810)", () => {
   });
 
   it("drops the park once the task was claimed and resumed", () => {
-    const claimed = parked({ status: "claimed", rateLimitUntil: past(), failureReason: null });
+    const claimed = parked({ queuedAt: "q", rateLimitUntil: past(), failureReason: null });
     expect(isRateLimitParked(claimed)).toBe(false);
     expect(rateLimitParkStripText(claimed)).toBeNull();
     expect(taskStatusBadge(claimed).label).toBe("QUEUED");
-    // A claim clears both fields; a lingering park reason on a non-ready row
-    // is still not a park.
+    // A lingering park reason on a non-ready row is still not a park.
     expect(isRateLimitParked(parked({ status: "in_progress" }))).toBe(false);
-    expect(
-      isRateLimitParked(parked({ status: "claimed", failureReason: RATE_LIMIT_PARK_REASON })),
-    ).toBe(false);
-    // Waiting for a slot after a claim: claimed, a dispatch reason, a leftover reset.
-    expect(
-      isRateLimitParked(
-        parked({
-          status: "claimed",
-          failureReason: "could not resolve the base ref on host mac: ECONNREFUSED",
-          rateLimitUntil: past(),
-        }),
-      ),
-    ).toBe(false);
   });
 
   it("does not call a stale reset a park when the reason is no longer the park", () => {
@@ -294,8 +279,8 @@ describe("rate-limit park (#2940, #3810)", () => {
     });
     expect(isRateLimitParked(waiting)).toBe(false);
     expect(rateLimitParkStripText(waiting)).toBeNull();
-    expect(taskStatusBadge(waiting).label).toBe("READY");
-    expect(taskNextStep(waiting).lead).toMatch(/^Queued\. A worker starts it/);
+    expect(taskStatusBadge(waiting).label).toBe("WAITING");
+    expect(taskNextStep(waiting).lead).toMatch(/^Waiting: /);
     expect(isRateLimitParked(parked({ failureReason: null }))).toBe(false);
     expect(isRateLimitParked(parked({ rateLimitUntil: null }))).toBe(false);
     expect(isRateLimitParked(parked({ status: "failed" }))).toBe(false);
@@ -313,7 +298,9 @@ describe("rate-limit park (#2940, #3810)", () => {
     expect(blocked.tail).toMatch(/will not start by itself/);
     expect(blocked.tail).not.toMatch(/Starts automatically/);
     // Already claimed: pause does not stop dispatch, so the copy stays.
-    expect(taskNextStep(task({ status: "claimed" }), paused).lead).toMatch(/free slot/);
+    expect(taskNextStep(task({ status: "ready", queuedAt: "q" }), paused).lead).toMatch(
+      /free slot/,
+    );
   });
 
   it("still promises a parked task's resume while auto-claim is paused (#4184)", () => {

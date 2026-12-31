@@ -1895,8 +1895,8 @@ export const tasks = sqliteTable(
     // path instead of looping.
     postApproveCiFixHeadSha: text("post_approve_ci_fix_head_sha"),
     postApproveCiFixAttempts: integer("post_approve_ci_fix_attempts").notNull().default(0),
-    // A `claimed` row that is a queued RETRY: when a slot frees, the dispatch
-    // sweep resumes the preserved branch instead of cutting a fresh worktree.
+    // The task continues earlier work (retry, park resume): its start resumes
+    // the preserved branch instead of cutting a fresh worktree.
     resumeQueued: integer("resume_queued", { mode: "boolean" }).notNull().default(false),
     // #4408 — which dispatch holds a sessionless `in_progress` reservation.
     // Written by the two reservations (task-claim-dispatch.ts,
@@ -2099,7 +2099,7 @@ export const tasks = sqliteTable(
     // See task-dependencies.ts.
     blockedBy: text("blocked_by"),
     // When blockedBy was last successfully resolved — drives the re-check
-    // TTL in task-watcher.ts's autoClaimReadyTasks (avoids re-fetching
+    // TTL in task-dispatch.ts's sweep (avoids re-fetching
     // blockers on every sweep once webhooks or a recent check already
     // settled them).
     blockedByCheckedAt: integer("blocked_by_checked_at", { mode: "timestamp" }),
@@ -2149,19 +2149,14 @@ export const tasks = sqliteTable(
       .notNull()
       .$defaultFn(() => new Date())
       .$onUpdate(() => new Date()),
-    // The queue-then-dispatch split (rate-limit-storm fix) — stamped the
-    // moment a task enters "claimed" (manual claim/retry unconditionally,
-    // auto-claim only when it believes there's room), i.e. when the task
-    // joins the queue. `claimedAt` below is stamped separately, only once a
-    // worker session actually spawns — so a task that sits queued for hours
-    // isn't force-failed by the budget reaper the instant it starts (that
-    // reaper measures from `claimedAt`, never `queuedAt`). Never cleared
-    // once set; a queued-then-dispatched task keeps this as a lifecycle
-    // audit timestamp distinct from "when did its current spell start."
+    // On a `ready` row: a person started the task (the mark, #4917), so it is
+    // in the queue whatever auto-claim says. A trigger (migration 0214) drops a
+    // stale one. The worker's start keeps it, or stamps it, as a lifecycle
+    // timestamp. The budget reaper measures from `claimedAt`, never this.
     queuedAt: integer("queued_at", { mode: "timestamp" }),
     // Issue #1997/#2006 — when the CURRENT run of failed (or held) dispatch
     // attempts began. Stamped by the first attempt that fails while the task
-    // sits "claimed" and kept by every later one; cleared when a worker
+    // waits and kept by every later one; cleared when a worker
     // spawns and when the task is (re-)enqueued. The dispatcher gives up on a
     // task that has been failing for 6 hours, and the board shows "since".
     // A column, not the dispatcher's in-memory backoff map: a redeploy must
@@ -2245,8 +2240,8 @@ export const tasks = sqliteTable(
     workflowChange: text("workflow_change"),
     workflowApprovedSha: text("workflow_approved_sha"),
     // Stamped at DISPATCH (the reservation transaction that flips
-    // "claimed" -> "in_progress"), not at claim/retry/enqueue time — see
-    // queuedAt above. Null while a task sits queued with no session yet.
+    // "ready" -> "in_progress"), not at claim or retry time. Null while a task
+    // waits with no session yet.
     claimedAt: integer("claimed_at", { mode: "timestamp" }),
     // #4559 — the time used of the current spell's budget, and the last
     // successful check of the worker's host that it was counted up to. Reset

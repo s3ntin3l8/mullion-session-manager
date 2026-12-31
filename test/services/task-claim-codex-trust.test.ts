@@ -38,6 +38,7 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { markStart } from "../helpers/task-claim.js";
 const mockGetCodexHookTrust = vi.fn<() => CodexHookTrust>(() => "trusted");
 vi.mock("../../src/services/hook-adapters/codex-trust.js", () => ({
   getCodexHookTrust: mockGetCodexHookTrust,
@@ -45,8 +46,9 @@ vi.mock("../../src/services/hook-adapters/codex-trust.js", () => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { CODEX_TRUST_HOLD_DETAIL, enqueueTask, dispatchClaimedTask, dispatchQueuedRetry } =
-  await import("../../src/services/task-claim.js");
+const { CODEX_TRUST_HOLD_DETAIL } = await import("../../src/services/task-codex-trust-hold.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
+const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { dispatchQueuedTasks } = await import("../../src/services/task-dispatch.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
@@ -98,7 +100,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
 
     mockGetCodexHookTrust.mockReturnValue("pending");
     const held = await dispatchClaimedTask(app, task.id);
@@ -109,7 +111,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
     });
 
     const [heldRow] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-    expect(heldRow.status).toBe("claimed");
+    expect(heldRow.status).toBe("ready");
     expect(heldRow.sessionId).toBeNull();
     expect(heldRow.failureReason).toBe(CODEX_TRUST_HOLD_DETAIL);
     expect(heldRow.dispatchHeld).toBe(true);
@@ -146,7 +148,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     mockGetCodexHookTrust.mockReturnValue("pending");
 
     const dispatched = await dispatchClaimedTask(app, task.id);
@@ -171,7 +173,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     mockGetCodexHookTrust.mockReturnValue("not-installed");
 
     const dispatched = await dispatchClaimedTask(app, task.id);
@@ -195,7 +197,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     mockGetCodexHookTrust.mockImplementation(() => {
       throw new Error("corrupt config.toml");
     });
@@ -222,7 +224,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
     });
 
     const [heldRow] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-    expect(heldRow.status).toBe("claimed");
+    expect(heldRow.status).toBe("ready");
     expect(heldRow.resumeQueued).toBe(true);
     expect(heldRow.failureReason).toBe(CODEX_TRUST_HOLD_DETAIL);
 
@@ -263,15 +265,15 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, codexTask.id, { auto: false })).ok).toBe(true);
-    expect((await enqueueTask(app, claudeTask.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, codexTask.id)).ok).toBe(true);
+    expect((await markStart(app, claudeTask.id)).ok).toBe(true);
 
     mockGetCodexHookTrust.mockReturnValue("pending");
     await dispatchQueuedTasks(app);
 
     const [codexRow] = app.db.select().from(tasks).where(eq(tasks.id, codexTask.id)).all();
     const [claudeRow] = app.db.select().from(tasks).where(eq(tasks.id, claudeTask.id)).all();
-    expect(codexRow.status).toBe("claimed");
+    expect(codexRow.status).toBe("ready");
     expect(codexRow.failureReason).toBe(CODEX_TRUST_HOLD_DETAIL);
     expect(claudeRow.status).toBe("in_progress");
 
@@ -293,7 +295,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     mockGetCodexHookTrust.mockReturnValue("pending");
     expect((await dispatchClaimedTask(app, task.id)).ok).toBe(false);
 
@@ -369,7 +371,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     mockGetCodexHookTrust.mockReturnValue("pending");
     try {
       const outcome = await dispatchClaimedTask(app, task.id);
@@ -395,7 +397,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
 
     // Seed a 5.5h placement hold before codexTrustHold runs.
     const priorStamp = new Date(Date.now() - 5.5 * 60 * 60 * 1000);
@@ -465,7 +467,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     app.db
       .update(tasks)
       .set({
@@ -505,7 +507,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     const priorStamp = new Date(Date.now() - 5.5 * 60 * 60 * 1000);
     app.db
       .update(tasks)
@@ -548,7 +550,7 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     const priorStamp = new Date(Date.now() - 5.5 * 60 * 60 * 1000);
     app.db
       .update(tasks)
