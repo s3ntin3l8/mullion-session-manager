@@ -401,7 +401,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
         reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValueOnce(reseeded);
         if (ingested) await setTask(app, taskId, { reviewRunIngestedId: "run-1" });
 
-        await autoReturnTask(app, task, project, { reason, seedPrompt: "go again" });
+        await autoReturnTask(app, task, project, { reason, seedPrompt: async () => "go again" });
 
         expect(mockStopHermesRun).toHaveBeenCalledTimes(stops);
       },
@@ -827,7 +827,7 @@ describe("reconcileTasks — auto-approve sweep", () => {
           .all();
         const returned = await autoReturnTask(app, row, project, {
           reason: "ci",
-          seedPrompt: "fix the red check",
+          seedPrompt: async () => "fix the red check",
         });
         expect(returned.ok).toBe(true);
         await setTask(app, taskId, {

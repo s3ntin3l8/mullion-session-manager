@@ -1,6 +1,7 @@
 // The next-step decision (#4511, #4689) as the reconciler runs it: what it reads
 // and logs, and the repair rounds that come of it.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { sql } from "drizzle-orm";
 import * as h from "../helpers/task-reconciler-harness.js";
 import {
   reconcilerMocks,
@@ -28,6 +29,8 @@ vi.mock("../../src/services/github-integration.js", (io) => h.mockGithubIntegrat
 vi.mock("../../src/services/github-write.js", (io) => h.mockGithubWriteFactory(io));
 vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
+const { processPendingReviewReturns } = await import("../../src/services/task-review-return.js");
+const { autoApproveRetryBackoff } = await import("../../src/services/task-reconciler-shared.js");
 const { processAutoApprovals } = await import("../../src/services/task-reconciler-auto-approve.js");
 const { resetAutoApproveBackoff, reconcileTasks } =
   await import("../../src/services/task-reconciler.js");
@@ -255,35 +258,59 @@ describe("one repair round for all open points (#4689)", () => {
     });
   });
 
-  it("starts a failed round again when due, with the points open by then", async () => {
-    const { app, taskId } = await redCandidate(running);
-    reconcilerMocks.mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-    reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
-      { name: "RED-CHECK", conclusion: "success" },
-    ]);
-    reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValue(false);
-    const failed = await reviewEnds(app, taskId);
-    expect(failed).toMatchObject({ status: "reviewing", autoReturnRounds: 0 });
-    expect(failed.pendingReviewReturn).toMatchObject({ replay: false, seedPrompt: "" });
+  it.each(["current", "legacy"])(
+    "retries a %s failed start when due with the points open by then",
+    async (format) => {
+      const { app, taskId } = await redCandidate(running);
+      reconcilerMocks.mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+      reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
+        { name: "RED-CHECK", conclusion: "success" },
+      ]);
+      reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValue(false);
+      const failed = await reviewEnds(app, taskId);
+      expect(failed).toMatchObject({ status: "reviewing", autoReturnRounds: 0 });
+      const record = failed.pendingReviewReturn!;
+      expect(record).toMatchObject({ reason: "review", attempts: 1 });
+      if (format === "legacy") {
+        const { reason: _reason, ...metadata } = record;
+        const legacy = JSON.stringify({
+          ...metadata,
+          seedPrompt: "OBSOLETE-PROMPT",
+          roundStartHeadSha: null,
+        });
+        app.db.run(sql`UPDATE tasks SET pending_review_return = ${legacy} WHERE id = ${taskId}`);
+      }
+      const reread = (await getTask(app, taskId)).pendingReviewReturn;
+      expect(reread).toMatchObject({ attempts: 1, nextAttemptAt: record.nextAttemptAt });
+      expect(JSON.stringify(reread)).not.toContain("seedPrompt");
 
-    reconcilerMocks.mockFetchRunsForHead.mockResolvedValue(ciRun("failure"));
-    reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
-      { name: "RED-CHECK", conclusion: "failure" },
-    ]);
-    await tick(app, taskId, MINUTE / 2);
-    expect(prompts()).toHaveLength(1);
+      reconcilerMocks.mockFetchRunsForHead.mockResolvedValue(ciRun("failure"));
+      reconcilerMocks.mockFetchCheckRunsForHead.mockResolvedValue([
+        { name: "RED-CHECK", conclusion: "failure" },
+      ]);
+      vi.setSystemTime(record.nextAttemptAt - 1);
+      await processPendingReviewReturns(app);
+      await processAutoApprovals(app);
+      expect(prompts()).toHaveLength(1);
 
-    reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValue(true);
-    expect(await tick(app, taskId, MINUTE)).toMatchObject({
-      status: "in_progress",
-      autoReturnRounds: 1,
-      pendingReviewReturn: null,
-    });
-    expect(prompts()).toHaveLength(2);
-    expect(prompts()[0]).not.toContain("RED-CHECK");
-    expect(prompts()[1]).toContain("RED-CHECK");
-    expect(prompts()[1]).toContain("UNIQUE-FINDING");
-  });
+      reconcilerMocks.mockReseedTaskIfSessionExited.mockResolvedValue(true);
+      // The early sweep visit set a backoff of its own. Only the due record lifts it.
+      vi.setSystemTime(record.nextAttemptAt);
+      expect(autoApproveRetryBackoff.shouldAttempt(taskId, Date.now())).toBe(false);
+      await processPendingReviewReturns(app);
+      await Promise.all([processAutoApprovals(app), processAutoApprovals(app)]);
+      expect(await getTask(app, taskId)).toMatchObject({
+        status: "in_progress",
+        autoReturnRounds: 1,
+        pendingReviewReturn: null,
+      });
+      expect(prompts()).toHaveLength(2);
+      expect(prompts()[0]).not.toContain("RED-CHECK");
+      expect(prompts()[1]).toContain("RED-CHECK");
+      expect(prompts()[1]).toContain("UNIQUE-FINDING");
+      expect(prompts()[1]).not.toContain("OBSOLETE-PROMPT");
+    },
+  );
 
   it("starts no round while a person's Approve or Send back is at work", async () => {
     const { app, taskId } = await redCandidate({});
@@ -438,7 +465,10 @@ describe("open review points", () => {
     expect(decisions().at(-1)).toMatchObject({ step: "merge", sources: [] });
     await setTask(app, taskId, { status: "reviewing" });
     const project = app.db.select().from(projects).all().at(-1)!;
-    await autoReturnTask(app, await row(app, taskId), project, { reason: "ci", seedPrompt: "x" });
+    await autoReturnTask(app, await row(app, taskId), project, {
+      reason: "ci",
+      seedPrompt: async () => "x",
+    });
     await setTask(app, taskId, { status: "reviewing" });
     resetAutoApproveBackoff(taskId);
     await processAutoApprovals(app);
@@ -462,7 +492,7 @@ describe("open review points", () => {
     const project = app.db.select().from(projects).all().at(-1)!;
     await autoReturnTask(app, await row(app, taskId), project, {
       reason: "review",
-      seedPrompt: "x",
+      seedPrompt: async () => "x",
     });
 
     expect((await row(app, taskId)).status).toBe("reviewing");

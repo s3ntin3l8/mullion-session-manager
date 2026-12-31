@@ -44,7 +44,6 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { PendingReviewReturn } = await import("../../src/db/pending-review-return.js");
 const { HostUnreachableError } = await import("../../src/services/remote-host-errors.js");
 setupReconcilerTestLifecycle("task-return-retry");
 
@@ -177,6 +176,19 @@ describe.each<Trigger>(["pr-comment", "ci"])(
       expect(m.mockPromoteTaskToPR).not.toHaveBeenCalled();
       const shown = (await app.inject({ url: `/api/tasks/${taskId}` })).json();
       expect(shown).toMatchObject({ pendingReviewReturn: null, returnFailedHostId: "local" });
+
+      mockTerminate.mockResolvedValue(undefined);
+      const res = await app.inject({
+        method: "POST",
+        url: `/api/tasks/${taskId}/reject`,
+        payload: { feedback: "Try again." },
+      });
+      expect(res.statusCode, res.body).toBeLessThan(300);
+      expect(await getTask(app, taskId)).toMatchObject({
+        status: "in_progress",
+        pendingReviewReturn: null,
+        needsHumanReason: null,
+      });
     });
   },
 );
@@ -217,21 +229,6 @@ describe("reconcileTasks — a return whose restart fails (#4488)", () => {
     later(MINUTE);
     const row = await tick(app, first.taskId);
     expect(row.pendingReviewReturn).toMatchObject({ attempts: 2, reachableFailures: 2 });
-  });
-
-  it("clears the record on Send back", async () => {
-    const { app, taskId } = await triggered("pr-comment");
-    await tick(app, taskId);
-    const res = await app.inject({
-      method: "POST",
-      url: `/api/tasks/${taskId}/reject`,
-      payload: { feedback: "Try again." },
-    });
-    expect(res.statusCode, res.body).toBeLessThan(300);
-    expect(await getTask(app, taskId)).toMatchObject({
-      pendingReviewReturn: null,
-      needsHumanReason: null,
-    });
   });
 
   it("does not record or repeat a failed conflict return: the task is parked", async () => {
@@ -287,40 +284,5 @@ describe("reconcileTasks — a return whose restart fails (#4488)", () => {
     });
     const shown = (await app.inject({ url: `/api/tasks/${taskId}` })).json();
     expect(shown.pendingReviewReturn).toBeNull();
-  });
-
-  it.each([
-    ["changes-requested", "in_progress"],
-    ["approved", "reviewing"],
-  ])("reads a record stored before #4488 (verdict %s)", async (verdict, status) => {
-    mockTerminate.mockResolvedValue(undefined);
-    const { app, taskId } = await triggered("pr-comment");
-    m.mockFetchPullRequestReviewThreads.mockResolvedValue({
-      viewerLogin: "mullion-bot",
-      truncated: false,
-      threads: [],
-    });
-    const { reviewSessionId, reviewRunId } = await getTask(app, taskId);
-    await setTask(app, taskId, {
-      lastReviewVerdict: verdict,
-      reviewFindingsIngestedSessionId: reviewSessionId,
-      pendingReviewReturn: new PendingReviewReturn({
-        seedPrompt: "OLD-PROMPT",
-        roundStartHeadSha: null,
-        reviewSessionId,
-        reviewRunId,
-        hostId: "local",
-        firstFailedAt: Date.now(),
-        nextAttemptAt: Date.now(),
-        attempts: 1,
-        reachableFailures: 1,
-        hostUnreachable: false,
-        awaitingHost: false,
-        stopped: false,
-      }),
-    });
-    const row = await tick(app, taskId);
-    expect(row.status).toBe(status);
-    expect(row.pendingReviewReturn).toBeNull();
   });
 });

@@ -1,12 +1,10 @@
 // The record of an auto-return that failed (#4327, #4488): how it is written,
 // when it still applies, when the next attempt is due, and what the board is
-// told. The retry pass that consumes it is
-// task-review-return.ts; this half is separate so the auto-return module can use
-// it without importing that pass (which imports auto-return).
+// told.
 
 import { eq, isNull, type SQL } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { PendingReviewReturn, type AutoReturnReason } from "../db/pending-review-return.js";
+import type { AutoReturnReason, PendingReviewReturnData } from "../db/pending-review-return.js";
 import { tasks } from "../db/schema.js";
 import type { PendingReviewReturnView } from "../shared/types.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
@@ -83,7 +81,7 @@ export function sameReviewConditions(review: ReviewRef): SQL[] {
  * to be in review, so a newer review does not reset their count.
  */
 export function isReturnCurrent(
-  record: PendingReviewReturn,
+  record: PendingReviewReturnData,
   task: Omit<PendingReturnRow, "pendingReviewReturn">,
 ): boolean {
   // A merge is recorded before the status follows it.
@@ -97,33 +95,24 @@ export function isReturnCurrent(
 }
 
 /** May the next attempt start now? */
-export function isReturnDue(app: FastifyInstance, record: PendingReviewReturn): boolean {
+export function isReturnDue(app: FastifyInstance, record: PendingReviewReturnData): boolean {
   if (record.stopped) return false;
   if (record.awaitingHost && !isHostNotOnline(app, record.hostId)) return true;
   return Date.now() >= record.nextAttemptAt;
 }
 
-/** The return an attempt wants to make, as far as the record keeps it. */
-export interface ReturnAttempt {
-  reason: AutoReturnReason;
-  seedPrompt: string;
-  roundStartHeadSha: string | null;
-  /** Nothing will raise this return again (see `replay`). */
-  replay: boolean;
-}
-
 /**
  * The columns the rollback of a failed return adds. `previous` is the row the
  * attempt started from (its record, if this was a retry); `review` is the row
- * read after ingest, which names the review the prompt came from.
+ * read after ingest, which names the review the round was decided on.
  */
 export function pendingReturnPatch(
   app: FastifyInstance,
   previous: typeof tasks.$inferSelect,
   review: typeof tasks.$inferSelect,
-  failure: ReturnAttempt & { hostTransient: boolean },
+  failure: { reason: AutoReturnReason; hostTransient: boolean },
 ): {
-  pendingReviewReturn: PendingReviewReturn | null;
+  pendingReviewReturn: PendingReviewReturnData | null;
   needsHumanReason?: "review-return-failed";
 } {
   const now = Date.now();
@@ -140,12 +129,9 @@ export function pendingReturnPatch(
   const attempts = (before?.attempts ?? 0) + 1;
   const reachableFailures = (before?.reachableFailures ?? 0) + (unreachable ? 0 : 1);
   const stopped = reachableFailures >= MAX_REACHABLE_RETURN_FAILURES;
-  const { hostTransient: _hostTransient, ...raised } = failure;
-  // Only a replayed return is sent from the record; the others build theirs anew.
-  const attempt = failure.replay ? raised : { ...raised, seedPrompt: "" };
   return {
-    pendingReviewReturn: new PendingReviewReturn({
-      ...attempt,
+    pendingReviewReturn: {
+      reason: failure.reason,
       reviewSessionId: review.reviewSessionId,
       reviewRunId: review.reviewRunId,
       hostId,
@@ -156,7 +142,7 @@ export function pendingReturnPatch(
       hostUnreachable: unreachable,
       awaitingHost: notOnline,
       stopped,
-    }),
+    },
     ...(stopped ? { needsHumanReason: "review-return-failed" as const } : {}),
   };
 }
@@ -166,7 +152,7 @@ export type PendingReturnRow = ReviewHandleRow & {
   lastReviewVerdict: string | null;
   mergedAt: Date | null;
   archivedAt: Date | null;
-  pendingReviewReturn: PendingReviewReturn | null;
+  pendingReviewReturn: PendingReviewReturnData | null;
 };
 
 /** Replaces the raw record with the facts the board shows; no prompt. */

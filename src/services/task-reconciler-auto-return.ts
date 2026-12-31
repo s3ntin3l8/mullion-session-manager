@@ -126,20 +126,13 @@ export async function resolveRoundStartHeadSha(
  * `reviewFindings`/`lastReviewVerdict`/the posted PR comment from an
  * earlier, already-committed step, which correctly survive — landing the
  * task back in "reviewing", invisible to the liveness/budget checks that
- * only run against "claimed"/"in_progress". For a level-triggered reason
- * ("ci", "pr-comment" — re-evaluated against live external state every
- * sweep) the next tick calls this function again as long as the underlying
- * condition persists. A return from a review's ingest is edge-triggered
- * (the findings file is already unlinked and ingest-marked by the time this
- * runs), so `processPendingReviewReturns` (task-review-return.ts) calls this
- * function again with the stored prompt (#4327).
+ * only run against "claimed"/"in_progress". The sweep tries again with the
+ * points that are still open once the recorded delay has passed.
  *
- * Every failed re-seed writes `pendingReviewReturn` in that same rollback
- * (#4488): a call made before the next attempt is due, or after the attempts
- * have stopped, returns `{ ok: false, skipped: true }` without writing a
- * transition or asking the host for anything. A "conflict" return is never
- * retried from a record (its caller parks on a real failure), so it only counts
- * against a record another trigger already left.
+ * A failed re-seed writes `pendingReviewReturn` in that same rollback (#4488).
+ * Before the next attempt is due or after attempts have stopped, the call
+ * returns `{ ok: false, skipped: true }` without a transition or host request.
+ * A conflict return preserves any existing record without adding a failure.
  *
  * This closes the INDEFINITE version of that exposure (a re-seed that fails
  * outright and returns), but on its own did not close the WINDOW between
@@ -208,23 +201,17 @@ export async function autoReturnTask(
     reason: AutoReturnReason;
     /** A function is only called once the attempt is known to go ahead, so a
      * skipped one does none of the work of building the prompt. */
-    seedPrompt: string | (() => Promise<string>);
+    seedPrompt: () => Promise<string>;
     carryApproval?: boolean;
-    /** The commit this spell starts from, when a stored record names it.
-     * Omitted, the row's `lastReviewedHeadSha` is the fallback. */
-    roundStartHeadSha?: string | null;
     /** The review this return was decided on. The forward write requires it to
      * still be the task's, so one armed during the awaits below wins. */
     expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
-    /** Nothing else will raise this return again: a failure stores its prompt. */
-    replay?: boolean;
   },
 ): Promise<{ ok: boolean; skipped?: boolean }> {
   // A "conflict" return (a PR that cannot merge, handed back before its review
   // was dispatched) spends nothing: no review ran, so no fix-up round was used.
   // It carries no approval — the head the worker pushes was never reviewed.
   const readRow = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get() ?? task;
-  const replay = opts.replay ?? false;
   // #4488 — an earlier attempt failed and the next is not due (or none will
   // be): nothing is written and the host is not asked for anything.
   const early = readRow();
@@ -236,16 +223,14 @@ export async function autoReturnTask(
   if (readRow().needsHumanReason === "off-branch") return { ok: false, skipped: true };
   // Yields to a human's Approve or Send back that is still at work.
   if (isReviewReturnHeld(app, task.id)) return { ok: false, skipped: true };
-  const seedPrompt =
-    typeof opts.seedPrompt === "string" ? opts.seedPrompt : await opts.seedPrompt();
+  const seedPrompt = await opts.seedPrompt();
   const spendsRound = opts.reason !== "conflict";
   const roundAfter = task.autoReturnRounds + (spendsRound ? 1 : 0);
   // #3807 — freeze the head this spell starts from. Ingest and a human-push
   // re-arm rewrite lastReviewedHeadSha for the same head later, so a read
   // of that column cannot answer "did this spell add a commit?". The
-  // worktree HEAD is that commit; a caller-supplied head (the review just
-  // covered) is only the fallback when the worktree cannot be read. Null
-  // is a recorded "unknown", not the previous spell's head left in place.
+  // worktree HEAD is that commit, with lastReviewedHeadSha as the fallback
+  // when the worktree cannot be read.
   // #4379 — before the head is read: a broken worktree answers with the main
   // checkout's. The re-seed below acts on a refusal.
   const worktree = await ensureTaskWorktree(
@@ -262,7 +247,6 @@ export async function autoReturnTask(
   const roundStartHeadSha = await resolveRoundStartHeadSha(
     app,
     worktree.outcome === "ready" ? task : { ...task, worktreePath: null },
-    opts.roundStartHeadSha,
   );
   // The row the failure's count continues from. Held is asked again: an action
   // can have started during the awaits above.
@@ -290,7 +274,7 @@ export async function autoReturnTask(
       // leave a stale announcement behind if that invariant ever slips.
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
-      // #4327 — any return supersedes findings still waiting to be sent.
+      // A new round clears the failed-start record.
       pendingReviewReturn: null,
       // #4352 — a new round gets its own base-conflict repeats.
       ...CLEARED_BASE_CONFLICT_REPEATS,
@@ -404,9 +388,6 @@ export async function autoReturnTask(
         // #4327, #4488 — spaces and counts the next attempts.
         ...pendingReturnPatch(app, previous, current, {
           reason: opts.reason,
-          seedPrompt,
-          roundStartHeadSha,
-          replay,
           hostTransient,
         }),
         // Issue #1357 — claimedAt rolls back too: a failed re-seed means no

@@ -32,7 +32,6 @@ import { taskCiUnfixablePath, taskCommitTitlePath } from "./task-prompt.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { buildRepairPrompt, type RepairPoints } from "./task-repair-prompt.js";
 import type { fetchCurrentCiStatus } from "./task-review-gate.js";
-import { isReturnCurrent } from "./task-review-return-record.js";
 import { hasCurrentApproval } from "./task-review-signals.js";
 
 type TaskRow = typeof tasks.$inferSelect;
@@ -176,9 +175,7 @@ export async function startRepairRound(
   decision: NextStepDecision,
   visit: RepairVisit,
 ): Promise<void> {
-  const { worktreePath, agentCommand, pendingReviewReturn: stored } = task;
-  // Its own pass sends a stored prompt (task-review-return.ts).
-  if (stored && stored.replay !== false && isReturnCurrent(stored, task)) return;
+  const { worktreePath, agentCommand } = task;
   if (worktreePath === null || agentCommand === null || !commandSupportsSeed(agentCommand)) {
     // No worker can take the round: a person has to.
     app.db

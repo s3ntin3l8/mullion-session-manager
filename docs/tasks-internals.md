@@ -1692,7 +1692,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   `#4488`). When `reseedTaskIfSessionExited` fails (a terminate or spawn error),
   `autoReturnTask`'s rollback — the write that restores `reviewing` — also stores
   `tasks.pendingReviewReturn`, for **every** reason but `conflict` (below): the reason,
-  `roundStartHeadSha`, the ingested review's session or run id, the first
+  the ingested review's session or run id, the first
   failure's time, the failure counts and the next attempt's time. `autoReturnTask`
   reads it before anything else: until the attempt is due, or once the attempts
   have stopped, it returns `{ ok: false, skipped: true }` with no write, no transition and no
@@ -1704,34 +1704,28 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   limit; five failures with the host reachable stop the attempts and set
   `needsHumanReason: "review-return-failed"`. The count is the task's, not one
   reason's.
-  Who makes the next attempt:
-  - A repair round is started again by the sweep, with a prompt built from the points
-    open at that moment; its record (`replay: false`) holds no prompt.
-    `processPendingReviewReturns` (`task-review-return.ts`, each reconciler tick) only
-    clears the sweep's backoff when an attempt falls due. A record for a review's
-    findings is dropped, with its park, when that review is no longer the current
-    ingested one.
-  - A record from before the repair round can still carry a prompt (`replay` true or
-    absent). That pass sends it once more, and the sweep leaves the task alone
-    meanwhile. At the round cap it parks the task as `cap` instead.
-  - `conflict` has no retry: the gate that raises it parks the task
-    (`rebase-exhausted`) when the restart really fails, so the failure leaves no
-    record of its own, and another trigger's record is not counted against.
-    Parking drops such a waiting record unless it is a replayed one (still
-    retried by its own pass) or a stopped one. A skipped conflict return (another
-    record not due, stopped, or held) parks nothing; the gate asks again on a
-    later tick.
+  The auto-approval sweep tries the round again with a prompt built from the
+  points open at that moment. `processPendingReviewReturns` records when it sees
+  the host offline and clears the sweep's backoff once the attempt is due.
+  It drops a record for review findings, along with its park, when that
+  review is no longer the current ingested one. Older records keep their
+  retry metadata and discard any stored prompt on read. A row written
+  before `#4488` has no `reason` and reads as `review`.
 
-  A record is dropped when a return succeeds and when the task leaves
-  `reviewing`; Approve, Reject (Send back), Give up, Re-review, Retry and every
+  The conflict gate parks a failed conflict return as `rebase-exhausted`.
+  The failure leaves no record of its own and preserves another trigger's count.
+  Parking clears another trigger's waiting record if it is still retrying.
+  A conflict return skipped because of another record's delay, stop or
+  hold leaves the task for a later tick.
+
+  A successful return clears the record, as does leaving `reviewing`.
+  Approve, Reject (Send back), Give up, Re-review, Retry and every
   recorded merge clear it in their own write. An attempt made while a record
   exists yields to an Approve or Reject still at work. A recorded merge or
-  archive also blocks any auto-return, and a replayed retry reads the PR first,
-  so a merge or close not recorded yet starts no worker. The task payload
+  archive also blocks any auto-return. The auto-approval sweep checks the PR
+  lifecycle as part of deciding whether to start a round. The task payload
   carries only `since`, `hostId`, `hostUnreachable` and a non-review `reason`
-  (`returnFailedHostId` and `returnFailedReason` once stopped); the column's `toJSON` drops the prompt
-  from raw rows too. A row written before `#4488` has no `reason` and reads as
-  `review`.
+  (`returnFailedHostId` and `returnFailedReason` once stopped).
 
 - **An approval's suggestions are collected, not applied** (tasks.md,
   "Collected nits"): an `approved-with-suggestions` review starts no round. An

@@ -194,7 +194,7 @@ describe("detectReviewStall — a rate-limited round is not a stall (#3807)", ()
     await app.close();
   });
 
-  it("records the worktree head when it disagrees with the supplied and reviewed heads", async () => {
+  it("records the worktree head when it disagrees with the reviewed head", async () => {
     const app = await buildApp();
     const task = await seed(app, {
       lastReviewedHeadSha: "row-head",
@@ -209,14 +209,11 @@ describe("detectReviewStall — a rate-limited round is not a stall (#3807)", ()
 
     const result = await autoReturnTask(app, task, project!, {
       reason: "review",
-      seedPrompt: "fix the blocker",
-      roundStartHeadSha: "supplied-head",
+      seedPrompt: async () => "fix the blocker",
     });
 
     expect(result.ok).toBe(true);
     const row = await getTask(app, task.id);
-    // A refactor that prefers the supplied head, or the row's
-    // lastReviewedHeadSha, would land one of those two instead.
     expect(row.roundStartHeadSha).toBe("wt-head");
     await app.close();
   });
