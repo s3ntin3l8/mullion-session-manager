@@ -33,8 +33,7 @@
 // way: they only ever went through the ctx facade, never Session's fields
 // directly. bumpSubagentActivity/recordSubagentStart/recordSubagentStop
 // stayed on Session — they never touch attention state, despite being
-// reached through this same ctx (see attention-tracker.ts's own header
-// comment for that boundary call).
+// reached through this same ctx.
 
 import type {
   HookMessage,

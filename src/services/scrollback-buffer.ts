@@ -27,9 +27,8 @@
 //     feature that happens to reuse the same "carry a split escape sequence
 //     across a PTY read boundary" shape, not scrollback in any sense.
 //
-// What DOES move here is what pty-manager.ts's own doc comments call "a
-// continuous, gap-free record of everything the session produced" (see that
-// file's header) — the append-only, byte-capped ring buffer and the two read
+// What DOES move here is the gap-free record of everything the session
+// produced — the append-only, byte-capped ring buffer and the two read
 // paths over it (full replay, tail-only scan). Session.getScrollback() still
 // owns synthesizing the alt-screen/mouse-mode preamble (since that depends on
 // the Session-level state above) and hands this class's raw, preamble-free
