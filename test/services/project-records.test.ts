@@ -27,6 +27,7 @@ describe("project-records service", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   let projectId: number;
   let otherId: number;
+  let taskId: number;
 
   beforeAll(async () => {
     fs.rmSync(tmpDb, { force: true });
@@ -48,6 +49,22 @@ describe("project-records service", () => {
       ).json().id as number;
     projectId = await mk("rec-a");
     otherId = await mk("rec-b");
+    taskId = app.db
+      .insert(tasks)
+      .values({
+        projectId,
+        title: "t",
+        status: "in_progress",
+        issueNumber: 77,
+        branchName: "mullion/task-77",
+        worktreePath: "/tmp/wt-77",
+      })
+      .returning()
+      .get().id;
+    app.db
+      .insert(tasks)
+      .values({ projectId, title: "done", status: "done", issueNumber: 78, branchName: "b78" })
+      .run();
   });
 
   afterAll(async () => {
@@ -97,24 +114,8 @@ describe("project-records service", () => {
   });
 
   it("reads resumable tasks by branch and worktree", () => {
-    const [t] = app.db
-      .insert(tasks)
-      .values({
-        projectId,
-        title: "t",
-        status: "in_progress",
-        issueNumber: 77,
-        branchName: "mullion/task-77",
-        worktreePath: "/tmp/wt-77",
-      })
-      .returning()
-      .all();
-    app.db
-      .insert(tasks)
-      .values({ projectId, title: "done", status: "done", issueNumber: 78, branchName: "b78" })
-      .run();
     const resumable = RESUMABLE_TASK_STATUSES;
-    expect(findTaskIdByBranch(app.db, projectId, "mullion/task-77", resumable)).toBe(t.id);
+    expect(findTaskIdByBranch(app.db, projectId, "mullion/task-77", resumable)).toBe(taskId);
     expect(findTaskIdByBranch(app.db, projectId, "b78", resumable)).toBeNull();
     expect(findTaskIdByBranch(app.db, otherId, "mullion/task-77", resumable)).toBeNull();
     expect(listTaskWorktreeRefs(app.db, projectId, resumable)).toEqual([
