@@ -13,6 +13,7 @@ import {
   CLAUDE_SMALL_MODELS,
   CODEX_FALLBACK_MODELS,
   useCatalog,
+  toModelOptions,
 } from "../../models/modelCatalogs.js";
 import { isClaudeModelAlias } from "../../cliModel.js";
 import {
@@ -178,7 +179,7 @@ export function ModelsSection() {
     }
     const { models } = catalogs[cli.id];
     if (cli.id === "codex" && models.length === 0) return CODEX_FALLBACK_MODELS;
-    return models.map((value) => ({ value }));
+    return toModelOptions(cli.id, models);
   };
 
   // Each CLI's own two roles, keyed by the binary name the agent settings store.
