@@ -8,6 +8,7 @@ import { matchesQuickView } from "./taskFilters.js";
 const reviewing = (over: Partial<Task> = {}) => makeTask({ status: "reviewing", ...over });
 const ready = (over: Partial<Task> = {}) =>
   makeTask({ status: "ready", blockedState: "clear", ...over });
+const notQueued = (over: Partial<Task> = {}) => ready({ startQueue: false, ...over });
 const done = (over: Partial<Task> = {}) => makeTask({ status: "done", ...over });
 const approved = { approvalState: "auto-pending" as const };
 
@@ -21,7 +22,9 @@ describe("taskGroup", () => {
     ],
     ["waiting-ci", reviewing(approved)],
     ["in-review", reviewing()],
-    ["can-start", ready()],
+    ["queue", ready()],
+    ["not-queued", notQueued()],
+    ["queue", ready({ resumeQueued: true, blockedState: "blocked" })],
     ["blocked", ready({ blockedState: "blocked" })],
     ["on-hold", ready({ blockedState: "unresolved" })],
     ["on-hold", ready({ rateLimitUntil: "2999-01-01T00:00:00Z" })],
@@ -110,10 +113,20 @@ describe("columnGroups", () => {
     ]);
   });
 
-  it("orders Ready as Can start, On hold, Blocked", () => {
+  it("orders Ready as Queue, Not queued, On hold, Blocked", () => {
     const tasks = [ready({ blockedState: "blocked" }), ready({ blockedState: "unresolved" })];
     const ids = columnGroups("ready", [...tasks, ready()])!.map((g) => g.def.id);
-    expect(ids).toEqual(["can-start", "on-hold", "blocked"]);
+    expect(ids).toEqual(["queue", "not-queued", "on-hold", "blocked"]);
+  });
+
+  it("keeps an empty Queue or Not queued only beside the other one", () => {
+    const counts = (tasks: Task[]) =>
+      columnGroups("ready", tasks)!.map((g) => [g.def.id, g.tasks.length]);
+    expect(counts([notQueued()])).toEqual([
+      ["queue", 0],
+      ["not-queued", 1],
+    ]);
+    expect(counts([ready({ blockedState: "blocked" })])).toEqual([["blocked", 1]]);
   });
 
   it("gives Failed and Cancelled no groups", () => {
@@ -128,8 +141,11 @@ describe("columnGroups", () => {
       done({ prNumber: 1 }),
       done({ prNumber: 2, mergedAt: "2026-01-01T00:00:00Z" }),
     ];
-    const count = (group: string) => tasks.filter((t) => taskGroup(t) === group).length;
-    expect(count("can-start")).toBe(tasks.filter((t) => matchesQuickView(t, "startable")).length);
+    const count = (...groups: string[]) =>
+      tasks.filter((t) => groups.includes(taskGroup(t)!)).length;
+    expect(count("queue", "not-queued")).toBe(
+      tasks.filter((t) => matchesQuickView(t, "startable")).length,
+    );
     expect(count("waiting-merge")).toBe(
       tasks.filter((t) => matchesQuickView(t, "awaiting-merge")).length,
     );
@@ -138,7 +154,7 @@ describe("columnGroups", () => {
   it("leaves a lone group's heading out, except for the ones that name a problem", () => {
     const heading = (status: "ready" | "reviewing", task: Task) =>
       hasHeading(columnGroups(status, [task])![0]!.def, 1);
-    expect(heading("ready", ready())).toBe(false);
+    expect(heading("ready", ready({ blockedState: "blocked" }))).toBe(false);
     expect(heading("reviewing", reviewing({ approvalState: "awaiting-human" }))).toBe(true);
   });
 });

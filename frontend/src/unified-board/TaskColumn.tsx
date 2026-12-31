@@ -18,6 +18,7 @@ import type { TaskGroup, TaskGroupId } from "./taskGroups.js";
 import { TaskGroupHeading } from "./TaskGroupHeading.js";
 import { KeepGroupFocus } from "./KeepGroupFocus.js";
 import { useGroupFolds } from "./useGroupFolds.js";
+import { canClaim, canUnclaim } from "../taskActionRules.js";
 
 // Split out of UnifiedBoard.tsx (Wave 5 / PR 28 of
 // .claude/plans/can-we-do-a-warm-cocke.md) — one status column of the
@@ -27,6 +28,9 @@ import { useGroupFolds } from "./useGroupFolds.js";
 // "Same lifted-state pattern as TaskColumn's acceptsDrop" comment on
 // `draggingSessionId` for why that pattern is lifted rather than owned
 // locally.
+/** A drop that moves a card between Queue and Not queued. */
+export type DropInto = "claim" | "unclaim";
+
 export function TaskColumn({
   title,
   tasks,
@@ -68,7 +72,8 @@ export function TaskColumn({
   // `before` is the task the card goes before: null for the end of the list,
   // `group` is set for a reorder
   // inside one group: its tasks are then the list whose end null means.
-  onDrop: (draggedId: number, before: number | null, group?: Task[]) => void;
+  // `into` with `group`: the card changes to that group of Ready.
+  onDrop: (draggedId: number, before: number | null, group?: Task[], into?: DropInto) => void;
   onDragBegin: (id: number) => void;
   onDragFinish: () => void;
   // #746 — the hide-done board filter collapses this column to header-only
@@ -167,24 +172,41 @@ export function TaskColumn({
   // Under "Sort by" and "Unblocks others" the cards are not in queue order, so
   // the place a card is dropped at does not count.
   const placeCounts = !sorted && !sortedByUnblocks;
-  // A card of this column reorders inside its own group only.
-  const ownGroup =
-    placeCounts && draggingId !== null
-      ? groups?.find((g) => g.tasks.some((t) => t.id === draggingId))
-      : undefined;
-  const overOtherGroup = (column: Element, clientY: number) => {
+  const homeGroup =
+    draggingId !== null ? groups?.find((g) => g.tasks.some((t) => t.id === draggingId)) : undefined;
+  // What a drop at `clientY` is to the groups: null when refused. A card of this
+  // column reorders inside its own group; between Queue and Not queued a drop
+  // claims or unclaims it.
+  const groupDrop = (
+    column: Element,
+    clientY: number,
+  ): { group?: TaskGroup; into?: DropInto } | null => {
     const body = column.querySelector(".kanban-column-body");
-    if (!ownGroup || !body) return false;
-    return groupAt(body, clientY)?.getAttribute("data-task-group") !== ownGroup.def.id;
+    if (!homeGroup || !body) return {};
+    const overId = groupAt(body, clientY)?.getAttribute("data-task-group");
+    const over = groups!.find((g) => g.def.id === overId);
+    const dragged = homeGroup.tasks.find((t) => t.id === draggingId)!;
+    const from = homeGroup.def.id;
+    if (from === "not-queued" && over?.def.id === "queue" && canClaim(dragged, taskMasterEnabled)) {
+      return { group: over, into: "claim" };
+    }
+    if (from === "queue" && over?.def.id === "not-queued" && canUnclaim(dragged)) {
+      return { group: over, into: "unclaim" };
+    }
+    if (!placeCounts) return {};
+    return over === homeGroup ? { group: over } : null;
   };
-  // Null when a drop here would change nothing, or is over another group.
+  // Null when a drop here would change nothing, or is refused.
   const planAt = (column: Element, clientY: number, dragged: number | null) => {
     // A drop on In progress is a claim, which names no place.
     if (status === "in_progress") return { before: null, line: null };
-    if (overOtherGroup(column, clientY)) return null;
+    const drop = groupDrop(column, clientY);
+    if (!drop) return null;
+    if (drop.into === "unclaim") return { before: null, line: null, ...drop };
     const body = column.querySelector(".kanban-column-body");
-    const rowsOf = body && ownGroup ? groupAt(body, clientY) : body;
-    return planDrop(rowsOf ? readDropRows(rowsOf) : [], clientY, dragged, placeCounts);
+    const rowsOf = body && drop.group ? groupAt(body, clientY) : body;
+    const plan = planDrop(rowsOf ? readDropRows(rowsOf) : [], clientY, dragged, placeCounts);
+    return plan && { ...plan, ...drop };
   };
   const lineOn = (key: string) => (indicator?.line?.key === key ? indicator.line.edge : undefined);
   const lineClass = (key: string) => {
@@ -331,8 +353,9 @@ export function TaskColumn({
       data-status={status}
       onDragOver={(e) => {
         if (!acceptsDrag(e)) return;
-        // Over another group of its own column: refused, with no line.
-        if (overOtherGroup(e.currentTarget, e.clientY)) {
+        const drop = groupDrop(e.currentTarget, e.clientY);
+        // Over a group that takes no such card: refused, with no line.
+        if (!drop) {
           setIndicator(null);
           return;
         }
@@ -341,9 +364,11 @@ export function TaskColumn({
           ? (planAt(e.currentTarget, e.clientY, draggingId)?.line ?? null)
           : null;
         // Moving within a column that cannot be reordered is refused: show nothing.
-        const highlight = placeCounts
-          ? tasks.length === 0
-          : !tasks.some((t) => t.id === draggingId);
+        const highlight = drop.into
+          ? line === null
+          : placeCounts
+            ? tasks.length === 0
+            : !tasks.some((t) => t.id === draggingId);
         setIndicator((prev) =>
           prev &&
           prev.highlight === highlight &&
@@ -367,7 +392,7 @@ export function TaskColumn({
         const draggedId = Number(idStr);
         if (!idStr || !Number.isFinite(draggedId)) return;
         const plan = planAt(e.currentTarget, e.clientY, draggedId);
-        if (plan) onDrop(draggedId, plan.before, ownGroup?.tasks);
+        if (plan) onDrop(draggedId, plan.before, plan.group?.tasks, plan.into);
       }}
     >
       {!headless && header}

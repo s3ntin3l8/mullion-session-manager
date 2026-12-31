@@ -1855,6 +1855,8 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   // #4224 — why a queued task has not started (services/task-wait-kind.ts);
   // null when it is not waiting. Optional: an older backend does not send it.
   waitKind?: TaskWaitKind | null;
+  /** The server's `isInStartQueue`: a Ready task that starts without anyone doing anything. */
+  startQueue?: boolean;
   // #4327, #4488 — set while the worker is still to be restarted for an
   // auto-return (review findings, CI, PR comments) after a failed restart.
   pendingReviewReturn?: PendingReviewReturnView | null;

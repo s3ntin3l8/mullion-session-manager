@@ -94,7 +94,7 @@ const TEXT_COLUMNS = [
   "hostOverride",
 ] as const;
 
-const BOOLEAN_COLUMNS = ["lastReviewUnfinished", "mergeWaiting"] as const;
+const BOOLEAN_COLUMNS = ["lastReviewUnfinished", "mergeWaiting", "resumeQueued"] as const;
 
 const INTEGER_COLUMNS = [
   // The issue a `ci-unfixable` park waits on (the card reads "Waiting for #N").

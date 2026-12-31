@@ -858,10 +858,10 @@ The strip is on every layout, phone included.
   `isAwaitingMerge`), so the board and the sidebar agree; "Not blocked" is the
   exact complement of "Blocked" (every task whose `blockedState` is not
   `"blocked"`, i.e. `"clear"` and `"unresolved"`). "Can start now" is narrower:
-  `ready`, blockers checked and clear, not archived, not a proposal waiting for
-  approval and not parked by a usage limit. Those are the Ready cards that show a
-  queue number, except in a project with auto-claim off: its tasks are listed
-  (they can be started by hand) but have no number. **Waiting for** filters on the server's `waitKind`
+  `ready`, blockers checked and clear (continued work does not ask for them),
+  not archived, not a proposal waiting for approval and not held or parked by a
+  usage limit. Those are the tasks of the Ready column's Queue and Not queued
+  groups. **Waiting for** filters on the server's `waitKind`
   (`services/task-wait-kind.ts`), listing the kinds that occur, each with a count: **Blocker** (a queued
   task with an open blocker), **Blocker check** (its blockers are not
   known yet), **Free slot** (queued and waiting for a global, host or project
@@ -1042,12 +1042,24 @@ The strip is on every layout, phone included.
   |           | In review                 | all the rest                                                                                             |
   |           | Changes or rebase         | findings on their way to the worker, a rebase, or a hold for red CI, a conflict, a rebase or PR comments |
   |           | Waiting for CI or merge   | approved and waiting for auto-approve, with any other hold or none                                       |
-  | Ready     | Can start                 | those the "Can start now" quick view shows                                                               |
+  | Ready     | Queue                     | those that start without anyone doing anything, in the order they start                                  |
+  |           | Not queued                | startable, but auto-claim does not take them                                                             |
   |           | On hold                   | all the rest: file overlap, a usage limit, blockers not checked yet                                      |
   |           | Blocked                   | waiting for a blocker (blocked stacks stay here)                                                         |
   | Done      | Merge failed or needs you | a failed merge, or a task "Needs me" shows (an unconfirmed merge counts, as it does there)               |
   |           | Waiting for merge         | those the "Awaiting merge" quick view shows, a merge that only waits for running checks or a rebase too  |
   |           | Done                      | all the rest                                                                                             |
+
+  **The Ready groups.** **Queue** holds the tasks with auto-claim on, the
+  ones a person claimed, and continued work (badge "Continues"), by the
+  server's own rule (`isInStartQueue`, sent as `startQueue`). Only they carry
+  a number. **Not queued** holds tasks nobody claimed that auto-claim does not
+  take, because it is off for the project or paused for all; while it is paused
+  the Queue heading says "Paused". **On hold** and **Blocked** cannot start
+  yet; a claimed task there says it starts by itself once clear. Queue and Not
+  queued are shown while empty. Dragging from Not queued into Queue claims the
+  task at the dropped place; dragging a claimed task to Not queued unclaims it.
+  A card's ⋯ menu has **Claim** and **Unclaim**.
 
   Changes or rebase is matched before Waiting for CI or merge. Backlog
   ("Proposed by Mullion", "Backlog") and In progress (running, then "Queued")
@@ -1055,7 +1067,7 @@ The strip is on every layout, phone included.
   heading, under "Sort by" and "Unblocks others", where the cards are not in
   queue order); Failed and Cancelled have none. A heading shows the
   count after filters and folds its group. A group without tasks is not shown,
-  and a column with one group has no heading (except "Needs you", "Merge failed
+  (Queue and Not queued apart) and a column with one group has no heading (except "Needs you", "Merge failed
   or needs you" and "Proposed by Mullion"), so its cards always show. "Waiting
   for CI or merge", "On hold" and "Blocked" start folded; "Needs you" and
   "Merge failed or needs you" cannot fold. The choice is saved per browser and
@@ -1204,7 +1216,8 @@ approval` (generic on purpose, no title: a notification tray is outside the
   | ---------------- | ----------------------- | --------------------------------------- |
   | Backlog or Ready | the other one           | Status change (to Ready: `…/place`)     |
   | Ready            | In progress             | Claim (`POST /api/tasks/:id/claim`)     |
-  | Queued           | Ready                   | Unclaim (`POST /api/tasks/:id/unclaim`) |
+  | Not queued       | Queue                   | Place, then claim                       |
+  | Claimed, Queue   | Not queued              | Unclaim (`POST /api/tasks/:id/unclaim`) |
   | Any but running  | its own column          | Reorder (`POST /api/tasks/:id/place`)   |
   | Anything else    | (running cards: always) | Refused                                 |
 
@@ -1228,17 +1241,14 @@ approval` (generic on purpose, no title: a notification tray is outside the
     A refused drop shows neither.
   - A list scrolls while a card is held near its upper or lower edge.
 
-  A claim by drag is the same claim as the button's, plus a place in the queue
-  (`beforeTaskId`): the line's place; above or on the running cards (the column
-  header included), or on the "Queued" divider, the front; in the empty space
-  under the cards, after the last card shown. If the task it was to go before
-  has started
-  by then, it goes to the back. A refused claim leaves the card in Ready and
+  A claim by drag on In progress is the same claim as the button's: the task
+  takes its normal place, and a message says so when it waits for a free slot.
+  A refused claim leaves the card in Ready and
   shows the server's message. While Task Master is off, In progress takes no
   Ready card and the board says so during the drag. A blocked task can be
   dropped there: it waits in the queue with "Waiting for #N to close".
 
-  Unclaim moves a queued task back to Ready, at the dropped position, unless it
+  Unclaim takes a claimed task out of the queue unless it
   has started meanwhile (409, "This task has already started"). A queued retry
   keeps its branch, worktree and resume prompt, so claiming it again resumes the
   same work. The issue loses its `mullion-claimed` label. With auto-claim on, the

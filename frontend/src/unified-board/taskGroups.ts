@@ -10,7 +10,8 @@ export type TaskGroupId =
   | "proposed"
   | "backlog"
   | "running"
-  | "can-start"
+  | "queue"
+  | "not-queued"
   | "on-hold"
   | "blocked"
   | "needs-you"
@@ -28,6 +29,9 @@ export interface TaskGroupDef {
   untitled?: boolean;
   /** Keeps its heading when it is the column's only group. */
   headingAlone?: boolean;
+  /** Queue and Not queued: an empty one is drawn while the other holds a card,
+   * so that card can be dropped into it. */
+  keepEmpty?: boolean;
   unfoldable?: boolean;
   startsFolded?: boolean;
 }
@@ -59,7 +63,7 @@ export function taskGroup(t: Task): TaskGroupId | null {
     case "backlog":
       return t.proposalState === "proposed" ? "proposed" : "backlog";
     case "ready":
-      if (canStartNow(t)) return "can-start";
+      if (canStartNow(t)) return t.startQueue ? "queue" : "not-queued";
       return t.blockedState === "blocked" ? "blocked" : "on-hold";
     case "in_progress":
       return "running";
@@ -82,7 +86,8 @@ const COLUMN_GROUPS: Partial<Record<TaskStatus, readonly TaskGroupDef[]>> = {
   ],
   in_progress: [{ id: "running", title: "Running", untitled: true }],
   ready: [
-    { id: "can-start", title: "Can start" },
+    { id: "queue", title: "Queue", keepEmpty: true },
+    { id: "not-queued", title: "Not queued", keepEmpty: true },
     { id: "on-hold", title: "On hold", startsFolded: true },
     { id: "blocked", title: "Blocked", startsFolded: true },
   ],
@@ -110,7 +115,7 @@ export interface TaskGroup {
   tasks: Task[];
 }
 
-/** A column's non-empty groups in board order, or null for a column without any. */
+/** A column's non-empty (or kept) groups in board order, or null for a column without any. */
 export function columnGroups(status: TaskStatus, tasks: readonly Task[]): TaskGroup[] | null {
   const defs = COLUMN_GROUPS[status];
   if (!defs) return null;
@@ -121,8 +126,9 @@ export function columnGroups(status: TaskStatus, tasks: readonly Task[]): TaskGr
     if (list) list.push(task);
     else byId.set(id, [task]);
   }
+  const startable = byId.has("queue") || byId.has("not-queued");
   return defs.flatMap((def) => {
-    const members = byId.get(def.id);
+    const members = byId.get(def.id) ?? (def.keepEmpty && startable ? [] : undefined);
     return members ? [{ def, tasks: members }] : [];
   });
 }

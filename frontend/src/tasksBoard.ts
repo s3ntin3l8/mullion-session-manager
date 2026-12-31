@@ -5,7 +5,6 @@
 // unit-testable without mounting anything.
 import { isFeatureHeld } from "./featureBuild.js";
 import { isSlotWaitDetail, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
-import { isQueued } from "./taskActionRules.js";
 import type { SavedViewSortBy, SavedViewSortDir } from "../../src/shared/saved-task-views.js";
 import { resolveTaskPriority } from "../../src/shared/task-priority.js";
 import { queueOrder, type QueuePlace } from "../../src/shared/task-queue-order.js";
@@ -212,38 +211,34 @@ export function boardColumnTasks(
 const awaitsWork = (t: Task) => t.archivedAt === null && t.proposalState !== "proposed";
 
 /**
- * A Ready task with nothing of its own in the way: the "Can start now" view. Ready
- * cards carry a queue number by the same test, less projects with auto-claim off.
+ * A Ready task with nothing of its own in the way: the "Can start now" view, and
+ * what keeps a task out of On hold and Blocked. Continued work does not ask for
+ * blockers (services/task-start-check.ts's startCheck).
  */
 export function canStartNow(t: Task, now = Date.now()): boolean {
   return (
     t.status === "ready" &&
     awaitsWork(t) &&
     !isFeatureHeld(t) &&
-    t.blockedState === "clear" &&
+    (t.resumeQueued || t.blockedState === "clear") &&
     !isFileOverlapHeld(t) &&
     !(t.rateLimitUntil && Date.parse(t.rateLimitUntil) > now)
   );
 }
 
 /**
- * Each startable Ready task's place in line, starting at 1, in the order the
- * start sweep takes them. A task it would skip now (archived, unapproved,
- * blocked or not yet checked, rate-limit parked, held or failing at its start,
- * or a new one in a project with auto-claim off) has no place. One exception: a
- * task waiting only for capacity (a full host or project, or the review limit)
- * keeps its number, though a later task can start before it.
+ * Each queued task's place in line, starting at 1, in the order the start sweep
+ * takes them. A task it would skip now (not in its queue, on hold, blocked or
+ * failing at its start) has no place. One exception: a task waiting only for
+ * capacity (a full host or project, or the review limit) keeps its number,
+ * though a later task can start before it.
  */
-export function queuePositions(
-  tasks: Task[],
-  now = Date.now(),
-  autoClaimOff: ReadonlySet<number> = new Set(),
-): Map<number, number> {
+export function queuePositions(tasks: Task[], now = Date.now()): Map<number, number> {
   const placed = tasks.some((t) => t.queue === undefined) ? withQueuePlaces(tasks) : tasks;
   const line = orderTasksForColumn(placed, "ready").filter(
     (t) =>
+      t.startQueue &&
       canStartNow(t, now) &&
-      (isQueued(t) || !autoClaimOff.has(t.projectId)) &&
       // Every start hold leaves its reason on the row.
       (t.failureReason === null ||
         t.failureReason === RATE_LIMIT_PARK_REASON ||

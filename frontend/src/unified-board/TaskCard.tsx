@@ -26,7 +26,7 @@ import {
 import { MergeBlockedThreadsDetail } from "../MergeBlockedThreadsDetail.js";
 import { describeTaskHost } from "../lib/hostBadge.js";
 import { describeAbandonedBranches } from "../lib/abandonedBranches.js";
-import { statusTimestamp } from "../tasksBoard.js";
+import { canStartNow, statusTimestamp } from "../tasksBoard.js";
 import { isPlainClick, openEpicInSidebar } from "../lib/sidebarLinks.js";
 import { parseWorkflowChange, visibleTaskSyncError } from "../workflowChange.js";
 import {
@@ -55,7 +55,11 @@ import {
   rateLimitParkStripText,
   reviewRunState,
 } from "../taskStatusModel.js";
-import { AUTO_APPROVED_FOLLOW_UP } from "../../../src/shared/constants.js";
+import {
+  AUTO_APPROVED_FOLLOW_UP,
+  isSlotWaitDetail,
+  WORKER_SLOT_WAIT_PREFIX,
+} from "../../../src/shared/constants.js";
 import { TaskCardMenu, TaskQueueBadges } from "./TaskQueueMarks.js";
 import { useHoldToSelect } from "./useHoldToSelect.js";
 import { FeatureBuildCardLines, FeatureBuildStrip } from "./FeatureBuildCardLines.js";
@@ -83,6 +87,11 @@ function blockerLabel(b: TaskBlocker): string {
 // .claude/plans/can-we-do-a-warm-cocke.md) — a single task card in the
 // board's kanban columns (TaskColumn.tsx). Owns its own drag source (the
 // column decides where a drop lands) and nested worker/review session strips (TaskSessionSlot.tsx).
+/** A full host or project, in the card's words: "Waiting for desktop". */
+function slotWaitText(reason: string): string {
+  return reason.replace(WORKER_SLOT_WAIT_PREFIX, "Waiting for ");
+}
+
 /** The card's worker-nudge note: nudges sent this spell over the cap. */
 function nudgeNoteText(task: Pick<Task, "nudgeCount" | "nudgeLimit">): string {
   return `Nudged the worker to continue (${task.nudgeCount}/${task.nudgeLimit})`;
@@ -391,7 +400,7 @@ export function TaskCard({
           aria-label={`Open task: ${task.title}`}
         />
       )}
-      {!selecting && <TaskCardMenu task={task} />}
+      {!selecting && <TaskCardMenu task={task} taskMasterEnabled={taskMasterEnabled} />}
       {task.featureMode && <FeatureBuildStrip task={task} />}
       {/* D1 — the title is 2-line-clamped (styles.css), so a truncated one
           was previously unreadable even on hover: nothing carried the full
@@ -742,10 +751,16 @@ export function TaskCard({
         !isFeatureHeld(task) && (
           <div className="task-card-dispatch-reason" title={task.failureReason}>
             <ClockIcon size={11} />
-            Not dispatched yet
-            {task.dispatchFailingSince &&
-              ` (${formatRelativeAge(Date.parse(task.dispatchFailingSince))})`}
-            : {task.failureReason}
+            {isSlotWaitDetail(task.failureReason) ? (
+              slotWaitText(task.failureReason)
+            ) : (
+              <>
+                Not dispatched yet
+                {task.dispatchFailingSince &&
+                  ` (${formatRelativeAge(Date.parse(task.dispatchFailingSince))})`}
+                : {task.failureReason}
+              </>
+            )}
           </div>
         )}
       {/* A reviewing task with no live review session is waiting, not stuck:
@@ -991,9 +1006,14 @@ export function TaskCard({
           (whose "Not dispatched yet: …" notice above already says why it
           has not started — the two together read as two contradictory
           statements about the same card). */}
-      {isQueued(task) && !task.retryHostId && !task.failureReason && !isFeatureHeld(task) && (
-        <div className="task-card-hint task-card-queued">Queued — waiting for a free slot</div>
-      )}
+      {isQueued(task) &&
+        !task.retryHostId &&
+        !isFeatureHeld(task) &&
+        (!canStartNow(task) || !task.failureReason) && (
+          <div className="task-card-hint task-card-queued">
+            {canStartNow(task) ? "Queued — waiting for a free slot" : "Starts by itself once clear"}
+          </div>
+        )}
       {/* #3194 — a retry waiting for its ORIGINAL host: the card offers
           "Start fresh" for ANY wait for that host, because the operator is
           the only one who can abandon the preserved branch (it stays on that

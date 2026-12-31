@@ -179,6 +179,10 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       // transient refresh failure must not surface as "claim failed" when
       // the queue write already succeeded.
       void Promise.all([get().refreshSessions(), get().refreshTasks()]).catch(() => {});
+      // Said here so the drags and the buttons all say it.
+      if (task.waitKind === "slot") {
+        get().pushToast({ kind: "info", message: "Queued. It starts when a slot is free." });
+      }
       return task;
     },
 
@@ -301,11 +305,9 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
       // the fallback for whenever this channel is disconnected or
       // reconnecting.
       const onFrame = (kind: string) => {
-        // #4376 — the settings changed; the tasks did not.
-        if (kind === "settings") {
-          settings.changed();
-          return;
-        }
+        // #4376 — the settings changed. The tasks are read too: whether one is
+        // in the queue depends on them.
+        if (kind === "settings") settings.changed();
         // #2245 — a setup-recipe status change lives on the session row.
         if (kind === "setup") void get().refreshSessions();
         // #3592 — a project's settings changed (an agent set its setup recipe).

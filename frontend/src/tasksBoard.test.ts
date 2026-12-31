@@ -104,6 +104,7 @@ function makeTask(overrides: Partial<Task>): Task {
     endedSupersededAt: null,
     supersededByPrNumber: null,
     supersededLeftoverFiles: null,
+    startQueue: true,
     ...overrides,
   };
 }
@@ -422,12 +423,21 @@ describe("queuePositions for a full project (#4215)", () => {
   });
 });
 
-describe("queuePositions for a project with auto-claim off (#4215)", () => {
-  it("gives its ready tasks no place in line", () => {
-    const off = makeTask({ id: 1, projectId: 1, status: "ready" });
-    const on = makeTask({ id: 2, projectId: 2, status: "ready" });
-    const positions = queuePositions([off, on], Date.now(), new Set([1]));
-    expect([...positions]).toEqual([[2, 1]]);
+describe("queuePositions for tasks outside the queue (#4919)", () => {
+  it("numbers only what the server says is in the queue", () => {
+    const claimed = makeTask({ id: 1, status: "ready", boardOrder: 2 });
+    const unclaimed = makeTask({ id: 2, status: "ready", boardOrder: 1, startQueue: false });
+    expect([...queuePositions([unclaimed, claimed])]).toEqual([[1, 1]]);
+  });
+
+  it("numbers continued work whose blockers are open: a retry does not ask", () => {
+    const continued = makeTask({
+      id: 1,
+      status: "ready",
+      resumeQueued: true,
+      blockedState: "blocked",
+    });
+    expect(queuePositions([continued]).get(1)).toBe(1);
   });
 });
 

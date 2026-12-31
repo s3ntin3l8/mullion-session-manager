@@ -31,7 +31,7 @@ import { enqueueRetry } from "../services/task-retry.js";
 import { startFreshTask } from "../services/task-start-fresh.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { withTaskDerived } from "../services/task-row-derive.js";
-import { queueWaitKind } from "../services/task-start-check.js";
+import { claimFindsNoSlot, queueWaitKind } from "../services/task-start-check.js";
 import { recordTaskTransition, type TaskStatus } from "../services/task-state.js";
 import { isIssueStillTrackable } from "../services/task-github-sync.js";
 import { dependencyGate, parseBlockedBy } from "../services/task-dependencies.js";
@@ -1371,7 +1371,11 @@ export async function tasksRoute(app: FastifyInstance) {
       }
 
       reply.code(202);
-      return selectTaskRow(taskId);
+      const row = selectTaskRow(taskId);
+      // The board says so when the claimed task has to wait for a slot.
+      return row?.startQueue && claimFindsNoSlot(app, row)
+        ? { ...row, waitKind: row.waitKind ?? "slot" }
+        : row;
     },
   );
 

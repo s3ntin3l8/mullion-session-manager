@@ -285,6 +285,7 @@ export function makeTask(overrides: Partial<Task> = {}): Task {
     workflowChange: null,
     dependencyCount: null,
     blockedState: "clear",
+    startQueue: true,
     blockers: [],
     parentIssueNumber: null,
     parentIssueRepo: null,

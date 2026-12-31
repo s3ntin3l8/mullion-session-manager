@@ -960,6 +960,8 @@ export async function seedDemo({
           status: "ready",
           issueNumber: 8,
           htmlUrl: issueUrl("orbit-api", 8),
+          // Claimed while blocked: "Starts by itself once clear".
+          queuedAt: ago(4),
           dependencyCount: 1,
           blockedBy: JSON.stringify([
             {
@@ -995,6 +997,41 @@ export async function seedDemo({
       ],
     }),
   });
+  // The rest of the Ready groups (tasks-one-queue scene): a project with
+  // auto-claim off, a claimed task whose host is full, and continued work.
+  await api(`/api/projects/${orbitProject.id}`, {
+    method: "PATCH",
+    body: JSON.stringify({ autoClaim: false }),
+  });
+  await api("/api/demo/fixtures/tasks", {
+    method: "POST",
+    body: JSON.stringify({
+      projectId: orbitProject.id,
+      tasks: [
+        {
+          title: "feat(export): Offer CSV next to JSON",
+          status: "ready",
+          queuedAt: ago(1),
+          failureReason: "Waiting for a free worker slot on desktop",
+        },
+      ],
+    }),
+  });
+  // Best effort: the merge base's app has no `resumeQueued` fixture field.
+  await api("/api/demo/fixtures/tasks", {
+    method: "POST",
+    body: JSON.stringify({
+      projectId: orbitProject.id,
+      tasks: [
+        {
+          title: "fix(export): Resume an interrupted export",
+          status: "ready",
+          resumeQueued: true,
+          branchName: "fix/export-resume",
+        },
+      ],
+    }),
+  }).catch(() => {});
   // A running task whose worker's setup run failed (tasks-setup-failed
   // scene). Archived, so no other scene's board or lists show it.
   const setupRun = await api("/api/demo/fixtures/tasks", {

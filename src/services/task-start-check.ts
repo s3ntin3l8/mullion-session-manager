@@ -2,6 +2,7 @@
 // first start, task-claim-dispatch.ts, and a queued retry, task-claim-retry.ts).
 // Cheap database checks come first. The reservation transaction
 // (`reserveStart`) asks the limits again and stays the authority.
+import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, type tasks } from "../db/schema.js";
 import { PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
@@ -228,6 +229,12 @@ function placeFirstStart(
   return { placement: auto };
 }
 
+/** Whether auto-claim takes new tasks at all; a project can still opt out. */
+function autoClaimRuns(app: FastifyInstance): boolean {
+  if (getStoredSettings(app.db).taskMaster.autoClaimPaused) return false;
+  return resolveTaskMasterConfig(app).enabled;
+}
+
 /**
  * Whether a `ready` task is in the start queue: a person started it, it
  * continues earlier work, or auto-claim takes it.
@@ -237,13 +244,13 @@ export function isInStartQueue(
   task: Pick<Task, "status" | "archivedAt" | "queuedAt" | "failureReason"> &
     Parameters<typeof isParkResume>[0],
   project: Project,
+  autoClaim = () => autoClaimRuns(app),
 ): boolean {
   if (task.status !== "ready" || task.archivedAt !== null) return false;
   // #2940 — a parked task waits for the provider reset.
   if (task.rateLimitUntil !== null && task.rateLimitUntil.getTime() > Date.now()) return false;
   if (task.queuedAt !== null || task.resumeQueued || isParkResume(task)) return true;
-  const { autoClaimPaused } = getStoredSettings(app.db).taskMaster;
-  return resolveTaskMasterConfig(app).enabled && !autoClaimPaused && project.autoClaim !== false;
+  return project.autoClaim !== false && autoClaim();
 }
 
 /**
@@ -320,30 +327,46 @@ export async function startCheck(
 }
 
 /**
- * `withWaitKind`, plus the one wait the row cannot show: a task in the start
- * queue while every worker slot is taken, which the sweep writes nothing for.
+ * Whether a claim made now waits for a slot: of the fleet, the project, or the
+ * host a pinned project runs on. An auto-placed task's host is not known yet.
+ */
+export function claimFindsNoSlot(
+  app: FastifyInstance,
+  task: { projectId: number; resumeQueued: boolean },
+): boolean {
+  const used = countSlots(app.db);
+  if (totalWait(app, used) ?? limitWait(app, app.db, task, used)) return true;
+  const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get();
+  return project?.placement === "pinned" && hostWait(app, project.hostId, used) !== null;
+}
+
+/**
+ * `withWaitKind`, plus what the row alone cannot show: whether the task is in
+ * the start queue, and the wait for a worker slot while every one is taken,
+ * which the sweep writes nothing for.
  */
 export function queueWaitKind(app: FastifyInstance) {
   const full = totalWait(app, countSlots(app.db)) !== null;
   const byId = new Map(
-    full
-      ? app.db
-          .select()
-          .from(projects)
-          .all()
-          .map((p) => [p.id, p])
-      : [],
+    app.db
+      .select()
+      .from(projects)
+      .all()
+      .map((p) => [p.id, p]),
   );
+  // Read once: the list must not run one query per task.
+  let runs: boolean | undefined;
+  const autoClaim = () => (runs ??= autoClaimRuns(app));
   return <
     T extends Parameters<typeof withWaitKind>[0] &
       Parameters<typeof isInStartQueue>[1] & { projectId: number },
   >(
     row: T,
   ) => {
-    const out = withWaitKind(row);
     const project = byId.get(row.projectId);
-    if (out.waitKind === null && project && isInStartQueue(app, row, project))
-      out.waitKind = "slot";
+    const startQueue = project !== undefined && isInStartQueue(app, row, project, autoClaim);
+    const out = { ...withWaitKind(row), startQueue };
+    if (full && startQueue && out.waitKind === null) out.waitKind = "slot";
     return out;
   };
 }

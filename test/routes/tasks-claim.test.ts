@@ -106,6 +106,20 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
     expect(loser.statusCode).toBe(409);
   });
 
+  it("says a claim waits for a slot when its project is full (#4919)", async () => {
+    const { app, cwd, projectId, task } = await claimSetup(41);
+    await PATCH(app, `/api/projects/${projectId}`, { maxConcurrentTasks: 1 });
+    const running = await insertTask(app, projectId, 42);
+    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, running.id)).run();
+    app.db.update(tasks).set({ dependencyCount: 0 }).where(eq(tasks.id, task.id)).run();
+
+    const res = await POST(app, `/api/tasks/${task.id}/claim`, {});
+    expect(res.json()).toMatchObject({ startQueue: true, waitKind: "slot" });
+
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+  });
+
   it("404s for an unknown task id", async () => {
     const app = await buildTestApp();
     expect((await claim(app, 999999)).statusCode).toBe(404);

@@ -12,6 +12,9 @@ import { dropOnHalf, fireDragAt, layOutColumns, pointerY } from "./test/dropLayo
 let tasks: Task[];
 let selectedTaskId: number | null;
 let taskSelectionSeq: number;
+let autoClaimPaused = false;
+const claimTask = vi.fn(async (_id: number) => makeTask({}));
+const unclaimTask = vi.fn(async (_id: number, _undo?: string) => makeTask({}));
 
 function storeState() {
   return {
@@ -33,7 +36,9 @@ function storeState() {
     gitBranchesByProject: {},
     prsByProject: {},
     mutedSessionIds: [],
-    settings: { sessions: { confirmBeforeKill: false } },
+    settings: { sessions: { confirmBeforeKill: false }, taskMaster: { autoClaimPaused } },
+    claimTask,
+    unclaimTask,
     updateTask: vi.fn(async () => makeTask({})),
     refreshTasks: async () => {},
   };
@@ -77,6 +82,7 @@ beforeEach(() => {
   localStorage.clear();
   selectedTaskId = null;
   taskSelectionSeq = 0;
+  autoClaimPaused = false;
   tasks = [
     ready(1, "startable"),
     blocked(2, "stuck"),
@@ -88,16 +94,16 @@ beforeEach(() => {
 describe("headings", () => {
   it("names and counts the groups in order, with the folded ones drawing no cards", () => {
     render(board());
-    expect(headings("ready")).toEqual(["Can start 2", "On hold 1", "Blocked 1"]);
+    expect(headings("ready")).toEqual(["Queue 2", "Not queued 0", "On hold 1", "Blocked 1"]);
     expect(shown("ready")).toEqual(["startable", "another"]);
     expect(heading("Blocked")).toHaveAttribute("aria-expanded", "false");
-    expect(heading("Can start")).toHaveAttribute("aria-expanded", "true");
+    expect(heading("Queue")).toHaveAttribute("aria-expanded", "true");
   });
 
   it("counts after filters", () => {
     localStorage.setItem("crs.taskQuickView", "not-blocked");
     render(board());
-    expect(headings("ready")).toEqual(["Can start 2", "On hold 1"]);
+    expect(headings("ready")).toEqual(["Queue 2", "Not queued 0", "On hold 1"]);
   });
 
   it("leaves a lone group's heading out and shows its cards, even a folded one", () => {
@@ -120,7 +126,7 @@ describe("folding", () => {
   it("folds and opens, and remembers it after a reload", async () => {
     render(board());
     await userEvent.click(heading("Blocked"));
-    await userEvent.click(heading("Can start"));
+    await userEvent.click(heading("Queue"));
     expect(shown("ready")).toEqual(["stuck"]);
     cleanup();
     render(board());
@@ -159,7 +165,7 @@ describe("folding", () => {
     selectedTaskId = 2;
     taskSelectionSeq = 1;
     render(board());
-    await userEvent.click(heading("Can start"));
+    await userEvent.click(heading("Queue"));
     expect(shown("ready")).toEqual(["stuck"]);
     expect(heading("Blocked")).toHaveAttribute("aria-expanded", "true");
   });
@@ -232,12 +238,94 @@ describe("drag and selection", () => {
   });
 });
 
+describe("Queue and Not queued (#4919)", () => {
+  const claimedAt = "2026-01-01T00:00:00.000Z";
+  beforeEach(() => {
+    tasks = [
+      ready(1, "claimed", { queuedAt: claimedAt }),
+      ready(2, "automatic"),
+      ready(3, "waits for a person", { startQueue: false }),
+    ];
+  });
+  const dragOnto = (from: string, id: number, onto: string) => {
+    act(() => void fireEvent.dragStart(card(from), { dataTransfer: drag(id) }));
+    dropOnHalf(card(onto), drag(id), "upper");
+  };
+
+  it("claims a card dropped into Queue, at the place it was dropped", async () => {
+    render(board());
+    dragOnto("waits for a person", 3, "automatic");
+    await vi.waitFor(() => expect(claimTask).toHaveBeenCalledExactlyOnceWith(3));
+    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 });
+  });
+
+  it("claims without a place when Queue is empty", async () => {
+    tasks = [ready(3, "waits for a person", { startQueue: false })];
+    render(board());
+    act(() => void fireEvent.dragStart(card("waits for a person"), { dataTransfer: drag(3) }));
+    layOutColumns();
+    const empty = document.querySelector<HTMLElement>('[data-task-group="queue"]')!;
+    fireDragAt("drop", empty, drag(3), pointerY(empty, "upper"));
+    await vi.waitFor(() => expect(claimTask).toHaveBeenCalledExactlyOnceWith(3));
+    expect(placeTask).not.toHaveBeenCalled();
+  });
+
+  it("unclaims a claimed card dropped on Not queued", () => {
+    render(board());
+    dragOnto("claimed", 1, "waits for a person");
+    expect(unclaimTask).toHaveBeenCalledExactlyOnceWith(1, expect.any(String));
+    expect(placeTask).not.toHaveBeenCalled();
+  });
+
+  it("refuses to take out a task auto-claim queued by itself", () => {
+    render(board());
+    dragOnto("automatic", 2, "waits for a person");
+    expect(unclaimTask).not.toHaveBeenCalled();
+    expect(placeTask).not.toHaveBeenCalled();
+  });
+
+  it("offers Claim and Unclaim in the card's menu", async () => {
+    render(board());
+    const menu = (title: string) => screen.getByRole("button", { name: `Task actions: ${title}` });
+    await userEvent.click(menu("waits for a person"));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Claim" }));
+    expect(claimTask).toHaveBeenCalledExactlyOnceWith(3);
+    await userEvent.click(menu("claimed"));
+    expect(screen.queryByRole("menuitem", { name: "Claim" })).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Unclaim" }));
+    expect(unclaimTask).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it("says Paused on the Queue heading while auto-claim is paused", () => {
+    autoClaimPaused = true;
+    render(board());
+    expect(headings("ready")[0]).toBe("Queue 2 Paused");
+  });
+
+  it("badges continued work and marks a claimed task that cannot start yet", () => {
+    tasks = [
+      ready(1, "again", { resumeQueued: true }),
+      { ...blocked(2, "held"), queuedAt: claimedAt },
+    ];
+    render(board());
+    expect(within(card("again")).getByText("Continues")).toBeInTheDocument();
+    fireEvent.click(heading("Blocked"));
+    expect(within(card("held")).getByText("Starts by itself once clear")).toBeInTheDocument();
+  });
+
+  it("says what a card waiting for a full host waits for", () => {
+    tasks = [ready(1, "full", { failureReason: "Waiting for a free worker slot on desktop" })];
+    render(board());
+    expect(within(card("full")).getByText("Waiting for desktop")).toBeInTheDocument();
+  });
+});
+
 describe("Sort by", () => {
   it("sorts inside each group and keeps the groups", () => {
     localStorage.setItem("crs.taskSort", JSON.stringify({ by: "issue", dir: "newest" }));
     tasks = tasks.map((t) => ({ ...t, issueNumber: t.id }));
     render(board());
-    expect(headings("ready")).toEqual(["Can start 2", "On hold 1", "Blocked 1"]);
+    expect(headings("ready")).toEqual(["Queue 2", "Not queued 0", "On hold 1", "Blocked 1"]);
     expect(shown("ready")).toEqual(["another", "startable"]);
   });
 });
