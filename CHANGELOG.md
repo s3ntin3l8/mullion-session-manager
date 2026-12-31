@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.3.106](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.105...v0.3.106) (2026-12-31)
+
+
+### Features
+
+* **tasks:** record token usage for agy, opencode and mcode sessions ([d250a6f](https://github.com/s3ntin3l8/mullion-session-manager/commit/d250a6f273d3299a60d5cef91af70a6fcf355428)), refs [#4157](https://github.com/s3ntin3l8/mullion-session-manager/issues/4157)
+
+
+### Bug Fixes
+
+* **sessions:** stop silence from reading a session with background work as needs_input ([#4934](https://github.com/s3ntin3l8/mullion-session-manager/issues/4934)) ([1c325b3](https://github.com/s3ntin3l8/mullion-session-manager/commit/1c325b3ec124ec32cde872cd5808f944d6891393))
+* **settings:** offer Grok's Auto model in the model pickers ([#4932](https://github.com/s3ntin3l8/mullion-session-manager/issues/4932)) ([22085ac](https://github.com/s3ntin3l8/mullion-session-manager/commit/22085ac44f7e2f7b7bc802930b69d19ab12b35e8))
+* **tasks:** a feature build stalls when Mullion restarts while its children are working ([af698ea](https://github.com/s3ntin3l8/mullion-session-manager/commit/af698ead7e0ccb6d6036ef2b364696062026edea))
+* **tasks:** fail a stalled worker whose agent takes no typed prompt ([9e91811](https://github.com/s3ntin3l8/mullion-session-manager/commit/9e9181164eb40d9c44cb213e167b75722f5bdcb4))
+* **terminal:** move to the xterm.js 6.1 beta to stop garbled text ([#4937](https://github.com/s3ntin3l8/mullion-session-manager/issues/4937)) ([098e995](https://github.com/s3ntin3l8/mullion-session-manager/commit/098e9953301baa640e2eaa3e2107bcd915cf9054))
+
+
+### Performance Improvements
+
+* **git:** reuse git status and diff counts for 15 seconds ([d4d006a](https://github.com/s3ntin3l8/mullion-session-manager/commit/d4d006aecef987d1b5676e10ef0d365ab00cb4e3)), refs [#4924](https://github.com/s3ntin3l8/mullion-session-manager/issues/4924)
+
 ## [0.3.105](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.104...v0.3.105) (2026-12-30)
 
 
