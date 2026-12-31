@@ -592,7 +592,7 @@ export class SessionRuntime {
   // LRU) — a session realistically touches at most a few hundred distinct
   // directories/files over its lifetime, nowhere near a memory concern, and
   // it's fully discarded at kill() either way.
-  gitIgnoreDirCache = new Map<string, boolean>();
+  readonly gitIgnoreDirCache = new Map<string, boolean>();
   // The redraw-nudge state machine itself (Milestone 1's Risk 1, hardened by
   // #107 — see redraw-nudge.ts's own header comment for why Claude's
   // Ink-based TUI needs a real dip/restore resize on attach, not just
