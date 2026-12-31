@@ -806,48 +806,6 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     });
   });
 
-  // Issue #2006 — auto-claim paces itself by what is occupying worker slots; a
-  // task held for a required host is waiting for a HOST, not a slot.
-  it("does not count a task held for its host against auto-claim pacing", async () => {
-    const { countOccupiedSlots } = await import("../../src/services/task-watcher.js");
-    process.env.MULLION_TASK_MAX_CONCURRENT = "5";
-    const app = await buildApp();
-    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "task-dispatch-test-pacing-"));
-    const projectId = await createProject(app, cwd);
-    const base = { projectId, title: "t", boardOrder: 0 };
-    const insert = (issueNumber: number, values: Partial<typeof tasks.$inferInsert>) =>
-      app.db
-        .insert(tasks)
-        .values({ ...base, issueNumber, ...values })
-        .run();
-    const now = new Date();
-    insert(1, { status: "in_progress" });
-    // Queued, genuinely waiting for a slot.
-    insert(2, { status: "claimed" });
-    // Queued and failing - even with a host requirement, if the attempt FAILED
-    // rather than being held - it is still waiting for a slot.
-    insert(3, {
-      status: "claimed",
-      dispatchFailingSince: now,
-      failureReason: "worktree failed",
-      placementRequirement: JSON.stringify({ platform: "darwin" }),
-    });
-    // Held for its required host: does not count.
-    insert(4, {
-      status: "claimed",
-      dispatchFailingSince: now,
-      dispatchHeld: true,
-      placementRequirement: JSON.stringify({ platform: "darwin" }),
-    });
-    insert(5, { status: "ready" });
-
-    expect(countOccupiedSlots(app)).toBe(3);
-
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
-    delete process.env.MULLION_TASK_MAX_CONCURRENT;
-  });
-
   it("clears backoff on a later successful dispatch, so a task isn't stuck backed off forever", async () => {
     process.env.MULLION_TASK_MAX_CONCURRENT = "5";
     const app = await buildApp();

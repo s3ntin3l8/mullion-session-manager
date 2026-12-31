@@ -22,6 +22,8 @@ export interface SlotCountOptions {
    * count (it waits for that child), and neither do the slots held for its parts.
    */
   forTaskId?: number;
+  /** The claim sweep's own count, read instead of the database's. */
+  usage?: SlotUsage;
 }
 
 export interface SlotUsage {

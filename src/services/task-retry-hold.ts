@@ -101,9 +101,7 @@ export function holdRetry(
     .set({
       failureReason: detail,
       // `dispatchHeld` says "this task is waiting for a host, not for a slot".
-      // It keeps the task out of the auto-claim pacing budget
-      // (task-watcher.ts's countOccupiedSlots: one sleeping host must not
-      // stall every unrelated ready task). It is NOT what makes the give-up
+      // It is NOT what makes the give-up
       // behave: the give-up reads `retryStrandedOnHost` (the branch is
       // provably stranded on the wait host) and `resumeQueued` (a retry keeps
       // its preserved branch), never this flag.

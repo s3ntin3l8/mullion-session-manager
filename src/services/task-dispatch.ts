@@ -27,11 +27,7 @@ import { settleFeatureSlots } from "./task-child-slots.js";
 import { claimOrderFromDb } from "./task-claim-order.js";
 import { dispatchClaimedTask, dispatchQueuedRetry, failQueuedTask } from "./task-claim.js";
 import { dependencyGate } from "./task-dependencies.js";
-import {
-  createStartedOverlapGate,
-  recordQueuedOverlapHold,
-  type StartedOverlapGate,
-} from "./task-file-overlap.js";
+import { createOverlapGate, recordOverlapHold, type OverlapGate } from "./task-file-overlap.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { sendBackEditedProposal } from "./task-queue-fail.js";
 import { registerTaskTransitionListener } from "./task-state.js";
@@ -204,6 +200,7 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
   const queued = app.db
     .select({
       id: tasks.id,
+      status: tasks.status,
       resumeQueued: tasks.resumeQueued,
       queuedAt: tasks.queuedAt,
       projectId: tasks.projectId,
@@ -221,7 +218,7 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
     .where(eq(tasks.status, "claimed"))
     .all();
 
-  const fileOverlap = createStartedOverlapGate(app);
+  const fileOverlap = createOverlapGate(app);
   const ordered = claimOrderFromDb(app, queued);
   for (const [index, queuedTask] of ordered.entries()) {
     const { id: taskId, resumeQueued } = queuedTask;
@@ -297,9 +294,10 @@ async function runOneSweep(app: FastifyInstance, started: Promise<void>[]): Prom
  * not reach stays current. A blocked task keeps its blocker's text. */
 async function refreshOverlapHolds(
   app: FastifyInstance,
-  fileOverlap: StartedOverlapGate,
+  fileOverlap: OverlapGate,
   rest: (Parameters<typeof dependencyGate>[0] & {
     id: number;
+    status: string;
     projectId: number;
     issueNumber: number | null;
     body: string | null;
@@ -310,7 +308,7 @@ async function refreshOverlapHolds(
   for (const task of rest) {
     // A retry or resume does not ask for blockers, at dispatch or here.
     if (isTaskBusy(task.id) || (!task.resumeQueued && dependencyGate(task) !== "clear")) continue;
-    recordQueuedOverlapHold(app, task, await fileOverlap.check(task));
+    recordOverlapHold(app, task, await fileOverlap.check(task));
   }
 }
 

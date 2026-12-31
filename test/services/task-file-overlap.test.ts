@@ -53,7 +53,7 @@ const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects, settings, sessions, hosts } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { taskWaitKind } = await import("../../src/services/task-wait-kind.js");
-const { createFileOverlapGate, createStartedOverlapGate, extractNamedPaths } =
+const { createOverlapGate, recordOverlapHold, extractNamedPaths } =
   await import("../../src/services/task-file-overlap.js");
 const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
   await import("../../src/services/settings.js");
@@ -65,6 +65,13 @@ const { eq } = await import("drizzle-orm");
 const lines = (count: number) => "line\n".repeat(count);
 /** More changed lines than a small change. */
 const LARGE = lines(31);
+
+interface Candidate {
+  id: number;
+  projectId: number;
+  issueNumber: number | null;
+  body: string | null;
+}
 
 describe("extractNamedPaths", () => {
   it("takes backticked repo paths that end in an extension", () => {
@@ -151,6 +158,18 @@ describe("auto-claim file-overlap hold", () => {
   }
 
   const getTask = (id: number) => app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+
+  /** The sweep's use of the gate on `ready` tasks: check, then record. */
+  function readyGate() {
+    const gate = createOverlapGate(app);
+    return {
+      async check(candidate: Candidate) {
+        const reason = await gate.check({ status: "ready", ...candidate });
+        recordOverlapHold(app, candidate, reason);
+        return reason !== null;
+      },
+    };
+  }
 
   async function runOneSweep() {
     vi.useFakeTimers();
@@ -316,11 +335,10 @@ describe("auto-claim file-overlap hold", () => {
   it("does not count a task claimed in the pass that is already blocked", async () => {
     const projectId = insertProject();
     const candidate = { id: 0, projectId, issueNumber: null, body: "`src/a.ts`" };
-    const gate = await createFileOverlapGate(app, [candidate]);
+    const gate = readyGate();
+    blockedQueued(projectId);
 
-    await gate.claimed({ ...candidate, id: blockedQueued(projectId) });
-
-    expect(gate.check(candidate)).toBe(false);
+    expect(await gate.check(candidate)).toBe(false);
   });
 
   it("claims it with the setting off, and leaves a rate-limit park's marker", async () => {
@@ -410,10 +428,11 @@ describe("auto-claim file-overlap hold", () => {
       }
 
       await runOneSweep();
-      expect(getTask(parked).status).toBe("claimed");
+      // A start during the sweep is seen by the sweep itself (#4916).
+      expect(getTask(parked).status).toBe(when === "after it was queued" ? "claimed" : "ready");
       if (when === "after it was queued") startOther();
 
-      expect(await createStartedOverlapGate(app).check(getTask(parked))).toBe(
+      expect(await createOverlapGate(app).check(getTask(parked))).toBe(
         `${FILE_OVERLAP_HOLD_PREFIX}task #${other} is changing src/a.ts`,
       );
     },
@@ -488,7 +507,7 @@ describe("auto-claim file-overlap hold", () => {
         `task #${fixA} (issue #100) is changing src/a.ts`,
       );
       // Nor does dispatch hold the claimed one for the parked task.
-      expect(await createStartedOverlapGate(app).check(getTask(fixA))).toBeNull();
+      expect(await createOverlapGate(app).check(getTask(fixA))).toBeNull();
     });
 
     it("is held by a task in progress, not the parked one", async () => {
@@ -512,7 +531,7 @@ describe("auto-claim file-overlap hold", () => {
 
       expect(getTask(unrelated).status).toBe("ready");
       expect(getTask(unrelated).failureReason).toContain(`task #${parked} is changing`);
-      expect(await createStartedOverlapGate(app).check(getTask(unrelated))).toContain(
+      expect(await createOverlapGate(app).check(getTask(unrelated))).toContain(
         `task #${parked} is changing`,
       );
     });
@@ -552,9 +571,9 @@ describe("auto-claim file-overlap hold", () => {
     });
     const candidate = { id, projectId, issueNumber: null, body: "`src/a.ts`" };
 
-    const gate = await createFileOverlapGate(app, [candidate]);
+    const gate = readyGate();
 
-    expect(gate.check(candidate)).toBe(false);
+    expect(await gate.check(candidate)).toBe(false);
     expect(getTask(id).failureReason).toBe(RATE_LIMIT_PARK_REASON);
   });
 
@@ -604,13 +623,15 @@ describe("auto-claim file-overlap hold", () => {
     const theirs = candidate("src/theirs.ts");
     const later = candidate("src/later.ts");
 
-    const gate = await createFileOverlapGate(app, [mine, theirs, later]);
-    expect([mine, theirs, later].map((c) => gate.check(c))).toEqual([true, false, false]);
+    const gate = readyGate();
+    const held: boolean[] = [];
+    for (const c of [mine, theirs, later]) held.push(await gate.check(c));
+    expect(held).toEqual([true, false, false]);
 
     // A new head is read again.
     commit("src/later.ts");
-    const next = await createFileOverlapGate(app, [later]);
-    expect(next.check(later)).toBe(true);
+    const next = readyGate();
+    expect(await next.check(later)).toBe(true);
   });
 
   /** A repo whose `kept` branch changed `src/x.ts`, checked out on `main`. */
@@ -638,8 +659,8 @@ describe("auto-claim file-overlap hold", () => {
     const resumed = insertTask(projectId);
     const other = { id: insertTask(projectId), projectId, issueNumber: null, body: "`src/x.ts`" };
     // Real timers: a sweep under fake ones would time the git calls out.
-    const gate = await createFileOverlapGate(app, [other]);
-    expect(gate.check(other)).toBe(false);
+    const gate = readyGate();
+    expect(await gate.check(other)).toBe(false);
 
     // What the claim of a park's resume leaves; its worktree is gone, so the
     // branch is read from the checkout.
@@ -654,9 +675,8 @@ describe("auto-claim file-overlap hold", () => {
       })
       .where(eq(tasks.id, resumed))
       .run();
-    await gate.claimed({ id: resumed, projectId, issueNumber: null, body: null });
 
-    expect(gate.check(other)).toBe(true);
+    expect(await gate.check(other)).toBe(true);
     expect(getTask(other.id).failureReason).toBe(
       `${FILE_OVERLAP_HOLD_PREFIX}task #${resumed} is changing src/x.ts`,
     );
@@ -673,14 +693,14 @@ describe("auto-claim file-overlap hold", () => {
     const candidate = { id: insertTask(projectId), projectId, issueNumber: null };
     const named = { ...candidate, body: "`src/other.ts`" };
 
-    const gate = await createFileOverlapGate(app, [named]);
+    const gate = readyGate();
 
-    expect(gate.check(named)).toBe(true);
+    expect(await gate.check(named)).toBe(true);
     expect(getTask(named.id).failureReason).toBe(
       `${FILE_OVERLAP_HOLD_PREFIX}task #${holder} has branch changes that could not be read`,
     );
-    expect(gate.check({ ...candidate, body: "no files" })).toBe(false);
-    expect(gate.check({ ...candidate, body: "`docs/a.md`" })).toBe(false);
+    expect(await gate.check({ ...candidate, body: "no files" })).toBe(false);
+    expect(await gate.check({ ...candidate, body: "`docs/a.md`" })).toBe(false);
   });
 
   /**
@@ -726,11 +746,11 @@ describe("auto-claim file-overlap hold", () => {
   }
 
   /** Two gates on one head: the second decides from the cached answer. */
-  async function decideTwice(candidate: Parameters<typeof createFileOverlapGate>[1][number]) {
+  async function decideTwice(candidate: Candidate) {
     const decisions = [];
     for (let pass = 0; pass < 2; pass++) {
-      const gate = await createFileOverlapGate(app, [candidate]);
-      decisions.push(gate.check(candidate));
+      const gate = readyGate();
+      decisions.push(await gate.check(candidate));
     }
     return decisions;
   }
@@ -846,8 +866,8 @@ describe("auto-claim file-overlap hold", () => {
     /** Real timers: the channel and git both need them. */
     async function sweep(ids: number[]) {
       const candidates = ids.map(getTask);
-      const gate = await createFileOverlapGate(app, candidates);
-      return candidates.map((c) => gate.check(c));
+      const gate = readyGate();
+      return Promise.all(candidates.map((c) => gate.check(c)));
     }
 
     it("holds a file only its branch changed, reading it once per head", async () => {

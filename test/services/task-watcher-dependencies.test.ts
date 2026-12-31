@@ -4,7 +4,7 @@
 // task-dependencies.test.ts's pure dependencyGate/parseBlockedBy unit
 // coverage and task-watcher.test.ts's hand-mocked ingest/read-back coverage
 // — this file is specifically about autoClaimReadyTasks's lazy, bounded
-// dependency check (capacity pre-count, re-check TTL, per-sweep cap,
+// dependency check (limits first, re-check TTL, per-sweep cap,
 // boardOrder ordering).
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import os from "node:os";
@@ -370,9 +370,8 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
 
     await runOneSweep();
 
-    // autoClaimReadyTasks' own capacity pre-count bails before its loop
-    // ever runs, so it makes zero calls and attempts zero claims — this is
-    // unchanged from before this pass existed.
+    // The start check answers "cap" before blockers, so the auto-claim sweep
+    // makes no call and attempts no claim.
     expect(mockEnqueueTask).not.toHaveBeenCalled();
     // resolveStaleTaskBlockers is deliberately NOT capacity-gated (resolving
     // a blocker for display purposes has nothing to do with concurrency

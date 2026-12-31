@@ -103,12 +103,21 @@ function countFreshWorkers(app: FastifyInstance): number {
     .all().length;
 }
 
+/** What counts against the review limit now; 0 while there is no limit. */
+export function countReviewLoad(app: FastifyInstance): number {
+  if (!(resolveTaskMasterConfig(app).maxInReview > 0)) return 0;
+  return countTasksInReview(app) + countFreshWorkers(app);
+}
+
 /** The count and the limit while fresh starts are held, else null. */
-export function reviewCapReached(app: FastifyInstance): { inReview: number; limit: number } | null {
+export function reviewCapReached(
+  app: FastifyInstance,
+  load?: number,
+): { inReview: number; limit: number } | null {
   const limit = resolveTaskMasterConfig(app).maxInReview;
   // A positive limit only: 0 (or a settings object without the field) is off.
   if (!(limit > 0)) return null;
-  const inReview = countTasksInReview(app) + countFreshWorkers(app);
+  const inReview = load ?? countReviewLoad(app);
   return inReview >= limit ? { inReview, limit } : null;
 }
 
