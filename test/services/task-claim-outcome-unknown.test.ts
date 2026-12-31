@@ -88,7 +88,6 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
   // A database per test: the app recovers a task left `in_progress` when it boots, and
   // would dispatch an earlier test's task through this test's mocks.
   beforeEach(() => {
-    fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
   });

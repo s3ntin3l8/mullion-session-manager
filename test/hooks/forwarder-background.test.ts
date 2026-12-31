@@ -10,7 +10,7 @@ import { buildMcodeHooksJson } from "../../src/services/hook-adapters/mcode.js";
 
 const hooksDir = fileURLToPath(new URL("../../src/hooks/", import.meta.url));
 // The worker is a new Node process: on a loaded host it needs more than poll's default 1s.
-const WORKER_START = { timeout: 15_000 };
+const WORKER_START = { timeout: 10_000 };
 const children: ChildProcess[] = [];
 const sockets = new Set<net.Socket>();
 let server: net.Server | undefined;
