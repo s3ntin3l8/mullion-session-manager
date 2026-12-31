@@ -8,7 +8,7 @@ import { ipcPath, isPipePath } from "../cli/ipc-path.mjs";
 import { classifyActivityFromTitle } from "./attention-detect.js";
 import { readStoredPtySize } from "./session-state-persistence.js";
 import type { HookMessage } from "./hook-protocol.js";
-import { filterOutstandingBackgroundTasks } from "./background-tasks.js";
+import { filterOutstandingBackgroundTasks } from "../shared/background-tasks.js";
 import { getAdapterTranscriptFormat } from "./hook-adapters/index.js";
 import { resolveClaudeConfigDir } from "./hook-adapters/claude-config-dir.js";
 import { claudeProjectDirNames } from "./session-transcript.js";
@@ -93,32 +93,6 @@ import { type EventListener } from "./session-event-bus.js";
 // The terminal-size bounds were split out; re-exported for existing importers.
 export * from "./terminal-size.js";
 
-// Issue #1715 — `isUsableCwd` used to live here, for bootstrapMaster()'s own
-// ENOENT classification: a path that exists but is a plain file (not a
-// directory) spawns with the identical ENOENT and would otherwise still
-// surface the misleading raw error. It moved to src/services/scope/spawn.ts,
-// next to the spawn orchestration that actually uses it — the classification
-// is a property of "spawn something under a scope", not of this one caller,
-// and every backend needs it.
-
-// Phase 5 (Track A) — cap on each session's subagent registry, same
-// bounded-not-unbounded posture as EVENTS_MAX (session-event-bus.ts). A runaway parent
-// spawning far more subagents than this evicts its OLDEST FINISHED entry
-// per new start (see recordSubagentStart) — a still-running entry is never
-// evicted, so this is a soft cap under pathological load, not a hard one.
-
-// B9 — WS->PTY backpressure (write()'s own doc comment has the full
-// rationale). 4 MiB matches every other *_BACKPRESSURE_MAX_BUFFERED_BYTES
-// constant in this codebase (terminal.ts, browser.ts, ws-pipe.ts,
-// task-events.ts, events.ts) rather than inventing a new magnitude — the
-// mechanism differs (there's no live "buffered bytes" signal to read from
-// node-pty, only what this class tracks itself), but the threshold doesn't
-// need to.
-// Window over which WRITE_BACKPRESSURE_MAX_BYTES resets. A real shell (or
-// any program actually reading stdin) drains 4 MiB in well under a second
-// under normal conditions, so this only ever engages against a program
-// that's genuinely not reading its input at all.
-
 // A session showing no output for this long is considered "idle" rather
 // than "working" — a coarse, admittedly heuristic threshold (see the plan's
 // WS-6: we plumb activity timing, we don't over-promise a precise
@@ -137,58 +111,6 @@ export * from "./terminal-size.js";
 // doesn't have a settings row to read from.
 const IDLE_THRESHOLD_MS = 2_000;
 
-// M3 — upper bound on bootstrapMaster()'s `systemd-run` child (it normally
-// exits within milliseconds once the scope is created).
-// H5 — how long terminate() waits for an in-flight spawn to settle before
-// proceeding to stopScope anyway: TERMINATE_SPAWN_WAIT_MS, in terminate-budget.ts.
-
-// Issue #320 staleness sweep — PTY output within this window of a latch
-// timestamp (e.g. gateAt, permissionAt) is treated as part of the same
-// triggering event (the dialog render that follows the hook firing), not
-// as evidence the agent is still progressing. Without this window, a
-// dialog's own PTY render bumps lastActivityAt to >= the latch timestamp,
-// permanently blocking the sweep for the exact "cleanly rendered prompt
-// that never got answered" scenario this PR fixes.
-//
-// 2000 ms is long enough to absorb the dialog-rendering burst from any
-// hook adapter (claude-code, codex, opencode, agy) but short enough that
-// genuine new agent output — a real turn starting after the prompt —
-// would arrive well past this window and correctly disqualify the sweep.
-
-// A session that was genuinely working (a sustained activity streak — see
-// SUSTAIN_MS below) and then falls silent for at least this long is the
-// #98 "sustained silence after work" attention signal: quiet for long
-// enough after real output that it's more likely waiting on the user than
-// merely between status pings. Deliberately more generous than
-// IDLE_THRESHOLD_MS/STREAK_GAP_MS (which classify the coarse working/idle
-// poll field, expected to flip on ordinary short pauses) — this signal
-// instead feeds attention-detect.ts's state machine (as the zero-threshold
-// "silence" kind — see ATTENTION_CONFIRM_MS's own comment for why), so
-// firing it too eagerly would turn every brief lull into a false "needs
-// attention". Evaluated periodically by Session.tick(), never from onData
-// directly — see ATTENTION_EVAL_INTERVAL_MS below for why this needs its
-// own timer at all.
-
-// Same idea as SUSTAINED_SILENCE_MS above, but the bound used for a
-// `hooksActive && hooksProven` session instead — see Session.tick()'s doc
-// comment. A hook agent's own Stop/session.idle hook is the normal,
-// authoritative way its session's attention gets set, but that hook message
-// travels over a separate process (the forwarder subprocess) and socket that
-// can itself die or wedge AFTER having already proven itself once — a killed
-// agent process, a crashed forwarder, a hook socket that drops — none of
-// which stop this evaluator from running. Without SOME fallback, a session
-// in that state would never surface attention at all, silently worse than
-// the pre-`hooksActive` behavior this PR otherwise improves on. Deliberately
-// much longer than SUSTAINED_SILENCE_MS (which a hook agent's own
-// multi-chunk startup splash render can spuriously satisfy in ~1-2s, the
-// false positive this PR fixes) — no legitimate startup render comes close
-// to a full minute, so this bound only ever fires for a genuinely broken
-// hook pipeline, not a slow splash. Follow-up to #275 (gap #1): a session
-// that's merely `hooksActive` but never `hooksProven` (a pipeline that's
-// never fired even ONCE — e.g. untrusted codex, see `hooksProven`'s field
-// doc) does NOT get this bound at all; it uses SUSTAINED_SILENCE_MS instead,
-// since there's no track record here to have "died or wedged" from.
-
 // How often PtyManager's own attention-evaluator interval runs
 // Session.tick() across every tracked session — the ONE new timer this PR
 // (#171/#98) adds; see attention-detect.ts's "Attention state machine"
@@ -206,30 +128,6 @@ const IDLE_THRESHOLD_MS = 2_000;
 // role too — gating it would silently strand every remote-agent session's
 // pending/silent attention signals unconfirmed forever.
 const ATTENTION_EVAL_INTERVAL_MS = 500;
-
-// Issue #1228 — how much of the tail to scan for a silence event's
-// attached context line. Much smaller than dev-server-detect.ts's own
-// DEV_SERVER_SCAN_TAIL_BYTES (64 KiB): that scan is hunting for a banner
-// line that can appear anywhere in a dev server's early startup output, but
-// this one only ever wants the single most recent real line, which — by
-// construction, since the signal only fires after SUSTAINED_SILENCE_MS/
-// HOOK_FALLBACK_SILENCE_MS of quiet — is always close to the end of the
-// buffer.
-
-// Notification-row text, not a tab badge — this repo's tightest existing
-// cap for a similar purpose is session-status.ts's STATUS_DETAIL_MAX_CHARS
-// (48), sized for a glanceable label; this is closer to a full line, and
-// the frontend's own notification row cap (NotificationBell.tsx's
-// NOTIF_ROW_TEXT_MAX) is 90. 120 gives some headroom above that for
-// context that's more informative pre-truncation, without being unbounded
-// — this matters because sessionEvents.payload (schema.ts) has no size cap
-// of its own once eventPersistence is on.
-
-// STREAK_GAP_MS (the gap that starts a fresh activity streak) lives with the
-// onData wiring in session-attach-client.ts.
-
-// An activity streak must span at least this long before it counts as
-// "working" rather than a single spawn-time prompt-draw burst.
 
 // How long a turn started by an agent prompt (Session.beginAgentTurn) is
 // presumed still in flight if no turn-end signal ever arrives (an interrupted
@@ -255,20 +153,11 @@ const AGENT_TURN_IN_FLIGHT_MAX_MS = 15 * 60_000;
 // not activity being masked indefinitely.
 const USER_INPUT_ECHO_MS = 1_000;
 
-const SESSION_ID_RE = /^\d+$/;
-
-/** Session ids are DB-issued digit strings; reject anything else before it is used to build a path. */
-function assertValidSessionId(id: string): void {
-  if (typeof id !== "string" || !SESSION_ID_RE.test(id)) {
-    throw new Error(`Session id must be numeric, got: ${JSON.stringify(id)}`);
-  }
-}
-
 // Issue #2069 — a bind failure is printed right before the process dies, so
 // the tail of the output is all the scan needs.
 const PORT_IN_USE_SCAN_TAIL_BYTES = 16 * 1024;
 
-import { SessionRuntime } from "./pty-manager-session.js";
+import { assertValidSessionId, SessionRuntime } from "./pty-manager-session.js";
 
 export class Session extends SessionRuntime {
   get liveCwd(): string | null {

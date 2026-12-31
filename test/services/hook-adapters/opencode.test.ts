@@ -1012,10 +1012,8 @@ describe("OPENCODE_EMITS (issue #321)", () => {
 // actually consults (sessionStatus.ts's `EMITS_REQUIREMENTS`): a kind no
 // status depends on (e.g. `review_gate`, `agent_session`) cannot change
 // what the UI shows, so a mirror that omits it is not a drift worth
-// failing CI over. Same textual-read approach as background-tasks.test.ts's
-// TERMINAL_STATUSES parity test: a live import is impossible across the
-// workspace boundary, and would not fail CI when the frontend is not part
-// of the backend's test run.
+// failing CI over. Read as text: the mirror is a private constant of a
+// frontend test file, which cannot be imported from here.
 describe("OPENCODE_EMITS parity with frontend/src/sessionStatus.test.ts", () => {
   function frontendMirror(): string[] {
     const dir = path.dirname(fileURLToPath(import.meta.url));

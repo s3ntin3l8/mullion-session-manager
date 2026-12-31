@@ -32,7 +32,7 @@ import { sweepStaleLatches, isLatchStale, type StaleLatch } from "./stale-latch-
 import { TerminalModeTracker } from "./terminal-mode-tracker.js";
 import { buildSessionEnv } from "./session-env.js";
 import type { HookMessageKind, HookMessage, ProgressHookMessage } from "./hook-protocol.js";
-import { filterOutstandingBackgroundTasks } from "./background-tasks.js";
+import { filterOutstandingBackgroundTasks } from "../shared/background-tasks.js";
 import { getAdapterEmits } from "./hook-adapters/index.js";
 import { sessionTranscriptSource } from "./session-transcript.js";
 import type { TranscriptSource } from "./session-transcript.js";
@@ -53,43 +53,11 @@ import { loadOrCreateHookToken } from "./hook-token.js";
 import { isGenuineUserInput, isInterruptKey, isSubmitInput } from "./terminal-input-classify.js";
 import { HOOK_HANDLERS, type SessionHookContext } from "./hook-handlers.js";
 import { noteHookForAnswerStart } from "./answer-start-offsets.js";
-// Re-exported so existing importers (src/routes/agents.ts, this module's own
-// tests) keep reaching these through pty-manager.js unchanged — PR 32 moved
-// their actual definitions into launch-plan.ts, alongside buildLaunchPlan().
-// NotificationEvent now physically lives in src/shared/types.ts
-// (hand-mirrored 1:1 on the frontend — see frontend/src/api.ts's own
-// re-export). Re-exported below so every existing backend importer of this
-// module keeps working unchanged.
 import type { McpServerEntry, NotificationEvent } from "../shared/types.js";
 
-// Bridges browser terminals to real, host-persistent processes.
-//
-// Each Session owns exactly one node-pty child: a `dtach` attach-client. That
-// client is dtach's *only* attaching process — dtach itself never sees more
-// than one, which is what keeps it chrome-free and resize-clean (see the
-// plan's persistence discussion). Any number of browser WebSocket connections
-// may subscribe to that single child's data stream and write to it; the
-// fan-out/fan-in across tabs happens here in the manager, not in dtach.
-//
-// The child is spawned once and kept alive for as long as this Node process
-// runs, independent of how many browser tabs are attached — closing the last
-// tab does NOT kill it. That means the common case (browser tab closes,
-// reopens later, Node process never restarted) never needs a fresh dtach-level
-// reattach at all: the scrollback ring buffer (Session's own ScrollbackBuffer,
-// see scrollback-buffer.ts) is a continuous, gap-free record of everything the
-// session produced while unwatched, so replaying it reconstructs the screen
-// exactly. A fresh OS-level `dtach -a`
-// attach (and the redraw-reliability question in Risk 1 of the plan) is only
-// needed when this Node process itself restarts and the child is gone.
-//
-// The underlying dtach *master* (which actually owns the program) is a
-// separate, untracked, fire-and-forget process bootstrapped once via `dtach
-// -n` — see Session.spawn() for why conflating master and attach-client was
-// Milestone 1's first real finding.
+// One session's PTY child, state and hook handling. How a session, its dtach
+// master and the attach-client relate is described in pty-manager.ts.
 
-// `export *` (not `export type {...}`) so the module is loaded at runtime and
-// the type-only file gets a (statement-free) coverage entry — the patch-
-// coverage script otherwise counts every interface member line as uncovered.
 import type { GitIdentity } from "./git-env.js";
 import { type SessionGithubMode } from "./session-github-token.js";
 import {
@@ -101,30 +69,12 @@ import {
 type DataListener = (chunk: Buffer) => void;
 type ExitListener = () => void;
 
-// NotificationEvent (Phase 1's notification event model, issue #166) now
-// physically lives in src/shared/types.ts — see that file for the full doc
-// comment (the byte-driven "something happened" model, `seq`'s per-session
-// keying, and each `kind`'s own rationale). Deliberately does NOT include a
-// `working`/`idle` kind — see wireAttachClient's onData (session-attach-client.ts) on why activity
-// stays poll-derived.
-
-// The per-session event ring buffer (and its EVENTS_MAX cap) lives in
-// session-event-bus.ts (#2403).
 import { SessionEventBus } from "./session-event-bus.js";
 
 import { clampTerminalSize } from "./terminal-size.js";
 import { mcodeRateLimitDetectorFor, type McodeRateLimitDetector } from "./mcode-rate-limit.js";
-// The terminal-size bounds were split out; re-exported for existing importers.
 import { homedir } from "node:os";
 import type { ToolInFlight } from "./session-types.js";
-
-// Issue #1715 — `isUsableCwd` used to live here, for bootstrapMaster()'s own
-// ENOENT classification: a path that exists but is a plain file (not a
-// directory) spawns with the identical ENOENT and would otherwise still
-// surface the misleading raw error. It moved to src/services/scope/spawn.ts,
-// next to the spawn orchestration that actually uses it — the classification
-// is a property of "spawn something under a scope", not of this one caller,
-// and every backend needs it.
 
 // Phase 5 (Track A) — cap on each session's subagent registry, same
 // bounded-not-unbounded posture as EVENTS_MAX (session-event-bus.ts). A runaway parent
@@ -147,28 +97,9 @@ const WRITE_BACKPRESSURE_MAX_BYTES = 4 * 1024 * 1024;
 // that's genuinely not reading its input at all.
 const WRITE_BACKPRESSURE_WINDOW_MS = 1000;
 
-// A session showing no output for this long is considered "idle" rather
-// than "working" — a coarse, admittedly heuristic threshold (see the plan's
-// WS-6: we plumb activity timing, we don't over-promise a precise
-// "waiting for input" classifier). This is a fallback only, used when a
-// caller doesn't pass its own threshold — it does NOT mirror
-// DEFAULT_SETTINGS.notifications.idleThresholdSeconds (services/settings.ts,
-// 30s live default); the two are deliberately different numbers, not the
-// same value read twice. Every production caller that actually cares about
-// `activity` passes the live, server-persisted setting explicitly
-// (routes/sessions.ts, push-delivery.ts, task-claim.ts, task-reconciler.ts,
-// session-live-info.ts, and over the wire via internal-schemas.ts's required
-// idleThresholdMs) — as of the fix for #674, that's every caller. The one
-// remaining caller that relies on this default, list() below, never reads
-// `activity` off its result, so the fallback value is inert there; it exists
-// only so toInfo() has a sane default for a hypothetical future caller that
-// doesn't have a settings row to read from.
-
 // M3 — upper bound on bootstrapMaster()'s `systemd-run` child (it normally
 // exits within milliseconds once the scope is created).
 const BOOTSTRAP_MASTER_TIMEOUT_MS = 30_000;
-// H5 — how long terminate() waits for an in-flight spawn to settle before
-// proceeding to stopScope anyway.
 
 // Issue #320 staleness sweep — PTY output within this window of a latch
 // timestamp (e.g. gateAt, permissionAt) is treated as part of the same
@@ -195,12 +126,12 @@ const BLOCKED_STALE_GRACE_MS = 2_000;
 // "silence" kind — see ATTENTION_CONFIRM_MS's own comment for why), so
 // firing it too eagerly would turn every brief lull into a false "needs
 // attention". Evaluated periodically by Session.tick(), never from onData
-// directly — see ATTENTION_EVAL_INTERVAL_MS below for why this needs its
-// own timer at all.
+// directly — see ATTENTION_EVAL_INTERVAL_MS in pty-manager.ts for why this
+// needs its own timer at all.
 const SUSTAINED_SILENCE_MS = 10_000;
 
 // Same idea as SUSTAINED_SILENCE_MS above, but the bound used for a
-// `hooksActive && hooksProven` session instead — see Session.tick()'s doc
+// `hooksActive` session (proven or not) instead — see Session.tick()'s doc
 // comment. A hook agent's own Stop/session.idle hook is the normal,
 // authoritative way its session's attention gets set, but that hook message
 // travels over a separate process (the forwarder subprocess) and socket that
@@ -213,29 +144,8 @@ const SUSTAINED_SILENCE_MS = 10_000;
 // multi-chunk startup splash render can spuriously satisfy in ~1-2s, the
 // false positive this PR fixes) — no legitimate startup render comes close
 // to a full minute, so this bound only ever fires for a genuinely broken
-// hook pipeline, not a slow splash. Follow-up to #275 (gap #1): a session
-// that's merely `hooksActive` but never `hooksProven` (a pipeline that's
-// never fired even ONCE — e.g. untrusted codex, see `hooksProven`'s field
-// doc) does NOT get this bound at all; it uses SUSTAINED_SILENCE_MS instead,
-// since there's no track record here to have "died or wedged" from.
+// hook pipeline, not a slow splash.
 const HOOK_FALLBACK_SILENCE_MS = 60_000;
-
-// How often PtyManager's own attention-evaluator interval runs
-// Session.tick() across every tracked session — the ONE new timer this PR
-// (#171/#98) adds; see attention-detect.ts's "Attention state machine"
-// comment for why PENDING_ATTENTION -> ATTENTION and the sustained-silence
-// signal above are both fundamentally time-based (no byte arrives at the
-// exact moment silence becomes "confirmed"), unlike every other signal in
-// this file which is driven straight off onData. Mirrors the re-armable
-// setInterval/.unref() shape src/plugins/pty.ts already uses for
-// session-reconciler.ts's 30s exited-session sweep — kept comfortably below
-// ATTENTION_CONFIRM_MS's shortest nonzero threshold (notification's 1s) so
-// a confirmation is never meaningfully delayed past when it's actually due.
-// Deliberately NOT gated behind MULLION_ROLE === "primary" the way the
-// reconciler is (see src/plugins/pty.ts): this evaluator is pure in-memory
-// state, no DB access, and PtyManager itself is constructed on an agent
-// role too — gating it would silently strand every remote-agent session's
-// pending/silent attention signals unconfirmed forever.
 
 // Issue #1228 — how much of the tail to scan for a silence event's
 // attached context line. Much smaller than dev-server-detect.ts's own
@@ -264,39 +174,14 @@ const SILENCE_CONTEXT_MAX_CHARS = 120;
 // "working" rather than a single spawn-time prompt-draw burst.
 const SUSTAIN_MS = 1_000;
 
-// How long a turn started by an agent prompt (Session.beginAgentTurn) is
-// presumed still in flight if no turn-end signal ever arrives (an interrupted
-// turn may fire no Stop hook). Bounds how long `agentTurnInFlight` can wrongly
-// refuse a prompt+wait.
-
-// Output arriving within this window of a user keystroke is treated as echo
-// or a redraw of that input, not autonomous work — see toInfo()'s timing
-// fall-through (issue #97: a TUI's own keystroke echo kept accruing a
-// "sustained" streak while the user was just typing at its prompt, reading as
-// "working"). Deliberately short and NOT the settings-derived idle threshold
-// (30s default): pressing Enter to submit a prompt is also a write(), and a
-// 30s window would mask that much genuine agent output as idle immediately
-// after submission. Kept close to SUSTAIN_MS's scale instead, so only the
-// first moment after a keystroke/submit is suppressed.
-//
-// Known limitation: write() also carries a couple of automated
-// terminal-protocol replies from the same browser->pty channel (OSC 10/11/12
-// color-query responses and a theme-change OSC push in TerminalPane.tsx) —
-// neither is a recurring per-write source, so the worst case is a rare,
-// self-limiting false "idle" of at most this long right after one of those,
-// not activity being masked indefinitely.
-
 const SESSION_ID_RE = /^\d+$/;
 
 /** Session ids are DB-issued digit strings; reject anything else before it is used to build a path. */
-function assertValidSessionId(id: string): void {
+export function assertValidSessionId(id: string): void {
   if (typeof id !== "string" || !SESSION_ID_RE.test(id)) {
     throw new Error(`Session id must be numeric, got: ${JSON.stringify(id)}`);
   }
 }
-
-// Issue #2069 — a bind failure is printed right before the process dies, so
-// the tail of the output is all the scan needs.
 
 export class SessionRuntime {
   readonly id: string;

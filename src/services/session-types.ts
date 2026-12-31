@@ -527,10 +527,8 @@ export interface SessionInfo {
   backgroundTasksAt: number | null;
   /** Issue #428 — `backgroundTasks` filtered to only outstanding entries,
    * computed once here in toInfo() rather than re-derived by every caller
-   * (deriveSessionStatus, the frontend's Row 6 chips) — keeps
-   * "presentation only, never re-derivation" true for the frontend, which
-   * has no import path to background-tasks.ts's own predicate (separate
-   * npm workspace). */
+   * (deriveSessionStatus, the frontend's Row 6 chips), with
+   * src/shared/background-tasks.ts's predicate. */
   outstandingBackgroundTasks: BackgroundTask[];
   /** Issue #323: whether this session's state was restored from a
    * persisted state file (`<sessionsDir>/<id>.state.json`) on construction,

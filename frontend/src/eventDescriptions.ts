@@ -1,38 +1,8 @@
-import type { NotificationEvent } from "./api/index.js";
+import type { BackgroundTask, NotificationEvent } from "./api/index.js";
+import { filterOutstandingBackgroundTasks } from "../../src/shared/background-tasks.js";
 // The store's own dismissal-key format, imported rather than re-spelled: a
 // second copy is how the tab badge drifted to a two-part key (#1427, #3458).
 import { eventKey } from "./store/helpers.js";
-
-// Issue #428 — mirrors src/services/background-tasks.ts's TERMINAL_STATUSES
-// set. Duplicated rather than imported: this is a separate npm workspace
-// with no access to backend modules (same posture as SessionStatus's own
-// hand-mirrored union in api.ts). Only used here, for the timeline's raw
-// hook-payload count — the authoritative outstanding count Sidebar Row 6
-// renders comes from the backend's own filtered
-// SessionInfo.outstandingBackgroundTasks, not this duplicate.
-const TERMINAL_BACKGROUND_TASK_STATUSES = new Set([
-  "completed",
-  "failed",
-  "stopped",
-  "killed",
-  "cancelled",
-  "canceled",
-  "error",
-  "timed_out",
-  "succeeded",
-  "done",
-]);
-
-function countOutstandingBackgroundTasksInPayload(value: unknown): number {
-  if (!Array.isArray(value)) return 0;
-  return value.filter((t) => {
-    const status =
-      t && typeof t === "object" && typeof (t as { status?: unknown }).status === "string"
-        ? (t as { status: string }).status.trim().toLowerCase()
-        : null;
-    return status === null || !TERMINAL_BACKGROUND_TASK_STATUSES.has(status);
-  }).length;
-}
 
 // Code review (issue #903) — one canonical `file_change.action` -> verb
 // table, read by both describeEvent's own "file_change" case (a standalone
@@ -367,9 +337,10 @@ export function describeEvent(
         // look identical to a Stop that still has background work running.
         // Filtered to non-terminal entries (not the raw array length) to
         // match what Sidebar Row 6 actually shows.
-        const outstandingCount = countOutstandingBackgroundTasksInPayload(
-          event.payload.backgroundTasks,
-        );
+        const tasks = event.payload.backgroundTasks;
+        const outstandingCount = Array.isArray(tasks)
+          ? filterOutstandingBackgroundTasks(tasks as BackgroundTask[]).length
+          : 0;
         // Issue #1230 — the agent's own last turn-ending message (Claude
         // Code's Stop hook always carried this; codex's Stop hook does too,
         // just wasn't forwarded until this issue). Lowest-priority fallback:

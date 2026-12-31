@@ -43,7 +43,7 @@
 
 import type { NotificationEvent } from "../shared/types.js";
 import type { BackgroundTask } from "./hook-protocol.js";
-import { filterOutstandingBackgroundTasks } from "./background-tasks.js";
+import { filterOutstandingBackgroundTasks } from "../shared/background-tasks.js";
 import {
   ACK_BLOCKING_KINDS,
   advanceAttention,

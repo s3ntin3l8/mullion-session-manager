@@ -26,7 +26,7 @@ import type { AttentionTracker } from "./attention-tracker.js";
 import type { GateRegistry } from "./gate-registry.js";
 import type { TerminalModeTracker, StoredTermModes } from "./terminal-mode-tracker.js";
 import { advanceAttention } from "./attention-detect.js";
-import { filterOutstandingBackgroundTasks } from "./background-tasks.js";
+import { filterOutstandingBackgroundTasks } from "../shared/background-tasks.js";
 import { SessionStateFile, stateFilePath } from "./session-state-file.js";
 import type { TrackedSubagent } from "./subagent-transcripts.js";
 import { readHostBootId } from "./host-boot-id.js";
