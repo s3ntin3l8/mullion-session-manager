@@ -75,6 +75,7 @@ describe("New session launcher -> worktree isolation toggle", () => {
       const url = String(input);
       if (url.includes("/actions")) return Promise.resolve(jsonResponse(200, [LAUNCHER]));
       if (url.includes("/urls")) return Promise.resolve(jsonResponse(200, []));
+      if (url.endsWith("/api/hosts")) return Promise.resolve(jsonResponse(200, []));
       if (url.includes("/git-branches")) {
         return Promise.resolve(
           opts.branches ? opts.branches() : new Response(null, { status: 204 }),
@@ -282,6 +283,7 @@ describe("New session launcher -> WorktreeOptions -> P9 silent failures", () => 
       const url = String(input);
       if (url.includes("/actions")) return Promise.resolve(jsonResponse(200, [LAUNCHER]));
       if (url.includes("/urls")) return Promise.resolve(jsonResponse(200, []));
+      if (url.endsWith("/api/hosts")) return Promise.resolve(jsonResponse(200, []));
       if (url.includes("/git-branches")) return Promise.reject(new Error("network down"));
       return Promise.reject(new Error(`unhandled fetch in test: ${url}`));
     });

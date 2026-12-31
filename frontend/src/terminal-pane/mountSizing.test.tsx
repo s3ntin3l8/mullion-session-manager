@@ -388,10 +388,15 @@ describe("TerminalPane shared size", () => {
 
   // A fresh page can open the terminal before the web font arrives: the fallback
   // font's cells give this phone 52x40, the configured font's 46x38.
-  it("measures the cells again once the web font has loaded", async () => {
+  it.each([
+    { cached: false, grid: [46, 38] },
+    // A font that was there at open: nothing to measure again (#4909 review).
+    { cached: true, grid: [52, 40] },
+  ])("measures the cells again only for a late web font (cached: $cached)", async (row) => {
     let fontArrived = () => {};
     const load = () => new Promise<void>((resolve) => (fontArrived = resolve));
-    Object.defineProperty(document, "fonts", { configurable: true, value: { load } });
+    const check = () => row.cached;
+    Object.defineProperty(document, "fonts", { configurable: true, value: { load, check } });
     try {
       const { term, resize } = mount();
       let webFont = false;
@@ -401,6 +406,7 @@ describe("TerminalPane shared size", () => {
       Object.defineProperty(term.options, "fontFamily", {
         get: () => family,
         set: (value) => {
+          if (value === family) return;
           family = value;
           if (webFont) cells = { cols: 46, rows: 38 };
         },
@@ -415,8 +421,9 @@ describe("TerminalPane shared size", () => {
       webFont = true;
       await act(async () => fontArrived());
 
-      expect(sizesSent().at(-1)).toEqual({ type: "resize", cols: 46, rows: 38 });
-      expect([term.cols, term.rows]).toEqual([46, 38]);
+      const [cols, rows] = row.grid;
+      expect(sizesSent().at(-1)).toEqual({ type: "resize", cols, rows });
+      expect([term.cols, term.rows]).toEqual(row.grid);
       expect(family).toBe("'Geist Mono', 'Geist Mono', monospace");
     } finally {
       Reflect.deleteProperty(document, "fonts");

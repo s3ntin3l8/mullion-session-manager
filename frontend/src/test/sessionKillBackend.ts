@@ -15,6 +15,7 @@ export function stubKillBackend(initial: Session[], options: { fail?: boolean } 
     },
     "GET /api/sessions": () => jsonResponse(200, sessions),
     // What a launcher beside the list asks for.
+    "GET /api/hosts": () => jsonResponse(200, []),
     "GET /api/projects/:id/actions": () => jsonResponse(200, []),
     "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
   });

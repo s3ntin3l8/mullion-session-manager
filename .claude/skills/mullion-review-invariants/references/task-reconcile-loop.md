@@ -33,8 +33,7 @@ reject, retry, entering reviewing).
 
 Ingestion starts no round. `decideNextStep` (`task-next-step.ts`) decides on every
 open point together, and `startRepairRound` (`task-repair-round.ts`) is the only
-caller of `autoReturnTask` besides the replay of an old stored prompt
-(`task-review-return.ts`) and the conflict gate. The round limit parks a task there
+caller of `autoReturnTask` besides the conflict gate. The round limit parks a task there
 too, once, and only when a blocking point is open.
 
 The cap ITSELF is a precedence, not a single number:

@@ -141,6 +141,7 @@ path takes the first rule that matches:
 | `src/shared/`, `src/services/hook-adapters/shared.ts`                        | both     |
 | `test/fixtures/loopback-hosts.json`, `test/fixtures/queue-order.json`        | both     |
 | `src/services/issue-body-directives.ts`                                      | both     |
+| `scripts/demo/geometry.mjs`                                                  | both     |
 | `docs/agent-guide.md`                                                        | backend  |
 | other files under `src/`, `test/`, `drizzle/`, `deploy/`, `scripts/`         | backend  |
 | other files under `docs/`, other `*.md`                                      | neither  |

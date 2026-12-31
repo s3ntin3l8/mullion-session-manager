@@ -93,6 +93,19 @@ export function terminalGeometryProblems({
   return problems;
 }
 
+/** The grid an `.xterm-screen` shows, or null when no run of text measures a
+ * cell. Runs in the page (Playwright sends its source): keep it self-contained. */
+export function readTerminalGrid(screen) {
+  // The DOM renderer pads every character to the cell's width, so a run of
+  // plain text measures the cell, and with it this terminal's columns.
+  const [run] = [...screen.querySelectorAll(".xterm-rows span")]
+    .filter((s) => /^[ -~\u00a0]+$/.test(s.textContent))
+    .sort((a, b) => b.textContent.length - a.textContent.length);
+  const rows = screen.querySelectorAll(".xterm-rows > div").length;
+  const cellWidth = run && run.getBoundingClientRect().width / run.textContent.length;
+  return cellWidth ? { cols: Math.round(screen.offsetWidth / cellWidth), rows } : null;
+}
+
 /**
  * The check a terminal shot runs before shooting. `measure` returns the
  * page's terminals (`{ terminals, screen, canvases, dpr }`); like the settled

@@ -26,6 +26,8 @@ const SHARED_FILES = new Set([
   "src/services/hook-adapters/shared.ts",
   // Imported by src/shared/task-priority.ts, so the board runs it.
   "src/services/issue-body-directives.ts",
+  // Its terminal-grid reader is tested with jsdom in the frontend suite.
+  "scripts/demo/geometry.mjs",
   "test/fixtures/loopback-hosts.json",
   "test/fixtures/queue-order.json",
 ]);

@@ -58,6 +58,9 @@ describe("New session launcher -> host target (#2237)", () => {
         const url = String(input);
         if (url.includes("/actions")) return Promise.resolve(jsonResponse(200, [LAUNCHER]));
         if (url.includes("/urls")) return Promise.resolve(jsonResponse(200, []));
+        if (url.endsWith("/api/hosts")) {
+          return Promise.resolve(jsonResponse(200, useDashboardStore.getState().hosts));
+        }
         if (url.includes("/placement-preview")) {
           return Promise.resolve(
             jsonResponse(200, {
