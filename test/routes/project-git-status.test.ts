@@ -955,7 +955,7 @@ describe("projects route", () => {
     // Hermes review, PR #506 — the sidebar's Source Control section and
     // Source Control both call this route right after a manual "Fetch" to show
     // the result immediately; without a way to bypass git-status.ts's own
-    // ~5s in-memory cache, that call would typically just hand back
+    // 15s in-memory cache, that call would typically just hand back
     // whatever was cached before the fetch ran.
     it("?fresh=1 bypasses the cache and reflects a change made after the first read", async () => {
       const { execFileSync } = await import("node:child_process");
@@ -993,7 +993,7 @@ describe("projects route", () => {
       expect(clean.json().isClean).toBe(true);
 
       // Dirties the tree without touching the cache — a plain (no ?fresh)
-      // re-read within CACHE_TTL_MS should still report the stale "clean"
+      // re-read within 15s should still report the stale "clean"
       // read, proving the cache is genuinely in play here.
       fs.writeFileSync(path.join(projectCwd, "b.txt"), "b");
       const stillCached = await app.inject({

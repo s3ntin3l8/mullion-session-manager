@@ -242,8 +242,8 @@ function SourceControlView({
       //     dedupes against the 4s live-refresh's own in-flight request
       //     (shareBatch in store/slices/git.ts), so a click mid-tick
       //     would await a request issued *before* this fetch landed.
-      //  2. `fresh: true` bypasses the backend's own ~5s git-status cache
-      //     (git-status.ts's CACHE_TTL_MS) — without it, the direct call
+      //  2. `fresh: true` bypasses the backend's own 15s git-status cache
+      //     (git-status.ts's cachedGitRead) — without it, the direct call
       //     below would typically just hand back that same pre-fetch cached
       //     read anyway, and `behind` still wouldn't visibly move (Hermes
       //     review, PR #506).

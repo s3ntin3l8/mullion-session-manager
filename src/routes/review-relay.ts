@@ -288,7 +288,7 @@ async function resolveSessionBranch(
   if (hostId !== LOCAL_HOST_ID) {
     try {
       const client = getRemoteHostClient(app, hostId);
-      const result = await client.git.status(cwd);
+      const result = await client.git.status(cwd, { fresh: true });
       // Not a repo (or a repo whose status could not be read) — no branch.
       if (!result.isRepo) return null;
       return result.status?.branch ?? null;
@@ -308,13 +308,18 @@ async function resolveSessionBranch(
   // The live cwd wins over a reported branch: a worktree the agent moved into
   // is what the PR is on, and the launch cwd is still the main checkout. A
   // status read that finds nothing falls through to the older sources.
-  // forceFresh: this decides which PR gets reviewed, so a 5s-old cached
+  // forceFresh, here and below: this decides which PR gets reviewed, so a saved
   // answer for a directory the agent just switched branches in won't do.
   const trusted = live?.liveCwd && root ? await trustedLiveCwd(root, live.liveCwd) : null;
   const liveCwdBranch = trusted
     ? (await getGitStatus(trusted, { forceFresh: true }))?.branch
     : null;
-  return liveCwdBranch ?? live?.liveBranch ?? (await getGitStatus(cwd))?.branch ?? null;
+  return (
+    liveCwdBranch ??
+    live?.liveBranch ??
+    (await getGitStatus(cwd, { forceFresh: true }))?.branch ??
+    null
+  );
 }
 
 /**

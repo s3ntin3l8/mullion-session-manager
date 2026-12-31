@@ -260,17 +260,46 @@ function classifyXY(xy: string): GitFileStatusCode {
   }
 }
 
-/** In-memory `{ cwd → { ts, result } }` cache, mirroring
- * remote-host-sessions.ts's live-status cache shape — a ~5s TTL (issue
- * #76, raised from 3s in #166 to span the frontend's 4s live-refresh
- * interval so the batch endpoint and an open Source Control don't each pay for
- * their own `git status` shell-out on every tick). Concurrent misses on
- * the same cwd (a poll tick landing mid-flight of another caller's
- * request) share one child process rather than each spawning their own,
- * same as the live-status read's in-flight dedup. */
-const CACHE_TTL_MS = 5_000;
-const cache = new Map<string, { ts: number; result: GitStatus | null }>();
-const inFlight = new Map<string, Promise<GitStatus | null>>();
+// One saved answer per status or diff-count read. Each run starts a process,
+// which blocks the main thread, and the sidebar asks about every 4s.
+const GIT_READ_TTL_MS = 15_000;
+const saved = new Map<string, { ts: number; result: unknown }>();
+const running = new Map<string, Promise<unknown>>();
+
+/** Drop count: remote-host-git.ts keys its saved agent answers by it. */
+export let gitReadDrops = 0;
+
+/** Called after Mullion itself changes a checkout (app.ts). */
+export function dropSavedGitReads(): void {
+  gitReadDrops++;
+  saved.clear();
+  running.clear();
+}
+
+/** `fresh` takes no saved answer and joins no run. Only a key's latest run
+ * stores, so an overtaken or dropped one can't; `null` is never stored. */
+export function cachedGitRead<T>(
+  key: string,
+  fresh: boolean,
+  read: () => Promise<T | null>,
+): Promise<T | null> {
+  if (!fresh) {
+    const hit = saved.get(key);
+    if (hit && Date.now() - hit.ts < GIT_READ_TTL_MS) return Promise.resolve(hit.result as T);
+    const pending = running.get(key);
+    if (pending) return pending as Promise<T | null>;
+  }
+  const run: Promise<T | null> = read()
+    .then((result) => {
+      if (result !== null && running.get(key) === run) saved.set(key, { ts: Date.now(), result });
+      return result;
+    })
+    .finally(() => {
+      if (running.get(key) === run) running.delete(key);
+    });
+  running.set(key, run);
+  return run;
+}
 
 /**
  * Cheap, synchronous "is this a git repo" check — the same absolute-path +
@@ -304,19 +333,10 @@ export function isGitRepo(cwd: string): boolean {
 
 /**
  * Best-effort git status for `cwd`: branch, short hash, ahead/behind vs.
- * upstream, per-file status, and clean/conflict flags — or `null` when
- * `cwd` isn't a git repo (or `git` itself fails). Never throws. Cached for
- * `CACHE_TTL_MS`. Callers that need to distinguish "not a repo" from "git
- * itself failed" should check `isGitRepo(cwd)` first (or alongside) rather
- * than inferring it from this function's `null`, which collapses both cases.
- *
- * `opts.forceFresh` bypasses the cache read (a fresh result is still
- * written to it, so it also refreshes what subsequent cached callers see)
- * — for a caller like task-promote.ts's dirty-tree gate, where a stale
- * "clean" read served from up to CACHE_TTL_MS ago could let a push
- * silently exclude work an agent committed moments before approve ran.
- * Every other caller (the sidebar polls) keeps the cached read;
- * this is opt-in, not a behavior change for them.
+ * upstream, per-file status, and clean/conflict flags, or `null` when `cwd`
+ * isn't a git repo or `git` fails (`isGitRepo` tells those apart). Never
+ * throws. Saved by `cachedGitRead`; `opts.forceFresh` is for a caller that
+ * decides something, such as a push gate that must see the latest commit.
  */
 export async function getGitStatus(
   cwd: string,
@@ -324,33 +344,17 @@ export async function getGitStatus(
 ): Promise<GitStatus | null> {
   if (!isGitRepo(cwd)) return null;
 
-  if (!opts.forceFresh) {
-    const cached = cache.get(cwd);
-    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
-      return cached.result;
-    }
-  }
-  const pending = inFlight.get(cwd);
-  if (pending) return pending;
-
-  const promise = runGitStatus(cwd)
-    .then(async (output) => {
-      if (output === null) return null;
-      const result = parsePorcelainV2(output);
-      if (result.detached) result.detached.behind = await countBehindDefaultBranch(cwd);
-      cache.set(cwd, { ts: Date.now(), result });
-      return result;
-    })
-    .finally(() => {
-      inFlight.delete(cwd);
-    });
-  inFlight.set(cwd, promise);
-  return promise;
+  return cachedGitRead(`status\0${cwd}`, opts.forceFresh === true, async () => {
+    const output = await runGitStatus(cwd);
+    if (output === null) return null;
+    const result = parsePorcelainV2(output);
+    if (result.detached) result.detached.behind = await countBehindDefaultBranch(cwd);
+    return result;
+  });
 }
 
 /** Exported for tests only — production never needs to clear this. */
 export function clearGitStatusCacheForTests(): void {
   failures.clear();
-  cache.clear();
-  inFlight.clear();
+  dropSavedGitReads();
 }

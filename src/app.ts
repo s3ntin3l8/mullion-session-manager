@@ -132,7 +132,13 @@ import {
 } from "./services/legacy-host-deprecation.js";
 import { identityStatePath, loadAgentIdentity } from "./services/agent-identity.js";
 import { ensureInstallJson } from "./host-cli/install-json.js";
+import { dropSavedGitReads } from "./services/git-status.js";
 import { openLogDestination } from "./services/log-destination.js";
+
+// `git-health` and `git-lockfiles` are POSTs that only read; `git-fetch` on an
+// agent is a GET that writes.
+const CHECKOUT_WRITE_ROUTE =
+  /^((PUT|POST|DELETE) \/api\/projects\/:id\/(git-(?!health)|files?($|\/))|POST \/internal\/(git-(?!health|lockfiles)|worktree-clear-stale|run-setup|write-files|project-files\/(write|mkdir|delete|rename|upload))|GET \/internal\/git-fetch$)/;
 
 export async function buildApp() {
   // The config module's merged view of this process's environment:
@@ -169,6 +175,12 @@ export async function buildApp() {
   await app.register(githubApiBasePlugin);
   // Before every route, so its preHandler hook covers them all.
   await app.register(githubRequestStatsPlugin);
+  // Before the response leaves: the browser reads git again right after it.
+  app.addHook("onSend", async (request, reply, payload) => {
+    const route = `${request.method} ${request.routeOptions.url}`;
+    if (reply.statusCode < 400 && CHECKOUT_WRITE_ROUTE.test(route)) dropSavedGitReads();
+    return payload;
+  });
 
   // Issue #3535 (follows #3476, #3477) — fleet-secret enrollment has been
   // removed; warn once at startup if MULLION_ENROLLMENT_SECRET is still set in

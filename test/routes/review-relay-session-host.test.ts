@@ -129,7 +129,7 @@ describe("review-request: the session's branch is read on the session's host (#3
     const res = await post(id);
     expect(res.statusCode).toBe(404);
     expect(mocks.getRemoteHostClient).toHaveBeenCalledWith(expect.anything(), "mac-agent");
-    expect(gitStatus).toHaveBeenCalledWith("/Users/me/Projects/app");
+    expect(gitStatus).toHaveBeenCalledWith("/Users/me/Projects/app", { fresh: true });
     expect(mocks.getGitStatus).not.toHaveBeenCalled();
     expect(mocks.findPullRequestByHead).toHaveBeenCalledWith(
       "ghs_token",
@@ -153,7 +153,9 @@ describe("review-request: the session's branch is read on the session's host (#3
     );
     const res = await post(id);
     expect(res.statusCode).toBe(404);
-    expect(gitStatus).toHaveBeenCalledWith("/Users/me/Projects/app/.mullion-worktrees/session-7");
+    expect(gitStatus).toHaveBeenCalledWith("/Users/me/Projects/app/.mullion-worktrees/session-7", {
+      fresh: true,
+    });
     expect(mocks.findPullRequestByHead).toHaveBeenCalledWith(
       "ghs_token",
       "acme",
@@ -177,7 +179,7 @@ describe("review-request: the session's branch is read on the session's host (#3
     const res = await post(id);
     expect(res.statusCode).toBe(404);
     expect(mocks.getRemoteHostClient).not.toHaveBeenCalled();
-    expect(mocks.getGitStatus).toHaveBeenCalledWith("/tmp/review-local");
+    expect(mocks.getGitStatus).toHaveBeenCalledWith("/tmp/review-local", { forceFresh: true });
     expect(mocks.findPullRequestByHead).toHaveBeenCalledWith(
       "ghs_token",
       "acme",

@@ -115,20 +115,6 @@ describe("getDiffStats", () => {
     expect(await getDiffStats(tmpDir)).toBeNull();
   });
 
-  it("caches results for CACHE_TTL_MS, avoiding a re-spawn on every call", async () => {
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a\n");
-    commitAll(tmpDir, "initial");
-
-    const first = await getDiffStats(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a\nb\nc\n");
-    // No clearGitDiffStatsCacheForTests() here — the cached (zero-change)
-    // result should still be served.
-    const second = await getDiffStats(tmpDir);
-    expect(second).toEqual(first);
-    expect(second).toEqual({ filesChanged: 0, insertions: 0, deletions: 0, workflowFiles: [] });
-  });
-
   it("counts branch-wide changes when baseRef is set (issue #262)", async () => {
     initRepo(tmpDir);
     fs.writeFileSync(path.join(tmpDir, "a.txt"), "one\ntwo\nthree\n");

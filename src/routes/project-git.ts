@@ -691,7 +691,7 @@ export async function projectGitRoute(app: FastifyInstance): Promise<void> {
   // getGitStatus's `forceFresh`, bypassing its CACHE_TTL_MS in-memory cache
   // — used by the sidebar's Source Control section and Source Control's own
   // manual "Fetch" buttons, whose whole point is to show the state
-  // immediately after a `git fetch`, not whatever was cached up to 5s
+  // immediately after a `git fetch`, not whatever was cached up to 15s
   // beforehand. The default 4s live-refresh poll never sets this, so the
   // cache still does its job for that path. Local only for now — a remote-
   // hosted project's Fetch button still shows the agent's own cached read

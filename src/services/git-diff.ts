@@ -10,7 +10,7 @@ import {
   resolveDefaultBaseRefNoFetch,
   resolveTreeSha,
 } from "./git-refs.js";
-import { isGitRepo } from "./git-status.js";
+import { cachedGitRead, dropSavedGitReads, isGitRepo } from "./git-status.js";
 import { GIT_KILL_ESCALATION_MS, runGitStdout } from "./git-run.js";
 // GitDiffStats now physically lives in src/shared/types.ts (hand-mirrored
 // 1:1 on the frontend — see frontend/src/api.ts's own re-export).
@@ -28,8 +28,8 @@ export type { GitDiffStats };
 // conventions as git-status.ts throughout: `spawn` with an argv array
 // (never a shell string), `gitEnv()` on every invocation (the #205 env-leak
 // rule), stdout captured on `'close'` (not `'exit'` — see git-status.ts's
-// own comment on that race), best-effort and never throws, 5s in-memory
-// cache keyed by cwd.
+// own comment on that race), best-effort and never throws, answers saved by
+// git-status.ts's cachedGitRead.
 //
 // Deliberately scoped to tracked changes only (what `git diff` itself
 // covers) — untracked ("?") files are already surfaced via git-status.ts's
@@ -201,69 +201,44 @@ export async function getDefaultBaseRef(
   return ref;
 }
 
-/** In-memory `{ cwd → { ts, result } }` cache — same shape and TTL as
- * git-status.ts's own, kept as a separate map (not shared with that
- * module's cache) since the two are independent git invocations against
- * the same cwd and either can legitimately be requested without the other. */
-const CACHE_TTL_MS = 5_000;
-const cache = new Map<string, { ts: number; result: GitDiffStats | null }>();
-const inFlight = new Map<string, Promise<GitDiffStats | null>>();
 const fileDiffInFlight = new Map<string, Promise<string | null>>();
 
 /**
  * Best-effort diff stats for `cwd`: files changed + insertions/deletions
  * against HEAD (or against `<baseRef>...HEAD` when `baseRef` is set), or
  * `null` when `cwd` isn't a git repo, has no commits yet, or `git` itself
- * fails. Never throws. Cached for `CACHE_TTL_MS` with a compound key
- * `(cwd, baseRef)` — the cache differentiates between base and no-base
- * lookups, preventing cross-contamination.
+ * fails. Never throws. Saved by `cachedGitRead` per `(cwd, baseRef)`, so base
+ * and no-base lookups never share an answer.
  */
 export async function getDiffStats(
   cwd: string,
   baseRef?: string,
   // The workflow-change approval gate decides whether a push may go out, so
-  // it must not read a result up to CACHE_TTL_MS old (or join an in-flight
-  // run that started before the latest commit).
+  // it must not read a saved result (or join an in-flight run that started
+  // before the latest commit).
   opts: { fresh?: boolean } = {},
 ): Promise<GitDiffStats | null> {
   if (!isGitRepo(cwd)) return null;
-
-  const cacheKey = baseRef ? `${cwd}\0${baseRef}` : cwd;
-
-  if (!opts.fresh) {
-    const cached = cache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
-      return cached.result;
-    }
-    const pending = inFlight.get(cacheKey);
-    if (pending) return pending;
-  }
 
   // Sequential, not parallel: stats are polled for every session, so a second
   // concurrent git process per poll is real load, and when numstat already
   // failed there is nothing to attach paths to.
   const strict = opts.fresh === true;
-  const promise = runGitDiffNumstat(cwd, baseRef, undefined, strict)
-    .then(async (output) => {
-      if (output === null) return null;
-      const result = parseNumstat(output);
-      // Left absent, not [], when the name listing fails: absent means
-      // "unknown" to the workflow-change gate, [] means "none".
-      const names = await runGitDiffNumstat(
-        cwd,
-        baseRef,
-        ["--name-only", "-z", "--no-renames"],
-        strict,
-      );
-      if (names !== null) result.workflowFiles = parseWorkflowFiles(names);
-      cache.set(cacheKey, { ts: Date.now(), result });
-      return result;
-    })
-    .finally(() => {
-      inFlight.delete(cacheKey);
-    });
-  inFlight.set(cacheKey, promise);
-  return promise;
+  return cachedGitRead(`diff\0${cwd}\0${baseRef ?? ""}`, strict, async () => {
+    const output = await runGitDiffNumstat(cwd, baseRef, undefined, strict);
+    if (output === null) return null;
+    const result = parseNumstat(output);
+    // Left absent, not [], when the name listing fails: absent means
+    // "unknown" to the workflow-change gate, [] means "none".
+    const names = await runGitDiffNumstat(
+      cwd,
+      baseRef,
+      ["--name-only", "-z", "--no-renames"],
+      strict,
+    );
+    if (names !== null) result.workflowFiles = parseWorkflowFiles(names);
+    return result;
+  });
 }
 
 // B9 — getFileDiff below previously had no upper bound on patch size: a
@@ -441,8 +416,7 @@ export function baseRefCacheSizeForTests(): number {
 
 /** Exported for tests only — production never needs to clear this. */
 export function clearGitDiffStatsCacheForTests(): void {
-  cache.clear();
-  inFlight.clear();
+  dropSavedGitReads();
   fileDiffInFlight.clear();
   baseRefCache.clear();
 }

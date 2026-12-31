@@ -94,7 +94,7 @@ interface WorkflowListing {
 }
 
 /** Workflow files the task's branch changes against the repo's default
- * base, read fresh (never the 5 s diff-stat cache) after fetching the default
+ * base, read fresh (never a saved diff stat) after fetching the default
  * branch, or why they could not be read. "Unknown" is deliberately distinct
  * from `[]` (verified none). A failed fetch is logged and the gate reads the
  * ref the clone already had: it must not fail a promotion by itself. */

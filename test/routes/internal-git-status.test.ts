@@ -70,6 +70,39 @@ describe("internal routes: git status, diff, branch, and repo", () => {
     await app.close();
   });
 
+  it("drops this agent's saved status after a write, not after a POST that reads", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const app = await buildApp();
+    const cwd = fs.mkdtempSync(path.join(projectsRoot, "saved-status-"));
+    execFileSync("git", ["init", "-b", "main"], { cwd, stdio: "pipe", env: gitEnv() });
+    const post = (route: string, payload: object) =>
+      app.inject({
+        method: "POST",
+        url: `/internal/project-files/${route}`,
+        headers: agentAuth(app),
+        payload: { cwd, ...payload },
+      });
+    const files = async () => {
+      const res = await app.inject({
+        method: "GET",
+        url: `/internal/git-status?cwd=${encodeURIComponent(cwd)}`,
+        headers: agentAuth(app),
+      });
+      return res.json().status.files.length;
+    };
+    expect(await files()).toBe(0);
+
+    fs.writeFileSync(path.join(cwd, "outside.txt"), "x");
+    expect((await post("read", { path: "outside.txt" })).statusCode).toBe(200);
+    expect(await files()).toBe(0);
+
+    const written = await post("write", { path: "b.txt", content: "b", create: true });
+    expect(written.statusCode).toBe(200);
+    expect(await files()).toBe(2);
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+  });
+
   it("resolves null for a repo with no github.com origin remote", async () => {
     // A separate root (not projectsRoot) so this bare repo never shows up
     // as an extra candidate in the "discovers candidates" test's exact

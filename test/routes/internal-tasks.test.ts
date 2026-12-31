@@ -75,7 +75,7 @@ describe("internal routes: task master proxy and task artifacts", () => {
       process.env.PROJECTS_ROOTS = repoRoot;
       const app = await buildApp();
 
-      // Prime the 5s cache with a "clean" read.
+      // Prime the 15s cache with a "clean" read.
       const cached = await app.inject({
         method: "GET",
         url: `/internal/git-status?cwd=${encodeURIComponent(cwd)}`,

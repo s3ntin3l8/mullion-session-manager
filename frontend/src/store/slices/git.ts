@@ -84,7 +84,7 @@ export const createGitSlice: StateCreator<DashboardState, [], [], GitSlice> = (s
   // Batch git-status fetch: replaces N parallel per-project requests with
   // a single request to GET /api/projects/git-statuses (which replaces N
   // `git status` shell-outs with one batch that still benefits from the
-  // server-side 5s in-memory cache). Projects whose git status was
+  // server-side 15s in-memory cache). Projects whose git status was
   // transiently unavailable (the per-project endpoint's 503-equivalent)
   // are omitted from the response, so the frontend preserves its
   // last-known-good for those — only the durable "not a repo" (the per-
