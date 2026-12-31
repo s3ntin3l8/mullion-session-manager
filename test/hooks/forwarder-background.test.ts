@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { buildMcodeHooksJson } from "../../src/services/hook-adapters/mcode.js";
 
 const hooksDir = fileURLToPath(new URL("../../src/hooks/", import.meta.url));
+// The worker is a new Node process: on a loaded host it needs more than poll's default 1s.
+const WORKER_START = { timeout: 15_000 };
 const children: ChildProcess[] = [];
 const sockets = new Set<net.Socket>();
 let server: net.Server | undefined;
@@ -126,7 +128,7 @@ describe("mcode Stop background delivery (#3189)", () => {
         "ipc-id",
       ),
     ).toBe(true);
-    await expect.poll(() => ids.length).toBe(1);
+    await expect.poll(() => ids.length, WORKER_START).toBe(1);
     expect(ids[0]).toBe("ipc-id");
     await runBackgroundStop({
       socketPath: target,
@@ -282,7 +284,7 @@ describe("mcode Stop background delivery (#3189)", () => {
       ],
       "two-message-id",
     );
-    await expect.poll(() => ids.length, { timeout: 5000 }).toBe(2);
+    await expect.poll(() => ids.length, WORKER_START).toBe(2);
     expect(dispatched).toBe(2);
     expect(ids[0]).toBe(ids[1]);
   });
@@ -342,7 +344,7 @@ describe("mcode Stop background delivery (#3189)", () => {
         deliveryId: "stable-id",
       });
       worker.disconnect();
-      await expect.poll(() => attempts).toBe(1);
+      await expect.poll(() => attempts, WORKER_START).toBe(1);
       const exited = once(worker, "exit");
       owner.kill();
       await once(owner, "exit");
