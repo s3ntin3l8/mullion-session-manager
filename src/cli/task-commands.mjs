@@ -110,7 +110,10 @@ export function createTaskCommands({ extractFlags, requireOne, readAll, taskPush
       return {
         json: result,
         text: result.parts
-          .map((p) => `${p.key}\t${p.state}\t${p.prUrl ?? p.sessionId ?? "-"}\t${p.title}`)
+          .map((p) => {
+            const line = `${p.key}\t${p.state}\t${p.prUrl ?? p.sessionId ?? "-"}\t${p.title}`;
+            return p.model ? `${line}\t${p.model}` : line;
+          })
           .join("\n"),
       };
     },

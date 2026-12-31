@@ -205,6 +205,7 @@ describe("worker slots button", () => {
             sessionId: null,
             prNumber: null,
             prUrl: null,
+            model: null,
           });
           return {
             ...t,

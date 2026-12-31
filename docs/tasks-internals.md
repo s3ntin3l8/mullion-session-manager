@@ -490,6 +490,9 @@ happens on GitHub, `routes/task-parts.ts` the session operations.
 
 - Setting the plan matches parts by key. A started part keeps its state; one
   that is left out is dropped only if it had not started.
+- `task_parts.model` is written only when the plan is stored (`resolvePlanModels`
+  reads the sub-issues' `Model:` lines then), and the child's launch takes it
+  from the row: a spawn with a model of its own is refused.
 - An `isolate`d child of the orchestrator gets its worktree from the feature
   branch on `origin`, not from the default branch. Mullion pushes the
   orchestrator's commits first, through the same gate as every task push, and

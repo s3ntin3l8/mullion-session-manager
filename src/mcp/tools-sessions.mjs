@@ -123,7 +123,7 @@ const spawnChildSession = {
         description:
           "Only for the worker of a Task Master feature build: the key of the part of its " +
           "plan (set_feature_parts) this child builds. Implies 'isolate'; the child then " +
-          "delivers with push_task_part.",
+          "delivers with push_task_part. Pass no model: the plan sets it.",
       },
       initialPrompt: {
         type: "string",

@@ -709,6 +709,20 @@ pane and needs a dock control that serves previews; without one, the card says s
 and links to the project's Dock settings. A held sub-issue reads "Waits for the feature build of
 #N" and offers neither Claim nor "Do next".
 
+### The model of a part
+
+To set the tier of a part, add a `Model:` line (a tier or an exact name) to its
+**sub-issue**, or ask for it when you answer the plan. A `Model:` line in the
+epic applies to the orchestrator only.
+
+The orchestrator may suggest a tier per part, and the plan's note names every
+part that differs. When the plan is stored, Mullion reads each sub-issue's line
+itself, and the line wins over the orchestrator's value; only a
+[trusted author](#trusted-authors)'s line counts, and only on a sub-issue in the epic's own repository. A line added while the plan
+waits counts once the plan is stored again. Storing fails if GitHub cannot be
+read, or if an exact name is no model of the orchestrator's CLI. A part on the
+card and in the panel shows its tier only when it differs from the Tasks step.
+
 ### Plan, parts and preview
 
 1. **Plan.** The orchestrator reads the epic and the code, commits what several
@@ -717,8 +731,10 @@ and links to the project's Dock settings. A held sub-issue reads "Waits for the 
 2. **Parts.** Each part gets a child with its own worktree, cut from the feature
    branch. The child builds it, runs the checks, pushes it with
    `mullion task part-push` (which opens the part's pull request), asks for a
-   review, fixes the findings and ends its turn. Children run on the **Tasks**
-   step's model of their CLI.
+   review, fixes the findings and ends its turn. A child runs on its part's
+   model: the **Tasks** step's tier of its CLI, unless the plan says otherwise.
+   If a part's review still asks for changes after two rounds, the orchestrator
+   ends the child and finishes the part itself.
 3. **Merge.** The orchestrator merges a reviewed part into the feature branch,
    resolves conflicts, runs the checks, pushes (`mullion task push`) and tells
    the open parts what changed. It merges the default branch in between parts
@@ -1928,7 +1944,8 @@ tier rather than failing the claim — a typo in an issue body shouldn't block
 autonomous pickup, and neither should a stale project setting.
 
 **Model choice.** A task can name its worker's model with a `Model:` line in the
-issue body (matched case-insensitively on the key, like `Agent:` above). The
+issue body (matched case-insensitively on the key, like `Agent:` above). In a
+feature build see [The model of a part](#the-model-of-a-part). The
 value is a **tier** (`max`, `high`, `medium` or `low`, in any case) or an exact
 model name. It affects the worker only, never the reviewer.
 
@@ -1955,7 +1972,7 @@ a model name; only that name reaches a CLI, an agent host or `sessions.model`.
 
 | Step                                                 | Default | Choices            |
 | ---------------------------------------------------- | ------- | ------------------ |
-| Tasks (also the parts of a feature build)            | Medium  | a tier             |
+| Tasks (also a part with no model of its own)         | Medium  | a tier             |
 | Feature build orchestrator, every round of it        | High    | a tier             |
 | Reviews (a CLI reviewer; Hermes keeps its own model) | Medium  | a tier             |
 | Repair rounds: red CI, conflict, rebase, PR comment  | As task | As task, or a tier |

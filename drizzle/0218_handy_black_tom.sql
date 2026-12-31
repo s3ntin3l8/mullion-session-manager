@@ -1,0 +1,1 @@
+ALTER TABLE `task_parts` ADD `model` text;

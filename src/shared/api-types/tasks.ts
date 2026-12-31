@@ -33,6 +33,8 @@ export interface TaskFeaturePart {
   title: string;
   state: "planned" | "working" | "review" | "merged" | "dropped";
   issueNumber: number | null;
+  /** A tier or an exact model name; null means the Tasks step's tier. */
+  model: string | null;
   sessionId: number | null;
   prNumber: number | null;
   prUrl: string | null;

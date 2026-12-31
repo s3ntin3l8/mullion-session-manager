@@ -1,7 +1,13 @@
 // #4623 — what the board reads off a feature build (an epic built as one task)
 // and off the sub-issues it holds. The card, the task detail, the filter and
 // the bell all take their wording from here.
-import type { SessionStatus, Task } from "./api/index.js";
+import {
+  DEFAULT_MODEL_SETTINGS,
+  tierOf,
+  TIER_LABELS,
+  type ModelTier,
+} from "../../src/shared/model-tiers.js";
+import type { AppSettings, SessionStatus, Task } from "./api/index.js";
 
 export type FeaturePart = NonNullable<Task["featureParts"]>[number];
 
@@ -104,10 +110,28 @@ export function featureProgress(parts: Task["featureParts"]): string | null {
   return n && `${n.merged} of ${n.total} ${n.total === 1 ? "part" : "parts"}`;
 }
 
-/** The running part by title, "2 parts running" for several. */
-export function featureRunningText(parts: Task["workingParts"]): string | null {
-  if (!parts?.length) return null;
-  return parts.length === 1 ? parts[0]!.title : `${parts.length} parts running`;
+/** The Tasks step's tier, the one a part without a model of its own runs on. */
+export const taskStepOf = (s: { settings?: Partial<Pick<AppSettings, "models">> }) =>
+  s.settings?.models?.steps.task ?? DEFAULT_MODEL_SETTINGS.steps.task;
+
+/** A part's tier or model name, only when it differs from the Tasks step's. */
+export function partTierText(model: string | null | undefined, taskStep: ModelTier): string | null {
+  const tier = tierOf(model);
+  if (!model || tier === taskStep) return null;
+  return tier ? TIER_LABELS[tier] : model;
+}
+
+/** The running part by title (with its own tier), "2 parts running" for several. */
+export function featureRunningText(
+  t: Pick<Task, "workingParts" | "featureParts">,
+  taskStep: ModelTier,
+): string | null {
+  const running = t.workingParts;
+  if (!running?.length) return null;
+  if (running.length > 1) return `${running.length} parts running`;
+  const { key, title } = running[0]!;
+  const tier = partTierText(t.featureParts?.find((p) => p.key === key)?.model, taskStep);
+  return tier ? `${title} · ${tier}` : title;
 }
 
 // The session states that only say whether the orchestrator's turn runs.

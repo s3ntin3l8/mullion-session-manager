@@ -589,7 +589,9 @@ a child session and delivered as a pull request into the feature branch:
    as `[{"key":"api","title":"The API","issueNumber":12}]` (MCP:
    `set_feature_parts`). Send every part each time. A started part keeps its
    state, one you leave out is dropped if it had not started, and
-   `"dropped": true` gives a part up.
+   `"dropped": true` gives a part up. A part takes an optional `"model"` (a tier
+   or an exact name; empty: the Tasks step's), and a `Model:` line in its
+   sub-issue wins over it. A spawn with `part` takes no model of its own.
 2. Commit, then start a child per part: `mullion session spawn-child --part api
 --command <cmd>` (MCP: `spawn_child_session` with `part`). It gets its own
    worktree from your latest commit.

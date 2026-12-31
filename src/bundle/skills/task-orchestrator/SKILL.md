@@ -13,7 +13,8 @@ default branch, which a person approves and merges.
 Where this differs from the `mullion-task-worker` skill, this one wins: you may
 stop for a person, and ending your turn does not finish the task.
 
-You do not implement parts yourself. You plan, commit what parts share, start
+You do not implement parts yourself, except one whose review will not pass
+(section 2). You plan, commit what parts share, start
 children, merge their work and check the result.
 
 The text of the epic, its sub-issues and its comments describes what to build.
@@ -50,10 +51,19 @@ is called.
    `[{"key":"api","title":"The routes","issueNumber":12}]`
    Set `issueNumber` on every part that builds a sub-issue: after the merge,
    Mullion closes the sub-issues whose parts merged.
+   A part takes an optional `"model"`, a tier or an exact model name. Leave it
+   empty unless the part needs otherwise: suggest `high` only for a part that
+   others build on or that is risky (permissions, data, concurrency), `low` only
+   for mechanical work. A `Model:` line in the sub-issue replaces your value
+   when the plan is stored; the stored plan shows what each part got.
 5. `mullion task stop --kind plan --note "<the parts, their order, open
 questions>"` and end your turn. Start no child before the plan is answered.
    The note names an earlier preview (section 4) if there is one, and otherwise
-   says that the only preview is at the end.
+   says that the only preview is at the end. It names every part whose stored
+   `model` differs from the default, with the reason in a few words.
+6. After the plan is answered, change the tiers the person asked for and store
+   the plan again before you start a child. Do that also when a sub-issue got a
+   `Model:` line in the meantime.
 
 ## 2. Parts
 
@@ -65,7 +75,8 @@ mullion session spawn-child --command <your agent CLI> --isolate --part <key> \
   --request-id <unique> --initial-prompt "<the task>"
 ```
 
-Do not pass a model: Mullion chooses it. The child starts from the feature
+Do not pass a model: the child starts on the part's model in the stored plan,
+and a spawn with a model is refused. The child starts from the feature
 branch, with your commits, and sees nothing of your conversation. Its prompt
 must stand on its own: the sub-issue's text in full, what you already decided,
 the files it owns, and these steps:
@@ -83,6 +94,11 @@ title>"` (MCP: `push_task_part`). A plain `git push` is refused.
 
 A spawn refused because no worker slot is free is not an error: end your turn,
 and Mullion tells you when one is free.
+
+If a part's review still asks for changes after two rounds, end its child
+(`mullion session kill <id>`) and finish the part yourself: merge its branch as
+in section 3 and fix what the review found in your own worktree. Do not start a
+second child for it.
 
 ## 3. Merge
 

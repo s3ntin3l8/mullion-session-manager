@@ -844,7 +844,8 @@ export async function sessionsRoute(app: FastifyInstance) {
       const callerSeedPrompt = rawSeedPrompt?.trim();
       const wantsSeed = callerSeedPrompt !== undefined && callerSeedPrompt.length > 0;
       const deliverAsInitialPrompt = wantsSeed && commandSupportsSeed(restBody.command);
-      const feature = resolveFeatureChild(app, restBody);
+      // The caller's own `model`, not the default resolved above.
+      const feature = resolveFeatureChild(app, { ...restBody, model: request.body.model });
       if (!feature.ok) return reply.conflict(feature.detail);
       const result = await createSessionRecord(app, {
         ...restBody,

@@ -47,11 +47,14 @@ describe("runCommand", () => {
   describe("task parts / part-push (issue #4621)", () => {
     it("lists the parts, stores a plan from stdin, and pushes a part", async () => {
       const part = { key: "api", state: "working", sessionId: 3, prUrl: null, title: "The API" };
-      const client = fakeClient({ request: vi.fn(async () => ({ prUrl: "u", parts: [part] })) });
+      const parts = [part, { ...part, key: "ui", model: "high" }];
+      const client = fakeClient({ request: vi.fn(async () => ({ prUrl: "u", parts })) });
       const io = fakeIo();
       await runCommand(["task", "parts"], { client, io });
       expect(client.request).toHaveBeenCalledWith("tasks.parts", {});
-      expect(String(Buffer.concat(io.written))).toBe("api\tworking\t3\tThe API\n");
+      expect(String(Buffer.concat(io.written))).toBe(
+        "api\tworking\t3\tThe API\nui\tworking\t3\tThe API\thigh\n",
+      );
 
       const set = (text: string) => {
         const stdin = Readable.from([text]);

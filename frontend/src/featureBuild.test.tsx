@@ -46,6 +46,7 @@ const part = (key: string, state: FeaturePart["state"], over: Partial<FeaturePar
   title: `Part ${key}`,
   state,
   issueNumber: null,
+  model: null,
   sessionId: null,
   prNumber: null,
   prUrl: null,
@@ -64,7 +65,11 @@ const build = (over: Partial<Task> = {}) =>
     htmlUrl: issue(7),
     status: "in_progress",
     featureMode: true,
-    featureParts: [part("a", "merged"), part("b", "working"), part("c", "dropped")],
+    featureParts: [
+      part("a", "merged"),
+      part("b", "working", { model: "high" }),
+      part("c", "dropped"),
+    ],
     ...over,
   });
 
@@ -193,7 +198,7 @@ describe("a feature build's card", () => {
     expect(card.querySelector(".task-card-session-strip-label")?.textContent).toBe(
       line ? `Orchestrator · ${line}` : "Orchestrator",
     );
-    expect(card.querySelector(".task-card-feature-running")?.textContent).toBe("Part b");
+    expect(card.querySelector(".task-card-feature-running")?.textContent).toBe("Part b · High");
     expect(screen.queryByTestId("feature-waiting")?.textContent).toBe(
       over.featureStopKind ? "Preview ready" : undefined,
     );
@@ -201,6 +206,8 @@ describe("a feature build's card", () => {
 
     const detail = render(<TaskDetailView taskId={70} onBack={() => {}} />).container;
     expect(detail.textContent).not.toMatch(/Finished|0 of 9/);
+    const chips = [...detail.querySelectorAll(".sb-chip--info")].map((c) => c.textContent);
+    expect(chips).toContain("High");
     const titles = [...detail.querySelectorAll(".sb-sec-name")].map((s) => s.textContent);
     expect(titles).toEqual(
       over.status
@@ -210,9 +217,17 @@ describe("a feature build's card", () => {
   });
 
   it("names the running part, or counts several", () => {
-    expect(featureRunningText([running("a"), running("b")])).toBe("2 parts running");
-    expect(featureRunningText([])).toBeNull();
-    expect(featureRunningText(undefined)).toBeNull();
+    const text = (workingParts: Task["workingParts"], featureParts?: Task["featureParts"]) =>
+      featureRunningText({ workingParts, featureParts }, "medium");
+    expect(text([running("a"), running("b")])).toBe("2 parts running");
+    expect(text([])).toBeNull();
+    expect(text(undefined)).toBeNull();
+    // A part's tier or model shows only when it differs from the Tasks step.
+    const planned = (model: string | null) => [{ key: "a", model }] as Task["featureParts"];
+    const tiers = [null, "medium", "high", "gpt-5"];
+    const shown = tiers.map((model) => text([running("a")], planned(model)));
+    const title = running("a").title;
+    expect(shown).toEqual([title, title, `${title} · High`, `${title} · gpt-5`]);
   });
 
   it("counts a stop as needing a person, but not waiting for parts", () => {

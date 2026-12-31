@@ -24,6 +24,8 @@ import { CHILD_BRANCH_PREFIX } from "./session-lifecycle-types.js";
 import { resolveSessionHostId } from "./session-host.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { resolveWorkerModel } from "./task-model-resolve.js";
+import { commandModelShortFlag } from "./hook-adapters/index.js";
+import { hasModelFlag } from "./hook-adapters/shared.js";
 import { noteBuiltSubIssues } from "./task-feature-sub-issues.js";
 import {
   announceParts,
@@ -137,7 +139,14 @@ export function resolveFeatureChild(
   if (!part) return { ok: false, detail: `There is no part "${key}" in the plan` };
   const refusal = partSpawnRefusal(app.db, part);
   if (refusal !== null) return { ok: false, detail: refusal };
-  const model = body.model ?? resolveWorkerModel(app, body.command, { body: null }) ?? undefined;
+  // The plan decides, also against a model flag written into the command.
+  const flag = hasModelFlag(body.command, commandModelShortFlag(body.command));
+  if (body.model !== undefined || flag) {
+    const detail = `Do not choose a model for part ${key}: set it in the plan (task parts set), and leave it out here`;
+    return { ok: false, detail };
+  }
+  const own = { modelOverride: part.model, body: null };
+  const model = resolveWorkerModel(app, body.command, own) ?? undefined;
   return { ok: true, extra: { isolate: true, isolateBase, partId: part.id, model } };
 }
 

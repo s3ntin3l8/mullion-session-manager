@@ -25,6 +25,9 @@ weight and a CPU quota (45% of its host's cores, at least two; less if the host
 sets a lower manual quota). Expect a child's builds and test suites to run slower,
 and allow for that in your timeouts.
 
+A feature build's child given a `part` starts on the model the stored plan
+names: pass no `model` and no model flag, or the spawn is refused.
+
 A spawn reply may carry `quotaWarning`: you now have two or more live children
 on one agent and its provider quota is nearly used (`windows` gives each
 window's `pctUsed` and `resetAt`). The child was still created. Treat it as a

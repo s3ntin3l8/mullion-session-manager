@@ -60,7 +60,7 @@ const TASK_ROW_COLUMNS = {
       and sessions.status = 'active')`,
   // #4623 — raw JSON; withTaskDerived parses it.
   featurePartsRaw: sql<string>`(select json_group_array(json_object(
-      'key', key, 'title', title, 'state', state, 'issueNumber', issue_number,
+      'key', key, 'title', title, 'state', state, 'issueNumber', issue_number, 'model', model,
       'sessionId', session_id, 'prNumber', pr_number, 'prUrl', pr_url))
     from (select * from task_parts where task_parts.task_id = ${tasks.id} order by task_parts.id))`,
   featureStopKind: tasks.featureStopKind,
