@@ -370,7 +370,7 @@ from this same turn hasn't returned yet."
 (`src/services/pty-manager.ts`'s `emitHookEvent`) — that stays an honest "the
 hook fired" signal. What's gated is the `agentIdle` attention ping: it's
 suppressed while `backgroundTasks` reports anything non-terminal
-(`src/services/background-tasks.ts`'s `isBackgroundTaskOutstanding` — a
+(`src/shared/background-tasks.ts`'s `isBackgroundTaskOutstanding` — a
 missing or unrecognized `status` counts as outstanding, by design), and fires
 _late_ once the list drains rather than never. The drain signal in practice
 is almost always `SubagentStop`, not a further `progress` message: the
