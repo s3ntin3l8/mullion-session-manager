@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SpeechProvider, VoiceErrorCode } from "./types.js";
 import { webSpeechProvider } from "./webSpeechProvider.js";
-import { formatForPaste } from "./transcript.js";
+import { formatForInsert, formatForPaste } from "./transcript.js";
 import { resolveRelease } from "./pushToTalk.js";
 import {
   isSecureContextForDictation,
@@ -42,7 +42,9 @@ const ERROR_DISPLAY_MS = 4_000;
 // to onEnd.
 const STOP_WATCHDOG_MS = 5_000;
 
-export type VoiceDictationPhase = "idle" | "listening" | "stopping";
+/** "listening" is a press still being held; "latched" is listening on after a
+ * short tap, until the next press. */
+export type VoiceDictationPhase = "idle" | "listening" | "latched" | "stopping";
 
 export interface UseVoiceDictationOptions {
   /** terminal.voice.enabled — when false, press()/release() are no-ops. */
@@ -60,6 +62,8 @@ export interface UseVoiceDictationOptions {
 
 export interface VoiceDictationController {
   phase: VoiceDictationPhase;
+  /** Everything finalized so far in this dictation, not yet inserted. */
+  finalText: string;
   /** Live, not-yet-finalized text for the utterance in progress. */
   interimText: string;
   /** Current user-visible error, or null. Cleared at the start of the next
@@ -90,6 +94,7 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
   const [isSecureContext] = useState(() => isSecureContextForDictation());
 
   const [phase, setPhase] = useState<VoiceDictationPhase>("idle");
+  const [finalText, setFinalText] = useState("");
   const [interimText, setInterimText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -103,11 +108,6 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
   const bufferRef = useRef<string[]>([]);
   const sessionRef = useRef<ReturnType<SpeechProvider["start"]> | null>(null);
   const wantActiveRef = useRef(false);
-  // True only while the current tap-to-latch dictation is listening between
-  // a short release() and the next press()/cancel() — distinguishes "this
-  // press is the start of a new dictation" from "this press is the second
-  // tap that stops an already-latched one". See press()'s own comment.
-  const latchedRef = useRef(false);
   // Set by cancel(); read by the provider's onEnd handler to discard the
   // buffer instead of inserting it.
   const discardRef = useRef(false);
@@ -156,6 +156,12 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
   const setPhaseBoth = useCallback((next: VoiceDictationPhase) => {
     phaseRef.current = next;
     setPhase(next);
+  }, []);
+
+  const clearText = useCallback(() => {
+    bufferRef.current = [];
+    setFinalText("");
+    setInterimText("");
   }, []);
 
   const clearMaxSessionTimer = useCallback(() => {
@@ -222,15 +228,13 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
     const discard = discardRef.current;
     discardRef.current = false;
     wantActiveRef.current = false;
-    latchedRef.current = false;
     const segments = bufferRef.current;
-    bufferRef.current = [];
-    setInterimText("");
+    clearText();
     setPhaseBoth("idle");
     if (discard) return;
     const text = formatForPaste(segments);
     if (text) onInsertRef.current(text);
-  }, [clearMaxSessionTimer, clearStopWatchdog, setPhaseBoth]);
+  }, [clearMaxSessionTimer, clearStopWatchdog, clearText, setPhaseBoth]);
 
   // Arms a watchdog so a "stopping" phase (finalizeStop/cancel below) can't
   // get stuck forever if the provider's onEnd never fires — see
@@ -278,7 +282,6 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
   const startSessionRef = useRef<() => void>(() => {});
 
   const startSession = useCallback(() => {
-    setPhaseBoth("listening");
     // Captured by every callback below so each can recognize when it no
     // longer belongs to the session useVoiceDictation is currently
     // tracking — see sessionGenerationRef's own comment for why this
@@ -304,6 +307,7 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
         onFinal: (segment) => {
           if (!isCurrent()) return;
           bufferRef.current.push(segment);
+          setFinalText(formatForInsert(bufferRef.current));
         },
         onInterim: (text) => {
           if (!isCurrent()) return;
@@ -349,15 +353,7 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
       handleError("unknown");
       finalize();
     }
-  }, [
-    provider,
-    resolveLang,
-    handleError,
-    finalize,
-    setPhaseBoth,
-    clearStopWatchdog,
-    setErrorWithTimer,
-  ]);
+  }, [provider, resolveLang, handleError, finalize, clearStopWatchdog, setErrorWithTimer]);
 
   useEffect(() => {
     startSessionRef.current = startSession;
@@ -369,14 +365,9 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
   // (Chrome flushes any pending final result between stop() and onend; a
   // synchronous insert here would truncate that last utterance).
   const finalizeStop = useCallback(() => {
-    if (phaseRef.current !== "listening") return;
+    if (phaseRef.current === "idle" || phaseRef.current === "stopping") return;
     wantActiveRef.current = false;
     setPhaseBoth("stopping");
-    // The utterance in progress is being cut off here, not finalized — any
-    // interim text describing it is about to be stale for as long as
-    // "stopping" lasts (VoiceMicButton's chip stays visible for any
-    // phase !== "idle", not just "listening").
-    setInterimText("");
     clearMaxSessionTimer();
     armStopWatchdog();
     sessionRef.current?.stop();
@@ -389,21 +380,20 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
       return;
     }
     if (phaseRef.current === "idle") {
-      bufferRef.current = [];
+      clearText();
       discardRef.current = false;
       terminalErrorRef.current = false;
       restartTimestampsRef.current = [];
       clearError();
-      setInterimText("");
       pressStartedAtRef.current = Date.now();
-      latchedRef.current = false;
       wantActiveRef.current = true;
       clearMaxSessionTimer();
       maxSessionTimerRef.current = setTimeout(() => finalizeStop(), MAX_SESSION_MS);
+      setPhaseBoth("listening");
       startSession();
       return;
     }
-    if (phaseRef.current === "listening" && latchedRef.current) {
+    if (phaseRef.current === "latched") {
       // Second tap of a tap-to-latch dictation: stop and insert.
       finalizeStop();
     }
@@ -413,7 +403,9 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
     isSecureContext,
     clearMaxSessionTimer,
     clearError,
+    clearText,
     setErrorWithTimer,
+    setPhaseBoth,
     finalizeStop,
     startSession,
   ]);
@@ -423,30 +415,31 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
     // reaches here — a release following the "second tap" branch in press()
     // above finds phase already "stopping" (or a latched dictation, handled
     // by that branch, not this one) and is correctly a no-op.
-    if (phaseRef.current !== "listening" || latchedRef.current) return;
+    if (phaseRef.current !== "listening") return;
     const action = resolveRelease(pressStartedAtRef.current, Date.now());
     if (action === "stop") {
       finalizeStop();
     } else {
-      latchedRef.current = true;
+      setPhaseBoth("latched");
     }
-  }, [finalizeStop]);
+  }, [finalizeStop, setPhaseBoth]);
 
   const cancel = useCallback(() => {
     if (phaseRef.current === "idle") return;
     wantActiveRef.current = false;
     discardRef.current = true;
+    clearText();
     setPhaseBoth("stopping");
     clearMaxSessionTimer();
     armStopWatchdog();
     sessionRef.current?.abort();
-  }, [clearMaxSessionTimer, armStopWatchdog, setPhaseBoth]);
+  }, [clearMaxSessionTimer, clearText, armStopWatchdog, setPhaseBoth]);
 
   // Stops and inserts regardless of hold/latch state — see the controller
   // interface's own doc comment on why this exists as a THIRD entry point
   // alongside press/release: release() only ever acts on the exact gesture
   // that started the current dictation (its own guard requires
-  // phase === "listening" && !latched — see that function's comment), so a
+  // phase === "listening" — see that function's comment), so a
   // TAPPED (latched) dictation has no way back to idle through release()
   // at all. finalizeStop() itself has no such restriction (it only checks
   // phase), which is what makes reusing it here — rather than duplicating
@@ -501,15 +494,31 @@ export function useVoiceDictation(opts: UseVoiceDictationOptions): VoiceDictatio
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return {
-    phase,
-    interimText,
-    error,
-    isSupported,
-    isSecureContext,
-    press,
-    release,
-    cancel,
-    forceStop,
-  };
+  // One object per change, so TerminalPane can publish it to the key bar as is.
+  return useMemo(
+    () => ({
+      phase,
+      finalText,
+      interimText,
+      error,
+      isSupported,
+      isSecureContext,
+      press,
+      release,
+      cancel,
+      forceStop,
+    }),
+    [
+      phase,
+      finalText,
+      interimText,
+      error,
+      isSupported,
+      isSecureContext,
+      press,
+      release,
+      cancel,
+      forceStop,
+    ],
+  );
 }

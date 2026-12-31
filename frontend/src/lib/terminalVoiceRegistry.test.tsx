@@ -1,24 +1,12 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import {
   publishVoiceControls,
   unpublishVoiceControls,
   useVoiceControls,
 } from "./terminalVoiceRegistry.js";
-import type { TerminalVoiceControls } from "./terminalVoiceRegistry.js";
-
-function controls(overrides: Partial<TerminalVoiceControls> = {}): TerminalVoiceControls {
-  return {
-    phase: "idle",
-    interimText: "",
-    disabled: false,
-    press: vi.fn(),
-    release: vi.fn(),
-    cancel: vi.fn(),
-    ...overrides,
-  };
-}
+import { fakeVoiceController as controls } from "../test/voiceController.js";
 
 describe("terminalVoiceRegistry", () => {
   it("delivers published controls to subscribers and clears them on unpublish", () => {

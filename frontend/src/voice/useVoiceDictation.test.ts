@@ -107,7 +107,7 @@ describe("useVoiceDictation", () => {
     // Release immediately — well under the hold threshold — should latch,
     // not stop.
     act(() => result.current.release());
-    expect(result.current.phase).toBe("listening");
+    expect(result.current.phase).toBe("latched");
     expect(session.stopped).toBe(false);
 
     act(() => session.final("add a test"));
@@ -201,6 +201,7 @@ describe("useVoiceDictation", () => {
 
     act(() => result.current.cancel());
     expect(session.aborted).toBe(true);
+    expect(result.current.finalText).toBe("");
 
     act(() => session.end());
     expect(onInsert).not.toHaveBeenCalled();
@@ -208,7 +209,7 @@ describe("useVoiceDictation", () => {
     expect(result.current.interimText).toBe("");
   });
 
-  it("interim text is exposed live and cleared once finalized", () => {
+  it("shows interim text live, and collects final text across an engine restart until it is inserted", () => {
     const { result } = setup();
     act(() => result.current.press());
     const session = provider.startCalls[0];
@@ -221,6 +222,16 @@ describe("useVoiceDictation", () => {
     // alongside a final — simulate that here.
     act(() => session.interim(""));
     expect(result.current.interimText).toBe("");
+    act(() => result.current.release());
+    act(() => session.end());
+    act(() => provider.startCalls[1].final(" and more"));
+    expect(result.current.finalText).toBe("hello world and more");
+    // The restart must not turn a tapped dictation back into a held one.
+    expect(result.current.phase).toBe("latched");
+
+    act(() => result.current.press());
+    act(() => provider.startCalls[1].end());
+    expect(result.current.finalText).toBe("");
   });
 
   it("press() is a no-op when disabled", () => {
@@ -391,7 +402,7 @@ describe("useVoiceDictation", () => {
     // Quick release latches (tap-to-latch), same as the dedicated
     // tap-to-latch test above.
     act(() => result.current.release());
-    expect(result.current.phase).toBe("listening");
+    expect(result.current.phase).toBe("latched");
 
     act(() => session.final("dictated while backgrounded"));
     act(() => result.current.forceStop());

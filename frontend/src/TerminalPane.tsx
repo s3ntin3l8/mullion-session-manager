@@ -498,28 +498,12 @@ export function TerminalPane(props: {
   // these controls through terminalVoiceRegistry.ts.
   const showVoiceMic =
     inputAffordances && terminalSettings.voice.enabled && voiceController.isSupported;
-  const { phase: voicePhase, interimText: voiceInterimText, isSecureContext } = voiceController;
+  const sessionId = props.params.sessionId;
   useEffect(() => {
     if (!showVoiceMic || !isCoarsePointer) return;
-    const sessionId = props.params.sessionId;
-    const controls = {
-      phase: voicePhase,
-      interimText: voiceInterimText,
-      disabled: !isSecureContext,
-      press: () => voiceControllerRef.current.press(),
-      release: () => voiceControllerRef.current.release(),
-      cancel: () => voiceControllerRef.current.cancel(),
-    };
-    publishVoiceControls(sessionId, controls);
-    return () => unpublishVoiceControls(sessionId, controls);
-  }, [
-    showVoiceMic,
-    isCoarsePointer,
-    props.params.sessionId,
-    voicePhase,
-    voiceInterimText,
-    isSecureContext,
-  ]);
+    publishVoiceControls(sessionId, voiceController);
+    return () => unpublishVoiceControls(sessionId, voiceController);
+  }, [showVoiceMic, isCoarsePointer, sessionId, voiceController]);
   // Force-stops (never discards — see forceStop's own doc comment on
   // useVoiceDictation) an active dictation if the tab loses focus or is
   // backgrounded, regardless of how it was started. Deliberately keyed on
@@ -550,9 +534,8 @@ export function TerminalPane(props: {
     // array in useVoiceDictation.ts) are the only two members this effect
     // actually reads — the linter can't see through the hook boundary to
     // confirm that stability, and depending on the whole `voiceController`
-    // object instead would re-subscribe these listeners on every render
-    // (a fresh object literal every call), not just on an actual
-    // phase/forceStop change.
+    // object instead would re-subscribe these listeners on every transcript
+    // update, not just on an actual phase/forceStop change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voiceController.phase, voiceController.forceStop]);
 
@@ -1968,15 +1951,7 @@ export function TerminalPane(props: {
         // isSecureContextForDictation for why these are two separate checks.
       }
       {showVoiceMic && !isCoarsePointer && (
-        <VoiceMicButton
-          phase={voiceController.phase}
-          interimText={voiceController.interimText}
-          disabled={!voiceController.isSecureContext}
-          variant="overlay"
-          onPress={voiceController.press}
-          onRelease={voiceController.release}
-          onCancel={voiceController.cancel}
-        />
+        <VoiceMicButton voice={voiceController} variant="overlay" />
       )}
       {hostMic.available && (
         <ShareMicButton

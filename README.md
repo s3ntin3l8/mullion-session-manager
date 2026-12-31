@@ -84,7 +84,8 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
 - **Voice dictation.** Hold or tap the mic button in a terminal pane (or hold
   the desktop hotkey — Ctrl+Shift+Space by default, rebindable in Settings →
   Keyboard & input) to dictate into the CLI's prompt via your browser's speech
-  engine — the transcript is inserted for you to review, never sent
+  engine — a card over the terminal shows what it heard so far, and the
+  transcript is inserted for you to review when you stop, never sent
   automatically. Requires a secure (`https://`) origin, and only works in
   browsers that expose the Web Speech API (Chrome and Safari today; the mic
   button is hidden automatically in Firefox, which doesn't). In Chrome,
