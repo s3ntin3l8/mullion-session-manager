@@ -5,15 +5,26 @@ import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createServer } from "node:net";
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import type * as ChildProcess from "node:child_process";
 import { buildTestApp } from "../helpers/app.js";
-import { hosts, projects, sessions, tasks } from "../../src/db/schema.js";
+import {
+  hosts,
+  projects,
+  sessionMessages,
+  sessions,
+  taskParts,
+  tasks,
+} from "../../src/db/schema.js";
 import {
   adoptActiveTaskSessions,
   adoptSurvivingSession,
   attachParamsFromRow,
 } from "../../src/services/session-adopt.js";
+import { refreshFeatureSlots } from "../../src/services/task-slot-refresh.js";
+import { claudeProjectDirNames } from "../../src/services/session-transcript.js";
+import { stateFilePath } from "../../src/services/session-state-file.js";
 import { reconcileTasks } from "../../src/services/task-reconciler.js";
 import type { SessionLiveness } from "../../src/services/session-process.js";
 
@@ -317,7 +328,7 @@ describe("adoptActiveTaskSessions (issue #2929)", () => {
     vi.restoreAllMocks();
   });
 
-  it("adopts active local sessions of claimed, in-progress, and reviewing tasks", async () => {
+  it("adopts active local sessions of running tasks and of their parts' children", async () => {
     const app = await buildTestApp();
     const claimed = seed(app);
     const running = seed(app);
@@ -339,12 +350,127 @@ describe("adoptActiveTaskSessions (issue #2929)", () => {
     insertTask(app, backlog.project.id, "backlog", { sessionId: backlog.row.id });
     insertTask(app, killed.project.id, "in_progress", { sessionId: killed.row.id });
     insertTask(app, remote.project.id, "in_progress", { sessionId: remote.row.id });
+    const child = seed(app);
+    const killedChild = seed(app, { status: "killed" });
+    const finishedChild = seed(app);
+    const feature = insertTask(app, child.project.id, "in_progress", { featureMode: true });
+    const finished = insertTask(app, finishedChild.project.id, "done", { featureMode: true });
+    app.db
+      .insert(taskParts)
+      .values([
+        { taskId: feature.id, key: "a", title: "a", sessionId: child.row.id },
+        { taskId: feature.id, key: "b", title: "b", sessionId: killedChild.row.id },
+        { taskId: feature.id, key: "c", title: "c" },
+        { taskId: finished.id, key: "d", title: "d", sessionId: finishedChild.row.id },
+      ])
+      .run();
     const { getOrCreate } = stubAdoptable(app, "alive");
 
     await adoptActiveTaskSessions(app);
 
     const adopted = getOrCreate.mock.calls.map((call) => (call[0] as { id: string }).id);
-    expect(adopted.sort()).toEqual([claimed.id, running.id, worker.id, review.id].sort());
+    expect(adopted.sort()).toEqual([claimed.id, running.id, worker.id, review.id, child.id].sort());
+  });
+
+  it.each([
+    { when: "after the restart", ended: false, seen: false, wakes: 1 },
+    { when: "while the server was down", ended: true, seen: false, wakes: 1 },
+    { when: "before the restart, and was seen", ended: true, seen: true, wakes: 0 },
+  ])("wakes the orchestrator for a child whose turn ended $when (#4920)", async (scenario) => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "adopt-child-"));
+    vi.stubEnv("CLAUDE_CONFIG_DIR", configDir);
+    const app = await buildTestApp();
+    await app.ready();
+    const createdAt = new Date(Date.now() - 60 * 60_000);
+    const parent = seed(app, { cwd: configDir });
+    const child = seed(app, { cwd: configDir, parentSessionId: parent.row.id, createdAt });
+    const feature = insertTask(app, parent.project.id, "in_progress", {
+      featureMode: true,
+      sessionId: parent.row.id,
+    });
+    app.db
+      .insert(taskParts)
+      .values({
+        taskId: feature.id,
+        key: "a",
+        title: "a",
+        branch: "part-a",
+        sessionId: child.row.id,
+        childWorking: true,
+      })
+      .run();
+    // What the restart leaves: the child's transcript and its state file.
+    const endedAt = Date.now() - 30 * 60_000;
+    const dir = path.join(configDir, "projects", claudeProjectDirNames(configDir)[0]);
+    const transcript = path.join(dir, `${child.id}.jsonl`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      transcript,
+      [
+        {
+          type: "assistant",
+          timestamp: new Date(endedAt).toISOString(),
+          message: { stop_reason: "end_turn", content: [{ type: "text", text: "part done" }] },
+        },
+        { type: "system", subtype: "turn_duration" },
+      ]
+        .slice(0, scenario.ended ? 2 : 0)
+        .map((line) => JSON.stringify(line))
+        .join("\n"),
+    );
+    mkdirSync(app.config.SESSIONS_DIR, { recursive: true });
+    writeFileSync(
+      stateFilePath(app.config.SESSIONS_DIR, child.id),
+      JSON.stringify({
+        v: 1,
+        launchedAtVersion: "0",
+        state: {
+          agentTranscriptPath: transcript,
+          ...(scenario.seen ? { lastTurnEndedAt: endedAt + 1000 } : {}),
+        },
+      }),
+    );
+    vi.spyOn(app.pty, "isMasterAliveState").mockResolvedValue("alive");
+    const masters = await Promise.all(
+      [parent.id, child.id].map(async (id) => {
+        const master = createServer();
+        const socket = path.join(app.pty.sessionsDir, `${id}.sock`);
+        rmSync(socket, { force: true });
+        await new Promise<void>((resolve) => master.listen(socket, resolve));
+        return master;
+      }),
+    );
+    const wakes = () =>
+      app.db
+        .select()
+        .from(sessionMessages)
+        .all()
+        .filter((m) => m.targetSessionId === parent.row.id);
+    try {
+      await adoptActiveTaskSessions(app);
+      const session = app.pty.get(child.id)!;
+      if (!scenario.ended) session.emitHookEvent({ kind: "progress", phase: "done" });
+      session.tick(Date.now() + 10_000);
+      if (scenario.wakes > 0) await vi.waitFor(() => expect(wakes()).toHaveLength(1));
+      else await new Promise((resolve) => setTimeout(resolve, 100));
+
+      // The forwarder's retried Stop can land after the replay: same turn.
+      if (scenario.ended && !scenario.seen) {
+        session.emitHookEvent({ kind: "progress", phase: "done", source: "idle_prompt" });
+        session.emitHookEvent({ kind: "progress", phase: "done" });
+        session.tick(Date.now() + 20_000);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+
+      expect(wakes()).toHaveLength(scenario.wakes);
+      await refreshFeatureSlots(app);
+      expect(app.db.select().from(taskParts).all().at(-1)?.childWorking).toBe(false);
+    } finally {
+      await app.close();
+      for (const master of masters) master.close();
+      rmSync(configDir, { recursive: true, force: true });
+      vi.unstubAllEnvs();
+    }
   });
 });
 

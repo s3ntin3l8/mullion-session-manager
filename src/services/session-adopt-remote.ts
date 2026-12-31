@@ -2,11 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { inArray } from "drizzle-orm";
 import { tasks, type projects, type sessions } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
-import {
-  attachParamsFromRow,
-  healUntrackedLocalSession,
-  TASK_SESSION_STATUSES,
-} from "./session-adopt.js";
+import { attachParamsFromRow, healUntrackedLocalSession } from "./session-adopt.js";
+import { TASK_SESSION_STATUSES } from "./task-replay-since.js";
 import type { SessionBackend } from "./session-backend.js";
 import type { SessionInfo } from "./pty-manager.js";
 

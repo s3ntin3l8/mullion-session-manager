@@ -31,7 +31,7 @@ import { wireAttachClient, type AttachWiringPorts } from "./session-attach-clien
 import { sweepStaleLatches, isLatchStale, type StaleLatch } from "./stale-latch-sweep.js";
 import { TerminalModeTracker } from "./terminal-mode-tracker.js";
 import { buildSessionEnv } from "./session-env.js";
-import type { HookMessageKind, HookMessage } from "./hook-protocol.js";
+import type { HookMessageKind, HookMessage, ProgressHookMessage } from "./hook-protocol.js";
 import { filterOutstandingBackgroundTasks } from "./background-tasks.js";
 import { getAdapterEmits } from "./hook-adapters/index.js";
 import { sessionTranscriptSource } from "./session-transcript.js";
@@ -857,6 +857,8 @@ export class SessionRuntime {
   // between every turn while waiting for the hook pipeline to re-prove
   // itself.
   protected hooksProven = false;
+  /** The latest turn end was replayed from a file, not delivered by a hook. */
+  private turnEndReplayed = false;
 
   // Issue #1734 — Codex's session rollout file path, as reported by the
   // `SessionStart` hook's `transcript_path` (forwarder-core.mjs's
@@ -1840,6 +1842,18 @@ export class SessionRuntime {
     // session honest. Latching it from a synthesized message would let a
     // session read as hook-proven with no hook ever delivered to it.
     if (options?.provesHookPipeline !== false) this.hooksProven = true;
+    if (message.kind === "progress") {
+      const progress = message as ProgressHookMessage;
+      if (progress.phase === "done" && progress.source !== "idle_prompt") {
+        const replayed = options?.provesHookPipeline === false;
+        // #4920 — the first real `Stop` after a replayed turn end, with no new
+        // turn in between, is the forwarder's retry of it: treat it as an echo.
+        if (!replayed && this.turnEndReplayed && this.attention.turnEndHandled) {
+          message = { ...progress, source: "idle_prompt" };
+        }
+        this.turnEndReplayed = replayed;
+      }
+    }
     // PR 33a (Wave 6) — was a 24-case switch; now a thin dispatch through
     // HOOK_HANDLERS (hook-handlers.ts), one entry per hook kind, each
     // operating over the narrow SessionHookContext built by

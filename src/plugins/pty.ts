@@ -1110,7 +1110,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   //   - An agent-role host has no database (see app.ts's role branch), so
   //     a live scope it owns is all it can check.
   //   - The primary DOES know which sessions it accepts: its `sessions`
-  //     rows. Its own `adoptActiveTaskSessions` (#2945) only rebuilds TASK
+  //     rows. Its own `adoptActiveTaskSessions` (#2945) only rebuilds TASK and part
   //     sessions, so an interactive one — a child spawned with
   //     `spawn_child_session`, whose terminal nobody has open — stayed cut
   //     off until a browser reattached it. The primary therefore runs the
