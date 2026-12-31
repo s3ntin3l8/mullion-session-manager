@@ -57,6 +57,7 @@ import {
 import { decideNextStep } from "./task-next-step.js";
 import {
   CI_PARKS,
+  isCiParkOver,
   codeScanningNote,
   logDecision,
   nextStepFacts,
@@ -311,17 +312,12 @@ async function attemptAutoApprove(
   const decision = decideNextStep(facts);
   logDecision(app, task.id, current?.headSha ?? null, facts, decision);
 
-  // The one place a CI or code-scanning hold ends: the decision no longer gives
-  // it. On a new head it is left to `reannounceCappedTasksAfterHumanPush`, which
+  // The one place a CI or code-scanning hold ends: its cause is gone. On a new head it is left to `reannounceCappedTasksAfterHumanPush`, which
   // also asks for a new review.
   if (decision.reason === "code-scanning") {
     const note = codeScanningNote(current, comments);
     if (current && note) holdForCodeScanning(app, task, current.headSha, note);
-  } else if (
-    decision.reason !== "operator" &&
-    CI_PARKS.has(task.needsHumanReason!) &&
-    current?.headSha === task.lastReviewedHeadSha
-  ) {
+  } else if (decision.reason !== "operator" && isCiParkOver(task, current, facts.alerts)) {
     liftCiPark(app, task);
   }
 

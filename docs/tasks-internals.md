@@ -4045,8 +4045,9 @@ GitHub read delays findings by 15 minutes at most.
   checks or threads that could not be read, or a code-scanning check that has
   not passed, keep it held.
 - **Ending a CI park** (`ci-unfixable`, `ci-still-red`, `ci-cancelled`,
-  `code-scanning-alerts`) happens in one place, `liftCiPark`, once the decision
-  no longer gives it; on a new head it is left to
+  `code-scanning-alerts`) happens in one place, `liftCiPark`, once its cause is
+  gone (no open alert, or a green head for the others); a park that only yields
+  to a round stays until that round starts. On a new head it is left to
   `reannounceCappedTasksAfterHumanPush`. A task held this way is visited every
   10 minutes. Approval and the end of a review clear the reason too.
   `review-return-failed` counts while there is something to send. A task parked

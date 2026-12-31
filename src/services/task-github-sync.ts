@@ -26,7 +26,7 @@ import { trimDiagnosticsForComment } from "./task-failure-diagnostics.js";
 import type { FastifyInstance } from "fastify";
 import { and, eq, sql } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
-import { CI_PARK_SQL, mergeRecordedSet } from "./task-merge-human.js";
+import { CI_PARK_SQL, clearedHoldDetails, mergeRecordedSet } from "./task-merge-human.js";
 import {
   getIntegration,
   hasTransientMintFailure,
@@ -620,9 +620,7 @@ export async function syncClosedIssueToLocal(
         needsHumanReason: sql<
           string | null
         >`CASE WHEN needs_human_reason IN (${CI_PARK_SQL}) THEN NULL ELSE needs_human_reason END`,
-        ciHoldNote: sql<
-          string | null
-        >`CASE WHEN needs_human_reason IN (${CI_PARK_SQL}) THEN NULL ELSE ci_hold_note END`,
+        ...clearedHoldDetails(CI_PARK_SQL),
       })
       .where(and(eq(tasks.id, task.id), eq(tasks.status, task.status)))
       .run();

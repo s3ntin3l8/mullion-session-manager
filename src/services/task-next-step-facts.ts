@@ -157,6 +157,19 @@ function hasOpenAlerts(
   return !read;
 }
 
+/** Is what a CI or code-scanning hold names over on the head it was taken on?
+ * A hold that only yields to a point a round can take up is not: it stays, with
+ * its re-run count and blocker issue, until that round starts. */
+export function isCiParkOver(
+  task: typeof tasks.$inferSelect,
+  current: CurrentCiStatus | null,
+  alerts: boolean,
+): boolean {
+  if (!current || !CI_PARKS.has(task.needsHumanReason!)) return false;
+  if (task.lastReviewedHeadSha !== current.headSha) return false;
+  return task.needsHumanReason === "code-scanning-alerts" ? !alerts : isHeadGreen(current);
+}
+
 function operatorHold(
   task: typeof tasks.$inferSelect,
   current: CurrentCiStatus | null,

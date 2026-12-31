@@ -166,6 +166,42 @@ describe("a red non-Actions check beside green Actions runs", () => {
     expect((await tick(app, taskId)).needsHumanReason).toBe("code-scanning-alerts");
   });
 
+  /** A task parked on this head with its re-runs spent, then a new PR comment. */
+  async function parkedWithComment(reason: "ci-still-red" | "code-scanning-alerts", check: object) {
+    const { app, taskId } = await redHead([check]);
+    await setTask(app, taskId, {
+      needsHumanReason: reason,
+      autoReturnCapAnnouncedAt: new Date(),
+      lastReviewedHeadSha: "sha-head",
+      ciReturnHeadSha: "sha-head",
+      ciRerunCount: 2,
+    });
+    const threads = alertThread(false);
+    Object.assign(threads.threads[0].comments[0], {
+      author: "octocat",
+      authorType: "User",
+      authorAssociation: "COLLABORATOR",
+      body: "Fix this.",
+      createdAt: new Date().toISOString(),
+    });
+    mockFetchPullRequestReviewThreads.mockResolvedValue(threads);
+    return tick(app, taskId);
+  }
+
+  it("keeps an alert park while a PR comment is still settling", async () => {
+    const row = await parkedWithComment("code-scanning-alerts", codeScanning("failure"));
+    expect(row).toMatchObject({
+      status: "reviewing",
+      needsHumanReason: "code-scanning-alerts",
+      ciRerunCount: 2,
+    });
+  });
+
+  it("keeps the spent re-runs when a red-check park yields to a comment round", async () => {
+    const row = await parkedWithComment("ci-still-red", external);
+    expect(row).toMatchObject({ status: "in_progress", ciRerunCount: 2 });
+  });
+
   it("still hands a new PR comment to the worker once the alerts are parked", async () => {
     const { app, taskId } = await redHead([codeScanning("failure")]);
     await tick(app, taskId);

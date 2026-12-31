@@ -13,6 +13,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { tasks, type projects } from "../db/schema.js";
 import {
   CI_PARK_SQL,
+  clearedHoldDetails,
   clearMergeNeedsHumanReason,
   clearReviewPostFailedMarker,
 } from "./task-merge-human.js";
@@ -153,10 +154,8 @@ async function promoteAndComplete(
       } END`,
       pendingReviewReturn: null,
       // The branch check above passed, so an `off-branch` hold ends, as does a
-      // CI hold; their note goes with them.
-      ciHoldNote: sql<
-        string | null
-      >`CASE WHEN needs_human_reason IN ('off-branch', ${CI_PARK_SQL}) THEN NULL ELSE ci_hold_note END`,
+      // CI hold; what they recorded goes with them.
+      ...clearedHoldDetails(sql`'off-branch', ${CI_PARK_SQL}`),
       reviewPostPending: clearReviewPostFailedMarker,
       rebaseStartedAt: null,
     })

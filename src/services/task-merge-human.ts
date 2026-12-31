@@ -30,6 +30,20 @@ export const CI_PARK_SQL = sql.raw(
   "'ci-unfixable', 'ci-still-red', 'ci-cancelled', 'code-scanning-alerts'",
 );
 
+/** The `.set()` values that drop what a hold recorded beside its reason, where
+ * the reason is one of `reasons`. */
+export function clearedHoldDetails(reasons: SQL) {
+  const unless = <T>(column: string) =>
+    sql<T | null>`CASE WHEN needs_human_reason IN (${reasons}) THEN NULL ELSE ${sql.raw(column)} END`;
+  return {
+    ciHoldNote: unless<string>("ci_hold_note"),
+    ciBlockerIssue: unless<number>("ci_blocker_issue"),
+    ciFailureKind:
+      unless<NonNullable<(typeof tasks.$inferSelect)["ciFailureKind"]>>("ci_failure_kind"),
+    ciFailureCause: unless<string>("ci_failure_cause"),
+  };
+}
+
 /** Like clearMergeNeedsHumanReason, for a recorded merge: the PR is merged, so
  * a `review-post-failed` hold (nothing left to hold) is released too. */
 const clearNeedsHumanOnMerge = sql<
@@ -81,6 +95,7 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
     mergeError: sql<string | null>`CASE WHEN merge_waiting THEN NULL ELSE merge_error END`,
     mergeWaiting: false,
     needsHumanReason: clearNeedsHumanOnMerge,
+    ...clearedHoldDetails(sql`'off-branch', ${CI_PARK_SQL}`),
     reviewPostPending: clearReviewPostFailedMarker,
     pendingReviewReturn: null,
   } as T & {
@@ -92,9 +107,10 @@ export function mergeRecordedSet<T extends object>(mergedAt: Date, extra?: T) {
     mergeError: SQL<string | null>;
     mergeWaiting: false;
     needsHumanReason: typeof clearNeedsHumanOnMerge;
-    reviewPostPending: typeof clearReviewPostFailedMarker;
-    pendingReviewReturn: null;
-  };
+  } & ReturnType<typeof clearedHoldDetails> & {
+      reviewPostPending: typeof clearReviewPostFailedMarker;
+      pendingReviewReturn: null;
+    };
 }
 
 /** What `recordMergeIfUnmerged` takes, so a caller cannot record a merge with a

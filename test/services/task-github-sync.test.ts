@@ -608,13 +608,21 @@ describe("task-github-sync", () => {
       const task = insertTask("reviewing", 103);
       app.db
         .update(tasks)
-        .set({ needsHumanReason: "code-scanning-alerts", ciHoldNote: "CodeQL" })
+        .set({
+          needsHumanReason: "code-scanning-alerts",
+          ciHoldNote: "CodeQL",
+          ciBlockerIssue: 7,
+        })
         .where(eq(tasks.id, task.id))
         .run();
       await syncClosedIssueToLocal(app, task, project);
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
       expect(row.status).toBe("done");
-      expect(row).toMatchObject({ needsHumanReason: null, ciHoldNote: null });
+      expect(row).toMatchObject({
+        needsHumanReason: null,
+        ciHoldNote: null,
+        ciBlockerIssue: null,
+      });
       expect(row.completedAt).not.toBeNull();
     });
 
