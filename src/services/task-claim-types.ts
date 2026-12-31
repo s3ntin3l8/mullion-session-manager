@@ -83,6 +83,13 @@ export const TASK_LAUNCH_NEEDS = {
 } as const;
 
 /** Issue #4332 — what the dispatch sweep tells, and is told by, a dispatch. */
+export interface BlockerReads {
+  /** The repository and token the caller already resolved. */
+  known?: { owner: string; repo: string; token: string };
+  /** Asked before a read; false keeps the stored answer (a per-sweep cap). */
+  mayRead?: () => boolean;
+}
+
 export type DispatchHooks = {
   /** Is another dispatch still creating a worktree on this host? */
   isHostBusy?: (hostId: string) => boolean;
@@ -90,4 +97,6 @@ export type DispatchHooks = {
   onReserved?: (hostId: string) => void;
   /** #4354 — the sweep's shared view of the files started tasks hold. */
   fileOverlap?: OverlapGate;
+  /** What the sweep already knows for the blocker check, and its cap. */
+  blockers?: BlockerReads;
 };

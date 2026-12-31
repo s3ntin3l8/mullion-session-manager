@@ -25,8 +25,8 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { dispatchClaimedTask, dispatchQueuedRetry } =
-  await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
+const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
 const { tasks, sessions, projects } = await import("../../src/db/schema.js");
 const { createWorktree, removeWorktreeIfClean } =
   await import("../../src/services/git-worktree.js");
@@ -67,7 +67,8 @@ async function setup(flow: Flow, extra: Partial<typeof tasks.$inferInsert> = {})
   app.db
     .update(tasks)
     .set({
-      status: "claimed",
+      status: "ready",
+      queuedAt: new Date(),
       resumeQueued: flow === "retry",
       branchName: flow === "retry" ? branchName : null,
       worktreePath,
@@ -154,7 +155,7 @@ describe.each(["claim", "retry"] as const)("the reservation's refusals (%s)", (f
       limit: 1000,
       detail: "At capacity: 1000 task(s) already running",
     });
-    expect(row).toMatchObject({ status: "claimed", failureReason: null });
+    expect(row).toMatchObject({ status: "ready", failureReason: null });
     await t.cleanup();
   });
 
@@ -167,7 +168,7 @@ describe.each(["claim", "retry"] as const)("the reservation's refusals (%s)", (f
       reason: "file-overlap-held",
       detail: "Waiting for #1: a.ts",
     });
-    expect(row).toMatchObject({ status: "claimed", failureReason: "Waiting for #1: a.ts" });
+    expect(row).toMatchObject({ status: "ready", failureReason: "Waiting for #1: a.ts" });
     await t.cleanup();
   });
 
@@ -183,7 +184,7 @@ describe.each(["claim", "retry"] as const)("the reservation's refusals (%s)", (f
     });
     expect(outcome).toMatchObject({ ok: false, reason: "project-cap", limit: 0 });
     expect(row).toMatchObject({
-      status: "claimed",
+      status: "ready",
       dispatchHeld: true,
       dispatchFailingSince: null,
       failureReason: (outcome as { detail: string }).detail,
@@ -201,7 +202,7 @@ describe.each(["claim", "retry"] as const)("the reservation's refusals (%s)", (f
     });
     expect(outcome).toMatchObject({ ok: false, reason: "host-cap", hostId: "local", limit: 1 });
     expect(row).toMatchObject({
-      status: "claimed",
+      status: "ready",
       dispatchHeld: true,
       failureReason: (outcome as { detail: string }).detail,
     });
@@ -211,7 +212,7 @@ describe.each(["claim", "retry"] as const)("the reservation's refusals (%s)", (f
   it("a busy host", async () => {
     const { t, outcome, row } = await refused(() => ({ isHostBusy: () => true }));
     expect(outcome).toEqual({ ok: false, reason: "host-busy" });
-    expect(row).toMatchObject({ status: "claimed", failureReason: null });
+    expect(row).toMatchObject({ status: "ready", failureReason: null });
     await t.cleanup();
   });
 
@@ -228,7 +229,7 @@ describe.each(["claim", "retry"] as const)("the reservation's refusals (%s)", (f
 
   it("a task that moved while dispatch was looking", async () => {
     const { t, outcome, row } = await refused((t) => ({
-      fileOverlap: gate(undefined, () => t.set({ status: "ready" })),
+      fileOverlap: gate(undefined, () => t.set({ queuedAt: null, resumeQueued: false })),
     }));
     expect(outcome).toEqual({ ok: false, reason: "not-queued" });
     expect(row.status).toBe("ready");
@@ -254,7 +255,7 @@ describe("refusals only one flow has", () => {
     const claim = await setup("claim");
     const outcome = await claim.dispatch();
     expect(outcome).toMatchObject({ ok: false, reason: "review-cap", limit: 3 });
-    expect(claim.row()).toMatchObject({ status: "claimed", dispatchHeld: true });
+    expect(claim.row()).toMatchObject({ status: "ready", dispatchHeld: true });
     await claim.cleanup();
 
     const retry = await setup("retry");
@@ -298,7 +299,7 @@ describe.each(["claim", "retry"] as const)("a given-back reservation (%s)", (flo
       flow === "claim"
         ? {
             ...common,
-            status: "claimed",
+            status: "ready",
             claimedAt: null,
             startedAt: null,
             budgetUsedMs: 0,
@@ -329,7 +330,7 @@ describe.each(["claim", "retry"] as const)("a given-back reservation (%s)", (flo
     vi.spyOn(sessionsModule, "createSessionRecord").mockRejectedValue(new Error("boom"));
     expect(await t.dispatch()).toEqual({ ok: false, reason: "spawn-failed", detail: "boom" });
     expect(t.row()).toMatchObject({
-      status: flow === "claim" ? "claimed" : "failed",
+      status: flow === "claim" ? "ready" : "failed",
       failureReason: "boom",
     });
     await t.cleanup();
@@ -382,6 +383,8 @@ describe.each(["claim", "retry"] as const)("the row after a start (%s)", (flow) 
       connectionLostAt: null,
       connectionLostDetail: null,
       connectionRetryPending: false,
+      retryHostId: null,
+      retryStrandedOnHost: false,
     };
     expect(t.row()).toMatchObject(
       flow === "claim"
@@ -393,7 +396,6 @@ describe.each(["claim", "retry"] as const)("the row after a start (%s)", (flow) 
             dispatchFailingSince: null,
             dispatchHeld: false,
             // A first start leaves the rest of the row alone.
-            retryHostId: "gone",
             needsHumanReason: "cap",
             completedAt: OLD,
           }
@@ -410,8 +412,6 @@ describe.each(["claim", "retry"] as const)("the row after a start (%s)", (flow) 
             ciFailureKind: null,
             ciFailureCause: null,
             pendingReviewReturn: null,
-            retryHostId: null,
-            retryStrandedOnHost: false,
           },
     );
     await t.cleanup();

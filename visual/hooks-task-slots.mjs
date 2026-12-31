@@ -99,7 +99,6 @@ export async function stubTaskSlots(context, { patchGet, patchHosts, remoteHostI
     "Cache the session lookup": onLocal(9001),
     "Fix focus loss in the login form": onLocal(9002),
     "Document the session cookie lifetime": {
-      status: "claimed",
       failureReason: "Waiting for a free worker slot on mac-mini",
     },
   };

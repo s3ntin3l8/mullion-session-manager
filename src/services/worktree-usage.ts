@@ -4,6 +4,7 @@ import path from "node:path";
 import { canonicalWorktreePath } from "./worktree-paths.js";
 export { canonicalWorktreePath } from "./worktree-paths.js";
 import { projects, sessions, tasks } from "../db/schema.js";
+import { holdsWorktree } from "./project-records.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { isGitRepo } from "./git-status.js";
 import type { SessionLiveness } from "./session-process.js";
@@ -95,7 +96,7 @@ export function worktreeInUse(app: FastifyInstance, worktreePath: string): boole
   const resumable = app.db
     .select({ worktreePath: tasks.worktreePath })
     .from(tasks)
-    .where(inArray(tasks.status, RESUMABLE_TASK_STATUSES))
+    .where(holdsWorktree(RESUMABLE_TASK_STATUSES))
     .all();
   return resumable.some(
     (task) => task.worktreePath !== null && path.resolve(task.worktreePath) === resolvedTarget,
@@ -511,7 +512,7 @@ export function listResumableTaskWorktrees(app: FastifyInstance): Array<string |
   return app.db
     .select({ worktreePath: tasks.worktreePath })
     .from(tasks)
-    .where(inArray(tasks.status, RESUMABLE_TASK_STATUSES))
+    .where(holdsWorktree(RESUMABLE_TASK_STATUSES))
     .all()
     .map((task) => task.worktreePath);
 }

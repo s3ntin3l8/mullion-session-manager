@@ -10,17 +10,10 @@ the "why does it actually do that" detail behind each of those.
 
 ## File-overlap hold (`#4158`)
 
-With `settings.taskMaster.avoidFileOverlap` on (the default), auto-claim skips
-a `ready` task whose issue names a file that an in-flight task (`claimed`,
-`in_progress` or `reviewing`, same project) is touching, and goes on to the next
+With `settings.taskMaster.avoidFileOverlap` on (the default), the start sweep skips
+a `ready` task whose issue names a file that an in-flight task (`in_progress`
+or `reviewing`, same project) is touching, and goes on to the next
 candidate (`task-file-overlap.ts`).
-
-One `claimed` task does not count (`#4374`): a fresh claim (not `resumeQueued`)
-that dispatch holds for an open GitHub blocker, or while its blockers cannot be
-read. Nobody is editing its files, and it may wait for a long time. It counts
-again from the first sweep after that text is cleared, and it is checked against
-started tasks before it starts (below). A wait for a slot, quota or host still
-counts.
 
 - **Named files** are backticked tokens in the issue body that contain a `/` and
   end in a file extension, fenced code skipped. A task naming none is never held.
@@ -62,27 +55,12 @@ counts.
 - The skipped task stays `ready` with `Held for file overlap: …` in
   `failureReason`, which the card shows. The next sweep after the holder is
   finished clears it.
-- A claim, manual or automatic, is held again at dispatch
-  (`dispatchClaimedTask`, `#4354`): the task stays `claimed` with the same
-  reason, takes no slot, delays nothing behind it and has no backoff or give-up
-  clock. Only **started** tasks (`in_progress`, `reviewing`) hold here, so two
-  queued tasks never wait for each other: the first in claim order starts and
-  then holds the second. It starts by itself once the holder is finished, also
-  while auto-claim is paused. An open GitHub blocker is reported first. A sweep
-  reads each holder's changed files once. A queued retry or resume
-  (`resumeQueued`) is held differently (next point). Turning the setting off is
-  the way to override.
-- A queued retry or resume is checked at dispatch too (`dispatchQueuedRetry`,
-  `#4567`), but waits only for a task that **started after it was queued**
-  (`startedAt >= queuedAt`). A task already running then was counted by
-  auto-claim, or a manual retry chose to run next to it: a retry finishes
-  existing work. A later start means auto-claim did not count that task,
-  typically because it was still queued for a blocker. For a resume that
-  auto-claim queues, `queuedAt` is the time the sweep read the holders, not
-  the time of the claim, so a start during the sweep counts as later. A file
+- A queued retry or resume (`resumeQueued`) waits only for a task that
+  **started after it was queued** (`startedAt >= queuedAt`, `#4567`): one already
+  running then was counted, or a manual retry chose to run next to it. A file
   hold leaves a retry's wait for its host standing (`retryHostId`,
   `retryStrandedOnHost`); the API reports no `retryHostId` meanwhile, so the
-  card offers no "Start fresh".
+  card offers no "Start fresh". Turning the setting off is the way to override.
 - The resume of a rate-limit park is held by auto-claim:
   once its reset has passed it is held like any other, and keeps its place as a
   resume (also while auto-claim is paused) when the hold ends.
@@ -127,54 +105,52 @@ approve are never held.
 ## One start check (`#4916`)
 
 `startCheck` (`task-start-check.ts`) answers "can this task start now?" for a
-`ready` or queued row: yes, or why it waits. The auto-claim sweep and both
-start paths read it, in this order, cheapest first: proposal approval, feature
-build, provider quota, global limit, project limit, review limit (fresh starts
-only), blockers (`task-blocker-check.ts`; not for a retry or resume), file
-overlap (`createOverlapGate`), then the host: placement for a first start, and
+`ready` row: yes, or why it waits. The start sweep and both start paths read it,
+in this order, cheapest first: proposal approval, feature build, provider quota,
+global limit, project limit, review limit (fresh starts only), blockers
+(`task-blocker-check.ts`; not for a retry or resume), file overlap
+(`createOverlapGate`), then the host: placement for a first start, and
 `hostWait` (updating, overloaded, full) plus, for a first start, a host that is
-not online (with the heartbeat off, no host is held for that). On the sweep's
-path the host part reads only the database and in-memory host readings; a start also first reads any unread host protocol, and
-placement may start a background origin read for a remote-hosted project.
+not online (with the heartbeat off, no host is held for that). A start first
+reads any unread host protocol, and placement may start a background origin read
+for a remote-hosted project.
 
-- **The sweep counts its own claims.** It starts from the slots in use
-  (`sweepUsage`), adds every queued task that could start now, then each task
-  it takes (`takeSlot`), and hands that count to the check and to placement. A
-  queued task that waits takes no slot. It reads two waits off the row instead of asking again: a hold for anything but a slot, and an open blocker.
-- **A refusal is a yes.** A task no host can ever take is claimed, and its
-  start fails it with the reason.
+- **One sweep** (`dispatchQueuedTasks`, `task-dispatch.ts`, `#4917`) walks the
+  `ready` rows that `isInStartQueue` accepts, in queue order. A start reserves
+  its row (`ready → in_progress`) before the next one is looked at, so the
+  counts are read from the database.
+- **The mark.** `queuedAt` on a `ready` row means a person started it. A trigger
+  (migration `0214`) drops it on a move into `ready` that does not set it,
+  except when a start that never got a session is given back. The worker's start
+  keeps the value as the lifecycle timestamp.
+- **A refusal is a yes.** A task no host can ever take is started, and the start
+  fails it with the reason.
 - **A retry's host** is chosen at its start (`task-retry-host.ts`), so the
-  sweep only asks whether the host its branch is on is full, overloaded or
+  check only asks whether the host its branch is on is full, overloaded or
   being updated.
-- **"Do next"** is taken even while the global or host slots are full; every
-  other wait still applies.
-- **The slot limits** are left to the reservation on a start: `reserveStart`
-  asks them inside its transaction, after the holds above, and stays the
-  authority against two starts racing for one slot.
+- **The slot limits** are asked again by `reserveStart` inside its transaction,
+  which stays the authority against two starts racing for one slot.
 
 ## Dependency-aware claiming (`#667`)
 
-Auto-claim (`autoClaimReadyTasks`, `task-watcher.ts`) respects GitHub's
+The start sweep respects GitHub's
 native issue dependencies (`GET .../issues/{n}/dependencies/blocked_by`) —
 filing a fully-ordered roadmap and labeling every issue `mullion-task` +
 `ready` up front no longer requires hand-gating each one with `Manual: true`
 and promoting them one at a time. A `ready` task with an open blocker is
-**not** claimed — it stays `ready`, visible and manually claimable, rather
+**not** started — it stays `ready`, visible and manually claimable, rather
 than moving to a separate status. There is deliberately no `blocked`
 status: the seven-state lifecycle ([`tasks.md`](tasks.md#lifecycle)) is
 unchanged, and a blocked task un-blocks itself with no transition once its
 last blocker closes.
 
-A **manual** claim of a blocked task is accepted but queued and held (#2364):
-`dispatchClaimedTask` consults the same gate and returns `blocked-held`, so the
-task stays `claimed` (no worktree, session or `in_progress` transition) with
-"Waiting for #N to close" in `failureReason`, which the card's "Not dispatched
-yet" notice shows. It takes no `maxConcurrent` slot, never delays the tasks
-behind it, and has no backoff or give-up clock. The blocker-close and
-`blocked_by_*` webhooks run a dispatch sweep right after refreshing, and the
-watcher tick's sweep re-checks a held task's blockers at most every 5 minutes. A
-worker that still ends with no commits while the task has open blockers records
-"blocked by #N" in its failure reason.
+A **manual** claim of a blocked task is accepted and held (#2364): the task
+stays `ready` and marked, with "Waiting for #N to close" in `failureReason`. It
+takes no `maxConcurrent` slot, never delays the tasks behind it, and has no
+backoff or give-up clock. The blocker-close and `blocked_by_*` webhooks run the
+sweep right after refreshing, and the watcher tick's sweep re-checks a held
+task's blockers at most every 5 minutes. A worker that still ends with no commits
+while the task has open blockers records "blocked by #N" in its failure reason.
 
 Blockers that were never observed are read before dispatching. While that read
 fails the task is held the same way, as "Waiting to check this task's blockers on
@@ -191,13 +167,12 @@ to a task by the project's repository and the issue number, across projects,
 ignoring archived and superseded rows. The walk skips what it has seen (so a
 cycle ends) and stops after 50 tasks (`truncated`). It reads unobserved blockers
 from GitHub first, for at most 10 tasks per request. Each entry is `underway`,
-`automatic` (ready, and auto-claim will take it), `queueable`, `backlog` or
+`automatic` (ready, and auto-claim will start it), `queueable`, `backlog` or
 `unavailable` with a reason. The claim body's `prerequisiteTaskIds` must name
 `queueable` or `backlog` entries of a freshly computed list (an `underway` one is
-skipped); they are queued in list order with `enqueueTask`, moving a `backlog`
-one to `ready` first, and then the task itself. A `beforeTaskId` places the whole
-group. If one cannot be queued, the earlier ones stay queued, the task is not
-claimed and the 409 says which one failed.
+skipped); they are claimed in list order, moving a `backlog` one to `ready` first, and
+then the task itself. If one cannot be claimed, the earlier ones stay claimed,
+the task is not claimed and the 409 says which one failed.
 
 The gate is a three-way read off two columns on `tasks`:
 `dependencyCount` (GitHub's `issue_dependencies_summary.total_blocked_by`,
@@ -236,7 +211,7 @@ see "GitHub rate limiting" below — as the actual backstop against that
 overrun; the per-sweep caps here still matter on their own terms, to keep
 one project/pass from starving the others out of a poll tick, not just to
 avoid tripping GitHub's limit.)
-Instead, `autoClaimReadyTasks` only resolves blockers for a candidate it is
+Instead, the start sweep only resolves blockers for a candidate it is
 actually about to try, bounded three ways, cheapest first:
 
 1. The **slot limits first** — the one start check (below) asks the global,
@@ -249,20 +224,20 @@ actually about to try, bounded three ways, cheapest first:
    the pathological case where the first N candidates in claim order are
    all blocked — deferred, never permanently skipped, logged when hit.
 
-`autoClaimReadyTasks` and the dispatch sweep order their candidates with
+The start sweep orders its candidates with
 `queueOrder` (`shared/task-queue-order.ts`, read by `task-claim-order.ts`):
 "Do next", `Priority:`, the project's priority, hand-placed positions, how many open tasks each one
 unblocks, `boardOrder`, `id`. It reads the stored `blockedBy` this section
 describes. A trigger clears `placedByHand` on every
 status change, and `doNextAt` when the new status is `reviewing`, `done`,
 `failed`, `cancelled` or `backlog` (migration `0182`): rebuilding the `tasks`
-table must recreate it. Marking a task also runs a claim pass for the marked
-tasks at once (`task-claim-request.ts`), not only at the next poll. See [`tasks.md`](tasks.md#lifecycle).
+table must recreate it. A claim asks for a sweep at once (`task-claim-request.ts`), not only
+at the next poll. See [`tasks.md`](tasks.md#lifecycle).
 
 The dispatch sweep waits for a dispatch only until it has reserved its slot
 (#4332), so a slow worktree create on one host does not delay the others, and
 the watcher tick does not wait for the sweep at all. One create runs per host
-at a time: a task placed on a busy host stays `claimed` and is swept again when
+at a time: a task placed on a busy host stays `ready` and is swept again when
 the whole dispatch holding that host finishes (worktree create, session spawn and
 live-status read). A dispatch that is slow before it has a slot is left
 running after 15 s, like other slow per-task work.
@@ -291,7 +266,7 @@ re-checked immediately rather than waiting for a poll tick — see
 webhook event list.
 
 **Display refresh is a separate, decoupled pass.** Everything above is
-`autoClaimReadyTasks`'s own lazy check — it exists to gate a _claim
+the start sweep's own lazy check — it exists to gate a _claim
 decision_ and is intentionally narrow: gated on `taskMaster.autoClaimPaused` (which
 still lets a rate-limit park whose reset has passed through),
 scoped to `ready` tasks only, on a tight 5-minute TTL. Before this pass
@@ -301,7 +276,7 @@ dragged to `ready` yet, left every one of them at `dependencyGate() ===
 "unresolved"` forever — the board's "Checking dependencies…" badge never
 converged, because nothing was ever calling `refreshTaskBlockers` for those
 rows. `resolveStaleTaskBlockers` (`task-watcher.ts`, called from `pollOnce`
-right after `autoClaimReadyTasks`, reusing the same `githubContext`) fixes
+right after the start sweep, reusing the same `githubContext`) fixes
 this: it resolves blockers for the board's _badge_, independent of whether
 anything is eligible to claim. It runs regardless of `autoClaimPaused`
 (resolving a blocker for display is not autonomous behavior, unlike
@@ -370,7 +345,7 @@ deliberately narrow:
   property holds throughout.
 
 - **No same-tick double-refresh with the claim path.** `pollOnce` runs this
-  pass right after `autoClaimReadyTasks` in the same tick, and passes it the
+  pass right after the start sweep in the same tick, and passes it the
   set of task ids the claim path itself already called `refreshTaskBlockers`
   on this sweep. This pass skips those ids outright rather than relying on
   the SQL-level TTL filter to catch them — a shortfall is never stamped (see
@@ -487,9 +462,9 @@ ends it, `task-feature-hold.ts` holds the sub-issues).
 - `featureBuildHold` is the one predicate; the board's list reads the same rule
   through `featureHolds` (one query for all rows). It also refuses a planned
   epic itself (open sub-issues, no `featureMode`), except a queued resume of one
-  already running. It is read by `enqueueTask` and
+  already running. It is read by `claimTask` and
   `enqueueRetry` inside their reservation transaction, by `markDoNext`, by
-  the auto-claim loop (`task-epic-claims.ts`, only to stay quiet), and by both dispatch paths, which
+  the start sweep, and by both start paths, which
   write the text on a queued task (`feature-held`: no slot, no give-up clock)
   for a sub-issue added after it was queued. It matches a task's stored parent
   against the epic task's issue URL, so a sighting without a parent (a
@@ -776,8 +751,8 @@ are still running) **and** that finish postdates this `in_progress` spell
 recorded `baseSha` (`task-reconciler.ts`'s `checkReviewingGate`, `#722`).
 The transition table still lists `claimed → reviewing` as legal
 (`task-state.ts`'s `canTransition` stays advisory, bypassed in several
-places already), but it is no longer reachable in practice: dispatch always
-flips `claimed → in_progress` synchronously, inside its own reservation
+places already), but it is no longer reachable: a start always
+flips `ready → in_progress` synchronously, inside its own reservation
 transaction, before a session ever exists — so by the time any session
 could report "finished," the task is already `in_progress`. (Historically
 this WAS a reachable edge, when a single-phase `claimTask` reserved and
@@ -2449,7 +2424,7 @@ credential before starting on it (`isProjectGitHubPaused`,
 attempts and the others carry on.
 
 **Deliberately not gated at `task-watcher.ts`'s poll-tick level.**
-`autoClaimReadyTasks` and `dispatchQueuedTasks` work with no GitHub
+The start sweep (`dispatchQueuedTasks`) works with no GitHub
 connection at all (a locally-created task can reach `ready` and claim with
 zero GitHub calls) — skipping the whole tick whenever GitHub is
 rate-limited would silently stop local-only auto-claim from working too,
@@ -2473,7 +2448,7 @@ GitHub, not a correctness problem.
 
 | Transition      | GitHub side effect                                                                                                                                                                                                                                                                                                                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `→ claimed`     | Add `mullion-claimed`, comment "Task claimed — agent starting…"                                                                                                                                                                                                                                                                                                                                  |
+| worker starts   | Add `mullion-claimed`, comment "Task claimed — agent starting…"                                                                                                                                                                                                                                                                                                                                  |
 | `→ in_progress` | Progress comment, throttled (see [`tasks.md`](tasks.md#safety-envelope))                                                                                                                                                                                                                                                                                                                         |
 | `→ reviewing`   | Swap `mullion-claimed` → `mullion-reviewing`, comment "Task ready for review." plus a diff-stat summary when available (`#491`); also opens a **draft** pull request (see [Task → PR promotion](#task--pr-promotion) below) — a separate, best-effort write, not part of this label/comment sync and not blocked by its failure or vice versa                                                    |
 | `→ done`        | Swap `mullion-reviewing` → `mullion-done`, comment with the PR link. The issue is closed **only if no PR is waiting to merge**: `done` means approved, so while the PR is open the issue stays open and closes on merge (the PR body's `Closes #N`, backed up by `closeIssueOnMerge` from `markTaskMerged`), which keeps `blocked_by` dependents blocked until the code is on the default branch |
@@ -2502,7 +2477,7 @@ automatic placement — instead of `resolvePlacement`, and works for a `pinned`
 project. No match is never a fallback. When **nothing could ever match** (no host of
 that platform, or none with a `hostCwds` path for the project or able to clone
 it) the task goes
-`claimed → failed` (`via: placement-refusal`, synced to the issue) with the reason in
+`ready → failed` (`via: placement-refusal`, synced to the issue) with the reason in
 `failureReason`, and its claim-time `branchName`/`worktreePath` are cleared,
 since nothing was cut (Retry has nothing to resume, so it resets the task
 `failed → ready`). The resolved requirement is stored as JSON on
@@ -2515,7 +2490,7 @@ When a matching host **exists but is not eligible right now** (`#2006`:
 `resolveTargetHost`'s refusal carries `transient: true` — a candidate matches
 the target and has the project's path or can clone it, but is offline, parked or has no
 capacity reading, or the fleet could not be read), `holdClaim` keeps the task
-`claimed` instead: it writes the reason, the requirement and
+`ready` instead: it writes the reason, the requirement and
 `dispatchFailingSince`, records **no transition**, and returns
 `placement-held`. The reason text is stable, so an unchanged hold writes
 nothing on later ticks; when it does change, a `{ kind: "dispatch" }` doorbell
@@ -2530,13 +2505,12 @@ fleet); the "registered but not eligible" wording exists only in the task's
 `failureReason`.
 
 **Codex `/hooks` trust hold** (`#3341`): `dispatchClaimedTask` and
-`dispatchQueuedRetry` also hold a task in `claimed` (`codex-trust-held`) when
+`dispatchQueuedRetry` also hold a task in `ready` (`codex-trust-held`) when
 the resolved worker agent is `codex` on the local host and
 `getCodexHookTrust()` (`hook-adapters/codex-trust.ts`) returns `"pending"`.
 It follows the `blocked-held` pattern: it writes `"Codex is waiting for /hooks
 trust — open codex once and approve Mullion's hooks"` to `failureReason`,
-sets `dispatchHeld: true` (the claim sweep does not count it against the
-slots), and nulls `dispatchFailingSince` (so a prior placement
+sets `dispatchHeld: true` (it takes no slot), and nulls `dispatchFailingSince` (so a prior placement
 wait's 6h clock cannot survive the codex wait) only when changed, broadcasts
 `{ kind: "dispatch" }` on `/ws/tasks`, and `task-dispatch.ts` `continue`s past
 it with no backoff and no give-up clock. `"trusted"` and `"not-installed"`
@@ -2556,20 +2530,20 @@ writes on the row, the worktree and the release differ. The rest is in
 `startWorkerSession` (spawn, adoption of a kept session, row update) and
 `releaseStart`. Only a first start checks blockers and the review limit; only a
 retry needs a recorded branch. When a start fails the row keeps the real cause:
-a first start goes back to `claimed`, a retry ends as `failed`. A retry's
+a first start goes back to `ready`, a retry ends as `failed`. A retry's
 reservation also drops any wait text, hold and failure clock left on the row.
 
 **A dispatch the server stopped in is re-queued** (`#4408`). Both
 reservations (`dispatchClaimedTask`, `dispatchQueuedRetry`) commit
-`claimed → in_progress` before the worktree and spawn work, so the row has no
+`ready → in_progress` before the worktree and spawn work, so the row has no
 `sessionId` until that finishes, and only the in-process `release()` undoes it.
 `recoverStrandedDispatches` (`task-stranded-dispatch.ts`) runs once at startup,
 before the first dispatch sweep: it lists the unarchived `in_progress` rows with
 no `sessionId` and only ever touches those, so a dispatch in flight in this
-process is safe. A fresh claim goes back to `claimed` with `release()`'s own
+process is safe. A fresh start goes back to `ready`, keeping its mark, with `release()`'s own
 column changes. A retry or park resume (`tasks.dispatchReservation = "retry"`,
 written by the reservation and cleared by the final write and `release()`) goes
-back with `resumeQueued: true`, so its branch is resumed and never cut again. A
+back to `ready` with `resumeQueued: true`, so its branch is resumed and never cut again. A
 row from before that column has no marker: the host a retry would resume on
 (`resolveTaskWorkerHost`, not the reservation's `workerHostId`) is asked whether
 `branchName` exists there, an existing branch is resumed, and the row waits
@@ -2582,21 +2556,20 @@ asks again. The transition is recorded as `via: stranded-dispatch`.
 **Queued-task failures are bounded** (`#1997`). `release()` (a failed dispatch)
 and `holdClaim` stamp `tasks.dispatchFailingSince` — the start of the current
 run of failures, kept by later attempts (`task.dispatchFailingSince ?? now`),
-cleared when a worker spawns, by `enqueueTask`, and by the codex `/hooks` trust
+cleared when a worker spawns, by `claimTask`, and by the codex `/hooks` trust
 hold (both when it takes over and when it clears). It is a column, not the
 in-memory backoff map, so a redeploy does not restart the clock. While the task
-is `claimed`, `failureReason` is therefore "why it is not dispatching yet" (the
-board renders it as such), and `enqueueTask` / a successful dispatch null it.
+is `ready` and queued, `failureReason` is therefore "why it is not dispatching yet" (the
+board renders it as such), and `claimTask` / a successful start null it.
 `giveUpIfOverdue` (`task-dispatch.ts`, `DISPATCH_GIVE_UP_AFTER_MS`, 6 hours —
 deliberately longer than the 1h backoff cap) fails an overdue task through
-`failQueuedTask` (`via: dispatch-give-up`, the same `claimed → failed` write
+`failQueuedTask` (`via: dispatch-give-up`, the same `ready → failed` write
 the placement refusal uses) with the last reason, clearing `branchName` /
 `worktreePath` — but only when the task merely waited for its host (`tasks.dispatchHeld`, the flag `holdClaim` sets and every other write clears; nothing infers a hold from the reason's wording) (a failed
 attempt may have left a partial worktree, so those fields stay and Retry can
 still find it). A hold also stops counting once placement succeeds again (the
 stale reason and clock are dropped, so waiting for a worker slot is not charged
-to the 6 hours). Auto-claim asks the start check about each queued task, so one
-that waits for its host takes no slot and one sleeping Mac does not stall every
+to the 6 hours). A task that waits for its host takes no slot and one sleeping Mac does not stall every
 unrelated `ready` task. A host that has not reported a platform yet
 counts as a possible match for a `Platform:` target, so it holds rather than
 refuses.

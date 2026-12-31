@@ -1,11 +1,11 @@
-// #4218 — queues the prerequisites a human ticked, in run order, ahead of the
+// #4218 — claims the prerequisites a human ticked, in run order, before the
 // claim of the task that waits for them (routes/tasks.ts claims that one).
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
 import { listTaskPrerequisites } from "./task-prerequisites.js";
 import { proposalBlocksRun } from "./task-proposal.js";
-import { enqueueTask } from "./task-claim.js";
+import { claimTask } from "./task-claim.js";
 import { recordTaskTransition } from "./task-state.js";
 import { nextBoardOrder } from "./task-store.js";
 
@@ -37,12 +37,16 @@ export async function queuePrerequisites(
   app: FastifyInstance,
   taskId: number,
   prerequisiteTaskIds: readonly number[],
-  opts: { beforeTaskId?: number | null },
 ): Promise<QueuePrerequisitesOutcome> {
   const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
   if (!task) return { ok: false, reason: "not-found" };
   // The claim of the task itself would be refused: queue nothing for it.
-  if (task.status !== "ready" || task.supersededAt !== null || proposalBlocksRun(task)) {
+  if (
+    task.status !== "ready" ||
+    task.queuedAt !== null ||
+    task.supersededAt !== null ||
+    proposalBlocksRun(task)
+  ) {
     return {
       ok: false,
       reason: "not-claimable",
@@ -73,11 +77,7 @@ export async function queuePrerequisites(
       if (entry.state === "backlog" && entry.projectId !== null) {
         moveToReady(app, entry.taskId, entry.projectId);
       }
-      // The same `beforeTaskId` each time keeps the group in list order.
-      const outcome = await enqueueTask(app, entry.taskId, {
-        auto: false,
-        beforeTaskId: opts.beforeTaskId,
-      });
+      const outcome = await claimTask(app, entry.taskId);
       if (!outcome.ok) failure = outcome.detail ?? outcome.reason;
     } catch (err) {
       app.log.error({ err, taskId: entry.taskId }, "[task-prerequisites] queueing threw");

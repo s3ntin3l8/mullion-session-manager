@@ -765,7 +765,7 @@ export const TASK_BRANCH_NAME_RE = /^mullion\/task-\d+(-.+)?$/;
 
 /**
  * The single source of truth for the branch name a Task Master task gets
- * when claimed (task-claim.ts's `enqueueTask` and `dispatchClaimedTask` both
+ * when claimed (task-claim.ts's `claimTask` and `dispatchClaimedTask` both
  * call this — never construct the literal by hand). Stamps the slug once at
  * claim time; title edits after claim do NOT rename the branch, since the
  * branch survives the task's `claimed → in_progress → reviewing → done`

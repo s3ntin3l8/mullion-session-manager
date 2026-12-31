@@ -118,7 +118,8 @@ describe("task-review-cap", () => {
     insert({ status: "in_progress", autoReturnRounds: 1 });
     insert({ status: "in_progress", archivedAt: new Date() });
     const held = insert({
-      status: "claimed",
+      status: "ready",
+      queuedAt: new Date(),
       failureReason: reviewCapDetail(1, 1),
       dispatchHeld: true,
     });
@@ -140,11 +141,16 @@ describe("task-review-cap", () => {
     insert();
     insert();
     const held = insert({
-      status: "claimed",
+      status: "ready",
+      queuedAt: new Date(),
       failureReason: reviewCapDetail(1, 1),
       dispatchHeld: true,
     });
-    const other = insert({ status: "claimed", failureReason: "Waiting for #3 to close" });
+    const other = insert({
+      status: "ready",
+      queuedAt: new Date(),
+      failureReason: "Waiting for #3 to close",
+    });
     const read = (id: number) =>
       app.db
         .select()

@@ -9,7 +9,6 @@ import {
   removeDoNext,
   type QueueActionOutcome,
 } from "../services/task-queue-place.js";
-import { clearDispatchBackoff } from "../services/task-dispatch.js";
 import { markEpic, removeEpicMark } from "../services/task-epic-mark.js";
 import { startFeatureBuild } from "../services/task-feature-mode.js";
 import type { FeatureModeOutcome } from "../services/task-feature-mode.js";
@@ -155,7 +154,7 @@ export function registerTaskBatchRoutes(app: FastifyInstance) {
     },
   );
   app.post<{ Params: { token: string } }>("/api/task-undo/:token", async (request, reply) => {
-    const result = applyUndo(app, request.params.token, clearDispatchBackoff);
+    const result = applyUndo(app, request.params.token);
     return result ?? reply.notFound("This can no longer be undone");
   });
 }

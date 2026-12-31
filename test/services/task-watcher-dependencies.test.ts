@@ -1,11 +1,5 @@
-// #667 — dependency-aware auto-claim, exercised end to end against a real
-// DB via buildApp() (same pattern as task-claim.test.ts), with only the
-// GitHub network layer and the claim spawn itself mocked. Complements
-// task-dependencies.test.ts's pure dependencyGate/parseBlockedBy unit
-// coverage and task-watcher.test.ts's hand-mocked ingest/read-back coverage
-// — this file is specifically about autoClaimReadyTasks's lazy, bounded
-// dependency check (limits first, re-check TTL, per-sweep cap,
-// boardOrder ordering).
+// #667 — the watcher's blocker refresh pass, end to end against a real DB via
+// buildApp(), with the GitHub network layer and the start sweep mocked.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -14,14 +8,8 @@ import crypto from "node:crypto";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import type * as GitHubModule from "../../src/services/github.js";
 
-// Task-claim queueing (rate-limit-storm fix) — task-watcher.ts's auto-claim
-// sweep calls enqueueTask now, not the removed claimTask. dispatchQueuedTasks
-// is also mocked — pollOnce's own periodic dispatch call would otherwise run
-// for real against this file's real (buildApp()) app/DB, attempting a real
-// PTY spawn this file never mocks (only "the claim spawn itself," i.e. the
-// enqueue-time no-seed-channel gate, was ever mocked out here — see the
-// file's own header comment).
-const mockEnqueueTask = vi.hoisted(() => vi.fn());
+// The start sweep is mocked: these tests are about the watcher's own blocker
+// pass, and a real start would spawn a PTY.
 const mockDispatchQueuedTasks = vi.hoisted(() => vi.fn());
 const mockResolveRepoRef = vi.hoisted(() => vi.fn());
 const mockResolveGitHubToken = vi.hoisted(() => vi.fn());
@@ -29,9 +17,6 @@ const mockListLabeledIssues = vi.hoisted(() => vi.fn());
 const mockGetIssueState = vi.hoisted(() => vi.fn());
 const mockListBlockedByIssues = vi.hoisted(() => vi.fn());
 
-vi.mock("../../src/services/task-claim.js", () => ({
-  enqueueTask: mockEnqueueTask,
-}));
 vi.mock("../../src/services/task-dispatch.js", () => ({
   dispatchQueuedTasks: mockDispatchQueuedTasks,
   // app.ts calls this unconditionally at buildApp() time (must register the
@@ -87,7 +72,7 @@ const { eq } = await import("drizzle-orm");
 
 const tmpDb = path.join(os.tmpdir(), `task-watcher-deps-test-${process.pid}.db`);
 
-describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
+describe("blocker refresh pass (#667)", () => {
   let app: Awaited<ReturnType<typeof buildApp>>;
   let cleanup: (() => void) | null = null;
 
@@ -113,10 +98,10 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
   });
 
   beforeEach(() => {
-    mockEnqueueTask.mockReset();
-    mockEnqueueTask.mockResolvedValue({ ok: true });
     mockDispatchQueuedTasks.mockReset();
-    mockDispatchQueuedTasks.mockResolvedValue(undefined);
+    mockDispatchQueuedTasks.mockImplementation(async (_app: unknown, o?: { onSwept?(): void }) =>
+      o?.onSwept?.(),
+    );
     mockResolveRepoRef.mockReset();
     mockResolveRepoRef.mockResolvedValue({ owner: "test-owner", repo: "test-repo" });
     mockResolveGitHubToken.mockReset();
@@ -206,19 +191,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
       .run();
   }
 
-  // Deliberately not `toHaveBeenCalledWith(app, taskId, {...})` — Vitest's
-  // equality check would structurally walk the real FastifyInstance `app`
-  // arg, including its `listeningOrigin` getter, which throws on an app
-  // that was never `.listen()`'d (these tests only ever `app.inject()`).
-  // Checking the non-`app` args is both sufficient and avoids that getter
-  // entirely.
-  function expectClaimedWith(taskId: number) {
-    expect(mockEnqueueTask).toHaveBeenCalledWith(expect.anything(), taskId, {
-      auto: true,
-      overlapCheckedAt: expect.any(Date),
-    });
-  }
-
   // The one sweep tick every test below drives — see the file header for
   // why: MULLION_TASK_POLL_INTERVAL=1 makes pollOnce's own sweepTimer fire
   // at max(pollIntervalMs*2, 10_000) = 10_000ms regardless, the same margin
@@ -228,27 +200,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
     cleanup = startTaskWatcher(app);
     await vi.advanceTimersByTimeAsync(10_000);
   }
-
-  it("a zero-dependency task claims with no listBlockedByIssues call at all (AC #3)", async () => {
-    const projectId = await createProject();
-    const taskId = insertTask(projectId, { issueNumber: 1, dependencyCount: 0 });
-
-    await runOneSweep();
-
-    expect(mockListBlockedByIssues).not.toHaveBeenCalled();
-    expectClaimedWith(taskId);
-  });
-
-  it("a local task (no issueNumber, dependencyCount null) claims with no call and no token needed", async () => {
-    const projectId = await createProject();
-    mockResolveGitHubToken.mockResolvedValue(null);
-    const taskId = insertTask(projectId, { issueNumber: null, dependencyCount: null });
-
-    await runOneSweep();
-
-    expect(mockListBlockedByIssues).not.toHaveBeenCalled();
-    expectClaimedWith(taskId);
-  });
 
   it("resolves a backlog task's blockers even with autoClaimPaused true — the reported bug", async () => {
     // Reproduces the live-install condition exactly: autoClaimReadyTasks
@@ -288,7 +239,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
     await runOneSweep();
 
     expect(mockListBlockedByIssues).toHaveBeenCalledTimes(1);
-    expect(mockEnqueueTask).not.toHaveBeenCalled();
     const row = getTask(taskId);
     expect(row.status).toBe("backlog");
     expect(row.blockedByCheckedAt).not.toBeNull();
@@ -331,7 +281,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
     // pass, running right after in the same tick, must skip it rather than
     // fetching it again.
     expect(mockListBlockedByIssues).toHaveBeenCalledTimes(1);
-    expect(mockEnqueueTask).not.toHaveBeenCalled();
     expect(getTask(taskId).blockedByCheckedAt).toBeNull();
 
     await vi.advanceTimersByTimeAsync(1_000);
@@ -359,7 +308,7 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
     ]);
     // MULLION_TASK_MAX_CONCURRENT=5 for this file — fill it exactly.
     for (let i = 0; i < 5; i++) {
-      insertTask(projectId, { status: "claimed", issueNumber: null });
+      insertTask(projectId, { status: "in_progress", issueNumber: null });
     }
     const taskId = insertTask(projectId, {
       issueNumber: 2,
@@ -372,7 +321,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
 
     // The start check answers "cap" before blockers, so the auto-claim sweep
     // makes no call and attempts no claim.
-    expect(mockEnqueueTask).not.toHaveBeenCalled();
     // resolveStaleTaskBlockers is deliberately NOT capacity-gated (resolving
     // a blocker for display purposes has nothing to do with concurrency
     // slots), so it still resolves this row in the same sweep.
@@ -393,7 +341,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
     await runOneSweep();
 
     expect(mockListBlockedByIssues).not.toHaveBeenCalled();
-    expect(mockEnqueueTask).not.toHaveBeenCalled();
     expect(getTask(taskId).status).toBe("ready");
   });
 
@@ -419,7 +366,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
     await runOneSweep();
 
     expect(mockListBlockedByIssues).toHaveBeenCalledWith("ghp_token", "test-owner", "test-repo", 4);
-    expect(mockEnqueueTask).not.toHaveBeenCalled();
     const row = getTask(taskId);
     expect(row.status).toBe("ready");
     expect(JSON.parse(row.blockedBy!)).toEqual([
@@ -432,118 +378,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
       },
     ]);
     expect(row.blockedByCheckedAt).not.toBeNull();
-  });
-
-  it("a stale check whose blocker is closed resolves to clear and claims", async () => {
-    const projectId = await createProject();
-    mockListBlockedByIssues.mockResolvedValue([
-      {
-        owner: "test-owner",
-        repo: "test-repo",
-        number: 99,
-        title: "Blocker",
-        htmlUrl: "https://x/99",
-        state: "closed",
-      },
-    ]);
-    const taskId = insertTask(projectId, {
-      issueNumber: 5,
-      dependencyCount: 1,
-      blockedBy: null,
-      blockedByCheckedAt: null,
-    });
-
-    await runOneSweep();
-
-    expect(mockListBlockedByIssues).toHaveBeenCalledTimes(1);
-    expectClaimedWith(taskId);
-  });
-
-  it("claims ready tasks in boardOrder, not insertion order", async () => {
-    const projectId = await createProject();
-    const second = insertTask(projectId, { issueNumber: 6, dependencyCount: 0, boardOrder: 1 });
-    const first = insertTask(projectId, { issueNumber: 7, dependencyCount: 0, boardOrder: 0 });
-
-    await runOneSweep();
-
-    const order = mockEnqueueTask.mock.calls.map((call) => call[1]);
-    expect(order.indexOf(first)).toBeLessThan(order.indexOf(second));
-  });
-
-  it("claims the task that unblocks another one first, at equal boardOrder", async () => {
-    const projectId = await createProject();
-    const issue = (n: number) => ({
-      issueNumber: n,
-      htmlUrl: `https://github.com/test-owner/test-repo/issues/${n}`,
-    });
-    const first = insertTask(projectId, { ...issue(30), dependencyCount: 0 });
-    const second = insertTask(projectId, { ...issue(31), dependencyCount: 0 });
-    insertTask(projectId, {
-      ...issue(32),
-      status: "backlog",
-      dependencyCount: 1,
-      blockedBy: JSON.stringify([
-        { owner: "test-owner", repo: "test-repo", number: 31, title: "b", htmlUrl: null },
-      ]),
-      blockedByCheckedAt: new Date(),
-    });
-
-    await runOneSweep();
-
-    expect(mockEnqueueTask.mock.calls.map((call) => call[1])).toEqual([second, first]);
-  });
-
-  it("caps dependency checks per sweep and warns when candidates exceed it", async () => {
-    const projectId = await createProject();
-    // A clean (non-shortfall) resolution — dependencyCount:1 matched by
-    // exactly one returned blocker — so every claim-path refresh this test
-    // triggers actually stamps blockedByCheckedAt. That matters here: with
-    // the default `[]` mock (a shortfall against dependencyCount:1) NONE of
-    // the claim path's 20 refreshes would stamp anything, so all 21 rows
-    // would remain candidates for the decoupled display-refresh pass
-    // (resolveStaleTaskBlockers) too and inflate this test's call count in a
-    // way that has nothing to do with the claim-gate cap this test exists
-    // to pin.
-    mockListBlockedByIssues.mockResolvedValue([
-      {
-        owner: "test-owner",
-        repo: "test-repo",
-        number: 99,
-        title: "Blocker",
-        htmlUrl: "https://x/99",
-        state: "open",
-      },
-    ]);
-    for (let i = 0; i < 21; i++) {
-      insertTask(projectId, {
-        issueNumber: 100 + i,
-        dependencyCount: 1,
-        blockedBy: null,
-        blockedByCheckedAt: null,
-        boardOrder: i,
-      });
-    }
-    const warnSpy = vi.spyOn(app.log, "warn");
-
-    await runOneSweep();
-
-    // autoClaimReadyTasks' own cap (MAX_DEPENDENCY_CHECKS_PER_SWEEP = 20)
-    // resolves the first 20 of the 21 candidates in boardOrder and defers
-    // the 21st, warning about it. The decoupled display pass then picks up
-    // that one still-unresolved row in the same tick (its own cap is 10, so
-    // one leftover candidate doesn't come close to it) — 20 + 1 = 21 total.
-    expect(mockListBlockedByIssues).toHaveBeenCalledTimes(21);
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ checked: 20 }),
-      expect.stringContaining("dependency check"),
-    );
-    // The display pass's own cap was never approached (one leftover
-    // candidate against a cap of 10), so it must not have logged its own
-    // "cap exceeded" line.
-    expect(warnSpy).not.toHaveBeenCalledWith(
-      expect.anything(),
-      expect.stringContaining("display dependency refresh"),
-    );
   });
 
   it("the decoupled display-refresh pass caps its own checks per sweep and defers the rest", async () => {
@@ -565,7 +399,6 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
 
     await runOneSweep();
 
-    expect(mockEnqueueTask).not.toHaveBeenCalled();
     expect(mockListBlockedByIssues).toHaveBeenCalledTimes(10);
     expect(debugSpy).toHaveBeenCalledWith(
       expect.objectContaining({ checked: 10 }),
@@ -573,7 +406,7 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
     );
   });
 
-  it("resolves a claimed task too — manual claim bypasses dependencyGate entirely, so it's the only path that ever checks it", async () => {
+  it("resolves a queued task too", async () => {
     const projectId = await createProject();
     // A clean (non-shortfall) resolution — see the earlier "reported bug"
     // test's comment for why the default `[]` mock would be the wrong
@@ -589,7 +422,8 @@ describe("autoClaimReadyTasks — dependency-aware claiming (#667)", () => {
       },
     ]);
     const taskId = insertTask(projectId, {
-      status: "claimed",
+      status: "ready",
+      queuedAt: new Date(),
       issueNumber: 51,
       dependencyCount: 1,
       blockedBy: null,

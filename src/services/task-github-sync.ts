@@ -690,7 +690,7 @@ async function findMergedClosingPr(
  * settle here, not just the unlabel one — Hermes review, PR #510: a
  * `ready` task whose issue closed without an unlabel event would otherwise
  * never leave `ready`, re-probed every sweep forever and still eligible
- * for `autoClaimReadyTasks()` to spawn a real agent on a closed issue).
+ * for the start sweep to spawn a real agent on a closed issue).
  * Both webhook and poll callers share this one function so they can't
  * drift, the same reason `upsertIssueTask` is shared for ingest.
  *

@@ -19,8 +19,6 @@ vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
 
-const { dispatchClaimedTask } = await import("../../src/services/task-claim.js");
-
 const insertTask = (app: TestApp, values: typeof tasks.$inferInsert) =>
   app.db.insert(tasks).values(values).returning().all()[0];
 const taskRow = (app: TestApp, id: number) =>
@@ -349,10 +347,11 @@ describe("local task CRUD (6.9/#233)", () => {
     });
     expect(res.statusCode).toBe(202);
 
-    // agentCommand is stamped at dispatch, not enqueue — called directly
-    // and awaited for determinism (see test/routes/tasks-claim.test.ts's dispatch test).
-    const outcome = await dispatchClaimedTask(app, task.id);
-    expect(outcome.ok).toBe(true);
+    // agentCommand is stamped when the worker starts.
+    await vi.waitFor(async () => {
+      const started = await GET(app, `/api/tasks/${task.id}`);
+      expect(started.json().sessionId).not.toBeNull();
+    });
 
     const check = await GET(app, `/api/tasks/${task.id}`);
     expect(check.json()).toMatchObject({
@@ -391,10 +390,13 @@ describe("local task CRUD (6.9/#233)", () => {
   it("DELETE /api/tasks/:id refuses a task past backlog/ready", async () => {
     const app = (await buildTestApp()) as TestApp;
     const projectId = await createProject(app, "/tmp/local-crud-8");
-    const row = insertTask(app, { projectId, title: "claimed local", status: "claimed" });
+    const row = insertTask(app, { projectId, title: "running local", status: "in_progress" });
+    // Waiting to continue earlier work: its branch is kept the same way.
+    const retry = insertTask(app, { projectId, title: "retry", resumeQueued: true });
 
-    const res = await DELETE(app, `/api/tasks/${row.id}`);
-    expect(res.statusCode).toBe(409);
+    for (const { id } of [row, retry]) {
+      expect((await DELETE(app, `/api/tasks/${id}`)).statusCode).toBe(409);
+    }
   });
 
   // #729 — a GitHub-linked task auto-failed by a lost tracking label

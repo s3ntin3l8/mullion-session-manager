@@ -34,10 +34,9 @@ describe("boardCompactsToolbar", () => {
 });
 
 describe("stackSections", () => {
-  it("lists active statuses first, then Backlog and Done, with Claimed folded in", () => {
+  it("lists active statuses first, then Backlog and Done, in that order", () => {
     const sections = stackSections([
       makeTask({ id: 1, status: "backlog" }),
-      makeTask({ id: 2, status: "claimed" }),
       makeTask({ id: 3, status: "in_progress" }),
       makeTask({ id: 4, status: "done" }),
     ]);
@@ -48,7 +47,7 @@ describe("stackSections", () => {
       "backlog",
       "done",
     ]);
-    expect(sections[1].tasks.map((t) => t.id)).toEqual([3, 2]);
+    expect(sections[1].tasks.map((t) => t.id)).toEqual([3]);
   });
 
   it("adds Failed after the active statuses only while it holds a task", () => {

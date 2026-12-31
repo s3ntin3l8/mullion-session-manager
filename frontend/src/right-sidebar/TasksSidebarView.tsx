@@ -23,7 +23,7 @@ const FILTERS: Array<{ key: TaskBucket; label: string; status: Task["status"] }>
   { key: "failed", label: "failed", status: "failed" },
   { key: "awaitingApproval", label: "awaiting approval", status: "reviewing" },
   { key: "reviewing", label: "reviewing", status: "reviewing" },
-  { key: "waiting", label: "waiting", status: "claimed" },
+  { key: "waiting", label: "waiting", status: "ready" },
   { key: "running", label: "running", status: "in_progress" },
   { key: "ready", label: "ready", status: "ready" },
   { key: "attention", label: "needs attention", status: "failed" },

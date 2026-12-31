@@ -5,7 +5,6 @@ import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../shared/cons
 import { readBranchChanges, type BranchChanges } from "./git-branch-changes.js";
 import { resolveHostBranchChanges } from "./host-git.js";
 import { parseHostCwds } from "./host-cwds.js";
-import { isBlockedHoldDetail } from "./task-blocked-hold.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { stripFencedCode } from "./issue-body-directives.js";
 import { matchesPathPattern } from "./path-pattern.js";
@@ -104,7 +103,6 @@ function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
       worktreePath: tasks.worktreePath,
       branchName: tasks.branchName,
       baseSha: tasks.baseSha,
-      resumeQueued: tasks.resumeQueued,
       failureReason: tasks.failureReason,
       needsHumanReason: tasks.needsHumanReason,
       ciBlockerIssue: tasks.ciBlockerIssue,
@@ -200,9 +198,7 @@ async function holderFor(
 ): Promise<Holder> {
   const files = new Set(extractNamedPaths(task.body));
   let unreadable = false;
-  // A fresh claim has no branch yet; only a kept one (`resumeQueued`) does.
-  const hasBranch = task.status !== "claimed" || task.resumeQueued;
-  if (hasBranch && task.baseSha && (task.worktreePath || task.branchName)) {
+  if (task.baseSha && (task.worktreePath || task.branchName)) {
     let changed = await branchChangedFiles(app, task, task.baseSha);
     if (changed === null) {
       unreadable = true;
@@ -222,20 +218,6 @@ async function holderFor(
     files,
     unreadable,
   };
-}
-
-/**
- * #4374 — a queued fresh claim that waits for a GitHub blocker edits nothing,
- * maybe for a long time, so it holds nothing. It is checked again where it
- * starts.
- */
-function isBlockedQueued(task: ReturnType<typeof selectHolderRows>[number]): boolean {
-  return (
-    task.status === "claimed" &&
-    !task.resumeQueued &&
-    task.failureReason !== null &&
-    isBlockedHoldDetail(task.failureReason)
-  );
 }
 
 export function fileOverlapHoldReason(
@@ -266,8 +248,6 @@ function holderReason(holder: Holder, named: string[]): string | null {
 }
 
 export interface FileOverlapCandidate {
-  /** `ready` while it is not queued yet. */
-  status: string;
   id: number;
   projectId: number;
   issueNumber: number | null;
@@ -293,12 +273,11 @@ export function isParkResume(row: {
 }
 
 /**
- * Writes (or with `null` clears) the hold reason of a `ready` or queued task;
- * only a hold reason is ever cleared. On a queued one it is a plain wait that
- * ends any give-up clock, and a retry's wait for its host is left standing:
- * only a positive "the branch is on origin" may withdraw its confirmation
- * (#3232, task-retry-host.ts). On a `ready` one a park's marker stays until its
- * reset has passed and comes back when the hold ends.
+ * Writes (or with `null` clears) the hold reason of a `ready` task; only a hold
+ * reason is ever cleared. It is a plain wait that ends any give-up clock, and a
+ * retry's wait for its host is left standing: only a positive "the branch is on
+ * origin" may withdraw its confirmation (#3232, task-retry-host.ts). A park's
+ * marker stays until its reset has passed and comes back when the hold ends.
  */
 export function recordOverlapHold(
   app: FastifyInstance,
@@ -315,25 +294,25 @@ export function recordOverlapHold(
     .from(tasks)
     .where(eq(tasks.id, task.id))
     .get();
-  const queued = current?.status === "claimed";
-  if (!current || (!queued && current.status !== "ready")) return;
+  if (current?.status !== "ready") return;
   const parked =
     current.failureReason === RATE_LIMIT_PARK_REASON &&
     current.rateLimitUntil !== null &&
     current.rateLimitUntil.getTime() > Date.now();
-  if (!queued && parked) return;
+  if (parked) return;
   if (reason === null && !current.failureReason?.startsWith(FILE_OVERLAP_HOLD_PREFIX)) return;
-  const next = reason ?? (!queued && isParkResume(current) ? RATE_LIMIT_PARK_REASON : null);
+  const next = reason ?? (isParkResume(current) ? RATE_LIMIT_PARK_REASON : null);
   if (current.failureReason === next) return;
   app.db
     .update(tasks)
     .set({
       failureReason: next,
-      ...(queued ? { dispatchHeld: false, dispatchFailingSince: null } : {}),
+      dispatchHeld: false,
+      dispatchFailingSince: null,
     })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, current.status)))
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
     .run();
-  if (queued && reason !== null) app.log.info({ taskId: task.id }, `task dispatch: ${reason}`);
+  if (reason !== null) app.log.info({ taskId: task.id }, `task dispatch: ${reason}`);
   broadcastTaskEvent({
     taskId: task.id,
     projectId: task.projectId,
@@ -355,18 +334,15 @@ export interface OverlapGate {
 
 /**
  * The file holds, one gate per sweep. Who holds is asked again every time, so a
- * task claimed or started earlier in the sweep counts and a finished one
+ * task started earlier in the sweep counts and a finished one
  * releases; each holder's files are read once. With the setting off it holds
  * nothing.
  *
- * A `ready` task waits for queued and started ones. #4354 — a queued task waits
- * only for **started** ones (`in_progress`, `reviewing`), so queued tasks never
- * wait for each other.
+ * A queued task waits only for **started** ones (`in_progress`, `reviewing`),
+ * so queued tasks never wait for each other (#4354).
  *
- * #4567 — a queued retry or resume waits only for a task that started after it
- * was queued. One already running then was counted by auto-claim, or a manual
- * retry chose to run next to it; one that started later was not counted (it
- * was queued, such as for a GitHub blocker).
+ * #4567 — a retry or resume a person started waits only for a task that started
+ * after that. One already running then, the person chose to run it next to.
  *
  * #4530 — parked tasks do not hold a CI fix.
  */
@@ -378,7 +354,7 @@ export function createOverlapGate(app: FastifyInstance): OverlapGate {
     const rows = app.db
       .select({ id: tasks.id })
       .from(tasks)
-      .where(inArray(tasks.status, ["claimed", "in_progress", "reviewing"]))
+      .where(inArray(tasks.status, ["in_progress", "reviewing"]))
       .all();
     const ids = new Set(rows.map((t) => t.id));
     for (const id of cache.keys()) {
@@ -387,21 +363,17 @@ export function createOverlapGate(app: FastifyInstance): OverlapGate {
   }
   const holderRows = (task: FileOverlapCandidate) => {
     const { projectId, resumeQueued, queuedAt } = task;
-    const ready = task.status === "ready";
     let held = selectHolderRows(
       app,
       and(
         eq(tasks.projectId, projectId),
-        inArray(
-          tasks.status,
-          ready ? ["claimed", "in_progress", "reviewing"] : ["in_progress", "reviewing"],
-        ),
+        inArray(tasks.status, ["in_progress", "reviewing"]),
         isNull(tasks.archivedAt),
       ),
-    ).filter((row) => !isBlockedQueued(row));
+    );
     const inFlight = held.map((row) => ({ projectId, parkedOn: parkedOn(row) }));
     if (isCiFix(task, inFlight)) held = held.filter((row) => parkedOn(row) === null);
-    if (ready || !resumeQueued) return held;
+    if (!resumeQueued || !queuedAt) return held;
     // Both columns hold whole seconds: a tie counts as started later.
     return held.filter((row) => queuedAt && row.startedAt && row.startedAt >= queuedAt);
   };

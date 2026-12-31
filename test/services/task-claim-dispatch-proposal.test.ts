@@ -78,7 +78,8 @@ describe("a proposal edited after its approval (#4460)", () => {
   });
 
   const approved = {
-    status: "claimed" as const,
+    status: "ready" as const,
+    queuedAt: new Date(),
     proposalState: "approved",
     approvedBodySha: proposalContentSha("t", "seen"),
     body: "seen",
@@ -142,10 +143,10 @@ describe("a proposal edited after its approval (#4460)", () => {
     "does not start %s edited while the task ahead of it was dispatched",
     async (_name, _dispatch, extra) => {
       const { app, insert, getTask, edit, workers, close } = await setup();
-      const first = insert(81, { boardOrder: 0 });
+      const first = insert(81, { boardOrder: 0, doNextAt: new Date() });
       const second = insert(82, { boardOrder: 1, queuedAt: new Date(), ...extra });
       const third = insert(84, { boardOrder: 2, queuedAt: new Date() });
-      const claim = await import("../../src/services/task-claim.js");
+      const claim = await import("../../src/services/task-claim-dispatch.js");
       const real = claim.dispatchClaimedTask;
       // The first dispatch takes no host, so the second is not put off as
       // "host-busy" and re-read by a later sweep.
@@ -173,7 +174,10 @@ describe("a proposal edited after its approval (#4460)", () => {
     async (_name, dispatch, extra) => {
       const { app, insert, getTask, edit, workers, close } = await setup();
       const task = insert(83, { queuedAt: new Date(), ...extra });
-      const claim = await import("../../src/services/task-claim.js");
+      const claim = {
+        ...(await import("../../src/services/task-claim-dispatch.js")),
+        ...(await import("../../src/services/task-claim-retry.js")),
+      };
 
       const outcome = await claim[dispatch](app, task.id, {
         fileOverlap: {

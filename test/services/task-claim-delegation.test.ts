@@ -40,9 +40,10 @@ vi.mock("../../src/services/task-prompt.js", async (importOriginal) => {
   return { ...actual, buildWorkerPrompt: vi.fn(actual.buildWorkerPrompt) };
 });
 
+import { markStart } from "../helpers/task-claim.js";
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { retryTask } = await import("../helpers/retry-task.js");
 const { buildWorkerPrompt } = await import("../../src/services/task-prompt.js");
 const { tasks } = await import("../../src/db/schema.js");
@@ -91,7 +92,7 @@ describe("worker spawns pass the delegation context to the prompt", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     expect((await dispatchClaimedTask(app, task.id)).ok).toBe(true);
 
     expect(buildWorkerPrompt).toHaveBeenCalledWith(
@@ -133,7 +134,7 @@ describe("worker spawns pass the delegation context to the prompt", () => {
       .returning()
       .all();
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await markStart(app, task.id)).ok).toBe(true);
     expect((await dispatchClaimedTask(app, task.id)).ok).toBe(true);
 
     const prompt = vi.mocked(buildWorkerPrompt).mock.results[0]?.value;

@@ -256,9 +256,9 @@ describe("retryTask (#483)", () => {
     expect(fakeBackend.spawn).toHaveBeenCalled();
     const row = getTask(app, task.id);
     // Task-claim queueing (rate-limit-storm fix) — retryTask's own
-    // successful commit now lands directly on "in_progress", not "claimed"
+    // successful commit now lands directly on "in_progress", not "ready"
     // (a successfully retried task already has a real, running session by
-    // this point; leaving it at "claimed" would make it invisible to
+    // this point; leaving it at "ready" would make it invisible to
     // MULLION_TASK_MAX_CONCURRENT, which only counts "in_progress").
     expect(row.status).toBe("in_progress");
 
@@ -353,7 +353,7 @@ describe("retryTask (#483)", () => {
 
     const row = getTask(app, task.id);
     // See the earlier remote-hosted retry test's comment — a successful
-    // retry lands on "in_progress" now, not "claimed".
+    // retry lands on "in_progress" now, not "ready".
     expect(row.status).toBe("in_progress");
     expect(row.failureReason).toBeNull();
     // Issue #1997 — a retry starts a fresh run of dispatch failures.
@@ -580,14 +580,14 @@ describe("retryTask (#483)", () => {
     expect(held).toMatchObject({ ok: false, reason: "host-cap" });
     const row = getTask(app, task.id);
     expect(row).toMatchObject({
-      status: "claimed",
+      status: "ready",
       dispatchHeld: true,
       dispatchFailingSince: null,
     });
     expect(row.failureReason).toContain("is overloaded: starting a program takes 4 s");
 
     current.mockRestore();
-    const { dispatchQueuedRetry } = await import("../../src/services/task-claim.js");
+    const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
     expect((await dispatchQueuedRetry(app, task.id)).ok).toBe(true);
 
     fs.rmSync(cwd, { recursive: true, force: true });

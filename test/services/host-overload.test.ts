@@ -128,9 +128,9 @@ describe("dispatch and an overloaded host (#4348)", () => {
           issueNumber: 1,
           title: "t",
           body,
-          status: "claimed",
-          boardOrder: 1,
+          status: "ready",
           queuedAt: new Date(),
+          boardOrder: 1,
           dispatchFailingSince: new Date(0),
         })
         .returning()
@@ -156,7 +156,7 @@ describe("dispatch and an overloaded host (#4348)", () => {
 
     // The old failure clock is cleared: this wait never gives up.
     expect(row(app, task)).toMatchObject({
-      status: "claimed",
+      status: "ready",
       failureReason: waiting,
       dispatchHeld: true,
       dispatchFailingSince: null,
@@ -210,7 +210,7 @@ describe("dispatch and an overloaded host (#4348)", () => {
     await dispatchQueuedTasks(app);
 
     expect(row(app, task)).toMatchObject({
-      status: "claimed",
+      status: "ready",
       failureReason: waiting,
       dispatchHeld: true,
       workerHostId: null,

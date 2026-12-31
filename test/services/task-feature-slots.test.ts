@@ -192,7 +192,7 @@ describe("worker slots of a feature build (#4629)", () => {
     });
   }
 
-  function addNormalTasks(ctx: Ctx, n: number, status: "in_progress" | "claimed") {
+  function addNormalTasks(ctx: Ctx, n: number, status: "in_progress" | "ready") {
     return Array.from({ length: n }, (_, i) =>
       app.db
         .insert(tasks)
@@ -350,7 +350,7 @@ describe("worker slots of a feature build (#4629)", () => {
     expect(messages()).toHaveLength(0);
 
     app.db.update(tasks).set({ status: "reviewing" }).where(eq(tasks.id, normal!.id)).run();
-    const [queued] = addNormalTasks(ctx, 1, "claimed");
+    const [queued] = addNormalTasks(ctx, 1, "ready");
     await settleFeatureSlots(app);
     await settleFeatureSlots(app);
     expect(messages()).toHaveLength(1);
@@ -360,7 +360,7 @@ describe("worker slots of a feature build (#4629)", () => {
     expect(countSlots(app.db).total).toBe(3);
     await dispatchQueuedTasks(app);
     const status = () => app.db.select().from(tasks).where(eq(tasks.id, queued!.id)).get()!.status;
-    expect(status()).toBe("claimed");
+    expect(status()).toBe("ready");
 
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + SLOT_OFFER_MS });
     await dispatchQueuedTasks(app);

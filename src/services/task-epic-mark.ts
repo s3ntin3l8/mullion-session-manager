@@ -3,7 +3,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { epicMarks, tasks } from "../db/schema.js";
-import { requestDoNextClaim } from "./task-claim-request.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { recordEpicUndo } from "./task-undo.js";
 
@@ -58,7 +57,6 @@ export function markEpic(
   });
   if (!outcome.ok) return outcome;
   announce(app, key, number);
-  requestDoNextClaim(app);
   return outcome;
 }
 

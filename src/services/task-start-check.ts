@@ -1,7 +1,6 @@
-// #4916 — "can this task start now?", asked in one place. The auto-claim sweep
-// takes a `ready` task only on a yes, and both start paths (a first start,
-// task-claim-dispatch.ts, and a queued retry, task-claim-retry.ts) ask it for a
-// queued one. Cheap database checks come first. The reservation transaction
+// #4916 — "can this task start now?", asked in one place by both start paths (a
+// first start, task-claim-dispatch.ts, and a queued retry, task-claim-retry.ts).
+// Cheap database checks come first. The reservation transaction
 // (`reserveStart`) asks the limits again and stays the authority.
 import type { FastifyInstance } from "fastify";
 import type { projects, tasks } from "../db/schema.js";
@@ -12,18 +11,22 @@ import { getHostRow } from "./host-registry.js";
 import { commandRequiredBin } from "./hook-adapters/index.js";
 import {
   describeTarget,
-  previewPlacement,
   resolvePlacement,
   resolveTargetHost,
   type PlacementDecision,
 } from "./placement.js";
-import { resolveTaskWorkerHost } from "./session-live-info.js";
+import { getStoredSettings } from "./settings.js";
 import { resolveAgentCommand, resolveReviewAgentCommand } from "./task-agent-resolve.js";
-import { blockedHold, type BlockerReads } from "./task-blocker-check.js";
-import { capDetail, TASK_LAUNCH_NEEDS, type DispatchTaskOutcome } from "./task-claim-types.js";
+import { blockedHold } from "./task-blocker-check.js";
+import {
+  capDetail,
+  TASK_LAUNCH_NEEDS,
+  type DispatchTaskOutcome,
+  type BlockerReads,
+} from "./task-claim-types.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { holdQueuedForFeatureBuild } from "./task-feature-hold.js";
-import { recordOverlapHold, type OverlapGate } from "./task-file-overlap.js";
+import { isParkResume, recordOverlapHold, type OverlapGate } from "./task-file-overlap.js";
 import {
   describeRequirementSource,
   effectivePlacementRequirement,
@@ -31,7 +34,7 @@ import {
 } from "./task-placement-resolve.js";
 import { projectSlotRefusal } from "./task-project-slots.js";
 import { proposalBlocksRun } from "./task-proposal.js";
-import { countReviewLoad, reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
+import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
 import { runwayQuotaHold } from "./task-runway-hold.js";
 import { countSlots, type SlotUsage } from "./task-slot-usage.js";
 import { hostSlotRefusal, overloadWaitDetail, workerSlotWaitDetail } from "./task-worker-slots.js";
@@ -54,8 +57,6 @@ export type StartCheck =
   | {
       ok: true;
       command: string;
-      /** The host it would run on; null when this check did not choose one. */
-      hostId: string | null;
       /** Set for a first start that was placed. */
       placement: PlacementDecision | null;
       /** No host can ever take it: the start fails the task with this. */
@@ -84,25 +85,6 @@ export function launchNeeds(app: FastifyInstance, task: Task, project: Project, 
   const requirement = effectivePlacementRequirement(task);
   const requirementJson = serializePlacementRequirement(requirement);
   return { requiredAgent, requirement, requirementJson };
-}
-
-/** The slots one claim sweep counts against, with the reviews they will need. */
-export type SweepUsage = SlotUsage & { review: number };
-
-export function sweepUsage(app: FastifyInstance): SweepUsage {
-  return { ...countSlots(app.db), review: countReviewLoad(app) };
-}
-
-/** Counts a task this sweep took, for the ones after it. */
-export function takeSlot(
-  usage: SweepUsage,
-  task: { projectId: number; resumeQueued: boolean },
-  hostId: string | null,
-): void {
-  usage.total++;
-  usage.byProject.set(task.projectId, (usage.byProject.get(task.projectId) ?? 0) + 1);
-  if (hostId !== null) usage.byHost.set(hostId, (usage.byHost.get(hostId) ?? 0) + 1);
-  if (!task.resumeQueued) usage.review++;
 }
 
 type Db = Parameters<typeof projectSlotRefusal>[0];
@@ -172,8 +154,6 @@ function placeFirstStart(
   project: Project,
   command: string,
   used: SlotUsage,
-  /** Log the choice: a start's, not the sweep's probe. */
-  announce: boolean,
 ): FirstPlacement {
   const { requiredAgent, requirement } = launchNeeds(app, task, project, command);
   const needs = { ...TASK_LAUNCH_NEEDS, slots: { usage: used } };
@@ -190,7 +170,6 @@ function placeFirstStart(
       // reason names the source the operator was shown.
       requestedBy: task.hostOverride !== null ? "the task's host choice" : "the task's requirement",
       requiredAgent,
-      announce,
       ...needs,
     });
     if (targeted.ok) return { placement: targeted.decision };
@@ -225,8 +204,7 @@ function placeFirstStart(
     );
   }
 
-  const place = announce ? resolvePlacement : previewPlacement;
-  const auto = place(app, { project, unattended: true, requiredAgent, ...needs });
+  const auto = resolvePlacement(app, { project, unattended: true, requiredAgent, ...needs });
   if (auto.updating !== undefined) return slot(hostUpdatingReason(auto.updating.join(", ")));
   if (auto.slotsFull !== undefined) {
     return slot(workerSlotWaitDetail(auto.slotsFull, auto.overloaded));
@@ -250,28 +228,30 @@ function placeFirstStart(
 }
 
 /**
- * Whether `task` (a `ready` or queued row) can start now. A hold it finds is
- * written on a queued row; on a `ready` one only a file overlap is.
+ * Whether a `ready` task is in the start queue: a person started it, it
+ * continues earlier work, or auto-claim takes it.
+ */
+export function isInStartQueue(app: FastifyInstance, task: Task, project: Project): boolean {
+  if (task.status !== "ready" || task.archivedAt !== null) return false;
+  // #2940 — a parked task waits for the provider reset.
+  if (task.rateLimitUntil !== null && task.rateLimitUntil.getTime() > Date.now()) return false;
+  if (task.queuedAt !== null || task.resumeQueued || isParkResume(task)) return true;
+  const { autoClaimPaused } = getStoredSettings(app.db).taskMaster;
+  return resolveTaskMasterConfig(app).enabled && !autoClaimPaused && project.autoClaim !== false;
+}
+
+/**
+ * Whether a queued task can start now. A hold it finds is written on the row.
+ * The slot limits are left to the reservation, after the holds below.
  *
- * A first start is also placed on a host. A queued retry's host is chosen by
- * task-retry-host.ts at its start, so there only the sweep looks at a host:
- * the one its branch is on.
+ * A first start is also placed on a host; a queued retry's host is chosen by
+ * task-retry-host.ts.
  */
 export async function startCheck(
   app: FastifyInstance,
   task: Task,
   project: Project,
-  opts: {
-    overlap: OverlapGate;
-    /** `false`: the caller has judged them from the row. */
-    blockers?: BlockerReads | false;
-    /** The claim sweep's own count; a start reads the live one. */
-    usage?: SweepUsage;
-    /** "Do next": taken even while the slots are full. */
-    queueWhenFull?: boolean;
-    /** A start, not the sweep: it may read a remote host's protocol. */
-    atStart?: boolean;
-  },
+  opts: { overlap: OverlapGate; blockers?: BlockerReads },
 ): Promise<StartCheck> {
   const wait = (record: "none" | "slot" | "host", outcome: Refusal): StartCheck => ({
     ok: false,
@@ -283,8 +263,7 @@ export async function startCheck(
   // #4619 — a sub-issue added to a feature build after it was queued.
   const feature = holdQueuedForFeatureBuild(app, task);
   if (feature !== null) return wait("none", { ok: false, reason: "feature-held", detail: feature });
-  // Re-resolved here, not carried from enqueue time, so an edit made while the
-  // task sat queued counts.
+  // Resolved here, so an edit made while the task sat queued counts.
   const command = resolveAgentCommand(app, {
     taskAgent: task.agent,
     issueBody: task.body,
@@ -293,18 +272,8 @@ export async function startCheck(
   const quota = runwayQuotaHold(app, task, project, command);
   if (quota !== null) return wait("none", quota);
 
-  const used = opts.usage ?? countSlots(app.db);
-  // A start leaves the slot limits to its reservation, after the holds below
-  // and on the host.
-  if (!opts.atStart) {
-    const total = opts.queueWhenFull ? null : totalWait(app, used);
-    if (total !== null) return wait("none", total);
-    const limited = limitWait(app, app.db, task, used);
-    if (limited !== null) return wait("slot", limited);
-  }
-
   // Issue #2364 — a retry or resume does not ask for blockers.
-  if (!task.resumeQueued && opts.blockers !== false) {
+  if (!task.resumeQueued) {
     const blocked = await blockedHold(app, task, project, opts.blockers);
     if (blocked !== null) return wait("none", blocked);
   }
@@ -315,22 +284,15 @@ export async function startCheck(
     return wait("none", { ok: false, reason: "file-overlap-held", detail: overlapped });
   }
 
-  const yes = { ok: true as const, command, hostId: null, placement: null };
-  const full = (detail: string): StartCheck =>
-    opts.queueWhenFull ? yes : wait("slot", { ok: false, reason: "placement-held", detail });
-
-  if (task.resumeQueued) {
-    if (opts.atStart) return yes;
-    const hostId = resolveTaskWorkerHost(app, task, { hostId: project.hostId });
-    const busy = hostWait(app, hostId, used);
-    return busy === null || opts.queueWhenFull ? { ...yes, hostId } : wait("slot", busy);
-  }
+  const yes = { ok: true as const, command, placement: null };
+  if (task.resumeQueued) return yes;
 
   // Issue #2596 — read any unread host protocol (bounded) before placement.
-  if (opts.atStart) {
-    await ensureRemoteHostProtocols(app, { target: effectivePlacementRequirement(task) });
-  }
-  const placed = placeFirstStart(app, task, project, command, used, opts.atStart === true);
+  await ensureRemoteHostProtocols(app, { target: effectivePlacementRequirement(task) });
+  const used = countSlots(app.db);
+  const full = (detail: string): StartCheck =>
+    wait("slot", { ok: false, reason: "placement-held", detail });
+  const placed = placeFirstStart(app, task, project, command, used);
   if ("refuse" in placed) return { ...yes, refusal: placed.refuse };
   if ("wait" in placed) {
     if (placed.wait === "slot") return full(placed.detail);
@@ -338,7 +300,7 @@ export async function startCheck(
   }
   const { hostId } = placed.placement;
   const busy = hostWait(app, hostId, used);
-  if (busy !== null && !opts.queueWhenFull) {
+  if (busy !== null) {
     // Only a host at its worker limit is "host-cap" for a first start.
     return busy.limit === undefined ? full(busy.detail!) : wait("slot", busy);
   }
@@ -348,5 +310,5 @@ export async function startCheck(
     const detail = `host ${hostLabel(app, hostId)} is not online. It will start once it is online.`;
     return wait("host", { ok: false, reason: "placement-held", detail });
   }
-  return { ...yes, hostId, placement: placed.placement };
+  return { ...yes, placement: placed.placement };
 }

@@ -4,10 +4,10 @@
 // its own transaction, what it changed. Undo puts that back in one transaction
 // and leaves alone whatever has changed since. In memory: after a restart there
 // is nothing to undo.
+import { epicKeyFor } from "../shared/task-queue-order.js";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { epicMarks, tasks } from "../db/schema.js";
-import { epicKeyFor, type QueuePlace } from "../shared/task-queue-order.js";
 import type { TaskUndoResult } from "../shared/types.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { recordTaskTransition, type TaskStatus } from "./task-state.js";
@@ -183,45 +183,12 @@ export function recordEpicUndo(
   }
 }
 
-/**
- * The claim pass queued a task because of a mark. That is part of the action
- * that made the mark, so its undo takes the task out of the queue again. Call
- * with the row as it was before the claim.
- */
-export function noteMarkedClaim(
-  app: FastifyInstance,
-  before: TaskSnapshot,
-  place: Pick<QueuePlace, "doNextFor" | "doNextEpic">,
-): void {
-  const journal = journals.get(app.db);
-  if (!journal) return;
-  const [current] = snapshot(app.db, [before.id]);
-  if (!current) return;
-  // Dispatch may have started it already: what undo expects is the queued row.
-  const queued = { ...current, status: "claimed", sessionId: null };
-  for (const entry of journal.values()) {
-    const owns =
-      place.doNextEpic !== null
-        ? entry.epics.has(place.doNextEpic)
-        : place.doNextFor !== null && entry.marked.has(place.doNextFor);
-    if (owns) addChange(entry, before, queued);
-  }
-}
-
 export function snapshotTask(app: FastifyInstance, taskId: number): TaskSnapshot | undefined {
   return snapshot(app.db, [taskId])[0];
 }
 
-/**
- * Puts one action back. Null when there is nothing under `token`.
- * `onUnqueued` hears of each task taken out of the queue again (passed in:
- * dispatch imports the modules that record here).
- */
-export function applyUndo(
-  app: FastifyInstance,
-  token: string,
-  onUnqueued: (taskId: number) => void = () => {},
-): TaskUndoResult | null {
+/** Puts one action back. Null when there is nothing under `token`. */
+export function applyUndo(app: FastifyInstance, token: string): TaskUndoResult | null {
   const journal = journalOf(app);
   const entry = journal.get(token);
   if (!entry) return null;
@@ -238,24 +205,9 @@ export function applyUndo(
         skipped++;
         continue;
       }
-      // Two writes: a change of status clears both queue flags (a trigger).
+      // Two writes: a change of status clears the queue marks (triggers).
       if (before.status !== current.status) {
-        tx.update(tasks)
-          .set({
-            status: before.status,
-            // As an unclaim leaves a row that goes back to Ready.
-            ...(current.status === "claimed"
-              ? {
-                  failureReason: null,
-                  dispatchHeld: false,
-                  dispatchFailingSince: null,
-                  retryHostId: null,
-                  retryStrandedOnHost: false,
-                }
-              : {}),
-          })
-          .where(eq(tasks.id, before.id))
-          .run();
+        tx.update(tasks).set({ status: before.status }).where(eq(tasks.id, before.id)).run();
       }
       tx.update(tasks)
         .set({
@@ -286,7 +238,6 @@ export function applyUndo(
 
   for (const { before, after } of restored) {
     if (before.status === after.status) continue;
-    if (after.status === "claimed") onUnqueued(before.id);
     recordTaskTransition(app, {
       taskId: before.id,
       projectId: after.projectId,

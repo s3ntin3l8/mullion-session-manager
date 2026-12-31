@@ -534,7 +534,7 @@ async function processWorkerTasks(app: FastifyInstance): Promise<void> {
             // fast-finishing first turn, and "-> in_progress" on any other
             // real activity) used to live here. Task-claim queueing
             // (rate-limit-storm fix) removed it as dead code: "claimed" is now
-            // the queue state (task-claim.ts's enqueueTask/dispatchClaimedTask
+            // the queue state (task-claim.ts's claimTask/dispatchClaimedTask
             // split), so a "claimed" row never has a session — `rows`/
             // `hostRows` above are built from an INNER JOIN on `sessions`,
             // which such a row can never satisfy. Dispatch itself now flips

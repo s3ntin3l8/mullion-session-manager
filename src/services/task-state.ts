@@ -56,7 +56,7 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = ["claimed", "in_progr
  */
 const TASK_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
   backlog: ["ready", "failed", "cancelled"],
-  ready: ["claimed", "backlog", "failed", "cancelled"],
+  ready: ["claimed", "in_progress", "backlog", "failed", "cancelled"],
   claimed: ["in_progress", "reviewing", "failed", "ready"],
   in_progress: ["reviewing", "failed", "ready"],
   reviewing: ["done", "in_progress", "failed"],

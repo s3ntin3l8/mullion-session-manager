@@ -9,7 +9,7 @@ import { gitEnv } from "../../src/services/git-env.js";
 import { deriveTaskBranchName } from "../../src/services/git-worktree.js";
 import { eq } from "drizzle-orm";
 import { seedHostResponse } from "../helpers/hosts.js";
-import { fakeSessionBackend, git, createGitRepo } from "../helpers/task-claim.js";
+import { fakeSessionBackend, git, createGitRepo, markStart } from "../helpers/task-claim.js";
 import { breakGitStatus } from "../helpers/git-worktree-fixture.js";
 
 // Same fakes as test/routes/tasks.test.ts — claimTask spawns a real
@@ -58,7 +58,9 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 
 const { buildApp: buildRealApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { claimTask } = await import("../../src/services/task-claim.js");
+const { dispatchQueuedTasks } = await import("../../src/services/task-dispatch.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const sessionsModule = await import("../../src/services/session-lifecycle.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
@@ -93,7 +95,7 @@ describe("claimTask", () => {
 
   afterEach(async () => {
     // The DB file is shared by the whole file, and a task a test leaves
-    // `claimed` would be dispatched by the next test's opportunistic sweep
+    // marked would be dispatched by the next test's opportunistic sweep
     // (#3789), so no task row outlives its test. Deleted once, before any
     // close: every app shares the one getDb() connection, and the first
     // close closes it.
@@ -152,7 +154,7 @@ describe("claimTask", () => {
     const projectId = await createProject(app, cwd);
     const task = insertReadyTask(app, projectId, 62, "some details");
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
     expect(outcome.ok).toBe(true);
 
     const call = vi
@@ -164,23 +166,13 @@ describe("claimTask", () => {
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  // Task-claim queueing (rate-limit-storm fix) — the old single-phase
-  // `claimTask` split into `enqueueTask` (reservation, agent resolution,
-  // no-seed-channel refusal) and `dispatchClaimedTask` (worktree creation,
-  // base-ref resolution, session spawn). Most of this describe block's
-  // tests exercise the combined end-to-end behavior the old function had;
-  // this helper reproduces that by running both steps and returning
-  // dispatch's outcome (or enqueue's own failure, unchanged shape, if it
-  // never got that far). Tests that need to inspect the INTERMEDIATE
-  // "claimed but not yet dispatched" state call enqueueTask/
-  // dispatchClaimedTask separately instead.
+  // A person's start followed by its dispatch.
   async function claimAndDispatch(
     app: Awaited<ReturnType<typeof buildApp>>,
     taskId: number,
-    opts: { auto: boolean; agent?: string | null; reviewAgent?: string | null },
+    opts: { agent?: string | null; reviewAgent?: string | null } = {},
   ) {
-    const enqueued = await enqueueTask(app, taskId, opts);
-    if (!enqueued.ok) return enqueued;
+    await markStart(app, taskId, opts);
     return dispatchClaimedTask(app, taskId);
   }
 
@@ -189,56 +181,29 @@ describe("claimTask", () => {
     return row;
   }
 
-  it("refuses an auto-claim of an archived ready task with its own `archived` reason, nothing reserved", async () => {
+  it("does not auto-start a task whose agent has no seed-delivery channel", async () => {
     const app = await buildApp();
     const cwd = createGitRepo();
     const projectId = await createProject(app, cwd);
-    const task = insertReadyTask(app, projectId, 61);
-    app.db.update(tasks).set({ archivedAt: new Date() }).where(eq(tasks.id, task.id)).run();
-
-    expect(await enqueueTask(app, task.id, { auto: true })).toMatchObject({
-      ok: false,
-      reason: "archived",
-    });
-    expect(getTask(app, task.id)).toMatchObject({ status: "ready", worktreePath: null });
-
-    fs.rmSync(cwd, { recursive: true, force: true });
-  });
-
-  it("refuses an auto-claim outright when the resolved agent has no seed-delivery channel — no spawn, no reservation left behind", async () => {
-    const app = await buildApp();
-    const cwd = createGitRepo();
-    const projectId = await createProject(app, cwd);
-    // pi has no hook adapter at all (KNOWN_AGENTS with no adapter entry
-    // — currently pi), so it's genuinely seed-incapable — see
-    // task-agent-resolve.test.ts's commandSupportsSeed coverage. opencode
-    // used to be this test's example too, but it gained `initialPromptArgs`
-    // (`--prompt`) and is seed-capable now — see hook-adapters/opencode.ts.
     await app.inject({
       method: "PATCH",
       url: `/api/projects/${projectId}`,
       payload: { defaultAgent: "pi" },
     });
     const task = insertReadyTask(app, projectId, 60);
+    (app.config as { MULLION_TASK_MASTER_ENABLED: boolean }).MULLION_TASK_MASTER_ENABLED = true;
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: true });
+    await dispatchQueuedTasks(app);
 
-    expect(outcome).toMatchObject({ ok: false, reason: "no-seed-channel" });
-    if (!outcome.ok) expect(outcome.detail).toMatch(/\bpi\b/);
-
-    // No reservation ever made — enqueueTask's no-seed-channel refusal
-    // returns before its own transaction runs at all, unlike a dispatch
-    // failure (which DOES reserve first, then releases back to "claimed" —
-    // see the release() tests below). The task is exactly as claimable as
-    // before the attempt.
-    const row = getTask(app, task.id);
-    expect(row.status).toBe("ready");
-    expect(row.sessionId).toBeNull();
-
+    expect(getTask(app, task.id)).toMatchObject({
+      status: "ready",
+      sessionId: null,
+      worktreePath: null,
+    });
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  it("still claims manually (auto: false) with a no-seed-channel agent, marking seedDelivered false", async () => {
+  it("still starts a no-seed-channel agent a person asked for, marking seedDelivered false", async () => {
     const app = await buildApp();
     const cwd = createGitRepo();
     const projectId = await createProject(app, cwd);
@@ -249,7 +214,7 @@ describe("claimTask", () => {
     });
     const task = insertReadyTask(app, projectId, 61);
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
 
     expect(outcome.ok).toBe(true);
     if (outcome.ok) expect(outcome.seedDelivered).toBe(false);
@@ -274,7 +239,7 @@ describe("claimTask", () => {
     const task = insertReadyTask(app, projectId, 62, "some details");
     const stashSeedSpy = vi.spyOn(app.pty, "stashSeed");
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
 
     expect(outcome.ok).toBe(true);
     if (outcome.ok) expect(outcome.seedDelivered).toBe(true);
@@ -295,33 +260,25 @@ describe("claimTask", () => {
     expect(spawnedArg).toContain("as a Mullion Task Master worker");
     // The "nobody may be watching" bullet is unconditional now (task-prompt.ts) —
     // checkReviewingGate fails a task the same way regardless of how it was
-    // claimed, so even a human-claimed worker gets it.
+    // claimed, so a worker a person started gets it too.
     expect(spawnedArg).toContain("Nobody may be watching this session");
 
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  // Task-claim queueing (rate-limit-storm fix) — the old single sync
-  // ("claimed", carrying the just-spawned session's fields) split into TWO:
-  // enqueueTask syncs "claimed" with NO session fields (none exist yet —
-  // that's the whole point of the queue), and dispatchClaimedTask syncs
-  // "in_progress" with the just-committed session fields, mirroring what
-  // the now-removed reconciler "claimed -> in_progress" branch used to sync
-  // before dispatch existed (task-reconciler.ts's own history).
-  it("syncs claimed with no session fields at enqueue, then in_progress with the just-committed session fields at dispatch", async () => {
+  it("syncs claimed and then in_progress, with the committed session fields, once the worker starts", async () => {
     const app = await buildApp();
     const cwd = createGitRepo();
     const projectId = await createProject(app, cwd);
     const task = insertReadyTask(app, projectId, 62);
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
     expect(outcome.ok).toBe(true);
 
     expect(mockSyncTaskTransition).toHaveBeenCalledTimes(2);
     const [, claimedTask, claimedProject, claimedEvent] = mockSyncTaskTransition.mock.calls[0];
     expect(claimedEvent).toBe("claimed");
-    expect(claimedTask).toMatchObject({ id: task.id, issueNumber: 62, status: "claimed" });
-    expect(claimedTask.sessionId).toBeNull();
+    expect(claimedTask).toMatchObject({ id: task.id, issueNumber: 62, status: "in_progress" });
     expect(claimedProject).toMatchObject({ id: projectId });
 
     const [, dispatchedTask, dispatchedProject, dispatchedEvent] =
@@ -353,7 +310,7 @@ describe("claimTask", () => {
     const projectId = await createProject(app, cwd);
     const task = insertReadyTask(app, projectId, 69);
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
     expect(outcome.ok).toBe(true);
 
     const row = getTask(app, task.id);
@@ -372,7 +329,7 @@ describe("claimTask", () => {
     const projectId = await createProject(app, cwd);
     const task = insertReadyTask(app, projectId, 71);
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
     expect(outcome.ok).toBe(true);
 
     const row = getTask(app, task.id);
@@ -394,7 +351,7 @@ describe("claimTask", () => {
     const projectId = await createProject(app, cwd);
     const task = insertReadyTask(app, projectId, 72);
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
     expect(outcome.ok).toBe(true);
 
     const row = getTask(app, task.id);
@@ -436,7 +393,7 @@ describe("claimTask", () => {
       return originalCreate(app, params);
     }) as typeof sessionsModule.createSessionRecord);
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
     expect(outcome.ok).toBe(true);
 
     // At least one call must have carried our taskId, and every call must
@@ -520,7 +477,7 @@ describe("claimTask", () => {
     });
     const warnSpy = vi.spyOn(app.log, "warn");
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
     expect(outcome.ok).toBe(true);
 
     // The version-skew warning should fire with the exact text from
@@ -540,7 +497,7 @@ describe("claimTask", () => {
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  it("releases the reservation back to claimed (not ready) when worktree creation fails, recording a failureReason", async () => {
+  it("releases the reservation back to the queue when worktree creation fails, recording a failureReason", async () => {
     const app = await buildApp();
     // Not a git repo at all — resolveDefaultBaseRef/createWorktree fail
     // deterministically without needing to fake git itself.
@@ -548,17 +505,13 @@ describe("claimTask", () => {
     const projectId = await createProject(app, notARepo);
     const task = insertReadyTask(app, projectId, 62);
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
 
     expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
 
-    // Released to "claimed" (its queue position), not stranded and not
-    // demoted all the way back to "ready" — task-claim.ts's
-    // dispatchClaimedTask's own doc comment: an enqueue was a real,
-    // unconditional commitment. Retryable (task-dispatch.ts's backoff), and
-    // the concurrency slot isn't silently leaked forever.
+    // Released back to the queue (`ready`, still marked), so it is retried.
     const row = getTask(app, task.id);
-    expect(row.status).toBe("claimed");
+    expect(row.status).toBe("ready");
     expect(row.sessionId).toBeNull();
     // git's own reason is kept (#1959), not collapsed to an opaque string.
     expect(row.failureReason).toMatch(
@@ -568,32 +521,9 @@ describe("claimTask", () => {
     fs.rmSync(notARepo, { recursive: true, force: true });
   });
 
-  it("nulls out a stale seedDelivered on release, so a released (still-claimed) task never carries a prior attempt's value forward", async () => {
-    const app = await buildApp();
-    const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), "task-claim-test-stale-seed-"));
-    const projectId = await createProject(app, notARepo);
-    const task = insertReadyTask(app, projectId, 75);
-    // Simulates a hypothetical future path landing this row back in
-    // "claimed" with a real prior dispatch's seedDelivered still on it —
-    // no such path exists today (only dispatchClaimedTask's own commit
-    // block ever writes it), but this is belt-and-suspenders against one
-    // ever reusing this release() path, same posture as the existing
-    // worktreePath/branchName/baseSha nulling just above.
-    app.db.update(tasks).set({ seedDelivered: true }).where(eq(tasks.id, task.id)).run();
-
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
-
-    expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
-    const row = getTask(app, task.id);
-    expect(row.status).toBe("claimed");
-    expect(row.seedDelivered).toBeNull();
-
-    fs.rmSync(notARepo, { recursive: true, force: true });
-  });
-
   it("404s cleanly for an unknown task id", async () => {
     const app = await buildApp();
-    const outcome = await claimAndDispatch(app, 999999, { auto: false });
+    const outcome = await claimTask(app, 999999);
     expect(outcome).toEqual({ ok: false, reason: "not-found" });
   });
 
@@ -603,7 +533,7 @@ describe("claimTask", () => {
   // The refusal FAILS the task, so it is a real transition and it has to be
   // recorded like every other one: a bare status write reaches neither the
   // activity feed nor the issue sync, and the failure would be invisible in
-  // both. This is the same `claimed -> failed` write retryTask's own
+  // both. This is the same `ready -> failed` write retryTask's own
   // release() makes, and it records it the same way.
   it("records the transition when it refuses a claim the placement host cannot run", async () => {
     const app = await buildApp();
@@ -623,9 +553,11 @@ describe("claimTask", () => {
       fellBack: false,
     });
 
-    // A "claimed" row, the state dispatch expects — enqueueTask's own
-    // transition is not what this test is about.
-    app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, task.id)).run();
+    app.db
+      .update(tasks)
+      .set({ status: "ready", queuedAt: new Date() })
+      .where(eq(tasks.id, task.id))
+      .run();
     const infoSpy = vi.spyOn(app.log, "info");
 
     const outcome = await dispatchClaimedTask(app, task.id);
@@ -639,7 +571,7 @@ describe("claimTask", () => {
     expect(infoSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         taskId: task.id,
-        from: "claimed",
+        from: "ready",
         to: "failed",
         via: "placement-refusal",
       }),
@@ -652,74 +584,6 @@ describe("claimTask", () => {
       expect.anything(),
       "failed",
     );
-
-    fs.rmSync(cwd, { recursive: true, force: true });
-  });
-
-  it("releases the reservation when something throws mid-spawn (not just a documented {ok:false} failure)", async () => {
-    const app = await buildApp();
-    const cwd = createGitRepo();
-    const projectId = await createProject(app, cwd);
-    const task = insertReadyTask(app, projectId, 63);
-
-    // Not `...Once` — task-claim queueing (rate-limit-storm fix) means
-    // enqueueTask's own transition unconditionally schedules a deferred
-    // background dispatch attempt (task-dispatch.ts's opportunistic hook)
-    // alongside this test's own explicit dispatchClaimedTask call, and
-    // whichever one reaches createSessionRecord FIRST would otherwise
-    // consume a one-shot mock, leaving the other fall through to the real
-    // implementation nondeterministically. Rejecting unconditionally makes
-    // every call within this test's scope fail the same way, regardless of
-    // which one wins that race.
-    vi.spyOn(sessionsModule, "createSessionRecord").mockRejectedValue(
-      new Error("boom: unexpected spawn error"),
-    );
-
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
-
-    expect(outcome).toMatchObject({ ok: false, reason: "spawn-failed" });
-    if (!outcome.ok) expect(outcome.detail).toContain("boom");
-
-    // Released to "claimed", not stranded — same contract as the
-    // documented {ok:false} failure paths above, now also covering a
-    // thrown error.
-    const row = getTask(app, task.id);
-    expect(row.status).toBe("claimed");
-    expect(row.sessionId).toBeNull();
-    expect(row.failureReason).toContain("boom");
-
-    fs.rmSync(cwd, { recursive: true, force: true });
-  });
-
-  it("nulls out a stale baseSha on release, so a released task never carries a prior attempt's value forward (#491)", async () => {
-    const app = await buildApp();
-    const cwd = createGitRepo();
-    const projectId = await createProject(app, cwd);
-    const task = insertReadyTask(app, projectId, 70);
-    // Simulate a leftover baseSha from an earlier claim/release cycle on
-    // this same "ready" row (release() doesn't touch baseSha on a task
-    // still in "ready" — this stamps it directly to exercise the release
-    // path below, which must still clear it).
-    app.db.update(tasks).set({ baseSha: "deadbeef" }).where(eq(tasks.id, task.id)).run();
-
-    // Not `...Once` — task-claim queueing (rate-limit-storm fix) means
-    // enqueueTask's own transition unconditionally schedules a deferred
-    // background dispatch attempt (task-dispatch.ts's opportunistic hook)
-    // alongside this test's own explicit dispatchClaimedTask call, and
-    // whichever one reaches createSessionRecord FIRST would otherwise
-    // consume a one-shot mock, leaving the other fall through to the real
-    // implementation nondeterministically. Rejecting unconditionally makes
-    // every call within this test's scope fail the same way, regardless of
-    // which one wins that race.
-    vi.spyOn(sessionsModule, "createSessionRecord").mockRejectedValue(
-      new Error("boom: unexpected spawn error"),
-    );
-
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
-    expect(outcome).toMatchObject({ ok: false, reason: "spawn-failed" });
-
-    const row = getTask(app, task.id);
-    expect(row.baseSha).toBeNull();
 
     fs.rmSync(cwd, { recursive: true, force: true });
   });
@@ -748,7 +612,7 @@ describe("claimTask", () => {
       });
       expect(leftover).not.toBeNull();
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       if (outcome.ok) expect(outcome.session.cwd).toBe(leftover!.path);
@@ -774,7 +638,7 @@ describe("claimTask", () => {
       if (!leftover?.path) throw new Error("test setup: failed to create worktree");
       fs.writeFileSync(path.join(leftover.path, "dirty.txt"), "uncommitted from a stuck attempt");
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
       if (!outcome.ok) expect(outcome.detail).toContain("dirty");
@@ -782,7 +646,7 @@ describe("claimTask", () => {
       // Released, retryable — same contract as every other pre-commit
       // failure path.
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.sessionId).toBeNull();
       // The dirty leftover is never destroyed — a human needs to resolve it.
       expect(fs.existsSync(leftover.path)).toBe(true);
@@ -806,10 +670,10 @@ describe("claimTask", () => {
       const worktreePath = leftover!.path!;
       const repair = breakGitStatus(worktreePath);
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
-      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).status).toBe("ready");
       expect(getTask(app, task.id).failureReason).toContain("git status");
       expect(fs.existsSync(path.join(worktreePath, ".git"))).toBe(true);
 
@@ -826,7 +690,7 @@ describe("claimTask", () => {
       const task = insertReadyTask(app, projectId, 68);
       git(cwd, ["branch", deriveTaskBranchName(task), "main"]);
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       if (outcome.ok) expect(outcome.session.cwd).toBe(deriveWorktreePathForTask(cwd, task));
@@ -844,7 +708,7 @@ describe("claimTask", () => {
       git(cwd, ["commit", "--allow-empty", "-m", "work", "--no-verify"]);
       git(cwd, ["checkout", "main"]);
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
       if (!outcome.ok) expect(outcome.detail).toContain("stale branch");
@@ -866,8 +730,8 @@ describe("claimTask", () => {
       //
       // Task-claim queueing (rate-limit-storm fix) — worktreePath/branchName
       // are still stamped at ENQUEUE (before this point), but status is now
-      // "in_progress" here, not "claimed": dispatchClaimedTask's own
-      // reservation transaction flips claimed -> in_progress BEFORE calling
+      // Already "in_progress" here: dispatchClaimedTask's own
+      // reservation transaction flips ready -> in_progress BEFORE calling
       // createSessionRecord (mirroring the same "DB write precedes disk
       // write" ordering this test was written to pin, just one level
       // further down the pipeline now that claim/dispatch are split).
@@ -885,7 +749,7 @@ describe("claimTask", () => {
           return realCreateSessionRecord(appArg, params);
         });
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome.ok).toBe(true);
       expect(sawDuringSpawn?.status).toBe("in_progress");
@@ -896,24 +760,18 @@ describe("claimTask", () => {
       fs.rmSync(cwd, { recursive: true, force: true });
     });
 
-    // Task-claim queueing (rate-limit-storm fix) — dispatchClaimedTask's
-    // own release() deliberately LEAVES worktreePath/branchName as-is,
-    // reversing the old claimTask's release() behavior this test used to
-    // pin. They're the queue's own predicted path (stamped by enqueueTask,
-    // still correct), needed by the NEXT dispatch attempt's own orphan-
-    // clearing step — nulling them here would just make that next attempt
-    // recompute the identical value.
-    it("leaves worktreePath/branchName in place on release — they're the queue's own predicted path, not stale", async () => {
+    // A release keeps the predicted path for the next attempt's orphan clearing.
+    it("leaves worktreePath/branchName in place on release — they're the next attempt's predicted path", async () => {
       const app = await buildApp();
       const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), "task-claim-test-release-clear-"));
       const projectId = await createProject(app, notARepo);
       const task = insertReadyTask(app, projectId, 68);
 
-      const outcome = await claimAndDispatch(app, task.id, { auto: false });
+      const outcome = await claimAndDispatch(app, task.id);
 
       expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.worktreePath).toBe(deriveWorktreePathForTask(notARepo, task));
       expect(row.branchName).toBe(deriveTaskBranchName(task));
 
@@ -969,7 +827,7 @@ describe("claimTask", () => {
       value: { baseRef: "HEAD", sha: null },
     });
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
 
     expect(outcome.ok).toBe(true);
     // The orphan-clear step and worktree creation both ran through the
@@ -1023,7 +881,7 @@ describe("claimTask", () => {
       value: { baseRef: "origin/main", sha: "deadbeefcafe" },
     });
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
 
     expect(outcome.ok).toBe(true);
     const row = getTask(app, task.id);
@@ -1085,7 +943,7 @@ describe("claimTask", () => {
     });
     const warnSpy = vi.spyOn(app.log, "warn");
 
-    const outcome = await claimAndDispatch(app, task.id, { auto: false });
+    const outcome = await claimAndDispatch(app, task.id);
 
     expect(outcome.ok).toBe(true);
     // command defaults to "claude" (seed-capable) — a naive
@@ -1121,7 +979,11 @@ describe("claimTask", () => {
       const cwd = createGitRepo();
       const projectId = await createProject(app, cwd);
       const task = insertReadyTask(app, projectId, 81);
-      app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, task.id)).run();
+      app.db
+        .update(tasks)
+        .set({ status: "ready", queuedAt: new Date() })
+        .where(eq(tasks.id, task.id))
+        .run();
       git(cwd, ["remote", "add", "origin", "https://github.com/acme/widget.git"]);
       const host = await seedHostResponse(app, {
         name: "clone-target",
@@ -1141,7 +1003,7 @@ describe("claimTask", () => {
       expect(outcome).toMatchObject({ ok: false, reason: "placement-held" });
       expect(outcome.ok === false && outcome.detail).toBe(`preparing checkout on ${hostId}`);
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.dispatchHeld).toBe(true);
       expect(row.failureReason).toBe(`preparing checkout on ${hostId}`);
       expect(createSpy).not.toHaveBeenCalled();
@@ -1162,7 +1024,11 @@ describe("claimTask", () => {
       const cwd = createGitRepo();
       const projectId = await createProject(app, cwd);
       const task = insertReadyTask(app, projectId, 82);
-      app.db.update(tasks).set({ status: "claimed" }).where(eq(tasks.id, task.id)).run();
+      app.db
+        .update(tasks)
+        .set({ status: "ready", queuedAt: new Date() })
+        .where(eq(tasks.id, task.id))
+        .run();
       forceNeedsCheckout(app, "ghost-host");
       const { startMaterialize, getMaterializeJob } = await checkoutModule();
       // An unregistered host fails the job straight away, with a reason.
@@ -1173,7 +1039,7 @@ describe("claimTask", () => {
 
       expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
       const row = getTask(app, task.id);
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.dispatchHeld).toBe(false);
       expect(row.failureReason).toContain("could not prepare a checkout on ghost-host");
       expect(row.failureReason).toContain("unknown host");

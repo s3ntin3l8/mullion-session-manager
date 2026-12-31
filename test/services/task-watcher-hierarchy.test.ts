@@ -16,7 +16,6 @@ import type * as GitHubModule from "../../src/services/github.js";
 
 const { noteGitHubBudget, resetGitHubBudgetForTests } =
   await import("../../src/services/github-budget.js");
-const mockClaimTask = vi.hoisted(() => vi.fn());
 const mockResolveRepoRef = vi.hoisted(() => vi.fn());
 const mockResolveGitHubToken = vi.hoisted(() => vi.fn());
 const mockListLabeledIssues = vi.hoisted(() => vi.fn());
@@ -26,10 +25,6 @@ const mockGetIssueTitle = vi.hoisted(() => vi.fn());
 const mockGetIssueSummary = vi.hoisted(() => vi.fn());
 const mockBroadcastTaskEvent = vi.hoisted(() => vi.fn());
 
-vi.mock("../../src/services/task-claim.js", () => ({
-  claimTask: mockClaimTask,
-  enqueueTask: mockClaimTask,
-}));
 vi.mock("../../src/services/host-git.js", () => ({
   resolveRepoRef: mockResolveRepoRef,
   // repo-key.ts resolves ownership through the Result variant (#2233).
@@ -68,7 +63,6 @@ vi.mock("../../src/plugins/task-watcher.js", async () => {
   return { taskWatcherPlugin: fp(async () => {}) };
 });
 
-const { GitHubRateLimitError } = await import("../../src/services/github-fetch.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
@@ -104,8 +98,6 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
 
   beforeEach(() => {
     nextIssueNumber = 100;
-    mockClaimTask.mockReset();
-    mockClaimTask.mockResolvedValue({ ok: true });
     mockResolveRepoRef.mockReset();
     mockResolveRepoRef.mockResolvedValue({ owner: "test-owner", repo: "test-repo" });
     mockResolveGitHubToken.mockReset();
@@ -231,20 +223,6 @@ describe("fillParentIssueTitles — sub-issue hierarchy (#701)", () => {
     } finally {
       resetGitHubBudgetForTests();
     }
-  });
-
-  // A token mint refused during the pause skips only the GitHub part.
-  it("still auto-claims when no token can be minted during the pause", async () => {
-    const projectId = await createProject();
-    insertChildTask(projectId, { status: "ready" });
-    mockResolveGitHubToken.mockRejectedValue(new GitHubRateLimitError("paused", 429, 60_000));
-    const error = vi.spyOn(app.log, "error");
-
-    await runOneSweep();
-
-    expect(mockClaimTask).toHaveBeenCalled();
-    expect(error).not.toHaveBeenCalled();
-    error.mockRestore();
   });
 
   it("fetches once per distinct parent and fills every sibling's title", async () => {

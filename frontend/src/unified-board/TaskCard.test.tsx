@@ -527,16 +527,10 @@ describe("UnifiedBoard task columns", () => {
   // session was reaped — this hint is the tell.
   it("shows a queued hint on a claimed card with no session yet", () => {
     tasks = [
-      makeTask({ id: 1, status: "claimed", sessionId: null, queuedAt: "2026-01-01T00:00:00.000Z" }),
+      makeTask({ id: 1, status: "ready", queuedAt: "2026-01-01T00:00:00.000Z", sessionId: null }),
     ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(screen.getByText(/Queued — waiting for a free slot/)).toBeInTheDocument();
-  });
-
-  it("does not show the queued hint once a claimed card actually has a session", () => {
-    tasks = [makeTask({ id: 1, status: "claimed", sessionId: 5 })];
-    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
-    expect(screen.queryByText(/Queued — waiting for a free slot/)).toBeNull();
   });
 
   it("shows a review-in-flight hint while the review agent hasn't finished yet", () => {
@@ -1070,7 +1064,8 @@ describe("UnifiedBoard task columns", () => {
     tasks = [
       makeTask({
         id: 1,
-        status: "claimed",
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
         failureReason: "could not resolve the base ref on host mac: ECONNREFUSED",
         dispatchFailingSince: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
       }),
@@ -1123,24 +1118,30 @@ describe("UnifiedBoard task columns", () => {
   });
 
   it("#1997 — shows no dispatch note for a queued task without a recorded reason", () => {
-    tasks = [makeTask({ id: 1, status: "claimed", failureReason: null })];
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        failureReason: null,
+      }),
+    ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(document.querySelector(".task-card-dispatch-reason")).toBeNull();
   });
 
   it("#1997 — shows the reason without a 'since' when the failure clock is unset", () => {
-    tasks = [makeTask({ id: 1, status: "claimed", failureReason: "spawn failed" })];
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        failureReason: "spawn failed",
+      }),
+    ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(document.querySelector(".task-card-dispatch-reason")?.textContent).toBe(
       "Not dispatched yet: spawn failed",
-    );
-  });
-
-  it("#2364 — shows which issue a claimed task is waiting for", () => {
-    tasks = [makeTask({ id: 1, status: "claimed", failureReason: "Waiting for #2346 to close" })];
-    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
-    expect(document.querySelector(".task-card-dispatch-reason")?.textContent).toBe(
-      "Not dispatched yet: Waiting for #2346 to close",
     );
   });
 

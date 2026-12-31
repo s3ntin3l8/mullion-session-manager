@@ -34,7 +34,6 @@ import {
   useNewTaskFormTick,
   placeTask,
 } from "./test/boardStoreStubs.js";
-import { fireDragAt, layOutColumns, pointerY } from "./test/dropLayout.js";
 
 // Merges KanbanBoard.test.tsx's and TasksPanel.test.tsx's own store mocks —
 // UnifiedBoard reads value fields via a useShallow-grouped selector (the P1
@@ -985,24 +984,28 @@ describe("UnifiedBoard phone layout", () => {
   });
 });
 
-// #4148 — the queue: chips, a fixed running card, and the divider drop target.
+// #4148 — the queue: chips and a fixed running card.
 describe("UnifiedBoard run queue", () => {
   const card = (title: string) => screen.getByText(title).closest<HTMLElement>(".task-card")!;
-  const drag = (id: number) => ({
-    dataTransfer: {
-      types: ["application/x-mullion-task"],
-      getData: () => String(id),
-      setData: vi.fn(),
-    },
-  });
 
   beforeEach(() => {
-    updateTask.mockClear();
     tasks = [
       makeTask({ id: 1, status: "in_progress", title: "running" }),
-      makeTask({ id: 2, status: "claimed", title: "queued-a", boardOrder: 0 }),
-      makeTask({ id: 3, status: "claimed", title: "queued-b", boardOrder: 1 }),
-      makeTask({ id: 4, status: "ready", title: "waiting" }),
+      makeTask({
+        id: 2,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        title: "queued-a",
+        boardOrder: 0,
+      }),
+      makeTask({
+        id: 3,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        title: "queued-b",
+        boardOrder: 1,
+      }),
+      makeTask({ id: 4, status: "ready", title: "waiting", boardOrder: 2 }),
     ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
   });
@@ -1013,24 +1016,5 @@ describe("UnifiedBoard run queue", () => {
     expect(within(card("waiting")).getByText("Queue #3")).toBeInTheDocument();
     expect(card("running").querySelector(".task-card-queue")).toBeNull();
     expect(card("running")).toHaveAttribute("draggable", "false");
-  });
-
-  it("takes a drop on a running card as the front of the queue, shown at the divider", () => {
-    fireEvent.dragStart(card("queued-b"), drag(3));
-    layOutColumns();
-    const divider = screen
-      .getByText("Queued (top runs next)")
-      .closest<HTMLElement>(".task-group-heading")!;
-    for (const target of [card("running"), divider]) {
-      expect(fireDragAt("dragOver", target, drag(3).dataTransfer, pointerY(target, "lower"))).toBe(
-        false,
-      );
-      expect(divider).toHaveClass("task-drop-after");
-      expect(card("running").className).not.toContain("drop");
-    }
-    fireDragAt("drop", card("running"), drag(3).dataTransfer, pointerY(card("running"), "upper"));
-    expect(divider).not.toHaveClass("task-drop-after");
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 }, expect.any(String));
-    expect(updateTask).not.toHaveBeenCalled();
   });
 });

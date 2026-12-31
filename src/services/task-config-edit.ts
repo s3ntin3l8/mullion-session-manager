@@ -69,10 +69,15 @@ export function taskConfigEditRefusal(
 }
 
 /**
- * Whether a host choice decides where the task's NEXT worker runs: true until
- * the first claim, and for a failed or cancelled task with no branch to resume (one refused
- * at placement, whose claim cleared it). Mirrored by the Details panel.
+ * Whether a host choice decides where the task's NEXT worker runs: true unless
+ * its start resumes a branch (a failed or cancelled task that has one, or a
+ * `ready` one that continues earlier work).
  */
-export function hostChoiceApplies(task: { status: string; branchName: string | null }): boolean {
-  return (task.status !== "failed" && task.status !== "cancelled") || task.branchName === null;
+export function hostChoiceApplies(task: {
+  status: string;
+  branchName: string | null;
+  resumeQueued: boolean;
+}): boolean {
+  const resumes = task.resumeQueued || task.status === "failed" || task.status === "cancelled";
+  return !resumes || task.branchName === null;
 }

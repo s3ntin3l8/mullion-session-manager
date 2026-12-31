@@ -7,7 +7,7 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 }));
 
 const { buildApp } = await import("../../src/app.js");
-const { failQueuedTask } = await import("../../src/services/task-claim.js");
+const { failQueuedTask } = await import("../../src/services/task-queue-fail.js");
 const { retryTask } = await import("../helpers/retry-task.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
@@ -57,10 +57,10 @@ describe("retryTask clears the failure diagnostics snapshot", () => {
   });
 });
 
-// failQueuedTask rewrites failureReason on a claimed row; a snapshot left on
+// failQueuedTask rewrites failureReason on a queued row; a snapshot left on
 // the row by an earlier failed run must not survive that rewrite.
 describe("failQueuedTask clears the failure diagnostics snapshot", () => {
-  it("when it fails a claimed task with a new reason", async () => {
+  it("when it fails a queued task with a new reason", async () => {
     const app = await buildApp();
     const [project] = app.db
       .insert(projects)
@@ -72,7 +72,8 @@ describe("failQueuedTask clears the failure diagnostics snapshot", () => {
       .values({
         projectId: project.id,
         title: "t",
-        status: "claimed",
+        status: "ready",
+        queuedAt: new Date(),
         failureReason: "old",
         failureDiagnostics: "Terminal tail (last 40 lines):\nOLD RUN OUTPUT",
       })

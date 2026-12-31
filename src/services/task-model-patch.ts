@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { tasks } from "../db/schema.js";
+import { tasks, type projects } from "../db/schema.js";
 import { KNOWN_AGENTS } from "./agent-detect.js";
 import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
 import {
@@ -182,4 +182,48 @@ export function resolveReviewerSmallModel(
   if (family === "opencode") return resolveOpenCodeSmallModel(app, input) ?? undefined;
   if (family === "claude-code") return resolveClaudeSmallModel(app, input) ?? undefined;
   return undefined;
+}
+
+// Issue #2491 — the task-level model columns a claim/retry-time agent change
+// must clear (an opencode `provider/model` does not fit a codex worker).
+// Two triggers: an explicit agent/reviewAgent in `opts` (the PATCH route's
+// family rule), and a worker family that no longer matches the one the task
+// last ran under (`task.agentCommand`) — e.g. the project default agent
+// changed between a failure and a bare retry. An unknown project fails open.
+// Only agent fields are passed to the resolver, so its `{ error }` arm is
+// unreachable here and is treated as "nothing to clear".
+export function agentChangeModelClears(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  opts: { agent?: string | null; reviewAgent?: string | null },
+): Partial<typeof tasks.$inferInsert> {
+  const patch: Partial<typeof tasks.$inferInsert> = {};
+  if (opts.agent !== undefined || opts.reviewAgent !== undefined) {
+    const resolved = resolveTaskModelPatch(app, task, project, {
+      agent: opts.agent,
+      reviewAgent: opts.reviewAgent,
+    });
+    if ("patch" in resolved) Object.assign(patch, resolved.patch);
+  }
+  // Drift only happens when no explicit agent pins the worker: a pinned agent
+  // means the stored override was validated against it (the PATCH route), so
+  // `agentCommand` (the LAST run's worker) being stale must not wipe it.
+  const effectiveAgent = opts.agent !== undefined ? opts.agent : task.agent;
+  if (
+    task.agentCommand !== null &&
+    (task.modelOverride || task.smallModelOverride) &&
+    !workerAgentPinned(effectiveAgent)
+  ) {
+    const next = resolveAgentCommand(app, {
+      taskAgent: effectiveAgent,
+      issueBody: task.body,
+      projectDefaultAgent: project.defaultAgent,
+    });
+    if (modelFamily(next) !== modelFamily(task.agentCommand)) {
+      if (task.modelOverride) patch.modelOverride = null;
+      if (task.smallModelOverride) patch.smallModelOverride = null;
+    }
+  }
+  return patch;
 }

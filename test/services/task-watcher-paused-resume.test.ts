@@ -7,12 +7,21 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import type { FastifyInstance } from "fastify";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 
-vi.mock("../../src/services/task-dispatch.js", () => ({
-  dispatchQueuedTasks: vi.fn(async () => {}),
-  registerDispatchCleanup: vi.fn(),
+// The real sweep, with the start itself stubbed: no worktree, no PTY.
+const { start } = vi.hoisted(() => ({
+  start: async (app: FastifyInstance, id: number, opts: { onReserved(host: string): void }) => {
+    const { tasks } = await import("../../src/db/schema.js");
+    const { eq } = await import("drizzle-orm");
+    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, id)).run();
+    opts.onReserved("local");
+    return { ok: true };
+  },
 }));
+vi.mock("../../src/services/task-claim-dispatch.js", () => ({ dispatchClaimedTask: start }));
+vi.mock("../../src/services/task-claim-retry.js", () => ({ dispatchQueuedRetry: start }));
 vi.mock("../../src/plugins/task-watcher.js", async () => {
   const { default: fp } = await import("fastify-plugin");
   return { taskWatcherPlugin: fp(async () => {}) };
@@ -125,7 +134,7 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
     await runOneSweep();
 
     expect(getTask(id)).toMatchObject({
-      status: "claimed",
+      status: "in_progress",
       resumeQueued: true,
       branchName: "mullion/task-parked",
     });
@@ -138,7 +147,7 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
 
     await runOneSweep();
 
-    expect(getTask(due).status).toBe("claimed");
+    expect(getTask(due).status).toBe("in_progress");
     expect(getTask(waiting).status).toBe("ready");
   });
 
@@ -165,13 +174,13 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
     await runOneSweep();
 
     expect(others.map((id) => getTask(id).status)).toEqual(["ready", "ready", "ready", "failed"]);
-    expect(getTask(parked).status).toBe("claimed");
+    expect(getTask(parked).status).toBe("in_progress");
   });
 
   it("leaves the parked task when there is no free slot", async () => {
     const projectId = setup();
     insertTask(projectId, { status: "in_progress" });
-    const queued = insertTask(projectId, { status: "claimed" });
+    const queued = insertTask(projectId, { status: "in_progress" });
     const parked = insertParked(projectId, -HOUR);
 
     await runOneSweep();
@@ -182,6 +191,43 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
     app.db.delete(tasks).where(eq(tasks.id, queued)).run();
     await vi.advanceTimersByTimeAsync(10_000);
 
-    expect(getTask(parked).status).toBe("claimed");
+    expect(getTask(parked).status).toBe("in_progress");
+  });
+
+  it("starts only marked and continued tasks while paused, and a switched-off project's once marked", async () => {
+    const paused = setup();
+    const unmarked = insertTask(paused, { boardOrder: 0 });
+    const marked = insertTask(paused, { queuedAt: new Date() });
+    const continued = insertTask(paused, { resumeQueued: true, branchName: "mullion/task-kept" });
+    app.db.update(projects).set({ autoClaim: false }).where(eq(projects.id, paused)).run();
+
+    await runOneSweep();
+
+    expect([unmarked, marked, continued].map((id) => getTask(id).status)).toEqual([
+      "ready",
+      "in_progress",
+      "in_progress",
+    ]);
+  });
+
+  it("gives the one free slot to continued work, then a Do next task, then auto-claim", async () => {
+    const projectId = setup();
+    app.db.delete(settings).run();
+    insertTask(projectId, { status: "in_progress" });
+    const auto = insertTask(projectId, { boardOrder: 0 });
+    const next = insertTask(projectId, { doNextAt: new Date(1_000) });
+    const continued = insertTask(projectId, {
+      resumeQueued: true,
+      branchName: "mullion/task-kept",
+    });
+    const statuses = () => [continued, next, auto].map((id) => getTask(id).status);
+
+    await runOneSweep();
+    // Do next outranks continued work.
+    expect(statuses()).toEqual(["ready", "in_progress", "ready"]);
+
+    app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, next)).run();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(statuses()).toEqual(["in_progress", "done", "ready"]);
   });
 });

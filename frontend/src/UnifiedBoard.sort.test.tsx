@@ -45,8 +45,6 @@ const ready = () =>
     ),
   ].map((el) => el.textContent);
 const card = (title: string) => screen.getByText(title).closest<HTMLElement>(".task-card")!;
-const column = (status: string) =>
-  document.querySelector<HTMLElement>(`.kanban-column[data-status="${status}"]`)!;
 const drag = (id: number) => ({
   dataTransfer: {
     types: ["application/x-mullion-task"],
@@ -152,23 +150,6 @@ describe("UnifiedBoard Sort by", () => {
       expect.any(String),
     );
     expect(updateTask).toHaveBeenCalledTimes(1);
-  });
-
-  it("claims to the back of the queue wherever a queued card is, with no divider", () => {
-    useDashboardStore.setState({
-      tasks: [
-        makeTask({ id: 1, status: "ready", issueNumber: 1, title: "waiting" }),
-        makeTask({ id: 2, status: "in_progress", issueNumber: 2, title: "running" }),
-        makeTask({ id: 3, status: "claimed", issueNumber: 3, title: "queued" }),
-      ],
-    });
-    sortByIssue();
-    board();
-    expect(screen.queryByText("Queued (top runs next)")).not.toBeInTheDocument();
-    fireEvent.dragStart(card("waiting"), drag(1));
-    fireEvent.drop(card("queued"), drag(1));
-    expect(claimTask).toHaveBeenCalledExactlyOnceWith(1, { beforeTaskId: null });
-    expect(column("in_progress")).toHaveTextContent("queued");
   });
 
   it("replaces the Unblocks others order while a sort is chosen", async () => {

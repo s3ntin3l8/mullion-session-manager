@@ -42,8 +42,8 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
-const { dispatchQueuedRetry, dispatchClaimedTask } =
-  await import("../../src/services/task-claim.js");
+const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { createWorktree } = await import("../../src/services/git-worktree.js");
 
@@ -103,16 +103,23 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     return { app, cwd, id: row.id, projectId, load };
   }
 
-  it("puts a queued retry at the back of the Claimed queue", async () => {
+  it("puts a queued retry at the back of the queue", async () => {
     const { app, id, projectId, load } = await setup(90);
     app.db
       .insert(tasks)
-      .values({ projectId, issueNumber: 900, title: "t", status: "claimed", boardOrder: 40 })
+      .values({
+        projectId,
+        issueNumber: 900,
+        title: "t",
+        status: "ready",
+        queuedAt: new Date(),
+        boardOrder: 40,
+      })
       .run();
 
     expect((await enqueueRetry(app, id)).ok).toBe(true);
 
-    expect(load()).toMatchObject({ status: "claimed", boardOrder: 41 });
+    expect(load()).toMatchObject({ status: "ready", boardOrder: 41 });
     // The file shares one DB: leave nothing queued for the next test.
     app.db.delete(tasks).where(eq(tasks.projectId, projectId)).run();
     await app.close();
@@ -123,10 +130,10 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     const cap = app.config as { MULLION_TASK_MAX_CONCURRENT: number };
     cap.MULLION_TASK_MAX_CONCURRENT = 0;
 
-    // Queued, not refused: the row waits in `claimed`, nothing is spawned.
+    // Queued, not refused: the row waits in `ready`, nothing is spawned.
     expect((await enqueueRetry(app, id)).ok).toBe(true);
     expect(load()).toMatchObject({
-      status: "claimed",
+      status: "ready",
       resumeQueued: true,
       sessionId: null,
       failureReason: null,
@@ -138,7 +145,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     // No slot: the dispatch reports the cap and leaves the retry queued.
     const capped = await dispatchQueuedRetry(app, id);
     expect(capped).toMatchObject({ ok: false, reason: "cap", limit: 0 });
-    expect(load()).toMatchObject({ status: "claimed", resumeQueued: true });
+    expect(load()).toMatchObject({ status: "ready", resumeQueued: true });
 
     // A slot frees up: the branch is resumed and the budget clock starts now.
     cap.MULLION_TASK_MAX_CONCURRENT = 1000;
@@ -179,14 +186,14 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
 
     const [fresh] = app.db
       .insert(tasks)
-      .values({ projectId, issueNumber: 94, title: "fresh", status: "claimed" })
+      .values({ projectId, issueNumber: 94, title: "fresh", status: "ready", queuedAt: new Date() })
       .returning()
       .all();
     expect(await dispatchQueuedRetry(app, fresh.id)).toMatchObject({
       ok: false,
       reason: "not-queued",
     });
-    expect(load()).toMatchObject({ status: "claimed", resumeQueued: true });
+    expect(load()).toMatchObject({ status: "ready", resumeQueued: true });
 
     fs.rmSync(cwd, { recursive: true, force: true });
     await app.close();
@@ -233,7 +240,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
       .where(eq(tasks.id, id))
       .run();
     expect(await enqueueRetry(app, id)).toMatchObject({ ok: true });
-    expect(load()).toMatchObject({ status: "claimed", failureReason: null, resumeQueued: true });
+    expect(load()).toMatchObject({ status: "ready", failureReason: null, resumeQueued: true });
     fs.rmSync(cwd, { recursive: true, force: true });
     await app.close();
   });

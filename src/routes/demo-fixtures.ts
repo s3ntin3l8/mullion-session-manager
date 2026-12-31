@@ -29,6 +29,7 @@ import { insertDemoStats } from "../services/demo-stats-fixtures.js";
 
 const TIMESTAMP_COLUMNS = [
   "claimedAt",
+  "queuedAt",
   "startedAt",
   "reviewingAt",
   "completedAt",

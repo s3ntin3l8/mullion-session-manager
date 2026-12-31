@@ -8,7 +8,6 @@ export function TaskGroupHeading({
   open,
   locked,
   onToggle,
-  dropClass = "",
 }: {
   def: TaskGroupDef;
   count: number;
@@ -16,15 +15,10 @@ export function TaskGroupHeading({
   /** Held open: a group that never folds, or one a search or quick view shows. */
   locked: boolean;
   onToggle: () => void;
-  /** The drop line, when the heading is the "Queued" drop target. */
-  dropClass?: string;
 }) {
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <div
-      className={`kanban-column-subhead task-group-heading${def.id === "queued" ? " kanban-queue-divider" : ""}${dropClass}`}
-      data-group={def.id}
-    >
+    <div className="kanban-column-subhead task-group-heading" data-group={def.id}>
       <button
         type="button"
         aria-expanded={open}

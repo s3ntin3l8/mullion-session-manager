@@ -92,6 +92,6 @@ describe("a rate-limit park after the reset (#3810)", () => {
     ];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(screen.queryByText(/Rate limited/)).toBeNull();
-    expect(document.querySelector(".task-card-dispatch-reason")).toBeNull();
+    expect(document.querySelector(".task-card-dispatch-reason")).toHaveTextContent("ECONNREFUSED");
   });
 });

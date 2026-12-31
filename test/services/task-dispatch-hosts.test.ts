@@ -142,9 +142,9 @@ describe("dispatch with a slow host (#4332)", () => {
           issueNumber: ++issue,
           title: "t",
           body: `Host: ${hostId}`,
-          status: "claimed",
-          boardOrder: issue,
+          status: "ready",
           queuedAt: new Date(),
+          boardOrder: issue,
         })
         .returning()
         .all();
@@ -169,7 +169,7 @@ describe("dispatch with a slow host (#4332)", () => {
     await started(app, otherHost);
     expect(row(app, otherHost).status).toBe("in_progress");
     expect(row(app, first).sessionId).toBeNull();
-    expect(row(app, sameHost).status).toBe("claimed");
+    expect(row(app, sameHost).status).toBe("ready");
 
     // A later trigger sweeps at once, without dispatching anything twice.
     const later = queue("host-b");
@@ -196,11 +196,11 @@ describe("dispatch with a slow host (#4332)", () => {
     await started(app, second);
     await dispatchQueuedTasks(app);
     expect(row(app, first).status).toBe("in_progress");
-    expect(row(app, third).status).toBe("claimed");
+    expect(row(app, third).status).toBe("ready");
 
     release();
     await sweep;
-    expect(row(app, third).status).toBe("claimed");
+    expect(row(app, third).status).toBe("ready");
     await app.close();
   });
 

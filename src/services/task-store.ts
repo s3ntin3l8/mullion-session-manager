@@ -305,7 +305,7 @@ const TASK_ROW_COLUMNS = {
   updatedAt: tasks.updatedAt,
   // Task-claim queueing (rate-limit-storm fix) — when the task JOINED the
   // queue, distinct from claimedAt below (when its current worker spell
-  // actually started). See task-claim.ts's enqueueTask/dispatchClaimedTask.
+  // actually started). See task-claim.ts's claimTask/dispatchClaimedTask.
   queuedAt: tasks.queuedAt,
   claimedAt: tasks.claimedAt,
   // #3179 — raw nudge columns; withTaskDerived turns them into the card's fields.

@@ -36,11 +36,12 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { markStart } from "../helpers/task-claim.js";
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { applySettingsPatch } = await import("../../src/services/settings.js");
-const { enqueueTask } = await import("../../src/services/task-claim.js");
+
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
@@ -188,8 +189,8 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         .returning()
         .all();
 
-      expect((await enqueueTask(app, claudeTask.id, { auto: true })).ok).toBe(true);
-      expect((await enqueueTask(app, codexTask.id, { auto: true })).ok).toBe(true);
+      expect((await markStart(app, claudeTask.id)).ok).toBe(true);
+      expect((await markStart(app, codexTask.id)).ok).toBe(true);
 
       // Ensure the quarantine timestamp is strictly later than queuedAt.
       const queuedAt = app.db
@@ -209,7 +210,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
       const [claudeRow] = app.db.select().from(tasks).where(eq(tasks.id, claudeTask.id)).all();
       const [codexRow] = app.db.select().from(tasks).where(eq(tasks.id, codexTask.id)).all();
 
-      expect(claudeRow.status).toBe("claimed");
+      expect(claudeRow.status).toBe("ready");
       expect(claudeRow.sessionId).toBeNull();
       expect(claudeRow.dispatchHeld).toBe(true);
       expect(claudeRow.dispatchFailingSince).toBeNull();
@@ -249,7 +250,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         .returning()
         .all();
 
-      expect((await enqueueTask(app, task.id, { auto: true })).ok).toBe(true);
+      expect((await markStart(app, task.id)).ok).toBe(true);
 
       const queuedAt = app.db
         .select({ queuedAt: tasks.queuedAt })
@@ -264,7 +265,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
       await dispatchQueuedTasks(app);
 
       const [heldRow] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(heldRow.status).toBe("claimed");
+      expect(heldRow.status).toBe("ready");
       expect(heldRow.dispatchHeld).toBe(true);
       expect(heldRow.dispatchFailingSince).toBeNull();
       expect(heldRow.failureReason).toBe(
@@ -294,7 +295,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
       await dispatchQueuedTasks(app);
 
       const [stillHeld] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(stillHeld.status).toBe("claimed");
+      expect(stillHeld.status).toBe("ready");
       expect(stillHeld.dispatchHeld).toBe(true);
       expect(stillHeld.dispatchFailingSince).toBeNull();
     } finally {
@@ -326,7 +327,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
 
       // A manual claim is accepted.
       vi.setSystemTime(new Date(baseTime + 1_000));
-      expect((await enqueueTask(app, manualTask.id, { auto: false })).ok).toBe(true);
+      expect((await markStart(app, manualTask.id)).ok).toBe(true);
       vi.useRealTimers();
 
       // Dispatches normally because quarantine.since <= task.queuedAt.
@@ -348,7 +349,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         .returning()
         .all();
       vi.setSystemTime(new Date(baseTime + 2_000));
-      expect((await enqueueTask(app, liftedTask.id, { auto: false })).ok).toBe(true);
+      expect((await markStart(app, liftedTask.id)).ok).toBe(true);
 
       // Quarantine lifts, then comes back with a new `since` > queuedAt.
       vi.setSystemTime(new Date(baseTime + 3_000));
@@ -359,7 +360,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
 
       await dispatchQueuedTasks(app);
       const [reheld] = app.db.select().from(tasks).where(eq(tasks.id, liftedTask.id)).all();
-      expect(reheld.status).toBe("claimed");
+      expect(reheld.status).toBe("ready");
       expect(reheld.dispatchHeld).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -393,7 +394,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         .returning()
         .all();
       vi.setSystemTime(new Date(t0 + 30 * 60 * 1000));
-      expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+      expect((await markStart(app, task.id)).ok).toBe(true);
 
       // Next snapshot lands after firstResetAt (no healthy snapshot in between)
       // and reports the provider exhausted again.
@@ -406,7 +407,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
 
       await dispatchQueuedTasks(app);
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
       expect(row.dispatchHeld).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -436,7 +437,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         .returning()
         .all();
       vi.setSystemTime(new Date(secStart + 800));
-      expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+      expect((await markStart(app, task.id)).ok).toBe(true);
       vi.useRealTimers();
 
       await dispatchQueuedTasks(app);
@@ -479,7 +480,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
       await dispatchQueuedTasks(app);
 
       const [heldRow] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(heldRow.status).toBe("claimed");
+      expect(heldRow.status).toBe("ready");
       expect(heldRow.resumeQueued).toBe(true);
       expect(heldRow.dispatchHeld).toBe(true);
       expect(heldRow.failureReason).toBe(
@@ -531,8 +532,8 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         .returning()
         .all();
 
-      expect((await enqueueTask(app, xaiTask.id, { auto: true })).ok).toBe(true);
-      expect((await enqueueTask(app, goTask.id, { auto: true })).ok).toBe(true);
+      expect((await markStart(app, xaiTask.id)).ok).toBe(true);
+      expect((await markStart(app, goTask.id)).ok).toBe(true);
 
       const queuedAt = app.db
         .select({ queuedAt: tasks.queuedAt })
@@ -548,7 +549,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
 
       const [xaiRow] = app.db.select().from(tasks).where(eq(tasks.id, xaiTask.id)).all();
       const [goRow] = app.db.select().from(tasks).where(eq(tasks.id, goTask.id)).all();
-      expect(xaiRow.status).toBe("claimed");
+      expect(xaiRow.status).toBe("ready");
       expect(xaiRow.dispatchHeld).toBe(true);
       expect(xaiRow.failureReason).toBe(
         `Waiting for opencode/xai quota: xai quota exhausted, resets ${resetAt}`,
@@ -571,7 +572,10 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
       vi.setSystemTime(new Date(queuedAt.getTime() - 1_000));
       app.db
         .update(tasks)
-        .set({ status: "claimed", queuedAt: new Date(queuedAt.getTime() - 1_000) })
+        .set({
+          status: "ready",
+          queuedAt: new Date(queuedAt.getTime() - 1_000),
+        })
         .where(eq(tasks.id, defaultModelTask.id))
         .run();
       vi.useRealTimers();
@@ -581,7 +585,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         .from(tasks)
         .where(eq(tasks.id, defaultModelTask.id))
         .all();
-      expect(defaultRow.status).toBe("claimed");
+      expect(defaultRow.status).toBe("ready");
       expect(defaultRow.dispatchHeld).toBe(true);
 
       // A bare `opencode` quarantine holds an opencode task regardless of its
@@ -605,7 +609,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         })
         .returning()
         .all();
-      expect((await enqueueTask(app, bareTask.id, { auto: true })).ok).toBe(true);
+      expect((await markStart(app, bareTask.id)).ok).toBe(true);
       const bareQueuedAt = app.db
         .select({ queuedAt: tasks.queuedAt })
         .from(tasks)
@@ -616,7 +620,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
       vi.useRealTimers();
       await dispatchQueuedTasks(app);
       const [bareRow] = app.db.select().from(tasks).where(eq(tasks.id, bareTask.id)).all();
-      expect(bareRow.status).toBe("claimed");
+      expect(bareRow.status).toBe("ready");
       expect(bareRow.dispatchHeld).toBe(true);
       expect(bareRow.failureReason).toBe(
         `Waiting for opencode quota: opencode-all quota exhausted, resets ${resetAt}`,

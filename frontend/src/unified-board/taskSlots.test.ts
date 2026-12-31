@@ -51,7 +51,7 @@ describe("computeTaskSlots", () => {
       running(4, null),
       running(5, "deleted-host"),
       makeTask({ id: 6, status: "reviewing" }),
-      makeTask({ id: 7, status: "claimed" }),
+      makeTask({ id: 7, status: "ready", queuedAt: "2026-01-01T00:00:00.000Z" }),
     ];
     const hosts = [host("a", 1, { maxConcurrentTasks: 2 }), host("local", 1, { isLocal: true })];
     const slots = computeTaskSlots(tasks, hosts, config, NOW);
@@ -82,8 +82,14 @@ describe("computeTaskSlots", () => {
   it("lists claimed tasks in queue order with their stored reason or the default", () => {
     const reason = `${WORKER_SLOT_WAIT_PREFIX}a`;
     const tasks = [
-      makeTask({ id: 1, status: "claimed", boardOrder: 2 }),
-      makeTask({ id: 2, status: "claimed", boardOrder: 1, failureReason: reason }),
+      makeTask({ id: 1, status: "ready", queuedAt: "2026-01-01T00:00:00.000Z", boardOrder: 2 }),
+      makeTask({
+        id: 2,
+        status: "ready",
+        queuedAt: "2026-01-01T00:00:00.000Z",
+        boardOrder: 1,
+        failureReason: reason,
+      }),
     ];
     const slots = computeTaskSlots(tasks, [], config, NOW);
     expect(slots.waitingTasks.map((w) => [w.task.id, w.reason])).toEqual([

@@ -3,7 +3,7 @@
 import { and, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks, type projects } from "../db/schema.js";
-import type { DispatchTaskOutcome } from "./task-claim-types.js";
+import type { DispatchTaskOutcome, BlockerReads } from "./task-claim-types.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
 import {
   getConfiguredAppId,
@@ -22,13 +22,6 @@ import { broadcastTaskEvent } from "./task-events.js";
 
 type Refusal = Extract<DispatchTaskOutcome, { ok: false }>;
 
-export interface BlockerReads {
-  /** The repository and token the caller already resolved. */
-  known?: { owner: string; repo: string; token: string };
-  /** Asked before a read; false keeps the stored answer (a per-sweep cap). */
-  mayRead?: () => boolean;
-}
-
 // A blocked hold re-reads GitHub at most this often; the webhook refresh and
 // the watcher's display pass keep the stored blockers current in between.
 const BLOCKED_HOLD_RECHECK_MS = 5 * 60 * 1000;
@@ -44,7 +37,7 @@ function blockedHoldDetail(blockedBy: string | null): string {
   return `${BLOCKED_HOLD_PREFIX}${names.join(", ")} to close`;
 }
 
-/** Writes a blocker hold's text on a claimed task; no give-up clock, no slot. */
+/** Writes a blocker hold's text on a queued task; no give-up clock, no slot. */
 function holdForBlockers(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
@@ -55,7 +48,7 @@ function holdForBlockers(
     const written = app.db
       .update(tasks)
       .set({ failureReason: detail })
-      .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+      .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
       .run();
     if (written.changes > 0) {
       app.log.info({ taskId: task.id }, `task dispatch: ${detail} — holding the task`);
@@ -105,7 +98,7 @@ async function readBlockers(
 }
 
 /**
- * Issue #2364 — the dependency gate of a `ready` or queued task.
+ * Issue #2364 — the dependency gate of a queued task.
  * Returns a "blocked-held" outcome while the issue has an open blocker, else
  * null (it may start). Blockers that were never observed are read first;
  * while that fails the task is held too (#4218), retried once a minute, unless
@@ -122,8 +115,8 @@ export async function blockedHold(
   const stale =
     current.blockedByCheckedAt === null ||
     Date.now() - current.blockedByCheckedAt.getTime() >= BLOCKED_HOLD_RECHECK_MS;
-  // A queued task's unread blockers are read now, a `ready` one's once stale.
-  const due = stale || (gate === "unresolved" && current.status === "claimed");
+  // Unread blockers are read now (throttled below), a known answer once stale.
+  const due = stale || gate === "unresolved";
   if (gate !== "clear" && current.issueNumber !== null) {
     let attempts = unknownCheckedAt.get(app);
     if (!attempts) unknownCheckedAt.set(app, (attempts = new Map()));
@@ -163,7 +156,7 @@ export async function blockedHold(
     app.db
       .update(tasks)
       .set({ failureReason: null })
-      .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+      .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
       .run();
     broadcastTaskEvent({
       taskId: task.id,

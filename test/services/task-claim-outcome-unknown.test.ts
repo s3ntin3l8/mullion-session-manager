@@ -42,9 +42,10 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { markStart } from "../helpers/task-claim.js";
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { retryTask } = await import("../helpers/retry-task.js");
 const { tasks, sessions } = await import("../../src/db/schema.js");
 const { createWorktree } = await import("../../src/services/git-worktree.js");
@@ -101,7 +102,7 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
       detail: "channel closed",
     });
 
-    await enqueueTask(app, row.id, { auto: false });
+    await markStart(app, row.id);
     const outcome = await dispatchClaimedTask(app, row.id);
 
     expect(outcome).toMatchObject({ ok: false, reason: "spawn-failed" });
@@ -128,7 +129,7 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
       return backend;
     });
 
-    await enqueueTask(app, row.id, { auto: false });
+    await markStart(app, row.id);
     const outcome = await dispatchClaimedTask(app, row.id);
 
     expect(outcome).toMatchObject({ ok: false, reason: "worktree-failed" });
@@ -149,10 +150,10 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
       sessionId: 1,
     });
 
-    await enqueueTask(app, row.id, { auto: false });
+    await markStart(app, row.id);
     await dispatchClaimedTask(app, row.id);
 
-    // Not "claimed": that would dispatch it again.
+    // Not back in the queue: that would dispatch it again.
     expect(rowNow()).toMatchObject({
       status: "failed",
       branchName: null,
@@ -171,7 +172,7 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
       reason: "outcome-unknown",
     });
 
-    await enqueueTask(app, row.id, { auto: false });
+    await markStart(app, row.id);
     await dispatchClaimedTask(app, row.id);
 
     expect(rowNow().failureReason).toContain("outcome unknown");
@@ -220,7 +221,7 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
       sessionId,
     });
 
-    await enqueueTask(app, row.id, { auto: false });
+    await markStart(app, row.id);
     const outcome = await dispatchClaimedTask(app, row.id);
 
     expect(outcome).toMatchObject({ ok: false, reason: "spawn-failed" });
@@ -279,7 +280,7 @@ describe("an unknown spawn outcome is surfaced to the task (#2621)", () => {
     });
     const kill = vi.spyOn(sessionsModule, "killSession").mockResolvedValue(undefined as never);
 
-    await enqueueTask(app, row.id, { auto: false });
+    await markStart(app, row.id);
     await dispatchClaimedTask(app, row.id);
 
     expect(rowNow().status).toBe("failed");

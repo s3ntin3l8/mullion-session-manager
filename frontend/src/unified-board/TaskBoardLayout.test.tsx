@@ -201,47 +201,6 @@ const blocker = (number: number) => [
   },
 ];
 
-describe("Claimed folded into In progress", () => {
-  it("lists a queued task under In progress, after the running ones, with its queued hint", () => {
-    tasks = [
-      makeTask({ id: 1, status: "claimed", title: "waiting", boardOrder: 0 }),
-      makeTask({ id: 2, status: "in_progress", title: "running", boardOrder: 5 }),
-    ];
-    renderBoard();
-    expect(screen.queryByText("Claimed", { selector: ".kanban-column-title" })).toBeNull();
-    const inProgress = column("In Progress");
-    expect(cardTitles(inProgress)).toEqual(["running", "waiting"]);
-    expect(inProgress.querySelector(".kanban-column-count")).toHaveTextContent("2");
-    expect(within(inProgress).getByText("Queued — waiting for a free slot")).toHaveClass(
-      "task-card-queued",
-    );
-  });
-
-  it("still reorders queued tasks among themselves, aimed at the Claimed status", () => {
-    tasks = [
-      makeTask({ id: 1, status: "in_progress", title: "running", boardOrder: 0 }),
-      makeTask({ id: 2, status: "claimed", title: "queued-a", boardOrder: 0 }),
-      makeTask({ id: 3, status: "claimed", title: "queued-b", boardOrder: 1 }),
-    ];
-    renderBoard();
-    dragOnto("queued-b", "queued-a", 3);
-    expect(placeTask).toHaveBeenCalledExactlyOnceWith(3, { beforeTaskId: 2 }, expect.any(String));
-    expect(updateTask).not.toHaveBeenCalled();
-  });
-
-  it("counts queued tasks under In progress on the phone strip", () => {
-    tasks = [
-      makeTask({ id: 1, status: "claimed", title: "waiting" }),
-      makeTask({ id: 2, status: "in_progress", title: "running" }),
-    ];
-    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} phone />);
-    const strip = screen.getByRole("group", { name: "Task status" });
-    expect(within(strip).queryByText("Claimed")).toBeNull();
-    // The phone's Active segment folds In progress (and so the queued tasks) with Reviewing.
-    expect(within(strip).getByRole("button", { name: /Active/ })).toHaveTextContent("2");
-  });
-});
-
 describe("compact card", () => {
   it("links the issue and the PR, and always shows the project", () => {
     projects = [makeProject({ id: 1, name: "demo" })];

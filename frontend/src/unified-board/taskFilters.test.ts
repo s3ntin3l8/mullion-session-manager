@@ -46,12 +46,8 @@ describe("matchesQuickView", () => {
     expect(matchesQuickView(makeTask({ status: "ready" }), "needs-me")).toBe(false);
   });
 
-  it("running is the running bucket: claimed or in progress, not waiting, not archived", () => {
+  it("running is the running bucket: in progress, not waiting, not archived", () => {
     expect(matchesQuickView(makeTask({ status: "in_progress" }), "running")).toBe(true);
-    expect(matchesQuickView(makeTask({ status: "claimed" }), "running")).toBe(true);
-    expect(
-      matchesQuickView(makeTask({ status: "claimed", failureReason: "host offline" }), "running"),
-    ).toBe(false);
     expect(
       matchesQuickView(
         makeTask({ status: "in_progress", archivedAt: "2026-01-01T00:00:00.000Z" }),

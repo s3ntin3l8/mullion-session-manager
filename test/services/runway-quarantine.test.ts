@@ -53,7 +53,7 @@ import { projects, tasks } from "../../src/db/schema.js";
 import { createOverlapGate } from "../../src/services/task-file-overlap.js";
 import { startCheck } from "../../src/services/task-start-check.js";
 import { applySettingsPatch } from "../../src/services/settings.js";
-import { enqueueTask } from "../../src/services/task-claim.js";
+import { claimTask } from "../../src/services/task-claim.js";
 import {
   targetsForProvider,
   claimTargets,
@@ -594,11 +594,11 @@ describe("the Runway quota quarantine (issue #29)", () => {
       const task = insertReadyTask(projectId, 72);
       applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 100 }]));
 
-      const outcome = await enqueueTask(app, task.id, { auto: false });
+      const outcome = await claimTask(app, task.id);
 
       expect(outcome.ok).toBe(true);
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("claimed");
+      expect(row.status).toBe("ready");
     });
 
     describe("opencode provider targets (issue #2054)", () => {

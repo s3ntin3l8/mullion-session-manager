@@ -8,6 +8,8 @@ import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import Fastify from "fastify";
+import type { FastifyInstance } from "fastify";
+import type { OverlapGate } from "../../src/services/task-file-overlap.js";
 import type * as GitBranchChangesModule from "../../src/services/git-branch-changes.js";
 import type * as HostGitModule from "../../src/services/host-git.js";
 import { connectTestChannel, seedHost } from "../helpers/hosts.js";
@@ -29,11 +31,35 @@ vi.mock("../../src/services/git-branch-changes.js", async (importOriginal) => {
     },
   };
 });
-vi.mock("../../src/services/task-dispatch.js", () => ({
-  dispatchQueuedTasks: vi.fn(async () => {}),
-  dispatchReviewCapHeld: vi.fn(async () => {}),
-  registerDispatchCleanup: vi.fn(),
+// The real sweep, with the start stubbed (no worktree, no PTY): it asks the
+// overlap gate as startCheck does, then marks the row started.
+const { start } = vi.hoisted(() => ({
+  start: async (
+    app: FastifyInstance,
+    id: number,
+    opts: { fileOverlap: OverlapGate; onReserved(host: string): void },
+  ) => {
+    const { tasks } = await import("../../src/db/schema.js");
+    const { recordOverlapHold } = await import("../../src/services/task-file-overlap.js");
+    const { eq } = await import("drizzle-orm");
+    const row = app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+    if (!row.resumeQueued && /^Waiting (for #|to check)/.test(row.failureReason ?? "")) {
+      return { ok: false, reason: "blocked-held" };
+    }
+    const held = await opts.fileOverlap.check(row);
+    recordOverlapHold(app, row, held);
+    if (held !== null) return { ok: false, reason: "file-overlap-held", detail: held };
+    app.db
+      .update(tasks)
+      .set({ status: "in_progress", failureReason: null })
+      .where(eq(tasks.id, id))
+      .run();
+    opts.onReserved("local");
+    return { ok: true };
+  },
 }));
+vi.mock("../../src/services/task-claim-dispatch.js", () => ({ dispatchClaimedTask: start }));
+vi.mock("../../src/services/task-claim-retry.js", () => ({ dispatchQueuedRetry: start }));
 vi.mock("../../src/plugins/task-watcher.js", async () => {
   const { default: fp } = await import("fastify-plugin");
   return { taskWatcherPlugin: fp(async () => {}) };
@@ -164,7 +190,7 @@ describe("auto-claim file-overlap hold", () => {
     const gate = createOverlapGate(app);
     return {
       async check(candidate: Candidate) {
-        const reason = await gate.check({ status: "ready", ...candidate });
+        const reason = await gate.check(candidate);
         recordOverlapHold(app, candidate, reason);
         return reason !== null;
       },
@@ -193,7 +219,7 @@ describe("auto-claim file-overlap hold", () => {
 
     await runOneSweep();
 
-    expect(getTask(docsOnly).status).toBe("claimed");
+    expect(getTask(docsOnly).status).toBe("in_progress");
     expect(getTask(both).status).toBe("ready");
     expect(getTask(both).failureReason).toMatch(/is changing src\/a\.ts$/);
   });
@@ -255,15 +281,15 @@ describe("auto-claim file-overlap hold", () => {
     // The board's "Waiting for" filter lists it.
     expect(taskWaitKind({ ...getTask(held), blockedState: "clear" })).toBe("other");
     expect([free, none, elsewhere].map((id) => getTask(id).status)).toEqual([
-      "claimed",
-      "claimed",
-      "claimed",
+      "in_progress",
+      "in_progress",
+      "in_progress",
     ]);
 
     // Released once the holder is finished, on a later sweep.
     app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, holder)).run();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(getTask(held)).toMatchObject({ status: "claimed", failureReason: null });
+    expect(getTask(held)).toMatchObject({ status: "in_progress", failureReason: null });
   });
 
   it("holds the second of two ready tasks naming one file within a sweep", async () => {
@@ -273,13 +299,18 @@ describe("auto-claim file-overlap hold", () => {
 
     await runOneSweep();
 
-    expect(getTask(first).status).toBe("claimed");
+    expect(getTask(first).status).toBe("in_progress");
     expect(getTask(second).failureReason).toContain(`task #${first} is changing src/a.ts`);
   });
 
   // #4374 — a queued task that waits for a GitHub blocker edits nothing.
   const blockedQueued = (projectId: number, detail = "Waiting for #4 to close") =>
-    insertTask(projectId, { status: "claimed", body: "`src/a.ts`", failureReason: detail });
+    insertTask(projectId, {
+      status: "ready",
+      queuedAt: new Date(),
+      body: "`src/a.ts`",
+      failureReason: detail,
+    });
 
   it.each(["Waiting for #4 to close", "Waiting to check this task's blockers on GitHub"])(
     "does not hold for a queued task held by its blockers: %s",
@@ -293,7 +324,7 @@ describe("auto-claim file-overlap hold", () => {
 
       await runOneSweep();
 
-      expect(getTask(ready)).toMatchObject({ status: "claimed", failureReason: null });
+      expect(getTask(ready)).toMatchObject({ status: "in_progress", failureReason: null });
     },
   );
 
@@ -304,7 +335,7 @@ describe("auto-claim file-overlap hold", () => {
     { failureReason: "Waiting for #4 to close", resumeQueued: true },
   ])("still holds for any other queued task: %o", async (holder) => {
     const projectId = insertProject();
-    insertTask(projectId, { status: "claimed", body: "`src/a.ts`", ...holder });
+    insertTask(projectId, { status: "ready", queuedAt: new Date(), body: "`src/a.ts`", ...holder });
     const held = insertTask(projectId, { body: "`src/a.ts`" });
 
     await runOneSweep();
@@ -319,7 +350,7 @@ describe("auto-claim file-overlap hold", () => {
     const first = insertTask(projectId, { body: "`src/b.ts`" });
 
     await runOneSweep();
-    expect(getTask(first).status).toBe("claimed");
+    expect(getTask(first).status).toBe("in_progress");
 
     app.db
       .update(tasks)
@@ -357,7 +388,7 @@ describe("auto-claim file-overlap hold", () => {
 
     await runOneSweep();
 
-    expect(getTask(stale)).toMatchObject({ status: "claimed", failureReason: null });
+    expect(getTask(stale)).toMatchObject({ status: "in_progress", failureReason: null });
     expect(getTask(parked).failureReason).toBe(RATE_LIMIT_PARK_REASON);
   });
 
@@ -388,7 +419,7 @@ describe("auto-claim file-overlap hold", () => {
 
     app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, holder)).run();
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(getTask(parked)).toMatchObject({ status: "claimed", failureReason: null });
+    expect(getTask(parked)).toMatchObject({ status: "in_progress", failureReason: null });
   });
 
   // #4567 — through the real producer: auto-claim queues the resume.
@@ -429,7 +460,7 @@ describe("auto-claim file-overlap hold", () => {
 
       await runOneSweep();
       // A start during the sweep is seen by the sweep itself (#4916).
-      expect(getTask(parked).status).toBe(when === "after it was queued" ? "claimed" : "ready");
+      expect(getTask(parked).status).toBe(when === "after it was queued" ? "in_progress" : "ready");
       if (when === "after it was queued") startOther();
 
       expect(await createOverlapGate(app).check(getTask(parked))).toBe(
@@ -457,7 +488,7 @@ describe("auto-claim file-overlap hold", () => {
     /** The sweep reads the branch with real git, which fake timers do not await. */
     const waitForClaim = async (id: number) => {
       vi.useRealTimers();
-      await vi.waitFor(() => expect(getTask(id).status).toBe("claimed"), { timeout: 10_000 });
+      await vi.waitFor(() => expect(getTask(id).status).toBe("in_progress"), { timeout: 10_000 });
     };
 
     it("is claimed although a task parked on it changed a file it names", async () => {
@@ -489,7 +520,7 @@ describe("auto-claim file-overlap hold", () => {
 
       await runOneSweep();
 
-      expect([fixA, fixB].map((id) => getTask(id).status)).toEqual(["claimed", "claimed"]);
+      expect([fixA, fixB].map((id) => getTask(id).status)).toEqual(["in_progress", "in_progress"]);
     });
 
     it("is held by another CI fix claimed in the same sweep", async () => {
@@ -501,13 +532,11 @@ describe("auto-claim file-overlap hold", () => {
 
       await runOneSweep();
 
-      expect(getTask(fixA).status).toBe("claimed");
+      expect(getTask(fixA).status).toBe("in_progress");
       expect(getTask(fixB).status).toBe("ready");
       expect(getTask(fixB).failureReason).toContain(
         `task #${fixA} (issue #100) is changing src/a.ts`,
       );
-      // Nor does dispatch hold the claimed one for the parked task.
-      expect(await createOverlapGate(app).check(getTask(fixA))).toBeNull();
     });
 
     it("is held by a task in progress, not the parked one", async () => {
@@ -588,7 +617,8 @@ describe("auto-claim file-overlap hold", () => {
     const res = await app.inject({ method: "POST", url: `/api/tasks/${held}/claim` });
 
     expect(res.statusCode).toBeLessThan(300);
-    expect(getTask(held)).toMatchObject({ status: "claimed", failureReason: null });
+    expect(getTask(held).status).toBe("ready");
+    expect(getTask(held).queuedAt).not.toBeNull();
   });
 
   it("holds a file the in-flight branch changed, not one main gained", async () => {
@@ -667,7 +697,7 @@ describe("auto-claim file-overlap hold", () => {
     app.db
       .update(tasks)
       .set({
-        status: "claimed",
+        status: "in_progress",
         resumeQueued: true,
         branchName: "kept",
         worktreePath: path.join(cwd, "gone"),

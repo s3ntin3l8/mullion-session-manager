@@ -49,7 +49,8 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
-const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { claimTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const {
   dispatchQueuedTasks,
@@ -171,12 +172,12 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     const projectId = await createProject(app, cwd);
     const task = insertReadyTask(app, projectId, 1);
 
-    const enqueued = await enqueueTask(app, task.id, { auto: false });
+    const enqueued = await claimTask(app, task.id);
     expect(enqueued.ok).toBe(true);
     // Not yet dispatched — enqueueTask's own recordTaskTransition schedules
     // the sweep via setImmediate, deliberately deferred past this point
     // (see task-dispatch.ts's own doc comment).
-    expect(getTask(app, task.id).status).toBe("claimed");
+    expect(getTask(app, task.id).status).toBe("ready");
 
     // "in_progress" is written by the reservation transaction, at the START
     // of dispatch (task-claim.ts's dispatchClaimedTask) — sessionId isn't
@@ -202,8 +203,8 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     const first = insertReadyTask(app, projectId, 10, 0);
     const second = insertReadyTask(app, projectId, 11, 1);
 
-    const firstEnqueued = await enqueueTask(app, first.id, { auto: false });
-    const secondEnqueued = await enqueueTask(app, second.id, { auto: false });
+    const firstEnqueued = await claimTask(app, first.id);
+    const secondEnqueued = await claimTask(app, second.id);
     expect(firstEnqueued.ok).toBe(true);
     expect(secondEnqueued.ok).toBe(true);
 
@@ -219,7 +220,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     const secondRow = getTask(app, second.id);
     // boardOrder decides which one wins the single slot.
     expect(firstRow.status).toBe("in_progress");
-    expect(secondRow.status).toBe("claimed");
+    expect(secondRow.status).toBe("ready");
     expect(secondRow.sessionId).toBeNull();
 
     fs.rmSync(cwd, { recursive: true, force: true });
@@ -236,12 +237,12 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     );
     const slow = insertReadyTask(app, projectId, 15, 0);
     const next = insertReadyTask(app, projectId, 16, 1);
-    app.db.update(tasks).set({ status: "claimed" }).run();
+    app.db.update(tasks).set({ status: "ready", queuedAt: new Date() }).run();
 
     const started: number[] = [];
     let finish!: () => void;
     vi.spyOn(
-      await import("../../src/services/task-claim.js"),
+      await import("../../src/services/task-claim-dispatch.js"),
       "dispatchClaimedTask",
     ).mockImplementation(async (_app, taskId) => {
       started.push(taskId);
@@ -275,16 +276,16 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), "task-dispatch-test-not-a-repo-"));
     const projectId = await createProject(app, notARepo);
     const task = insertReadyTask(app, projectId, 20);
-    const enqueued = await enqueueTask(app, task.id, { auto: false });
+    const enqueued = await claimTask(app, task.id);
     expect(enqueued.ok).toBe(true);
 
     const dispatchSpy = vi.spyOn(
-      await import("../../src/services/task-claim.js"),
+      await import("../../src/services/task-claim-dispatch.js"),
       "dispatchClaimedTask",
     );
 
     await dispatchQueuedTasks(app);
-    expect(getTask(app, task.id).status).toBe("claimed");
+    expect(getTask(app, task.id).status).toBe("ready");
     expect(dispatchSpy).toHaveBeenCalledTimes(1);
 
     // A second sweep, well inside the 5-minute backoff window, must not
@@ -316,11 +317,11 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     const task = insertReadyTask(app, projectId, 21);
     app.db.update(tasks).set({ body: "Platform: darwin" }).where(eq(tasks.id, task.id)).run();
     const dispatchSpy = vi.spyOn(
-      await import("../../src/services/task-claim.js"),
+      await import("../../src/services/task-claim-dispatch.js"),
       "dispatchClaimedTask",
     );
 
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await claimTask(app, task.id)).ok).toBe(true);
     await dispatchQueuedTasks(app);
     expect(getTask(app, task.id).status).toBe("failed");
     expect(getTask(app, task.id).failureReason).toContain("requires platform darwin");
@@ -328,7 +329,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     // The author fixes the host and moves the task back to ready; it is
     // claimed again at once, well inside the window a backoff would impose.
     app.db.update(tasks).set({ status: "ready" }).where(eq(tasks.id, task.id)).run();
-    expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+    expect((await claimTask(app, task.id)).ok).toBe(true);
     const callsBefore = dispatchSpy.mock.calls.length;
     await dispatchQueuedTasks(app);
 
@@ -368,15 +369,15 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     const held = insertReadyTask(app, projectId, 30, 0);
     app.db.update(tasks).set({ body: "Platform: darwin" }).where(eq(tasks.id, held.id)).run();
     const behind = insertReadyTask(app, projectId, 31, 1);
-    expect((await enqueueTask(app, held.id, { auto: false })).ok).toBe(true);
-    expect((await enqueueTask(app, behind.id, { auto: false })).ok).toBe(true);
+    expect((await claimTask(app, held.id)).ok).toBe(true);
+    expect((await claimTask(app, behind.id)).ok).toBe(true);
     const dispatchSpy = vi.spyOn(
-      await import("../../src/services/task-claim.js"),
+      await import("../../src/services/task-claim-dispatch.js"),
       "dispatchClaimedTask",
     );
 
     await dispatchQueuedTasks(app);
-    expect(getTask(app, held.id).status).toBe("claimed");
+    expect(getTask(app, held.id).status).toBe("ready");
     expect(getTask(app, held.id).failureReason).toContain("not eligible right now");
     expect(getTask(app, held.id).dispatchHeld).toBe(true);
     // The task behind it was not blocked by the hold.
@@ -425,9 +426,9 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
             projectId,
             issueNumber,
             title: "t",
-            status: "claimed",
-            boardOrder,
+            status: "ready",
             queuedAt: new Date(),
+            boardOrder,
           })
           .returning()
           .all();
@@ -449,7 +450,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
 
       await dispatchQueuedTasks(app);
       expect(getTask(app, task.id)).toMatchObject({
-        status: "claimed",
+        status: "ready",
         failureReason: "Waiting for reviews to finish (1 of 1)",
         dispatchHeld: true,
         dispatchFailingSince: null,
@@ -472,7 +473,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       const { app, reviewing, queue, done } = await setup(1, 1);
       const task = queue(1);
       await dispatchQueuedTasks(app);
-      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).status).toBe("ready");
 
       app.db
         .update(tasks)
@@ -493,7 +494,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       git(cwd, ["branch", branchName]);
       app.db
         .update(tasks)
-        .set({ status: "claimed", resumeQueued: true, branchName })
+        .set({ status: "ready", queuedAt: new Date(), resumeQueued: true, branchName })
         .where(eq(tasks.id, retry.id))
         .run();
 
@@ -501,8 +502,8 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       expect(getTask(app, retry.id).status).toBe("in_progress");
       expect(getTask(app, retry.id).sessionId).not.toBeNull();
       expect(getTask(app, held.id)).toMatchObject({
-        status: "claimed",
-        failureReason: "Waiting for reviews to finish (1 of 1)",
+        status: "ready",
+        failureReason: "Waiting for reviews to finish (2 of 1)",
       });
       await done();
     });
@@ -535,7 +536,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
         failureReason: null,
       });
       expect(getTask(app, fresh.id)).toMatchObject({
-        status: "claimed",
+        status: "ready",
         failureReason: "Waiting for reviews to finish (1 of 1)",
       });
       await done();
@@ -562,7 +563,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
         dispatchClaimedTask(app, b.id),
       ]);
       expect(outcomes.map((o) => (o.ok ? "ok" : o.reason)).sort()).toEqual(["ok", "review-cap"]);
-      const held = [a, b].map((t) => getTask(app, t.id)).find((t) => t.status === "claimed");
+      const held = [a, b].map((t) => getTask(app, t.id)).find((t) => t.status === "ready");
       expect(held?.failureReason).toBe("Waiting for reviews to finish (8 of 8)");
       await done();
     });
@@ -642,13 +643,13 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       const projectId = await createProject(app, cwd);
       const blocked = insertReadyTask(app, projectId, 50, 0);
       const behind = insertReadyTask(app, projectId, 51, 1);
-      expect((await enqueueTask(app, blocked.id, { auto: false })).ok).toBe(true);
+      expect((await claimTask(app, blocked.id)).ok).toBe(true);
       blockTask(app, blocked.id);
-      expect((await enqueueTask(app, behind.id, { auto: false })).ok).toBe(true);
+      expect((await claimTask(app, behind.id)).ok).toBe(true);
 
       await dispatchQueuedTasks(app);
       const held = getTask(app, blocked.id);
-      expect(held.status).toBe("claimed");
+      expect(held.status).toBe("ready");
       expect(held.sessionId).toBeNull();
       expect(held.failureReason).toBe("Waiting for #2346 to close");
       // The hold took no slot (maxConcurrent 1): the later task still ran.
@@ -677,7 +678,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       const cwd = createGitRepo();
       const projectId = await createProject(app, cwd);
       const task = insertReadyTask(app, projectId, 52, 0);
-      expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+      expect((await claimTask(app, task.id)).ok).toBe(true);
       // dependencyCount null + an issue number: "unresolved". The temp repo
       // has no GitHub remote, so the refresh cannot run.
       app.db.update(tasks).set({ dependencyCount: null }).where(eq(tasks.id, task.id)).run();
@@ -702,9 +703,9 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       const notARepo = fs.mkdtempSync(path.join(os.tmpdir(), "task-dispatch-test-give-up-"));
       const projectId = await createProject(app, notARepo);
       const task = insertReadyTask(app, projectId, 40);
-      expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+      expect((await claimTask(app, task.id)).ok).toBe(true);
       await dispatchQueuedTasks(app);
-      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).status).toBe("ready");
       expect(getTask(app, task.id).dispatchFailingSince).toBeInstanceOf(Date);
       return { app, notARepo, task };
     }
@@ -720,7 +721,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
 
       await dispatchQueuedTasks(app);
 
-      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).status).toBe("ready");
 
       fs.rmSync(notARepo, { recursive: true, force: true });
       await app.close();
@@ -776,9 +777,9 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
         .run();
       const task = insertReadyTask(app, projectId, 41);
       app.db.update(tasks).set({ body: "Platform: darwin" }).where(eq(tasks.id, task.id)).run();
-      expect((await enqueueTask(app, task.id, { auto: false })).ok).toBe(true);
+      expect((await claimTask(app, task.id)).ok).toBe(true);
       await dispatchQueuedTasks(app);
-      expect(getTask(app, task.id).status).toBe("claimed");
+      expect(getTask(app, task.id).status).toBe("ready");
 
       app.db
         .update(tasks)
@@ -812,7 +813,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     const cwd = createGitRepo();
     const projectId = await createProject(app, cwd);
     const task = insertReadyTask(app, projectId, 21);
-    const enqueued = await enqueueTask(app, task.id, { auto: false });
+    const enqueued = await claimTask(app, task.id);
     expect(enqueued.ok).toBe(true);
 
     // First call to createSessionRecord fails, every later call succeeds —
@@ -827,7 +828,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       .mockResolvedValueOnce({ ok: false, reason: "spawn-failed" });
 
     await dispatchQueuedTasks(app);
-    expect(getTask(app, task.id).status).toBe("claimed");
+    expect(getTask(app, task.id).status).toBe("ready");
 
     // Bypasses the still-active backoff window deliberately — this test is
     // about backoff clearing on success, not about waiting out the window
@@ -850,8 +851,8 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     const projectId = await createProject(app, cwd);
     const first = insertReadyTask(app, projectId, 30, 0);
     const second = insertReadyTask(app, projectId, 31, 1);
-    await enqueueTask(app, first.id, { auto: false });
-    await enqueueTask(app, second.id, { auto: false });
+    await claimTask(app, first.id);
+    await claimTask(app, second.id);
 
     // Two overlapping calls, neither awaited before the other starts — the
     // second must not be silently dropped (the sweepInFlight/sweepPending
@@ -882,7 +883,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     // exactly the onClose fix's own scenario (Hermes review, PR #770): a
     // pending setImmediate must be cancelled, not merely orphaned, so it
     // can never later act on a DIFFERENT app's connection.
-    const enqueued = await enqueueTask(appA, task.id, { auto: false });
+    const enqueued = await claimTask(appA, task.id);
     expect(enqueued.ok).toBe(true);
     await appA.close();
 
@@ -942,27 +943,5 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     await app.close();
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
     delete process.env.MULLION_TASK_MASTER_ENABLED;
-  });
-
-  it("a newly claimed task queues behind the ones already waiting, whatever its old position", async () => {
-    process.env.MULLION_TASK_MAX_CONCURRENT = "1";
-    const app = await buildApp();
-    const cwd = createGitRepo();
-    const projectId = await createProject(app, cwd);
-    const later = insertReadyTask(app, projectId, 72, 0);
-    const [waiting] = app.db
-      .insert(tasks)
-      .values({ projectId, issueNumber: 73, title: "t", status: "claimed", boardOrder: 4 })
-      .returning()
-      .all();
-
-    await enqueueTask(app, later.id, { auto: false });
-    expect(getTask(app, later.id).boardOrder).toBe(5);
-    await waitFor(() => getTask(app, waiting.id).sessionId !== null);
-    expect(getTask(app, later.id).status).toBe("claimed");
-
-    fs.rmSync(cwd, { recursive: true, force: true });
-    await app.close();
-    delete process.env.MULLION_TASK_MAX_CONCURRENT;
   });
 });

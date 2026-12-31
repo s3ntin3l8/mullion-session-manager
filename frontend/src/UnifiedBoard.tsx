@@ -9,8 +9,6 @@ import {
   TASK_COLUMNS,
   boardColumnOf,
   boardColumnTasks,
-  claimBeforeId,
-  FRONT_OF_QUEUE,
   dropAction,
   computeTaskReorder,
   dropIndex,
@@ -432,11 +430,10 @@ export function UnifiedBoard({
     draggingId !== null ? (tasks.find((t) => t.id === draggingId) ?? null) : null;
 
   // `before` is what the column reported: the task the card goes before, null for
-  // below the last card shown, or FRONT_OF_QUEUE.
+  // below the last card shown.
   // `scope` is the task list the dropped-on column rendered from: every visible task,
   // or one lane's tasks when the board is grouped. `laneKey` is that lane's key (null
-  // when ungrouped). In progress also lists Claimed tasks, so a queued card's reorder
-  // there is re-aimed at its own status before the index is translated.
+  // when ungrouped).
   const applyDrop = (
     draggedId: number,
     columnId: TaskStatus,
@@ -461,28 +458,12 @@ export function UnifiedBoard({
       setDragError(err instanceof ApiError ? err.message : fallback);
       void useDashboardStore.getState().refreshTasks();
     };
-    // A claim has its own endpoint, which also takes the place in the queue.
+    // A claim has its own endpoint. The task takes its normal place in the queue.
     // No optimistic move: a refused claim leaves the card in Ready.
     if (action === "claim") {
-      // Out of queue order the queued cards name no place: only a drop on
-      // or above the running ones (FRONT_OF_QUEUE) keeps the front.
-      useDashboardStore
-        .getState()
-        .claimTask(draggedId, {
-          beforeTaskId:
-            (sorted || unblockSort) && before !== FRONT_OF_QUEUE
-              ? null
-              : claimBeforeId(tasks, scope, draggedId, before),
-        })
-        .catch(fail("Failed to claim task"));
+      useDashboardStore.getState().claimTask(draggedId).catch(fail("Failed to claim task"));
       return;
     }
-    const targetStatus = columnId === "in_progress" ? "claimed" : columnId;
-    // The front of a queued column is before its first queued card.
-    const neighbour =
-      before === FRONT_OF_QUEUE
-        ? (orderTasksForColumn(tasks, targetStatus).find((t) => t.id !== draggedId)?.id ?? null)
-        : before;
     // Where the shown order is not the queue order a drop cannot reorder, and a
     // move to another column goes to the end of it.
     const outOfOrder = sorted || unblockSort !== undefined;
@@ -498,33 +479,22 @@ export function UnifiedBoard({
     // #4490 — one token for every request of this drop.
     const token = newUndoToken();
     const movedOn = () => offerUndo(token, `Moved "${dragged.title}"`);
-    // Ready and queued cards go through one endpoint, by neighbour.
-    if (!outOfOrder && isQueueStatus(targetStatus)) {
-      const { placeTask, unclaimTask } = useDashboardStore.getState();
-      const target = dropNeighbour(scope, draggedId, targetStatus, neighbour);
-      const place = () =>
-        placeTask(draggedId, target, token).then((notice) => {
+    // Ready cards go through one endpoint, by neighbour.
+    if (!outOfOrder && isQueueStatus(columnId)) {
+      const target = dropNeighbour(scope, draggedId, columnId, before);
+      void useDashboardStore
+        .getState()
+        .placeTask(draggedId, target, token)
+        .then((notice) => {
           setDragError(notice);
           movedOn();
         }, saveFailed);
-      if (action === "unclaim") {
-        // Leave the queue first; only then give the card its place in Ready.
-        unclaimTask(draggedId, token).then(place, fail("Failed to move the task back to Ready"));
-      } else void place();
-      return;
-    }
-    if (outOfOrder && action === "unclaim") {
-      // It joins the end of Ready by itself.
-      useDashboardStore
-        .getState()
-        .unclaimTask(draggedId, token)
-        .then(movedOn, fail("Failed to move the task back to Ready"));
       return;
     }
     const targetIndex = outOfOrder
-      ? orderTasksForColumn(tasks, targetStatus).length
-      : dropIndex(tasks, scope, targetStatus, draggedId, neighbour);
-    const updates = computeTaskReorder(tasks, draggedId, targetStatus, targetIndex);
+      ? orderTasksForColumn(tasks, columnId).length
+      : dropIndex(tasks, scope, columnId, draggedId, before);
+    const updates = computeTaskReorder(tasks, draggedId, columnId, targetIndex);
     const saves = updates.map((update) => {
       const patch: { status?: "backlog" | "ready"; boardOrder: number } = {
         boardOrder: update.boardOrder,
@@ -813,7 +783,7 @@ export function UnifiedBoard({
                     dropAction(draggingTask.status, "in_progress", taskMasterEnabled) === "claim"
                       ? {
                           id: "in_progress",
-                          onDrop: (id) => applyDrop(id, "in_progress", FRONT_OF_QUEUE),
+                          onDrop: (id) => applyDrop(id, "in_progress", null),
                         }
                       : undefined
                   }

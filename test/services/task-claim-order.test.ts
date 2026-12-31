@@ -1,17 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { claimOrderFromDb, readQueuePlaces } from "../../src/services/task-claim-order.js";
+import { readQueuePlaces, sortByPlace } from "../../src/services/task-claim-order.js";
 import fs from "node:fs";
 
 // The order itself is test/shared/task-queue-order.test.ts.
 describe("claim order from the database", () => {
-  it("does not read the database when there is nothing to sort", () => {
-    const select = vi.fn();
-    const app = { db: { select } } as unknown as FastifyInstance;
-    expect(claimOrderFromDb(app, [])).toEqual([]);
-    expect(select).not.toHaveBeenCalled();
-  });
-
   it("says once that further unknown Priority: warnings are suppressed", () => {
     const warn = vi.fn();
     let rows: object[] = [];
@@ -39,18 +32,20 @@ interface SharedTask {
   boardOrder: number;
   body?: string;
   blockedBy?: number[];
+  resumeQueued?: boolean;
   doNextAt?: string;
   placedByHand?: boolean;
 }
 const shared = JSON.parse(
   fs.readFileSync(new URL("../fixtures/queue-order.json", import.meta.url), "utf8"),
-) as { tasks: SharedTask[]; ready: number[]; claimed: number[] };
+) as { tasks: SharedTask[]; ready: number[] };
 
 describe("the order the server and the board share", () => {
-  it.each(["ready", "claimed"] as const)("claims the %s tasks in the shared order", (status) => {
+  it("starts the ready tasks in the shared order", () => {
     const rows = shared.tasks.map((t) => ({
       id: t.id,
       status: t.status,
+      resumeQueued: t.resumeQueued ?? false,
       boardOrder: t.boardOrder,
       body: t.body ?? null,
       issueNumber: t.id,
@@ -70,7 +65,8 @@ describe("the order the server and the board share", () => {
     }));
     const query = { from: () => query, where: () => query, all: () => rows };
     const app = { db: { select: () => query }, log: {} } as unknown as FastifyInstance;
-    const wanted = rows.filter((r) => r.status === status).map((r) => ({ id: r.id }));
-    expect(claimOrderFromDb(app, wanted).map((t) => t.id)).toEqual(shared[status]);
+    const wanted = rows.map((r) => ({ id: r.id }));
+    const ordered = sortByPlace(wanted, readQueuePlaces(app));
+    expect(ordered.map((t) => t.id)).toEqual(shared.ready);
   });
 });

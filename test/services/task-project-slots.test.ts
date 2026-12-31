@@ -16,8 +16,9 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb, getDb } = await import("../../src/db/client.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
-const { enqueueTask, dispatchClaimedTask, dispatchQueuedRetry } =
-  await import("../../src/services/task-claim.js");
+const { claimTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
+const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { applySettingsPatch } = await import("../../src/services/settings.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
@@ -82,7 +83,14 @@ describe("per-project task limit (#4215)", () => {
   function add(projectId: number, values: Partial<typeof tasks.$inferInsert> = {}) {
     const [row] = app.db
       .insert(tasks)
-      .values({ projectId, title: "t", body: "do it", status: "claimed", ...values })
+      .values({
+        projectId,
+        title: "t",
+        body: "do it",
+        status: "ready",
+        queuedAt: new Date(),
+        ...values,
+      })
       .returning()
       .all();
     return row.id;
@@ -97,14 +105,14 @@ describe("per-project task limit (#4215)", () => {
     const first = add(projectId, { status: "ready", boardOrder: 1 });
     const second = add(projectId, { status: "ready", boardOrder: 2 });
     const other = add(addProject("free", null), { boardOrder: 3 });
-    await enqueueTask(app, first, { auto: false });
-    await enqueueTask(app, second, { auto: false });
+    await claimTask(app, first);
+    await claimTask(app, second);
 
     await dispatchQueuedTasks(app);
 
     expect(row(first).status).toBe("in_progress");
     expect(row(second)).toMatchObject({
-      status: "claimed",
+      status: "ready",
       failureReason: WAIT,
       dispatchHeld: true,
       dispatchFailingSince: null,
@@ -130,7 +138,7 @@ describe("per-project task limit (#4215)", () => {
     add(projectId, { status: "in_progress" });
     const waiting = add(projectId);
     await dispatchQueuedTasks(app);
-    expect(row(waiting).status).toBe("claimed");
+    expect(row(waiting).status).toBe("ready");
 
     app.db.update(projects).set({ maxConcurrentTasks: null }).run();
     await dispatchQueuedTasks(app);
@@ -145,7 +153,7 @@ describe("per-project task limit (#4215)", () => {
 
     expect(outcomes.filter((o) => o.ok)).toHaveLength(1);
     expect(outcomes.find((o) => !o.ok)).toMatchObject({ reason: "project-cap", limit: 1 });
-    expect(ids.map((id) => row(id).status).sort()).toEqual(["claimed", "in_progress"]);
+    expect(ids.map((id) => row(id).status).sort()).toEqual(["in_progress", "ready"]);
   });
 
   it("holds a queued retry of a full project", async () => {
@@ -164,7 +172,7 @@ describe("per-project task limit (#4215)", () => {
 
     expect(outcome).toMatchObject({ ok: false, reason: "project-cap", detail: WAIT });
     expect(row(retry)).toMatchObject({
-      status: "claimed",
+      status: "ready",
       resumeQueued: true,
       failureReason: WAIT,
       dispatchHeld: true,

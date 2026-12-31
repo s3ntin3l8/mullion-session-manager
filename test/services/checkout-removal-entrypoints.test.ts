@@ -29,7 +29,8 @@ const hostGitModule = await import("../../src/services/host-git.js");
 const { BrowserManager } = await import("../../src/services/browser-manager.js");
 const { createSessionRecord, killSession } =
   await import("../../src/services/session-lifecycle.js");
-const { enqueueTask, dispatchClaimedTask } = await import("../../src/services/task-claim.js");
+const { claimTask } = await import("../../src/services/task-claim.js");
+const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { deriveTaskBranchName, deriveWorktreePath, trackPreviewWorktree } =
   await import("../../src/services/git-worktree.js");
 const { previewRemover } = await import("../../src/services/checkout-removal.js");
@@ -129,7 +130,7 @@ describe("worktree removal entry points release the checkout's browsers (#2725)"
       value: { baseRef: "HEAD", sha: null },
     });
 
-    const enqueued = await enqueueTask(app, task.id, { auto: false });
+    const enqueued = await claimTask(app, task.id);
     expect(enqueued.ok).toBe(true);
     await dispatchClaimedTask(app, task.id);
 

@@ -20,7 +20,6 @@ import {
   serializeAbandonedBranches,
   type AbandonedBranch,
 } from "../shared/abandoned-branches.js";
-import { enqueueTask } from "./task-claim.js";
 import { restartParts } from "./task-parts.js";
 import { recordTaskTransition } from "./task-state.js";
 
@@ -32,7 +31,7 @@ export type StartFreshOutcome =
  * new claim.
  *
  * Only a task that is actually WAITING for a host can be started fresh (a
- * `claimed` row with `resumeQueued` set and `retryHostId` naming the host it
+ * `ready` row with `resumeQueued` set and `retryHostId` naming the host it
  * waits for — its original worker's host). Anything else is refused: starting
  * a task that is running, or one whose branch is still where the worker left
  * it, would throw work away that nobody asked to abandon.
@@ -55,7 +54,7 @@ export async function startFreshTask(
     const [current] = tx.select().from(tasks).where(eq(tasks.id, taskId)).all();
     if (
       !current ||
-      current.status !== "claimed" ||
+      current.status !== "ready" ||
       !current.resumeQueued ||
       current.retryHostId === null
     ) {
@@ -73,7 +72,8 @@ export async function startFreshTask(
     }
     tx.update(tasks)
       .set({
-        status: "ready",
+        // It is a person starting it again, as a new task.
+        queuedAt: new Date(),
         resumeQueued: false,
         retryHostId: null,
         retryStrandedOnHost: false,
@@ -99,7 +99,7 @@ export async function startFreshTask(
         abandonedBranches:
           abandoned.length > 0 ? serializeAbandonedBranches(abandoned) : current.abandonedBranches,
       })
-      .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
+      .where(and(eq(tasks.id, taskId), eq(tasks.status, "ready")))
       .run();
     restartParts(tx, taskId);
     return {
@@ -117,35 +117,18 @@ export async function startFreshTask(
     };
   }
 
+  // Recorded for the activity feed: the operator needs to know where those
+  // commits are, and the branch's name to clear (or find) it there.
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,
-    from: "claimed",
+    from: "ready",
     to: "ready",
     via: "start-fresh",
-    // The host the preserved branch was abandoned on — the operator needs to
-    // know where those commits are — and the branch's NAME, because that is
-    // what a human needs to clear it (or to find it) on that host: nothing
-    // else keeps it, and the row moves on to a fresh branch.
     context: {
       abandonedHost: reset.abandonedHost,
       abandonedBranch: reset.abandonedBranch,
     },
   });
-
-  // Re-queue it as a NEW claim (the same path a manual claim takes): it
-  // joins the queue, and the dispatch sweep starts it when a slot is free.
-  const queued = await enqueueTask(app, taskId, { auto: false });
-  if (!queued.ok) {
-    app.log.warn(
-      { taskId, reason: queued.reason, detail: queued.detail },
-      "task start-fresh: could not re-queue the task as a new claim",
-    );
-    return {
-      ok: false,
-      reason: "not-waiting",
-      detail: queued.detail ?? "Could not re-queue the task as a new claim",
-    };
-  }
   return { ok: true };
 }

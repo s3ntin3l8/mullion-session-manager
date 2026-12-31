@@ -14,7 +14,7 @@ export async function retryTask(
   opts: { agent?: string | null; reviewAgent?: string | null } = {},
 ) {
   const { enqueueRetry } = await import("../../src/services/task-retry.js");
-  const { dispatchQueuedRetry } = await import("../../src/services/task-claim.js");
+  const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
   const queued = await enqueueRetry(app, taskId, opts);
   if (!queued.ok) return queued;
   return dispatchQueuedRetry(app, taskId);

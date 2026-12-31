@@ -1,8 +1,7 @@
-import { and, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { projects, sessions, tasks } from "../db/schema.js";
 import type { getDb } from "../db/client.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
-import type { RESUMABLE_TASK_STATUSES } from "./worktree-usage.js";
 
 // The project-* route modules (project-docker/-files/-git/-git-writes/
 // -github/-setup/-tooling) used to query `app.db` against the schema tables
@@ -11,7 +10,7 @@ import type { RESUMABLE_TASK_STATUSES } from "./worktree-usage.js";
 // query the route ran inline — same filters, same ordering, no new semantics.
 
 type Db = ReturnType<typeof getDb>;
-type ResumableStatuses = typeof RESUMABLE_TASK_STATUSES;
+type ResumableStatuses = readonly (typeof tasks.$inferSelect.status)[];
 
 export type ProjectRow = typeof projects.$inferSelect;
 export type SessionRow = typeof sessions.$inferSelect;
@@ -95,6 +94,14 @@ export function markActiveSessionExited(db: Db, sessionId: number): void {
 
 // --- worktree usage (project-git-writes.ts) --------------------------------
 
+/** A task in one of `statuses`, or one that waits to continue earlier work: its
+ * worktree and branch are still needed too. */
+export const holdsWorktree = (statuses: ResumableStatuses) =>
+  or(
+    inArray(tasks.status, [...statuses]),
+    and(inArray(tasks.status, ["ready", "backlog"]), eq(tasks.resumeQueued, true)),
+  );
+
 /** Id of a project task in one of `statuses` that claims `branchName`. */
 export function findTaskIdByBranch(
   db: Db,
@@ -109,7 +116,7 @@ export function findTaskIdByBranch(
       and(
         eq(tasks.projectId, projectId),
         eq(tasks.branchName, branchName),
-        inArray(tasks.status, statuses),
+        holdsWorktree(statuses),
       ),
     )
     .all();
@@ -125,7 +132,7 @@ export function listTaskWorktreeRefs(
   return db
     .select({ sessionId: tasks.sessionId, worktreePath: tasks.worktreePath })
     .from(tasks)
-    .where(and(eq(tasks.projectId, projectId), inArray(tasks.status, statuses)))
+    .where(and(eq(tasks.projectId, projectId), holdsWorktree(statuses)))
     .all();
 }
 

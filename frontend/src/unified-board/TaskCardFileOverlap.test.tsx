@@ -75,7 +75,12 @@ describe("a file-overlap hold (#4158)", () => {
   });
 
   it("shows a queued task's hold as a wait, not as a failed start", () => {
-    const queued = makeTask({ id: 1, status: "claimed", failureReason: REASON });
+    const queued = makeTask({
+      id: 1,
+      status: "ready",
+      queuedAt: "2026-01-01T00:00:00.000Z",
+      failureReason: REASON,
+    });
     tasks = [queued];
     render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
     expect(screen.getByText(REASON)).toBeInTheDocument();

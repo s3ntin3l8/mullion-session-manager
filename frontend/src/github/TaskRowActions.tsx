@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Task } from "../api/types.js";
 import { useOpenTask } from "../hooks/useOpenTask.js";
 import { useDashboardStore } from "../store/index.js";
-import { canClaim, canRetry } from "../taskActionRules.js";
+import { canClaim, canRetry, canUnclaim, isQueued } from "../taskActionRules.js";
 import { isFeatureHeld } from "../featureBuild.js";
 import { ConfirmButton } from "../ui/ConfirmButton.js";
 import {
@@ -86,7 +86,19 @@ function TaskRowButtons({
 
   switch (task.status) {
     case "ready":
-      if (isFeatureHeld(task)) return null;
+      if (canUnclaim(task)) {
+        return (
+          <IconButton
+            label="Back to Ready"
+            busy={running === "unclaim"}
+            disabled={waiting("unclaim")}
+            onClick={() => void run("unclaim", actions.unclaim)}
+          >
+            <UndoIcon size={14} />
+          </IconButton>
+        );
+      }
+      if (isFeatureHeld(task) || isQueued(task)) return null;
       return (
         <IconButton
           label={`Claim task${hint}`}
@@ -149,19 +161,6 @@ function TaskRowButtons({
             </ConfirmButton>
           )}
         </>
-      );
-    case "claimed":
-      // Queued, so normally session-less; one with a session has started.
-      if (task.sessionId != null && !task.retryHostId) return openSession(task.sessionId);
-      return (
-        <IconButton
-          label="Back to Ready"
-          busy={running === "unclaim"}
-          disabled={waiting("unclaim")}
-          onClick={() => void run("unclaim", actions.unclaim)}
-        >
-          <UndoIcon size={14} />
-        </IconButton>
       );
     case "in_progress":
       return task.sessionId != null ? openSession(task.sessionId) : null;

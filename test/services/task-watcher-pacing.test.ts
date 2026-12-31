@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import crypto from "node:crypto";
+import type { FastifyInstance } from "fastify";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import type * as HostCapacityModule from "../../src/services/host-capacity.js";
 import type * as HostLoadModule from "../../src/services/host-load.js";
@@ -46,10 +47,18 @@ vi.mock("../../src/services/host-capacity.js", async (importOriginal) => {
     ),
   };
 });
-vi.mock("../../src/services/task-dispatch.js", () => ({
-  dispatchQueuedTasks: vi.fn(async () => {}),
-  registerDispatchCleanup: vi.fn(),
+// The real sweep, with the start itself stubbed: no worktree, no PTY.
+const { start } = vi.hoisted(() => ({
+  start: async (app: FastifyInstance, id: number, opts: { onReserved(host: string): void }) => {
+    const { tasks } = await import("../../src/db/schema.js");
+    const { eq } = await import("drizzle-orm");
+    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, id)).run();
+    opts.onReserved("local");
+    return { ok: true };
+  },
 }));
+vi.mock("../../src/services/task-claim-dispatch.js", () => ({ dispatchClaimedTask: start }));
+vi.mock("../../src/services/task-claim-retry.js", () => ({ dispatchQueuedRetry: start }));
 vi.mock("../../src/plugins/task-watcher.js", async () => {
   const { default: fp } = await import("fastify-plugin");
   return { taskWatcherPlugin: fp(async () => {}) };
@@ -173,12 +182,12 @@ describe("auto-claim pacing (#4159)", () => {
 
     await runOneSweep();
 
-    expect(statuses(ready)).toEqual(["claimed", "claimed", "claimed", "ready"]);
+    expect(statuses(ready)).toEqual(["in_progress", "in_progress", "in_progress", "ready"]);
     expect(ready.map((id) => claimPacingReason(app, id))).toEqual([null, null, null, null]);
   });
 
   it.each([
-    [0.5, ["claimed", "claimed", "claimed"]],
+    [0.5, ["in_progress", "in_progress", "in_progress"]],
     [0.96, ["ready", "ready", "ready"]],
   ])(
     "in a container, ignores the load average with %s of the cores busy (#4563)",
@@ -216,7 +225,7 @@ describe("auto-claim pacing (#4159)", () => {
 
     await runOneSweep();
 
-    expect(statuses([...ready, queued])).toEqual(["ready", "claimed"]);
+    expect(statuses([...ready, queued])).toEqual(["ready", "in_progress"]);
   });
 
   it("claims nothing onto a loaded host, and resumes once the load drops", async () => {
@@ -231,7 +240,7 @@ describe("auto-claim pacing (#4159)", () => {
     load.perCore = 0.5;
     await vi.advanceTimersByTimeAsync(10_000);
 
-    expect(statuses(ready)).toEqual(["claimed", "claimed", "claimed"]);
+    expect(statuses(ready)).toEqual(["in_progress", "in_progress", "in_progress"]);
     expect(claimPacingReason(app, ready[0])).toBeNull();
   });
 
@@ -243,7 +252,7 @@ describe("auto-claim pacing (#4159)", () => {
     // Just past the first sweep (the watcher's initial delay), before the next.
     while (statuses(ready)[0] === "ready") await vi.advanceTimersByTimeAsync(100);
 
-    expect(statuses(ready)).toEqual(["claimed", "ready", "ready"]);
+    expect(statuses(ready)).toEqual(["in_progress", "ready", "ready"]);
     expect(claimPacingReason(app, ready[1])).toBe("claude quota at 85%");
   });
 
@@ -265,7 +274,7 @@ describe("auto-claim pacing (#4159)", () => {
     await runOneSweep();
 
     expect(statuses(ready)).toEqual(["ready", "ready"]);
-    expect(statuses([due, other])).toEqual(["claimed", "claimed"]);
+    expect(statuses([due, other])).toEqual(["in_progress", "in_progress"]);
     expect(claimPacingReason(app, ready[0])).toBe("2 claude tasks waiting on a rate limit");
   });
 
@@ -277,7 +286,7 @@ describe("auto-claim pacing (#4159)", () => {
 
     await runOneSweep();
 
-    expect(statuses(ready)).toEqual(["claimed"]);
+    expect(statuses(ready)).toEqual(["in_progress"]);
     expect(claimPacingReason(app, ready[0])).toBeNull();
   });
 

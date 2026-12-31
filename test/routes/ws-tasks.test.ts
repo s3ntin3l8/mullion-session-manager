@@ -104,7 +104,7 @@ describe("tasks WS route (/ws/tasks, #488)", () => {
     return { app, port: address.port };
   }
 
-  it("broadcasts a live event to every connected client when a task transitions via claim", async () => {
+  it("broadcasts a live event to every connected client when a task is claimed", async () => {
     const { app, port } = await buildAndListen();
     const cwd = createGitRepo();
     const project = await app.inject({
@@ -129,9 +129,6 @@ describe("tasks WS route (/ws/tasks, #488)", () => {
       method: "POST",
       url: `/api/tasks/${task.id}/claim`,
     });
-    // Task-claim queueing (rate-limit-storm fix) — claim now only enqueues
-    // (202), which is all this test needs: the "ready -> claimed"
-    // transition it's actually checking for fires from enqueueTask itself.
     expect(claimRes.statusCode).toBe(202);
 
     await waitUntil(() => messages1.length > 0 && messages2.length > 0);
@@ -140,9 +137,7 @@ describe("tasks WS route (/ws/tasks, #488)", () => {
       expect(messages[0]).toMatchObject({
         taskId: task.id,
         projectId,
-        kind: "transition",
-        from: "ready",
-        to: "claimed",
+        kind: "queue",
       });
       expect(typeof messages[0].ts).toBe("number");
     }

@@ -1,11 +1,12 @@
 // The one order of the queue, for auto-claim, dispatch and the board:
 //   1. "Do next", earliest mark first, each with the tasks it waits for ahead
 //      of it;
-//      A Ready or queued task of a marked epic ranks as marked at the epic's time;
-//   2. `Priority:` high, normal, low;
-//   3. the project's priority high, normal, low;
-//   4. tasks placed by hand, by `boardOrder`;
-//   5. the others by how many open tasks they unblock, `boardOrder`, id.
+//      A Ready task of a marked epic ranks as marked at the epic's time;
+//   2. work that continues earlier work;
+//   3. `Priority:` high, normal, low;
+//   4. the project's priority high, normal, low;
+//   5. tasks placed by hand, by `boardOrder`;
+//   6. the others by how many open tasks they unblock, `boardOrder`, id.
 // Pure: no database and no DOM.
 
 import { resolveTaskPriority, type TaskPriority } from "./task-priority.js";
@@ -30,6 +31,8 @@ export interface QueueTask {
   /** When it was marked "Do next" (epoch ms). */
   doNextAt: number | null;
   placedByHand: boolean;
+  /** It continues earlier work (a retry or a resume). */
+  resumeQueued?: boolean;
   /** Its project's priority; unset means normal. */
   projectPriority?: string | null;
   parentIssueNumber?: number | null;
@@ -43,6 +46,7 @@ export interface QueuePlace {
   rank: number;
   priority: TaskPriority;
   projectPriority: TaskPriority;
+  continued: boolean;
   /** The epic mark this one ranks with, as `epicKeyFor` names it. Null when it
    * ranks with no mark, or with a task's own. */
   doNextEpic: string | null;
@@ -66,10 +70,10 @@ export function epicKeyFor(repo: string, number: number): string {
   return `${repo}#${number}`.toLowerCase();
 }
 
-/** The mark a task ranks with: its own time, else its epic's while it is Ready or queued. */
+/** The mark a task ranks with: its own time, else its epic's while it is Ready. */
 function markOf(task: QueueTask): { at: number; epic: string | null } | null {
   if (task.doNextAt !== null) return { at: task.doNextAt, epic: null };
-  if (task.status !== "ready" && task.status !== "claimed") return null;
+  if (task.status !== "ready") return null;
   if (task.epicDoNextAt == null || !task.parentIssueRepo || task.parentIssueNumber == null) {
     return null;
   }
@@ -160,6 +164,7 @@ export function queueOrder(
         priority: resolveTaskPriority(task.body, (value) => onInvalidPriority?.(task.id, value)),
         projectPriority: projectPriorityOf(task.projectPriority),
         unblocks: waiters.get(task.id)?.size ?? 0,
+        continued: task.status === "ready" && task.resumeQueued === true,
       },
     ]),
   );
@@ -167,6 +172,7 @@ export function queueOrder(
     const x = entries.get(a.id)!;
     const y = entries.get(b.id)!;
     return (
+      Number(y.continued) - Number(x.continued) ||
       PRIORITY_RANK[x.priority] - PRIORITY_RANK[y.priority] ||
       PRIORITY_RANK[x.projectPriority] - PRIORITY_RANK[y.projectPriority] ||
       Number(b.placedByHand) - Number(a.placedByHand) ||
@@ -184,6 +190,7 @@ export function queueOrder(
       rank: places.size,
       priority: entry.priority,
       projectPriority: entry.projectPriority,
+      continued: entry.continued,
       doNextEpic,
       doNextFor,
       waitsInBacklog: null,
@@ -233,13 +240,18 @@ export function queueOrder(
 }
 
 /** Cards of one group can be ordered by hand among themselves. */
-export function groupRank(place: Pick<QueuePlace, "priority" | "projectPriority">): number {
-  return PRIORITY_RANK[place.priority] * 3 + PRIORITY_RANK[place.projectPriority];
+export function groupRank(
+  place: Pick<QueuePlace, "continued" | "priority" | "projectPriority">,
+): number {
+  const own = PRIORITY_RANK[place.priority] * 3 + PRIORITY_RANK[place.projectPriority];
+  return place.continued ? own : own + 9;
 }
 
 /** Why a card stays `side` the card it was dropped beyond. */
 function outsideNotice(own: QueuePlace, other: QueuePlace, side: "above" | "below"): string {
   if (other.doNextFor !== null) return `Priority: ${own.priority} stays below Do next tasks`;
+  if (other.continued !== own.continued)
+    return `Continued work stays ${side === "above" ? "above" : "below"} the other tasks`;
   if (other.priority !== own.priority) {
     return `Priority: ${own.priority} stays ${side} ${other.priority} tasks`;
   }

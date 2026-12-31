@@ -1,4 +1,4 @@
-// Issue #1997/#3194 — failing a still-`claimed` task, with the reason on the
+// Issue #1997/#3194 — failing a still-queued task, with the reason on the
 // row where the user and the board can see it.
 //
 // Split out of task-claim.ts (which is at its size ceiling): the queue's
@@ -11,14 +11,14 @@ import { recordTaskTransition } from "./task-state.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 
 /**
- * Fails a still-`claimed` task, with the reason on the row where the user and
- * the board can see it, and records the `claimed -> failed` transition. The
+ * Fails a still-queued task, with the reason on the row where the user and
+ * the board can see it, and records the `ready -> failed` transition. The
  * conditional write makes it a no-op when something else moved the row first.
  *
  * The transition record is what the activity feed and the issue sync hang
  * off — a bare status write reaches neither, so the failure would be
- * invisible in both. `dispatchQueuedRetry`'s own release() makes the same
- * `claimed -> failed` write and records it the same way.
+ * invisible in both. `dispatchQueuedRetry`'s own release() records its failure
+ * the same way.
  *
  * `extra` is written with the failure AND shown to the issue sync, so what it
  * syncs is the row as it now is. The dispatch-failure clock is always cleared:
@@ -57,13 +57,13 @@ export function failQueuedTask(
   const updated = app.db
     .update(tasks)
     .set(patch)
-    .where(and(eq(tasks.id, taskId), eq(tasks.status, "claimed")))
+    .where(and(eq(tasks.id, taskId), eq(tasks.status, "ready")))
     .run();
   if (updated.changes === 0) return false;
   recordTaskTransition(app, {
     taskId,
     projectId: project.id,
-    from: "claimed",
+    from: "ready",
     to: "failed",
     via: opts.via,
     context: { reason: opts.detail, hostId: opts.hostId, ...opts.context },
@@ -84,13 +84,13 @@ export function sendBackEditedProposal(
   const sent = app.db
     .update(tasks)
     .set({ status: "backlog", proposalState: "proposed", approvedBodySha: null, queuedAt: null })
-    .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed"), isNull(tasks.sessionId)))
+    .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready"), isNull(tasks.sessionId)))
     .run();
   if (sent.changes > 0) {
     recordTaskTransition(app, {
       taskId: task.id,
       projectId: task.projectId,
-      from: "claimed",
+      from: "ready",
       to: "backlog",
       via: "dispatch-proposal-edited",
     });

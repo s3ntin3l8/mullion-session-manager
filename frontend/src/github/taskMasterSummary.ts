@@ -1,3 +1,4 @@
+import { isQueued } from "../taskActionRules.js";
 import type { Task } from "../api/types.js";
 import { featureStopText } from "../featureBuild.js";
 import { supersededText } from "../unified-board/awaitingMerge.js";
@@ -10,12 +11,12 @@ import {
   needsHumanText,
 } from "../needsHuman.js";
 
-// There is no "waiting" status: a task is waiting when it is `claimed` and
+// There is no "waiting" status: a task is waiting when it is queued and
 // `failureReason` is set (dispatch held — host offline, parked), or when a
 // review's findings wait to reach its worker (#4327).
 function isWaiting(t: Task): boolean {
   if (t.status === "reviewing") return !!t.pendingReviewReturn;
-  return t.status === "claimed" && !!t.failureReason;
+  return isQueued(t) && !!t.failureReason;
 }
 
 /** The one status a task is listed under, or null when it is neither active nor
@@ -33,8 +34,8 @@ export type TaskBucket =
 export function taskBucket(t: Task): TaskBucket | null {
   if (t.archivedAt) return null;
   if (t.status === "failed") return "failed";
-  if (t.status === "ready") return "ready";
   if (isWaiting(t)) return "waiting";
+  if (t.status === "ready") return "ready";
   if (t.status === "reviewing")
     return t.approvalState === "awaiting-human" ? "awaitingApproval" : "reviewing";
   if (t.status === "claimed" || t.status === "in_progress") return "running";

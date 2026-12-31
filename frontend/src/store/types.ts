@@ -511,7 +511,7 @@ export interface TasksSlice {
   // status via refreshTasks()/the /ws/tasks channel for when it starts.
   claimTask: (
     id: number,
-    opts?: { agent?: string | null; reviewAgent?: string | null; beforeTaskId?: number | null },
+    opts?: { agent?: string | null; reviewAgent?: string | null },
   ) => Promise<Task | null>;
   // #4218 — the question claimTask is waiting on (claimPrerequisites.ts).
   claimPrompt: ClaimPrompt | null;

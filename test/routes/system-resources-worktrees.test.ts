@@ -130,7 +130,7 @@ describe("/api/storage/worktrees", () => {
           {
             projectId: repo,
             title: "a",
-            status: "in_progress",
+            status: "reviewing",
             worktreePath: "/tmp/wt-use-tasks/.wt/a",
           },
           {
@@ -138,6 +138,13 @@ describe("/api/storage/worktrees", () => {
             title: "b",
             status: "failed",
             worktreePath: "/tmp/wt-use-tasks/.wt/b",
+          },
+          {
+            projectId: repo,
+            title: "waiting retry",
+            status: "ready",
+            resumeQueued: true,
+            worktreePath: "/tmp/wt-use-tasks/.wt/r",
           },
           { projectId: repo, title: "c", status: "done", worktreePath: "/tmp/wt-use-tasks/.wt/c" },
           {
@@ -153,6 +160,7 @@ describe("/api/storage/worktrees", () => {
       const p = listed.find((x) => x.name === "tasks-repo")!;
       expect(inUse!(p, "/tmp/wt-use-tasks/.wt/a")).toBe(true);
       expect(inUse!(p, "/tmp/wt-use-tasks/.wt/b")).toBe(true);
+      expect(inUse!(p, "/tmp/wt-use-tasks/.wt/r")).toBe(true);
       expect(inUse!(p, "/tmp/wt-use-tasks/.wt/c")).toBe(false);
       expect(inUse!(p, "/tmp/wt-use-tasks/.wt/d")).toBe(true);
     });

@@ -145,9 +145,9 @@ describe("per-host task worker cap (#4016)", () => {
           issueNumber: 100 + i,
           title: `t${i}`,
           body,
-          status: "claimed",
-          boardOrder: i,
+          status: "ready",
           queuedAt: new Date(),
+          boardOrder: i,
         })
         .returning()
         .all();
@@ -181,7 +181,7 @@ describe("per-host task worker cap (#4016)", () => {
     await dispatchQueuedTasks(app);
     expect(row(app, first).workerHostId).toBe(a);
     const waiting = row(app, second);
-    expect(waiting.status).toBe("claimed");
+    expect(waiting.status).toBe("ready");
     expect(waiting.failureReason).toBe("Waiting for a free worker slot on host-a");
     expect(waiting.dispatchHeld).toBe(true);
     expect(waiting.dispatchFailingSince).toBeNull();
@@ -190,7 +190,7 @@ describe("per-host task worker cap (#4016)", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 7 * 60 * 60 * 1000 });
     await dispatchQueuedTasks(app);
     vi.useRealTimers();
-    expect(row(app, second).status).toBe("claimed");
+    expect(row(app, second).status).toBe("ready");
     expect(row(app, second).dispatchHeld).toBe(true);
 
     // The running task leaves in_progress: the slot frees, the next sweep starts the waiter.
@@ -220,7 +220,7 @@ describe("per-host task worker cap (#4016)", () => {
     await dispatchQueuedTasks(app);
 
     expect(row(app, first).workerHostId).toBe(a);
-    expect(row(app, second).status).toBe("claimed");
+    expect(row(app, second).status).toBe("ready");
     expect(row(app, second).failureReason).toBe("Waiting for a free worker slot on host-a");
     await app.close();
   });
@@ -247,7 +247,7 @@ describe("per-host task worker cap (#4016)", () => {
 
     await dispatchQueuedTasks(app);
 
-    expect(row(app, pinned).status).toBe("claimed");
+    expect(row(app, pinned).status).toBe("ready");
     expect(row(app, free).status).toBe("in_progress");
     expect(row(app, free).workerHostId).toBe(b);
     await app.close();
@@ -260,7 +260,7 @@ describe("per-host task worker cap (#4016)", () => {
 
     await dispatchQueuedTasks(app);
 
-    expect(ids.map((id) => row(app, id).status)).toEqual(["in_progress", "claimed", "claimed"]);
+    expect(ids.map((id) => row(app, id).status)).toEqual(["in_progress", "ready", "ready"]);
     expect(row(app, ids[0]).workerHostId).toBe(a);
     // Nothing was held for a host slot: the queue is simply behind the global cap.
     expect(row(app, ids[1]).dispatchHeld).toBe(false);
@@ -299,17 +299,17 @@ describe("per-host task worker cap (#4016)", () => {
         projectId: project.id,
         issueNumber: 2,
         title: "retry",
-        status: "claimed",
+        status: "ready",
+        queuedAt: new Date(),
         resumeQueued: true,
         branchName: "mullion/task-2-retry",
         worktreePath: "/srv/a/proj/.mullion-worktrees/x",
-        queuedAt: new Date(),
       })
       .returning()
       .all();
 
     await dispatchQueuedTasks(app);
-    expect(row(app, retry.id).status).toBe("claimed");
+    expect(row(app, retry.id).status).toBe("ready");
     expect(row(app, retry.id).failureReason).toBe("Waiting for a free worker slot on host-a");
     expect(row(app, retry.id).dispatchFailingSince).toBeNull();
 

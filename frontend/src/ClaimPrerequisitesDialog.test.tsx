@@ -191,7 +191,7 @@ describe("claim entry points", () => {
     )!;
     fireEvent.drop(column, drag);
     await userEvent.click(within(await dialog()).getByRole("button", { name: "Only #7" }));
-    await waitFor(() => expect(claim).toHaveBeenCalledWith(4, { beforeTaskId: null }));
+    await waitFor(() => expect(claim).toHaveBeenCalledWith(4, undefined));
   });
 });
 

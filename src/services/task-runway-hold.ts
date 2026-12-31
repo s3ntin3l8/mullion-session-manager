@@ -65,7 +65,7 @@ export function taskClaimTargets(
 /**
  * The first quarantined target of a task's command and model override, or null.
  *
- * Shared by `enqueueTask` and dispatch (`dispatchClaimedTask` /
+ * Shared by `claimTask` and dispatch (`dispatchClaimedTask` /
  * `dispatchQueuedRetry`) so claim and dispatch always evaluate identical
  * targets.
  */
@@ -81,9 +81,9 @@ export function resolveQuarantinedTaskTarget(
 }
 
 /**
- * Issue #4020 — the Runway quota gate of a `ready` or queued task. Returns a
- * "quota-held" outcome for a `ready` one whose agent is quarantined, and for a
- * queued one when that happened after it was queued (`since > queuedAt`), else
+ * Issue #4020 — the Runway quota gate of a queued task. Returns a "quota-held"
+ * outcome while its agent is quarantined, unless a person started it after that
+ * began (`since <= queuedAt`), else
  * null (it may start). A manual claim onto an already-quarantined agent keeps running.
  *
  * Clears any stale quota hold when the quarantine has lifted.
@@ -99,12 +99,11 @@ export function runwayQuotaHold(
   // while `heldBy.since` carries millisecond precision. Compare in whole
   // seconds so a manual claim within the same second as the quarantine is not
   // mistakenly treated as preceding it.
-  // A `ready` task is not queued at all: any quarantine holds it.
+  // A task no person started is held by any quarantine.
   const holds =
     heldBy !== null &&
-    (task.status === "ready" ||
+    (task.queuedAt === null ||
       (heldBy.since !== null &&
-        task.queuedAt !== null &&
         Math.floor(heldBy.since.getTime() / 1000) > Math.floor(task.queuedAt.getTime() / 1000)));
 
   if (holds) {
@@ -119,7 +118,7 @@ export function runwayQuotaHold(
           // the 6 h dispatch give-up clock.
           dispatchFailingSince: null,
         })
-        .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+        .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
         .run();
       if (written.changes > 0) {
         app.log.info({ taskId: task.id }, `task dispatch: ${detail} — holding the task`);
@@ -140,7 +139,7 @@ export function runwayQuotaHold(
     const cleared = app.db
       .update(tasks)
       .set({ failureReason: null, dispatchHeld: false, dispatchFailingSince: null })
-      .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
+      .where(and(eq(tasks.id, task.id), eq(tasks.status, "ready")))
       .run();
     if (cleared.changes > 0) {
       broadcastTaskEvent({

@@ -1,5 +1,5 @@
 // #667 — dependency-aware task claiming. Shared by task-watcher.ts's
-// autoClaimReadyTasks (the poll path) and routes/webhooks.ts (the push
+// the start sweep (the poll path) and routes/webhooks.ts (the push
 // path, both `issue_dependencies` deliveries and a blocker's own "closed"
 // event) so the two paths can't drift — the same reason upsertIssueTask /
 // syncClosedIssueToLocal are shared rather than duplicated per path.
@@ -90,7 +90,7 @@ export function dependencyGate(row: DependencyGateRow): DependencyGate {
 
 /**
  * Resolves and stores a task's current open blockers. Called lazily by
- * task-watcher.ts's autoClaimReadyTasks (only for a candidate it's actually
+ * task-dispatch.ts's sweep (only for a candidate it's actually
  * about to try) and eagerly by routes/webhooks.ts's `issue_dependencies`/
  * blocker-close pushes. On any failure: logs and returns WITHOUT touching
  * `blockedBy`/`blockedByCheckedAt`/`dependencyCount` — a prior "[]" stays
@@ -210,7 +210,7 @@ export async function refreshTaskBlockers(
     // that param's own doc comment for why: this column is shared with the
     // claim path's own 5-minute TTL, and stamping it here would silently
     // extend that path's freshness window too). It's the TTL
-    // task-watcher.ts's autoClaimReadyTasks uses to skip a re-check for up
+    // task-dispatch.ts's sweep uses to skip a re-check for up
     // to 5 minutes; stamping it on a result that might just be the
     // caller-supplied `expected` being transiently stale (per the comment
     // above — a real, observed GitHub-side eventual-consistency lag, not

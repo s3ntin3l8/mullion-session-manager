@@ -10,8 +10,6 @@ import { decideRetryHost } from "./task-retry-host.js";
 import { holdRetry } from "./task-retry-hold.js";
 import { failQueuedTask } from "./task-queue-fail.js";
 
-// Re-exported: task-dispatch.ts (the give-up) and task-retry.ts (the
-// no-branch refusal) call it through task-claim.ts's own surface.
 import { resolveBackend, type SessionBackend } from "./session-backend.js";
 import { HostRequestError } from "./remote-host-client.js";
 import { removeCheckoutIfClean } from "./checkout-removal.js";
@@ -28,7 +26,13 @@ import {
   type DispatchTaskOutcome,
 } from "./task-claim-types.js";
 import { holdForWorkerSlot } from "./task-worker-slots.js";
-import { hostLabel, hostWait, launchNeeds, startCheck } from "./task-start-check.js";
+import {
+  hostLabel,
+  hostWait,
+  isInStartQueue,
+  launchNeeds,
+  startCheck,
+} from "./task-start-check.js";
 import { createOverlapGate } from "./task-file-overlap.js";
 import { sendBackEditedProposal } from "./task-queue-fail.js";
 import { countSlots } from "./task-slot-usage.js";
@@ -58,13 +62,6 @@ import {
  * possible. A dirty worktree is the exception: `removeWorktreeIfClean` leaves
  * it on disk with the branch checked out, so `resumeTaskWorktree` adopts that
  * checkout as it stands (`reused`) instead of colliding with it.
- *
- * Goes straight from "failed" to "claimed", not through "ready" —
- * task-state.ts's table only allows `failed → ready`/`backlog`, but this
- * function IS the resolution of "then immediately re-claim it," the same
- * way `claimTask` itself resolves `ready → claimed` as one action rather
- * than requiring two round trips. A local-only reservation helper, not a
- * new table edge, since nothing else needs `failed → claimed` directly.
  *
  * Always human-initiated (there's no autonomous retry sweep), so unlike
  * `claimTask`'s `auto`/manual split, this never refuses on an unseedable
@@ -107,16 +104,17 @@ async function retryOnHost(
   if (!task) return { ok: false, reason: "not-found" };
   // Only a queued retry (enqueueRetry in task-retry.ts) is resumed here; a
   // fresh claim goes through dispatchClaimedTask.
-  if (task.status !== "claimed" || !task.resumeQueued || task.sessionId !== null) {
+  if (!task.resumeQueued || task.sessionId !== null) {
     return { ok: false, reason: "not-queued" };
   }
 
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-found" };
+  if (!isInStartQueue(app, task, project)) return { ok: false, reason: "not-queued" };
 
   const gate = hooks.fileOverlap ?? createOverlapGate(app);
   // #4567 — before any host, checkout or slot work, like a fresh claim's check.
-  const check = await startCheck(app, task, project, { overlap: gate, atStart: true });
+  const check = await startCheck(app, task, project, { overlap: gate, blockers: hooks.blockers });
   if (!check.ok) {
     const { wait } = check;
     if (wait.record === "edited") return sendBackEditedProposal(app, task);
@@ -162,7 +160,7 @@ async function retryOnHost(
     // The preserved branch lives on the original host, and it is not on
     // origin, so the retry cannot start anywhere else — and failing the task
     // would free nothing (the branch is still there, with its commits). The
-    // task stays `claimed` with the reason on it, and the next sweep looks
+    // task stays `ready` with the reason on it, and the next sweep looks
     // again. The 6h give-up does NOT apply here (task-dispatch.ts's
     // giveUpIfOverdue skips a waiting retry) — see the issue's scope.
     //
@@ -234,7 +232,7 @@ async function retryOnHost(
       // wait for, and the sweep must not keep a backoff for it.
       return { ok: false, reason: "not-queued" };
     }
-    // The row stays `claimed` and the next sweep tries the clone again, so
+    // The row stays `ready` and the next sweep tries the clone again, so
     // this is a WAIT, not a failure — the sweep gives up on it after 6h
     // (task-dispatch.ts), like every other placement wait.
     return { ok: false, reason: "checkout-failed", detail };
@@ -271,6 +269,7 @@ async function retryOnHost(
   const noBranch = "Task has no recorded branch to resume — nothing to retry";
   const reservation = await reserveStart(app, {
     task,
+    project,
     hostId: workerHostId,
     hooks,
     fileOverlap: gate,
@@ -318,7 +317,7 @@ async function retryOnHost(
   const roundReason = resumeSeed === null ? null : reservation.task.resumeRoundReason;
 
   // Mirrors claimTask's own release() — puts the reservation back rather
-  // than leaving a "claimed" row with nothing spawned behind it. Releases
+  // than leaving an "in_progress" row with nothing spawned behind it. Releases
   // to "failed", not "ready": a retry that couldn't even resume the
   // worktree is still the same failed task, safely retryable again.
   //

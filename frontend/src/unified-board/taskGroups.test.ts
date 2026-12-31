@@ -32,7 +32,6 @@ describe("taskGroup", () => {
     ["proposed", makeTask({ status: "backlog", proposalState: "proposed" })],
     ["backlog", makeTask({ status: "backlog" })],
     ["running", makeTask({ status: "in_progress" })],
-    ["queued", makeTask({ status: "claimed" })],
     [null, makeTask({ status: "failed" })],
     [null, makeTask({ status: "cancelled" })],
   ])("puts a task in %s", (group, task) => {

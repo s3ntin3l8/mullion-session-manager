@@ -145,26 +145,19 @@ export const tasksApi = {
       }),
     }),
 
-  // Task-claim queueing (rate-limit-storm fix) — claiming a ready task now
-  // unconditionally QUEUES it (status -> "claimed") and returns the task
-  // row, not a spawned Session. Dispatch (creating the worktree, spawning
-  // the agent) happens asynchronously once a concurrency slot is free —
-  // watch the task's own status via refreshTasks()/`/ws/tasks` rather than
-  // this response for when it actually starts.
-  // `beforeTaskId` queues the task directly before that queued one (the board's
-  // drop position); without it, or once that one started, it goes to the back.
+  // Claiming marks a ready task as started by a person and returns its row, not
+  // a spawned Session. The start sweep creates the worktree and the agent once a
+  // slot is free: watch the task's status via refreshTasks()/`/ws/tasks`.
   claimTask: (
     id: number,
     opts?: {
       agent?: string | null;
       reviewAgent?: string | null;
-      beforeTaskId?: number | null;
-      // #4218 — queued first, in run order.
+      // #4218 — claimed first, in run order.
       prerequisiteTaskIds?: number[];
     },
   ) =>
-    // `queueNotice`: why it did not land at `beforeTaskId`.
-    request<Task & { queueNotice?: string }>(`/api/tasks/${id}/claim`, {
+    request<Task>(`/api/tasks/${id}/claim`, {
       method: "POST",
       body: opts ? JSON.stringify(opts) : undefined,
     }),
