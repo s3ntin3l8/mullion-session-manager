@@ -823,7 +823,7 @@ describe("claimTask", () => {
           lastCheckedAt: null,
         });
 
-        const held = await claimAndDispatch(app, task.id, { auto: false });
+        const held = await claimAndDispatch(app, task.id);
 
         expect(held).toMatchObject({
           reason: "placement-held",
@@ -850,7 +850,7 @@ describe("claimTask", () => {
           lastCheckedAt: null,
         });
 
-        await expect(claimAndDispatch(app, task.id, { auto: false })).resolves.toMatchObject({
+        await expect(claimAndDispatch(app, task.id)).resolves.toMatchObject({
           ok: true,
         });
         await app.close();
