@@ -51,6 +51,7 @@ import { openEpicInSidebar } from "./lib/sidebarLinks.js";
 import { newUndoToken, offerUndo } from "./undoAction.js";
 import { StackedBoard } from "./unified-board/StackedBoard.js";
 import { dragAutoScroll } from "./unified-board/dragAutoScroll.js";
+import type { DropInto } from "./unified-board/TaskColumn.js";
 import { TaskActionBar } from "./unified-board/TaskActionBar.js";
 import { selectableIds } from "./unified-board/taskSelection.js";
 import { useTaskSelection } from "./unified-board/useTaskSelection.js";
@@ -419,10 +420,7 @@ export function UnifiedBoard({
   // TasksPanel.tsx — surfaced here verbatim rather than reimplemented.
   const [dragError, setDragError] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<number | null>(null);
-  const queue = useMemo(() => {
-    const autoClaimOff = new Set(projects.filter((p) => p.autoClaim === false).map((p) => p.id));
-    return queuePositions(tasks, undefined, autoClaimOff);
-  }, [tasks, projects]);
+  const queue = useMemo(() => queuePositions(tasks), [tasks]);
   const draggingTask =
     draggingId !== null ? (tasks.find((t) => t.id === draggingId) ?? null) : null;
 
@@ -437,6 +435,7 @@ export function UnifiedBoard({
     before: number | null,
     scope: typeof visibleTasks = visibleTasks,
     laneKey: string | null = null,
+    into?: DropInto,
   ) => {
     const dragged = tasks.find((t) => t.id === draggedId);
     if (!dragged) return;
@@ -464,6 +463,33 @@ export function UnifiedBoard({
     // Where the shown order is not the queue order a drop cannot reorder, and a
     // move to another column goes to the end of it.
     const outOfOrder = sorted || unblockSort !== undefined;
+    // Not queued into Queue: placed where it was dropped, then claimed. A claim
+    // has no undo, so the move offers none.
+    if (into === "claim") {
+      const { placeTask, claimTask } = useDashboardStore.getState();
+      const target = outOfOrder ? {} : dropNeighbour(scope, draggedId, columnId, before);
+      const place = Object.keys(target).length
+        ? placeTask(draggedId, target)
+        : Promise.resolve(null);
+      void place
+        .then((notice) => {
+          setDragError(notice);
+          return claimTask(draggedId);
+        })
+        .catch(fail("Failed to claim task"));
+      return;
+    }
+    if (into === "unclaim") {
+      const token = newUndoToken();
+      useDashboardStore
+        .getState()
+        .unclaimTask(draggedId, token)
+        .then(
+          () => offerUndo(token, `Unclaimed "${dragged.title}"`),
+          fail("Failed to unclaim task"),
+        );
+      return;
+    }
     if (outOfOrder && action === "reorder") {
       setDragError(
         sorted
@@ -801,8 +827,8 @@ export function UnifiedBoard({
                       draggingId={draggingId}
                       onOpen={(task) => openTask(task.id)}
                       onOpenSession={onOpenSession}
-                      onDrop={(draggedId, before, group) =>
-                        applyDrop(draggedId, section.id, before, group)
+                      onDrop={(draggedId, before, group, into) =>
+                        applyDrop(draggedId, section.id, before, group, null, into)
                       }
                       selectionSeq={selectionSeq}
                       forceOpenGroups={forceOpenGroups}
@@ -897,13 +923,14 @@ export function UnifiedBoard({
                               onOpenSession={onOpenSession}
                               selectionSeq={selectionSeq}
                               forceOpenGroups={forceOpenGroups}
-                              onDrop={(draggedId, before, group) =>
+                              onDrop={(draggedId, before, group, into) =>
                                 applyDrop(
                                   draggedId,
                                   column.id,
                                   before,
                                   group ?? lane.tasks,
                                   grouped ? lane.key : null,
+                                  into,
                                 )
                               }
                               onDragBegin={setDraggingId}

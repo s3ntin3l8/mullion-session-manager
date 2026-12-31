@@ -61,6 +61,8 @@ export const createProjectsSlice: StateCreator<DashboardState, [], [], ProjectsS
     void get()
       .refreshProjects()
       .catch(() => {});
+    // Whether a task is in the queue depends on it.
+    if (patch.autoClaim !== undefined) void get().refreshTasks();
     return project;
   },
 

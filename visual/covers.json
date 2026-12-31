@@ -438,6 +438,12 @@
     "frontend/src/unified-board/taskGroups.ts",
     "frontend/src/unified-board/TaskColumn.tsx"
   ],
+  "tasks-one-queue": [
+    "frontend/src/unified-board/TaskGroupHeading.tsx",
+    "frontend/src/unified-board/taskGroups.ts",
+    "frontend/src/unified-board/TaskColumn.tsx",
+    "frontend/src/unified-board/TaskQueueMarks.tsx"
+  ],
   "tasks-groups-phone": [
     "frontend/src/unified-board/TaskGroupHeading.tsx",
     "frontend/src/unified-board/taskGroups.ts",

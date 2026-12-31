@@ -116,7 +116,7 @@ describe("settings refetch (#4376)", () => {
     return sockets[0];
   }
 
-  it("takes the new value on a settings frame and leaves the tasks alone", async () => {
+  it("takes the new value on a settings frame and reads the tasks again", async () => {
     const socket = connect();
     server = settingsWith(false);
     socket.frame("settings");
@@ -124,7 +124,7 @@ describe("settings refetch (#4376)", () => {
     await vi.advanceTimersByTimeAsync(300);
     expect(state().settings.taskMaster.autoClaimPaused).toBe(false);
     expect(reads).toBe(1);
-    expect(taskReads).toBe(0);
+    expect(taskReads).toBe(1);
     expect(patches).toEqual([]);
   });
 

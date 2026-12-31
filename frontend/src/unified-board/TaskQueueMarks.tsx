@@ -4,7 +4,7 @@ import { resolveTaskPriority } from "../../../src/shared/task-priority.js";
 import type { Task } from "../api/index.js";
 import { describeError } from "../lib/describeError.js";
 import { useDashboardStore } from "../store/index.js";
-import { canDoNext } from "../taskActionRules.js";
+import { canClaim, canDoNext, canUnclaim } from "../taskActionRules.js";
 import { KebabMenu } from "../ui/KebabMenu.js";
 import { openEpicInSidebar } from "../lib/sidebarLinks.js";
 import { epicOfMark } from "../taskActionRules.js";
@@ -16,11 +16,35 @@ const showError = (err: unknown) => {
   useDashboardStore.getState().pushToast({ kind: "error", message: describeError(err) });
 };
 
-export function TaskCardMenu({ task }: { task: Task }) {
+const claim = (id: number) => {
+  useDashboardStore.getState().claimTask(id).catch(showError);
+};
+const unclaim = (id: number) => {
+  useDashboardStore.getState().unclaimTask(id).catch(showError);
+};
+
+export function TaskCardMenu({
+  task,
+  taskMasterEnabled,
+}: {
+  task: Task;
+  taskMasterEnabled: boolean;
+}) {
   const marked = task.doNextAt !== null && task.doNextAt !== undefined;
   // Marked through its epic only: removed there, not on the card (#4490).
   const fromEpic = epicOfMark(task);
-  if (!marked && !canDoNext(task)) return null;
+  // The menu's form of a drag between Queue and Not queued.
+  const queueItems = [
+    // Continued work is in Queue already, without a `queuedAt`.
+    ...(!task.resumeQueued && canClaim(task, taskMasterEnabled)
+      ? [{ key: "claim", label: "Claim", onClick: () => claim(task.id) }]
+      : []),
+    ...(canUnclaim(task)
+      ? [{ key: "unclaim", label: "Unclaim", onClick: () => unclaim(task.id) }]
+      : []),
+  ];
+  const doNext = marked || canDoNext(task);
+  if (!doNext && queueItems.length === 0) return null;
   const toggle = () => {
     if (marked) {
       useDashboardStore.getState().setDoNext(task.id, false).catch(showError);
@@ -48,7 +72,7 @@ export function TaskCardMenu({ task }: { task: Task }) {
         triggerClassName="kebab-trigger-btn task-card-menu-btn"
         menuPlacement="auto"
         sheet={{ title: task.title, closeLabel: "Close task actions" }}
-        items={[item]}
+        items={doNext ? [...queueItems, item] : queueItems}
       />
     </span>
   );
@@ -71,6 +95,11 @@ export function TaskQueueBadges({ task }: { task: Task }) {
   );
   return (
     <>
+      {task.status === "ready" && task.resumeQueued && (
+        <span className="task-card-donext" title="Continues earlier work">
+          Continues
+        </span>
+      )}
       {marked && <span className="task-card-donext">Do next</span>}
       {fromEpic !== null && (
         <span className="task-card-donext" title={`Epic #${fromEpic} is marked Do next`}>

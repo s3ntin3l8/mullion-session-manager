@@ -1,3 +1,4 @@
+import { useDashboardStore } from "../store/index.js";
 import { ChevronDownIcon, ChevronRightIcon } from "../ui/icons.js";
 import type { TaskGroupDef } from "./taskGroups.js";
 
@@ -16,6 +17,7 @@ export function TaskGroupHeading({
   locked: boolean;
   onToggle: () => void;
 }) {
+  const paused = useDashboardStore((s) => s.settings?.taskMaster?.autoClaimPaused === true);
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
     <div className="kanban-column-subhead task-group-heading" data-group={def.id}>
@@ -29,6 +31,7 @@ export function TaskGroupHeading({
         {!locked && <Chevron size={12} aria-hidden="true" />}
         <span className="task-group-title">{def.title}</span>{" "}
         <span className="kanban-column-count">{count}</span>
+        {def.id === "queue" && paused && <span className="task-slots-paused"> Paused</span>}
       </button>
     </div>
   );
