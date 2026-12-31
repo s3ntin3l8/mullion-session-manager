@@ -186,16 +186,18 @@ const agyCatalog = createModelCatalog({
 });
 
 // `grok models` prints its models as `  * id (default)` and `  - id` rows, below
-// lines about the login and the default model. Signed out it still exits 0 and
-// lists only a placeholder named `default`, which is no model to offer.
+// lines about the login and the default model. `default` is its Auto router.
+// Signed out it still exits 0 and lists only a placeholder of that name.
 const grokCatalog = createModelCatalog({
   file: "grok",
   args: ["models"],
   cacheEmpty: false,
-  parse: (stdout) =>
-    [...stdout.matchAll(/^\s+[*-]\s+(\S+)/gm)]
+  parse: (stdout) => {
+    const ids = [...stdout.matchAll(/^\s+[*-]\s+(\S+)/gm)]
       .map((row) => row[1])
-      .filter((id) => id !== "default" && validateCliModel(id)),
+      .filter((id) => validateCliModel(id));
+    return ids.length === 1 && ids[0] === "default" ? [] : ids;
+  },
 });
 
 // `codex debug models` prints JSON: { models: [{ slug, visibility, priority }] }.

@@ -115,6 +115,13 @@ export const MODEL_CATALOG_FETCHERS: Record<FetchedModelCli, () => Promise<strin
   grok: api.listGrokModels,
 };
 
+// Grok calls its Auto router `default`, which reads as "no choice" in a picker.
+export function toModelOptions(cli: ModelCli, models: string[]): ModelOption[] {
+  return models.map((value) =>
+    cli === "grok" && value === "default" ? { value, label: "Auto" } : { value },
+  );
+}
+
 // Per-CLI options for the command palette's picker, where the target CLI can
 // change after mount (the user highlights a different launcher). Unlike
 // useCatalog above, this keys its fetch on `cli` itself, so switching
@@ -165,5 +172,5 @@ export function useModelOptions(cli: ModelCli): {
     const options = models.length > 0 ? models.map((value) => ({ value })) : CODEX_FALLBACK_MODELS;
     return { options, status, allowCustom: true };
   }
-  return { options: models.map((value) => ({ value })), status, allowCustom: cli !== "opencode" };
+  return { options: toModelOptions(cli, models), status, allowCustom: cli !== "opencode" };
 }

@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { commandHasModelFlag, commandModelCli, MODEL_CATALOG_FETCHERS } from "./modelCatalogs.js";
+import {
+  commandHasModelFlag,
+  commandModelCli,
+  MODEL_CATALOG_FETCHERS,
+  toModelOptions,
+} from "./modelCatalogs.js";
 import { jsonResponse } from "../test/jsonResponse.js";
 
 describe("commandModelCli", () => {
@@ -80,5 +85,15 @@ describe("MODEL_CATALOG_FETCHERS", () => {
       "/api/opencode/models",
       "/api/grok/models",
     ]);
+  });
+});
+
+describe("toModelOptions", () => {
+  it("labels grok's default entry \"Auto\", and no other CLI's", () => {
+    expect(toModelOptions("grok", ["default", "grok-4.7"])).toEqual([
+      { value: "default", label: "Auto" },
+      { value: "grok-4.7" },
+    ]);
+    expect(toModelOptions("codex", ["default"])).toEqual([{ value: "default" }]);
   });
 });

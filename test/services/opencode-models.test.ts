@@ -177,9 +177,9 @@ describe("listAgyModels (format drift)", () => {
   });
 });
 
-// Verbatim from grok 2.0.31, in an isolated home.
+// The shape grok 2.0.31 prints; the signed-out sample is verbatim.
 const GROK_OUTPUT =
-  "Model 'fake' is using its own API key.\n\nDefault model: fake\n\nAvailable models:\n  * fake (default)\n  - second\n";
+  "Default model: default\n\nAvailable models:\n  * default (default)\n  - second\n";
 const GROK_SIGNED_OUT =
   "You are not authenticated.\n\nDefault model: default\n\nAvailable models:\n  * default (default)\n";
 
@@ -192,7 +192,7 @@ describe("listGrokModels", () => {
       .mockResolvedValueOnce({ stdout: GROK_SIGNED_OUT, stderr: "" })
       .mockResolvedValueOnce({ stdout: GROK_OUTPUT, stderr: "" });
     expect(await listGrokModels({ exec })).toEqual([]);
-    expect(await listGrokModels({ exec })).toEqual(["fake", "second"]);
+    expect(await listGrokModels({ exec })).toEqual(["default", "second"]);
     expect(exec).toHaveBeenCalledWith("grok", ["models"], expect.anything());
   });
 });
