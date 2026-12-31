@@ -82,9 +82,9 @@ export function VoiceMicButton({ voice, variant }: VoiceMicButtonProps) {
         title={
           disabled
             ? "Dictation needs an https:// origin"
-            : listening
-              ? "Listening… release or tap again to insert"
-              : "Hold or tap to dictate"
+            : phase === "idle"
+              ? "Hold or tap to dictate"
+              : VOICE_CARD_HEAD[phase][1] || VOICE_CARD_HEAD[phase][0]
         }
         aria-label={listening ? "Stop dictation" : "Start dictation"}
         aria-pressed={listening}
@@ -105,9 +105,10 @@ export function VoiceMicButton({ voice, variant }: VoiceMicButtonProps) {
           <div className="terminal-voice-card-text">
             <div>
               {finalText}{" "}
-              <em aria-live="polite">
-                {interimText || (!finalText && phase !== "stopping" && "Say something…")}
-              </em>
+              {/* Only this is live: the final text would be read out whole again on
+                  every phrase. */}
+              <em aria-live="polite">{interimText}</em>
+              {!finalText && !interimText && phase !== "stopping" && <em>Say something…</em>}
             </div>
           </div>
         </div>

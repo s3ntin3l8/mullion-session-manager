@@ -35,7 +35,7 @@ const ERROR_DISPLAY_MS = 4_000;
 // finalize() runs — there is no other path back to "idle". If onEnd never
 // fires (a browser bug, or the recognizer wedging after stop()/abort()),
 // nothing else in this hook would ever recover, leaving the mic
-// permanently in its "stopping"/pulsing-red state. Same class of hazard as
+// permanently in its "stopping" state. Same class of hazard as
 // pushClient.ts's SERVICE_WORKER_READY_TIMEOUT_MS ("has no built-in
 // timeout — if registration failed, the promise never settles, and the
 // toggle would stay stuck 'busy' forever"); this is that same fix applied
