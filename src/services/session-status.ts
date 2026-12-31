@@ -389,9 +389,10 @@ export function deriveSessionStatus({
   if (info.lastTurnEndedAt !== null && outstandingBackgroundTasks === 0) {
     return make("finished");
   }
-  // Issue #4197 — a `silence` confirmed while a tool call is running is not
-  // the agent waiting on anyone. Every other byte signal still is.
-  if (info.attention && !(info.toolInFlight && info.attentionKind === "silence")) {
+  // Issue #4197 — a `silence` confirmed while a tool call or a background task
+  // is running is not the agent waiting on anyone. Every other byte signal still is.
+  const busy = info.toolInFlight !== null || outstandingBackgroundTasks > 0;
+  if (info.attention && !(busy && info.attentionKind === "silence")) {
     // Byte-heuristic attention (bell/notification/titleIdle/altScreenExit/
     // silence) reaching here means none of the hook-confirmed states above
     // applied — either a genuinely hookless session, or (rarely) a stale

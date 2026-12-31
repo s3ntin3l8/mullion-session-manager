@@ -113,7 +113,16 @@ function resolveWorktreePath(segment, worktree, baseCwd, seenCd) {
   return base ? path.resolve(base, worktree) : worktree;
 }
 
+// Notifications that report something already settled: nobody has to act on them.
+const INFORMATIONAL_NOTIFICATIONS = new Set([
+  "auth_success",
+  "elicitation_complete",
+  "elicitation_response",
+  "quota_auto_resume_fired",
+]);
+
 export function mapClaudeCodeNotification(payload, title = "Claude Code") {
+  if (INFORMATIONAL_NOTIFICATIONS.has(payload?.notification_type)) return null;
   if (payload?.notification_type === "idle_prompt") {
     // `source` marks this as the idle fallback, not a real Stop: after a
     // StopFailure it must not end the turn a second time (hook-handlers.ts).

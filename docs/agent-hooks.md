@@ -494,6 +494,11 @@ exactly which wire-protocol `kind`s this
 adapter can produce (also surfaced to the frontend via `GET /api/agents`, so
 the UI never offers a status legend entry an agent can't reach).
 
+**Informational notifications are dropped.** `auth_success`,
+`elicitation_complete`, `elicitation_response` and `quota_auto_resume_fired`
+report something already settled, so they raise no attention. Any other type,
+an unknown one included, does.
+
 **`idle_prompt` is the fallback turn end.** A `Notification` with
 `notification_type: "idle_prompt"` maps to `progress: done` marked
 `source: "idle_prompt"`, not to a `notification`. When a turn's `Stop` never

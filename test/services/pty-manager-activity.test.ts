@@ -410,6 +410,26 @@ describe("PtyManager", () => {
       expect(session.toInfo().attention).toBe(true);
     });
 
+    it("raises no silence after a reported turn end, even once a draft clears it, until the next turn", async () => {
+      const session: ClaudeSession = await spawnSession(manager, { command: "claude" });
+      const lastOutput = emitStreak();
+      const task = { id: "t1", type: "shell", status: "running", description: "make test" };
+      session.emitHookEvent({ kind: "progress", phase: "done", backgroundTasks: [task] });
+      const status = () => deriveSessionStatus({ dbStatus: "active", info: session.toInfo() });
+
+      vi.setSystemTime(lastOutput + 70_000);
+      session.tick();
+      expect(status()).toMatchObject({ status: "background", detail: "1 task" });
+      session.write("y");
+      session.tick();
+      expect(session.toInfo().attention).toBe(false);
+      expect(status().status).toBe("background");
+
+      session.emitHookEvent({ kind: "turn_start" });
+      session.tick();
+      expect(session.toInfo().attentionKind).toBe("silence");
+    });
+
     // Issue #4197 — a tool call that prints nothing for minutes is work, not a
     // session waiting for input. Driven through the hook ingest and tick().
     async function runSilentToolCall(end: (session: ClaudeSession) => void) {
