@@ -85,6 +85,26 @@ describe("proxyToRemoteAttach (issue #26, Hermes review PR #34)", () => {
     expect(upstream.sendSpy).toHaveBeenCalledWith(Buffer.from("hello"), { binary: true });
   });
 
+  // Issue #1117 — the microphone ends on the primary, queued frames included.
+  it("never forwards a microphone frame to the agent host", () => {
+    const browserSocket = new MockSocket();
+    browserSocket.readyState = MockSocket.OPEN;
+    const upstream = new MockSocket();
+    openAttachMock.mockReturnValue(upstream);
+    proxyToRemoteAttach(fakeApp(), browserSocket as unknown as WebSocket, "remote-host", OPTS);
+    const say = (message: object) =>
+      browserSocket.emit("message", Buffer.from(JSON.stringify(message)), false);
+
+    say({ type: "microphone-share", on: true });
+    upstream.open();
+    say({ type: "microphone-audio", b64: "AAAA" });
+    say({ type: "resize", cols: 90, rows: 30 });
+
+    expect(upstream.sendSpy.mock.calls.map(([data]) => String(data))).toEqual([
+      JSON.stringify({ type: "resize", cols: 90, rows: 30 }),
+    ]);
+  });
+
   it("closes a still-connecting upstream when the browser closes first, instead of leaking it", () => {
     const browserSocket = new MockSocket();
     browserSocket.readyState = MockSocket.OPEN;

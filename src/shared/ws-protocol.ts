@@ -113,8 +113,26 @@ export interface ResyncRequestMessage {
   type: "resync-request";
 }
 
+// Issue #1117 — the browser's microphone, for the recorder a session's CLI
+// starts (services/microphone.ts). Browser->primary only, never forwarded to a
+// remote host: sharing on or off, then base64 audio (16 kHz, 16 bit, mono).
+export type MicrophoneBrowserMessage =
+  { type: "microphone-share"; on: boolean } | { type: "microphone-audio"; b64: string };
+
+// Primary->browser. "wanted": a CLI tried to record and nobody is sharing.
+export interface MicrophoneStateMessage {
+  type: "microphone";
+  state: "idle" | "recording" | "wanted";
+}
+
 export type TerminalWSMessage =
-  ResizeMessage | ExitedMessage | GeometryMessage | ResyncMessage | ResyncRequestMessage;
+  | ResizeMessage
+  | ExitedMessage
+  | GeometryMessage
+  | ResyncMessage
+  | ResyncRequestMessage
+  | MicrophoneBrowserMessage
+  | MicrophoneStateMessage;
 
 // ---------------------------------------------------------------------------
 // services/github-ws-broadcast.ts — GitHubWSEvent

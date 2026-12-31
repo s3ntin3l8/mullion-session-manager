@@ -159,6 +159,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
       // shell/TUI, and free on macOS (1Password uses Cmd+Shift+Space
       // there). Now user-rebindable in Settings -> Terminal.
       hotkey: "Ctrl+Shift+Space",
+      hostMicrophone: false,
     },
   },
   sidebarDensity: "comfortable",

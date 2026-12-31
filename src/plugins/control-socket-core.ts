@@ -6,7 +6,7 @@ import {
   CONTROL_SOCKET_VIA_HEADER,
   CONTROL_SOCKET_VIA_TOKEN,
 } from "../services/internal-request.js";
-import type { SocketChannel } from "../services/socket-channel.js";
+import { SocketChannel } from "../services/socket-channel.js";
 
 /** Max open sessions.attach / events.subscribe streams per connection. */
 export const MAX_OPEN_CHANNELS = 16;
@@ -116,7 +116,7 @@ export interface OpSpec {
 
 /** Streaming ops need a socket to write their frames to; only a connection with
  * none (a test sink) lacks one now that a relay carries its pair (#2125). */
-export const STREAM_UNAVAILABLE: ReplyPayload = {
+const STREAM_UNAVAILABLE: ReplyPayload = {
   ok: false,
   status: 501,
   error: "not-available-over-relay: streaming ops need a local control-socket connection",
@@ -133,15 +133,34 @@ export function requireChannel(
   return channel ?? null;
 }
 
-/** Why a new stream cannot be opened on `conn` under `id`, or null if it can. */
-export function streamSlotError(conn: ConnectionState, id: number): ReplyPayload | null {
-  if (conn.openChannels.has(id)) {
-    return { ok: false, status: 400, error: "a stream is already open for this id" };
-  }
-  if (conn.openChannels.size >= MAX_OPEN_CHANNELS) {
-    return { ok: false, status: 429, error: "too many open streams on this connection" };
-  }
+/** A channel for a new stream on `conn` under `id`, or replies why there
+ * cannot be one and returns null. It counts once trackStreamChannel has it. */
+export function newStreamChannel(
+  conn: ConnectionState,
+  id: number,
+  reply: (payload: ReplyPayload) => void,
+): SocketChannel | null {
+  if (conn.socket === null) reply(STREAM_UNAVAILABLE);
+  else if (conn.openChannels.has(id)) {
+    reply({ ok: false, status: 400, error: "a stream is already open for this id" });
+  } else if (conn.openChannels.size >= MAX_OPEN_CHANNELS) {
+    reply({ ok: false, status: 429, error: "too many open streams on this connection" });
+  } else return new SocketChannel(conn.socket, id);
   return null;
+}
+
+/** Records an open stream on `conn` until it closes. A stream can end with no
+ * detach op at all (proxyToRemoteAttach closes it on an upstream failure), and
+ * a dead entry would refuse this `id` forever. */
+export function trackStreamChannel(
+  conn: ConnectionState,
+  id: number,
+  channel: SocketChannel,
+): void {
+  conn.openChannels.set(id, channel);
+  channel.on("close", () => {
+    conn.openChannels.delete(id);
+  });
 }
 
 function safeJsonParse(payload: string): unknown {

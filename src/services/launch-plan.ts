@@ -26,6 +26,8 @@ import path from "node:path";
 import { buildGitConfigEnv, buildSessionEnv, foldWindowsPathEnv } from "./session-env.js";
 import type { SessionGithubMode } from "./session-github-token.js";
 import { githubCredentialHelperCommand, githubWrapperBinDir } from "./session-github-helper.js";
+import { HOST_MICROPHONE_ENV_KEY } from "./session-env-keys.js";
+import { resolveHooksDir } from "./hook-adapters/shared.js";
 import { ensureWindowsGhLauncher } from "./windows-gh-launcher.js";
 import type { GitIdentity } from "./git-env.js";
 import { applyShellIntegrationEnv } from "./shell-integration.js";
@@ -345,6 +347,11 @@ export interface LaunchPlan {
   hookEmits: readonly HookMessageKind[];
 }
 
+/** Puts `dir` first on the session's PATH. */
+function prependPath(env: NodeJS.ProcessEnv, dir: string): void {
+  env.PATH = [dir, env.PATH ?? ""].filter((entry) => entry !== "").join(path.delimiter);
+}
+
 /**
  * Composes the argv/env for a session's dtach master launch — originally
  * everything `Session.bootstrapMaster()` (pty-manager.ts) used to compute
@@ -416,9 +423,12 @@ export function buildLaunchPlan(session: LaunchPlanSession): LaunchPlan {
       ensureWindowsGhLauncher(wrapperDir);
       sessionEnv.MULLION_GH_BASH = shell;
     }
-    sessionEnv.PATH = [wrapperDir, sessionEnv.PATH ?? ""]
-      .filter((entry) => entry !== "")
-      .join(path.delimiter);
+    prependPath(sessionEnv, wrapperDir);
+  }
+  // Issue #1117 — the `arecord`/`pw-record` stand-in that records from the
+  // browser (terminal.voice.hostMicrophone, resolved by the primary).
+  if (session.env[HOST_MICROPHONE_ENV_KEY] && process.platform === "linux") {
+    prependPath(sessionEnv, path.join(resolveHooksDir(), "mic-bin"));
   }
   // Issue: sidebar worktree display — injects the OSC 7 shell-integration
   // hook (ZDOTDIR shim for zsh, PROMPT_COMMAND for bash) so this session's

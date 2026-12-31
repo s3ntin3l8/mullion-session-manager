@@ -2,7 +2,6 @@
  * Event-stream ops from the control-socket `OPS` table (move-only slice, issue #3889).
  */
 import { attachAggregatedEventsSocket, attachLocalEventsSocket } from "../routes/events.js";
-import { SocketChannel } from "../services/socket-channel.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 import {
   sessionRowIsActive,
@@ -12,12 +11,12 @@ import {
 } from "../services/control-session-authority.js";
 import type { OpSpec } from "./control-socket-core.js";
 import {
-  STREAM_UNAVAILABLE,
   buildQueryUrl,
+  newStreamChannel,
   owned,
   requireChannel,
   routeOp,
-  streamSlotError,
+  trackStreamChannel,
 } from "./control-socket-core.js";
 import { childHostId } from "./control-socket-support.js";
 
@@ -36,16 +35,8 @@ export const eventOps: Record<string, OpSpec> = {
   "events.subscribe": {
     scopes: ["full", "session"],
     handler: ({ app, conn, id, body, reply }) => {
-      if (conn.socket === null) {
-        reply(STREAM_UNAVAILABLE);
-        return;
-      }
-      const slotError = streamSlotError(conn, id);
-      if (slotError) {
-        reply(slotError);
-        return;
-      }
-      const channel = new SocketChannel(conn.socket, id);
+      const channel = newStreamChannel(conn, id, reply);
+      if (!channel) return;
       if (conn.scope === "session") {
         // Always a LOCAL session — a session-scoped connection's pin can
         // only ever resolve against this process's own PtyManager (see
@@ -82,10 +73,7 @@ export const eventOps: Record<string, OpSpec> = {
       } else {
         attachAggregatedEventsSocket(app, channel);
       }
-      conn.openChannels.set(id, channel);
-      channel.on("close", () => {
-        conn.openChannels.delete(id);
-      });
+      trackStreamChannel(conn, id, channel);
       reply({ ok: true, status: 200 });
     },
   },

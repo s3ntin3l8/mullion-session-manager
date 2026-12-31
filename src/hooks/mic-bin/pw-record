@@ -1,0 +1,3 @@
+#!/bin/sh
+# agy prefers `pw-record`; the same recorder under that name (see ./arecord).
+exec sh "$(dirname -- "$0")/arecord" "$@"

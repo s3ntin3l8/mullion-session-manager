@@ -63,7 +63,7 @@ import {
 import type { BrowserTarget } from "./browser-manager.js";
 import { resolveSessionBrowserTarget } from "./browser-target.js";
 import { requiredLaunchOptions, type LaunchFields } from "./launch-requirements.js";
-import { resolveCreateSessionEnv } from "./session-env-keys.js";
+import { HOST_MICROPHONE_ENV_KEY, resolveCreateSessionEnv } from "./session-env-keys.js";
 import { MAX_SESSION_ENV_ENTRIES, MAX_SESSION_ENV_VALUE_LENGTH } from "./session-limits.js";
 import {
   readProjectBriefing,
@@ -1009,7 +1009,10 @@ async function resolveSpawnInputs(
     signCommits: taskMasterSettings.signCommits,
     mcpServers: Object.keys(enabledMcpServers).length > 0 ? enabledMcpServers : undefined,
     workflowConventionsText: resolvedWorkflowConventionsText,
-    env: params.env,
+    // Not persisted with the row: the setting is read for each new session.
+    env: getStoredSettings(app.db).terminal.voice.hostMicrophone
+      ? { ...params.env, [HOST_MICROPHONE_ENV_KEY]: "1" }
+      : params.env,
     taskId: params.taskId,
     background: params.background,
     // Project override beats the install-wide one; undefined injects nothing.

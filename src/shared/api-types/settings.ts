@@ -185,6 +185,9 @@ export interface AppSettings {
       // one: an unparseable value is keyChord.ts's own fallback-to-default
       // problem, not this backend's to police.
       hotkey: string;
+      // Lets Claude Code's and agy's own dictation record from the browser's
+      // microphone: new sessions on Linux hosts get Mullion's recorder on PATH.
+      hostMicrophone: boolean;
     };
   };
   sidebarDensity: SidebarDensity;

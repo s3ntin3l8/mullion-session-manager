@@ -15,6 +15,7 @@ import {
   useControlSocketApp,
   ask,
 } from "../helpers/control-socket.js";
+import { fakePane } from "../helpers/microphone.js";
 
 const ptyMock = createControlSocketPtyMock();
 vi.mock("../../src/services/hook-adapters/codex-trust.js", () => ({
@@ -31,6 +32,7 @@ vi.mock("node:child_process", async (importOriginal) =>
 
 const { buildApp } = await import("../../src/app.js");
 const { insertSessionEvents } = await import("../../src/services/event-history.js");
+const { joinMicrophonePane } = await import("../../src/services/microphone.js");
 
 describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
   const { start, caller, pair } = useControlSocketApp(buildApp, ptyMock);
@@ -117,34 +119,6 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       socket.destroy();
     });
 
-    it("400s re-attaching the same stream id without detaching first", async () => {
-      const app = await start();
-      const { sessionId } = await createRealSession(app, ptyMock);
-      const socket = await fullScopeSocket(app);
-
-      await ask(socket, "sessions.attach", { sessionId }, 5);
-
-      const secondReply = new Promise<Record<string, unknown>>((resolve) => {
-        let buffer = "";
-        socket.on("data", (chunk: Buffer) => {
-          buffer += chunk.toString("utf8");
-          const lines = buffer.split("\n").filter(Boolean);
-          for (const line of lines) {
-            const parsed = JSON.parse(line) as Record<string, unknown>;
-            if (parsed.error === "a stream is already open for this id") resolve(parsed);
-          }
-        });
-      });
-      socket.write(`${JSON.stringify({ id: 5, op: "sessions.attach", body: { sessionId } })}\n`);
-      expect(await secondReply).toEqual({
-        id: 5,
-        ok: false,
-        status: 400,
-        error: "a stream is already open for this id",
-      });
-      socket.destroy();
-    });
-
     it("sessions.input writes decoded bytes to the session's PTY, silently (no reply) on success", async () => {
       const app = await start();
       const { sessionId } = await createRealSession(app, ptyMock);
@@ -158,20 +132,6 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       );
       await waitUntil(() => child.writeSpy.mock.calls.length > 0);
       expect(child.writeSpy).toHaveBeenCalledWith("ls\n");
-      socket.destroy();
-    });
-
-    it("sessions.input 400s with no open stream for the given id", async () => {
-      const app = await start();
-      const socket = await fullScopeSocket(app);
-
-      const reply = await ask(socket, "sessions.input", { b64: "aGk=" });
-      expect(reply).toEqual({
-        id: 1,
-        ok: false,
-        status: 400,
-        error: "no open stream for this id",
-      });
       socket.destroy();
     });
 
@@ -255,20 +215,6 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       socket.destroy();
     });
 
-    it("sessions.detach 400s with no open stream for the given id", async () => {
-      const app = await start();
-      const socket = await fullScopeSocket(app);
-
-      const reply = await ask(socket, "sessions.detach");
-      expect(reply).toEqual({
-        id: 1,
-        ok: false,
-        status: 400,
-        error: "no open stream for this id",
-      });
-      socket.destroy();
-    });
-
     it("closing the whole connection detaches every still-open stream (attachSocketToSession's own close cleanup runs)", async () => {
       const app = await start();
       const { sessionId } = await createRealSession(app, ptyMock);
@@ -327,6 +273,88 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
 
       socketA.destroy();
       socketB.destroy();
+    });
+  });
+
+  describe("every stream op", () => {
+    it.each(["sessions.attach", "events.subscribe", "sessions.microphone"])(
+      "%s 400s opening a second stream on the same id",
+      async (op) => {
+        const { app, sessionId, socket } = await caller();
+        const pane = fakePane();
+        joinMicrophonePane(app, sessionId, pane);
+        pane.say({ type: "microphone-share", on: true });
+        const frames = collectFrames(socket);
+        for (const id of [5, 5]) socket.write(`${JSON.stringify({ id, op })}\n`);
+
+        await waitUntil(() => frames.some((f) => f.ok === false));
+        expect(frames.find((f) => f.ok === false)).toEqual({
+          id: 5,
+          ok: false,
+          status: 400,
+          error: "a stream is already open for this id",
+        });
+        socket.destroy();
+      },
+    );
+
+    it.each(["sessions.input", "sessions.detach", "events.seen", "events.unsubscribe"])(
+      "%s 400s with no open stream for the given id",
+      async (op) => {
+        const app = await start();
+        const socket = await fullScopeSocket(app);
+
+        expect(await ask(socket, op, { b64: "aGk=", sessionId: 1, seq: 1 })).toEqual({
+          id: 1,
+          ok: false,
+          status: 400,
+          error: "no open stream for this id",
+        });
+        socket.destroy();
+      },
+    );
+  });
+
+  describe("sessions.microphone (issue #1117)", () => {
+    const NOBODY = "no browser is sharing a microphone with this session";
+
+    it("409s when nobody shares, and asks every open pane for a microphone", async () => {
+      const { app, sessionId, socket } = await caller();
+      const panes = [fakePane(), fakePane()];
+      for (const pane of panes) joinMicrophonePane(app, sessionId, pane);
+
+      expect(await ask(socket, "sessions.microphone")).toMatchObject({
+        status: 409,
+        error: NOBODY,
+      });
+      for (const pane of panes) expect(pane.states).toEqual(["wanted"]);
+      socket.destroy();
+    });
+
+    it("never gives one session's token another session's microphone", async () => {
+      const { app, socket, otherSessionId } = await pair();
+      const pane = fakePane();
+      joinMicrophonePane(app, otherSessionId, pane);
+      pane.say({ type: "microphone-share", on: true });
+
+      expect(await ask(socket, "sessions.microphone", { sessionId: otherSessionId })).toMatchObject(
+        { status: 403 },
+      );
+      expect(await ask(socket, "sessions.microphone")).toMatchObject({ error: NOBODY });
+      expect(pane.states).toEqual([]);
+      socket.destroy();
+    });
+
+    it("refuses the operator's full-scope credential while auth is on", async () => {
+      const app = await start();
+      const { sessionId } = await createRealSession(app, ptyMock);
+      const socket = await fullScopeSocket(app);
+
+      expect(await ask(socket, "sessions.microphone", { sessionId })).toMatchObject({
+        status: 403,
+        error: "only a session may record its own microphone",
+      });
+      socket.destroy();
     });
   });
 
@@ -405,22 +433,6 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       // not fit in 10 — the ceiling was the flake, not the code.
     }, 30_000);
 
-    it("400s re-subscribing on the same id without unsubscribing first", async () => {
-      const app = await start();
-      const socket = await fullScopeSocket(app);
-
-      await ask(socket, "events.subscribe");
-
-      const reply = await ask(socket, "events.subscribe");
-      expect(reply).toEqual({
-        id: 1,
-        ok: false,
-        status: 400,
-        error: "a stream is already open for this id",
-      });
-      socket.destroy();
-    });
-
     it("events.seen forwards to app.pty.markEventsSeen, silently on success (no reply)", async () => {
       const app = await start();
       const { sessionId } = await createRealSession(app, ptyMock);
@@ -473,20 +485,6 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       socket.destroy();
     });
 
-    it("events.seen 400s with no open stream for the given id", async () => {
-      const app = await start();
-      const socket = await fullScopeSocket(app);
-
-      const reply = await ask(socket, "events.seen", { sessionId: 1, seq: 1 });
-      expect(reply).toEqual({
-        id: 1,
-        ok: false,
-        status: 400,
-        error: "no open stream for this id",
-      });
-      socket.destroy();
-    });
-
     it("events.seen 400s on missing or non-finite sessionId/seq", async () => {
       const app = await start();
       const socket = await fullScopeSocket(app);
@@ -525,20 +523,6 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
 
       const afterUnsubscribe = await ask(socket, "events.seen", { sessionId: 1, seq: 1 });
       expect(afterUnsubscribe).toEqual({
-        id: 1,
-        ok: false,
-        status: 400,
-        error: "no open stream for this id",
-      });
-      socket.destroy();
-    });
-
-    it("events.unsubscribe 400s with no open stream for the given id", async () => {
-      const app = await start();
-      const socket = await fullScopeSocket(app);
-
-      const reply = await ask(socket, "events.unsubscribe");
-      expect(reply).toEqual({
         id: 1,
         ok: false,
         status: 400,

@@ -141,4 +141,23 @@ describe("session-lifecycle.ts — sessions.confirmDestructiveMcpTools → Sessi
     expect(masterArgv()).toContain("--no-chrome");
     await app.close();
   });
+
+  // Issue #1117 — the same primary-resolved shape, carried in the session env.
+  it("marks a new session's env while terminal.voice.hostMicrophone is on", async () => {
+    const app = await buildApp();
+    const projectId = await createProject(app, "host-microphone");
+    const launchEnv = () => vi.mocked(childSpawn).mock.calls.at(-1)?.[2]?.env;
+    await spawn(app, { projectId, command: "bash" });
+    expect(launchEnv()?.MULLION_HOST_MICROPHONE).toBeUndefined();
+
+    const patch = await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { terminal: { voice: { hostMicrophone: true } } },
+    });
+    expect(patch.statusCode).toBe(200);
+    await spawn(app, { projectId, command: "bash" });
+    expect(launchEnv()?.MULLION_HOST_MICROPHONE).toBe("1");
+    await app.close();
+  });
 });
