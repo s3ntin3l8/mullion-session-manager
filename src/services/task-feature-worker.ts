@@ -272,7 +272,8 @@ async function handleRateLimit(args: SweepArgs): Promise<boolean> {
   const outcome = await promptLiveTaskWorker(app, task, FEATURE_LIMIT_PROMPT, "feature limit");
   if (outcome !== "typed") {
     // The budget is paused while this waits, so it must not wait for good.
-    if (now.getTime() - task.featureLimitUntil.getTime() >= FEATURE_UNTYPABLE_MS) {
+    const waited = now.getTime() - task.featureLimitUntil.getTime();
+    if (outcome === "unsupported" || waited >= FEATURE_UNTYPABLE_MS) {
       await recordFeatureStop(
         app,
         task,
@@ -382,8 +383,9 @@ export async function sweepFeatureWorker(args: SweepArgs): Promise<void> {
     return;
   }
 
-  if ((await promptLiveTaskWorker(app, task, buildFeatureNudge(), "feature nudge")) !== "typed") {
-    if (now.getTime() - seen.since >= FEATURE_UNTYPABLE_MS) {
+  const outcome = await promptLiveTaskWorker(app, task, buildFeatureNudge(), "feature nudge");
+  if (outcome !== "typed") {
+    if (outcome === "unsupported" || now.getTime() - seen.since >= FEATURE_UNTYPABLE_MS) {
       idleSince.delete(task.id);
       await recordFeatureStop(
         app,

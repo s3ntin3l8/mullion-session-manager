@@ -844,10 +844,13 @@ describe("reseedTaskIfSessionExited", () => {
       expect(mockPrompt).not.toHaveBeenCalled();
     });
 
-    it("returns false when the agent refuses the prompt", async () => {
+    it.each([
+      [501, "unsupported"],
+      [503, "declined"],
+    ])("tells a prompt refused with %i apart", async (status, outcome) => {
       const { task: taskRow } = insertTaskWithSession("active");
-      mockPrompt.mockResolvedValue({ ok: false, status: 501, error: "not supported" });
-      expect(await promptLiveTaskWorker(app, taskRow, "x", "test")).toBe("declined");
+      mockPrompt.mockResolvedValue({ ok: false, status, error: "not delivered" });
+      expect(await promptLiveTaskWorker(app, taskRow, "x", "test")).toBe(outcome);
     });
 
     it("reports an unreachable host, and types nothing, rather than treating it as a refusal", async () => {

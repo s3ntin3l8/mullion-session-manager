@@ -203,7 +203,14 @@ async function sendWorkerNudge(
   isStall = false,
 ): Promise<boolean> {
   const outcome = await promptLiveTaskWorker(app, task, message, label);
-  if (outcome !== "typed") return false;
+  if (outcome !== "typed") {
+    // Nothing was typed, but an agent that never takes a prompt is still
+    // stalled: start the grace, so it fails as such and is not retried.
+    if (isStall && outcome === "unsupported") {
+      app.db.update(tasks).set({ lastStallNudgedAt: now }).where(eq(tasks.id, task.id)).run();
+    }
+    return false;
+  }
 
   app.db
     .update(tasks)

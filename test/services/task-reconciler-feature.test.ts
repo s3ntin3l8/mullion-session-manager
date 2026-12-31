@@ -364,6 +364,17 @@ describe("reconcileTasks — feature builds (#4620)", () => {
     expect((await tick(app, taskId)).needsHumanReason).toBe("feature-stop");
   });
 
+  it.each(["nudge", "limit"])("asks a person at once when the %s is unsupported", async (kind) => {
+    const { app, taskId } = await setup();
+    mockPrompt.mockResolvedValue("unsupported");
+    worker = kind === "limit" ? failed() : finished();
+    await tick(app, taskId);
+    // Past the idle confirmation, or past the limit's grace: the first prompt.
+    advance(kind === "limit" ? 60 * MINUTE : FEATURE_IDLE_CONFIRM_MS);
+    expect((await tick(app, taskId)).needsHumanReason).toBe("feature-stop");
+    expect(mockPrompt).toHaveBeenCalledTimes(1);
+  });
+
   it("does not hand off a done build whose child works again", async () => {
     const { app, taskId } = await setup();
     await addChild(app, working);

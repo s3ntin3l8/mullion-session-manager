@@ -4,6 +4,7 @@
 // only hands them the live session. Moved out of the reconciler's suites; the
 // reconciler's own failure path for a stalled worker stays there.
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type * as TaskReseed from "../../src/services/task-reseed.js";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import * as h from "../helpers/task-reconciler-harness.js";
 import {
@@ -40,6 +41,7 @@ vi.mock("../../src/services/github.js", (io) => h.mockGithubFactory(io));
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { WORKER_STALL_MS, NUDGE_TURN_GRACE_MS, MAX_WORKER_NUDGES, nudgeStalledWorker } =
   await import("../../src/services/task-nudge.js");
+const { resolveBackend } = await import("../../src/services/session-backend.js");
 const { registerTaskTransitionListener } = await import("../../src/services/task-state.js");
 const { tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -257,6 +259,37 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
     await reconcileTasks(app);
 
     await expectNotNudged(app, taskId, "reviewing", 0);
+  });
+
+  it("asks an agent that takes no typed prompt once per stall, then fails it", async () => {
+    const actual = await vi.importActual<typeof TaskReseed>("../../src/services/task-reseed.js");
+    mockPromptLiveTaskWorker.mockImplementation(actual.promptLiveTaskWorker as never);
+    const backend = resolveBackend({} as never, "local");
+    const prompt = vi
+      .spyOn(Object.getPrototypeOf(backend) as typeof backend, "prompt")
+      .mockResolvedValue({ ok: false, status: 501, error: "not supported" });
+    let lastActivityAt = Date.now() - (WORKER_STALL_MS + MIN);
+    const { app, taskId } = await worker({}, () => ({ ...silent(), lastActivityAt }));
+    const tick = async (now: number) =>
+      nudgeStalledWorker(
+        app,
+        await getTask(app, taskId),
+        app.pty.get("1")!.toInfo(),
+        new Date(now),
+      );
+    const noticed = Date.now();
+
+    expect(await tick(noticed)).toEqual({ action: "none" });
+    const row = await getTask(app, taskId);
+    expect(row.lastStallNudgedAt).not.toBeNull();
+    expect(row).toMatchObject({ nudgeCount: 0, lastNudgedAt: null });
+
+    expect(await tick(noticed + NUDGE_TURN_GRACE_MS - MIN)).toEqual({ action: "none" });
+    expect(await tick(noticed + NUDGE_TURN_GRACE_MS + MIN)).toMatchObject({ action: "fail" });
+    lastActivityAt = noticed + MIN;
+    expect(await tick(noticed + NUDGE_TURN_GRACE_MS + MIN)).toEqual({ action: "none" });
+    expect(prompt).toHaveBeenCalledTimes(1);
+    prompt.mockRestore();
   });
 
   it("fails early when MAX_WORKER_NUDGES is exhausted and a stall nudge already landed in this spell", async () => {

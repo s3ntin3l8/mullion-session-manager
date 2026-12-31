@@ -947,7 +947,8 @@ done, so `failReviewingGate` (`task-gate-failure.ts`) first asks
   `max(lastStallNudgedAt, lastActivityAt)` (or it hits `MAX_WORKER_NUDGES` on a
   later stall), the reconciler fails it early with `worker stalled: no output
 for <N> minutes` and `via: "worker-stalled"` through the same
-  diagnostics/kill/sync/worktree-cleanup path as the budget.
+  diagnostics/kill/sync/worktree-cleanup path as the budget. An agent without
+  typed prompts skips the nudge and is failed after the same grace.
 - A worker flagged `worker-not-started` (below) is never stall-nudged
   (#3811): it sits on a startup prompt a human may still answer, and a
   continuation typed into that prompt would answer it blindly. The check reads
