@@ -28,13 +28,13 @@ import {
   type DispatchTaskOutcome,
 } from "./task-claim-types.js";
 import { holdForWorkerSlot } from "./task-worker-slots.js";
+import { hostLabel, hostWait, launchNeeds, startCheck } from "./task-start-check.js";
+import { createOverlapGate } from "./task-file-overlap.js";
+import { sendBackEditedProposal } from "./task-queue-fail.js";
+import { countSlots } from "./task-slot-usage.js";
 import { isSameCommit } from "./task-unchanged-round.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import {
-  checkOverlap,
-  hostLabel,
-  launchNeeds,
-  queuedTaskHold,
   readyHost,
   recordCheckoutFailure,
   releaseStart,
@@ -114,13 +114,15 @@ async function retryOnHost(
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-found" };
 
-  const { command, held: taskHeld } = queuedTaskHold(app, task, project);
-  if (taskHeld) return taskHeld;
-
+  const gate = hooks.fileOverlap ?? createOverlapGate(app);
   // #4567 — before any host, checkout or slot work, like a fresh claim's check.
-  const overlap = await checkOverlap(app, task, hooks);
-  if (overlap.held) return overlap.held;
-
+  const check = await startCheck(app, task, project, { overlap: gate, atStart: true });
+  if (!check.ok) {
+    const { wait } = check;
+    if (wait.record === "edited") return sendBackEditedProposal(app, task);
+    return wait.outcome;
+  }
+  const { command } = check;
   const { requiredAgent, requirement, requirementJson } = launchNeeds(app, task, project, command);
 
   // Issue #1724 — the host the task's worker ran on, which is where its
@@ -192,6 +194,17 @@ async function retryOnHost(
   // was re-placed onto (the branch is on origin there, so it is checked out
   // from origin).
   const workerHostId = decision.hostId;
+  // Issue #4348 — an overloaded host: the retry waits for it, and is not moved.
+  // A full one is the reservation's to say.
+  const busy = hostWait(app, workerHostId, countSlots(app.db));
+  if (busy?.reason === "host-updating") return holdForUpdate(workerHostId);
+  if (busy !== null && busy.limit === undefined) {
+    holdForWorkerSlot(app, task, busy.detail!, {
+      placementRequirement: requirementJson,
+      ...NOT_WAITING,
+    });
+    return busy;
+  }
   const start = { task, project, command, hostId: workerHostId };
   const ready = readyHost(app, {
     ...start,
@@ -200,15 +213,6 @@ async function retryOnHost(
     step: `retrying task #${task.issueNumber ?? task.id}`,
   });
   if (ready.kind === "updating") return holdForUpdate(workerHostId);
-  // Issue #4348 — like a full host: the retry waits for it, and is not moved.
-  if (ready.kind === "overloaded") {
-    const { detail } = ready;
-    holdForWorkerSlot(app, task, detail, {
-      placementRequirement: requirementJson,
-      ...NOT_WAITING,
-    });
-    return { ok: false, reason: "host-cap", hostId: workerHostId, detail };
-  }
   // Issue #3194 — the checkout being prepared on a replacement host.
   if (ready.kind === "checkout-failed") {
     const { detail } = ready;
@@ -269,7 +273,7 @@ async function retryOnHost(
     task,
     hostId: workerHostId,
     hooks,
-    fileOverlap: overlap.gate,
+    fileOverlap: gate,
     dispatchReservation: "retry",
     // Issue #3194 — a re-placed retry records the move, so the activity feed
     // says which host owns the task now (and which one it came from).

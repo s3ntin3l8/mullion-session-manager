@@ -33,13 +33,7 @@ export type EnqueueTaskOutcome =
   | { ok: true; task: typeof tasks.$inferSelect; queueNotice: string | null }
   | {
       ok: false;
-      reason:
-        | "not-found"
-        | "not-ready"
-        | "archived"
-        | "no-seed-channel"
-        | "agent-quarantined"
-        | "feature-held";
+      reason: "not-found" | "not-ready" | "archived" | "no-seed-channel" | "feature-held";
       detail?: string;
     };
 
@@ -139,32 +133,12 @@ export async function enqueueTask(
     };
   }
 
-  // Issue #29 — the Runway quota check, BEFORE anything is reserved.
-  //
-  // This is the point the whole feature exists for: a task whose agent's
-  // provider is out of quota must not be claimed, because claiming it takes
-  // a concurrency slot it cannot use and then fails later for a reason the
-  // operator cannot see.
-  //
-  // The agent is known here — `command` is the resolved CLI — and nothing
-  // has been persisted yet, so refusing here costs nothing.
-  //
-  // A MANUAL claim is not refused: a human is present, they may know the
-  // quota recovered, and refusing a deliberate act would be worse than
-  // letting it fail. It is logged instead.
-  //
-  // Issue #2054 — opencode spends several providers' quota, so for it the
-  // model this claim would run is resolved first and its provider
-  // (`opencode/<provider>`) is checked alongside the bare agent.
-  const heldBy = resolveQuarantinedTaskTarget(app, command, task);
+  // Issue #29 — a MANUAL claim of an agent whose provider is out of quota is
+  // not refused: a human is present, and may know the quota recovered. It is
+  // logged instead. (Auto-claim asks task-start-check.ts.) Issue #2054 — for
+  // opencode the model's provider is checked alongside the bare agent.
+  const heldBy = opts.auto ? null : resolveQuarantinedTaskTarget(app, command, task);
   if (heldBy !== null) {
-    if (opts.auto) {
-      return {
-        ok: false,
-        reason: "agent-quarantined",
-        detail: `The resolved agent (${heldBy.target}) is out of quota (${heldBy.reason ?? "quota exhausted"}) — refusing to auto-claim.`,
-      };
-    }
     app.log.warn(
       { agent: heldBy.target, reason: heldBy.reason },
       "[task-claim] claiming a quarantined agent manually — the provider is out of quota",

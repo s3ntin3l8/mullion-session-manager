@@ -81,10 +81,10 @@ export function resolveQuarantinedTaskTarget(
 }
 
 /**
- * Issue #4020 — the Runway quota gate for a task that is already `claimed`.
- * Returns a "quota-held" outcome when the resolved agent became quarantined
- * after the task was queued (`since > queuedAt`), else null (dispatch
- * proceeds). A manual claim onto an already-quarantined agent keeps running.
+ * Issue #4020 — the Runway quota gate of a `ready` or queued task. Returns a
+ * "quota-held" outcome for a `ready` one whose agent is quarantined, and for a
+ * queued one when that happened after it was queued (`since > queuedAt`), else
+ * null (it may start). A manual claim onto an already-quarantined agent keeps running.
  *
  * Clears any stale quota hold when the quarantine has lifted.
  */
@@ -99,13 +99,15 @@ export function runwayQuotaHold(
   // while `heldBy.since` carries millisecond precision. Compare in whole
   // seconds so a manual claim within the same second as the quarantine is not
   // mistakenly treated as preceding it.
-  const quarantinedAfterQueue =
+  // A `ready` task is not queued at all: any quarantine holds it.
+  const holds =
     heldBy !== null &&
-    heldBy.since !== null &&
-    task.queuedAt !== null &&
-    Math.floor(heldBy.since.getTime() / 1000) > Math.floor(task.queuedAt.getTime() / 1000);
+    (task.status === "ready" ||
+      (heldBy.since !== null &&
+        task.queuedAt !== null &&
+        Math.floor(heldBy.since.getTime() / 1000) > Math.floor(task.queuedAt.getTime() / 1000)));
 
-  if (quarantinedAfterQueue) {
+  if (holds) {
     const detail = quotaHoldDetail(heldBy);
     if (task.failureReason !== detail || !task.dispatchHeld || task.dispatchFailingSince !== null) {
       const written = app.db

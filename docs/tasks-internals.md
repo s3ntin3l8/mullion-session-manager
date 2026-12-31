@@ -124,6 +124,32 @@ approve are never held.
   tasks cannot wait for each other.
 - The review's CI and mergeability waits count from the end of the hold.
 
+## One start check (`#4916`)
+
+`startCheck` (`task-start-check.ts`) answers "can this task start now?" for a
+`ready` or queued row: yes, or why it waits. The auto-claim sweep and both
+start paths read it, in this order, cheapest first: proposal approval, feature
+build, provider quota, global limit, project limit, review limit (fresh starts
+only), blockers (`task-blocker-check.ts`; not for a retry or resume), file
+overlap (`createOverlapGate`), then the host: placement for a first start, and
+`hostWait` (updating, overloaded, full) plus, for a first start, offline. It
+reads only the database and in-memory host readings for the host part.
+
+- **The sweep counts its own claims.** It starts from the slots in use
+  (`sweepUsage`), adds every queued task that could start now, then each task
+  it takes (`takeSlot`), and hands that count to the check and to placement. A
+  queued task that waits takes no slot. It reads two waits off the row instead of asking again: a hold for anything but a slot, and an open blocker.
+- **A refusal is a yes.** A task no host can ever take is claimed, and its
+  start fails it with the reason.
+- **A retry's host** is chosen at its start (`task-retry-host.ts`), so the
+  sweep only asks whether the host its branch is on is full, overloaded or
+  being updated.
+- **"Do next"** is taken even while the global or host slots are full; every
+  other wait still applies.
+- **The slot limits** are left to the reservation on a start: `reserveStart`
+  asks them inside its transaction, after the holds above, and stays the
+  authority against two starts racing for one slot.
+
 ## Dependency-aware claiming (`#667`)
 
 Auto-claim (`autoClaimReadyTasks`, `task-watcher.ts`) respects GitHub's
@@ -211,13 +237,9 @@ avoid tripping GitHub's limit.)
 Instead, `autoClaimReadyTasks` only resolves blockers for a candidate it is
 actually about to try, bounded three ways, cheapest first:
 
-1. A **capacity pre-count** — zero GitHub calls once `claimed` + `in_progress`
-   tasks already fill `maxConcurrent`. Deliberately counts BOTH (task-claim
-   queueing, rate-limit-storm fix): this is pure pacing, not the real cap
-   (`dispatchClaimedTask`'s own transactional reservation, `in_progress`
-   only, is that) — without it, one sweep would drain the entire `ready`
-   backlog into `claimed` the moment even one slot opens, since
-   `enqueueTask` never itself cap-checks.
+1. The **slot limits first** — the one start check (below) asks the global,
+   project and review limits before blockers, so a full fleet or project costs
+   no GitHub call.
 2. A **5-minute re-check TTL** (`blockedByCheckedAt`) — a recently-checked
    task isn't re-resolved every poll tick regardless of state.
 3. A **per-sweep cap** (`MAX_DEPENDENCY_CHECKS_PER_SWEEP`, 20, mirroring the
@@ -2531,8 +2553,8 @@ the resolved worker agent is `codex` on the local host and
 `getCodexHookTrust()` (`hook-adapters/codex-trust.ts`) returns `"pending"`.
 It follows the `blocked-held` pattern: it writes `"Codex is waiting for /hooks
 trust — open codex once and approve Mullion's hooks"` to `failureReason`,
-sets `dispatchHeld: true` (so a held task does not consume an auto-claim slot
-in `countOccupiedSlots`), and nulls `dispatchFailingSince` (so a prior placement
+sets `dispatchHeld: true` (the claim sweep does not count it against the
+slots), and nulls `dispatchFailingSince` (so a prior placement
 wait's 6h clock cannot survive the codex wait) only when changed, broadcasts
 `{ kind: "dispatch" }` on `/ws/tasks`, and `task-dispatch.ts` `continue`s past
 it with no backoff and no give-up clock. `"trusted"` and `"not-installed"`
@@ -2546,8 +2568,8 @@ dispatches.
 `dispatchClaimedTask` (`task-claim-dispatch.ts`) and `dispatchQueuedRetry`
 (`task-claim-retry.ts`) stay two flows: how the host is chosen, what a wait
 writes on the row, the worktree and the release differ. The rest is in
-`task-claim-steps.ts`: the holds on the task itself, the file-overlap check,
-`readyHost` (overload, host update, checkout, Codex trust, project path),
+`task-start-check.ts` (above) and `task-claim-steps.ts`:
+`readyHost` (host update, checkout, Codex trust, project path),
 `reserveStart` (the one transaction that takes a slot), `startPrompt`,
 `startWorkerSession` (spawn, adoption of a kept session, row update) and
 `releaseStart`. Only a first start checks blockers and the review limit; only a
@@ -2591,9 +2613,9 @@ the placement refusal uses) with the last reason, clearing `branchName` /
 attempt may have left a partial worktree, so those fields stay and Retry can
 still find it). A hold also stops counting once placement succeeds again (the
 stale reason and clock are dropped, so waiting for a worker slot is not charged
-to the 6 hours), and auto-claim pacing (`countOccupiedSlots`, task-watcher.ts)
-does not count a held task as occupying a slot — one sleeping Mac must not
-stall every unrelated `ready` task. A host that has not reported a platform yet
+to the 6 hours). Auto-claim asks the start check about each queued task, so one
+that waits for its host takes no slot and one sleeping Mac does not stall every
+unrelated `ready` task. A host that has not reported a platform yet
 counts as a possible match for a `Platform:` target, so it holds rather than
 refuses.
 

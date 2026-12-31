@@ -109,14 +109,8 @@ export function featureBuildHold(db: Db, task: HeldTask): string | null {
   return `${FEATURE_HOLD_PREFIX}${number}`;
 }
 
-/** `featureBuildHold` for a caller that has only the task's id. */
-export function isFeatureHeld(db: Db, taskId: number): boolean {
-  const task = db.select().from(tasks).where(eq(tasks.id, taskId)).get();
-  return task !== undefined && featureBuildHold(db, task) !== null;
-}
-
 /**
- * The dispatch half: writes the hold on a queued task (no slot, no give-up
+ * The start check's half: writes the hold on a queued task (no slot, no give-up
  * clock), and drops the text once the build no longer holds it.
  */
 export function holdQueuedForFeatureBuild(

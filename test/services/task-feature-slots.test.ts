@@ -49,7 +49,6 @@ const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateFor
   await import("../../src/services/task-dispatch.js");
 const { getTaskUsage, refreshUsageForEvent } = await import("../../src/services/task-usage.js");
 const { getTaskStats } = await import("../../src/services/task-stats-query.js");
-const { countOccupiedSlots } = await import("../../src/services/task-watcher.js");
 const { countSlots, SLOT_OFFER_MS } = await import("../../src/services/task-slot-usage.js");
 const { refreshFeatureSlots } = await import("../../src/services/task-slot-refresh.js");
 const { settleFeatureSlots } = await import("../../src/services/task-child-slots.js");
@@ -359,7 +358,6 @@ describe("worker slots of a feature build (#4629)", () => {
     // The child, the other task and the held slot: auto-claim finds no room.
     expect(first.ok).toBe(true);
     expect(countSlots(app.db).total).toBe(3);
-    expect(countOccupiedSlots(app)).toBeGreaterThanOrEqual(3);
     await dispatchQueuedTasks(app);
     const status = () => app.db.select().from(tasks).where(eq(tasks.id, queued!.id)).get()!.status;
     expect(status()).toBe("claimed");

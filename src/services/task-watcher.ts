@@ -2,7 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { GitHubRateLimitError, isGitHubRateLimited } from "./github-fetch.js";
 import { BACKGROUND_SLOWDOWN, githubReserve, runAtBackgroundPriority } from "./github-budget.js";
 import { settleFeatureSlots } from "./task-child-slots.js";
-import { countOccupiedSlots, projectClaimBudgets } from "./task-project-slots.js";
+import { startCheck, sweepUsage, takeSlot } from "./task-start-check.js";
+import { isSlotWaitDetail } from "../shared/constants.js";
+import { isBlockedHoldDetail } from "./task-blocked-hold.js";
 import { and, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { resolveGitHubToken, resolveOwnBotLogin } from "./github-integration.js";
@@ -20,8 +22,8 @@ import { onClaimRequest } from "./task-claim-request.js";
 import { removeEpicMark } from "./task-epic-mark.js";
 import { startEpicClaims } from "./task-epic-claims.js";
 import { announceHighProposal } from "./task-proposal-notify.js";
-import { readQueuePlaces, sortByPlace } from "./task-claim-order.js";
-import { createFileOverlapGate, isParkResume } from "./task-file-overlap.js";
+import { claimOrderFromDb, readQueuePlaces, sortByPlace } from "./task-claim-order.js";
+import { createOverlapGate, isParkResume, recordOverlapHold } from "./task-file-overlap.js";
 import { clearClaimPacing, startClaimPacing } from "./task-claim-pacing-sweep.js";
 import { dispatchQueuedTasks } from "./task-dispatch.js";
 import {
@@ -43,33 +45,14 @@ import { proposalContentSha, type ProposalState } from "./task-proposal.js";
 import { sweepCollectedNits } from "./task-nit-sweep.js";
 import { hasManualDirective as isManualOnly } from "./issue-body-directives.js";
 import { linkFollowUp } from "./task-follow-up.js";
-import {
-  dependencyGate,
-  refreshTaskBlockers,
-  type DependencyGateRow,
-} from "./task-dependencies.js";
+import { dependencyGate, refreshTaskBlockers } from "./task-dependencies.js";
 import { nextBoardOrder } from "./task-store.js";
 import { runAsGitHubCaller } from "./github-request-stats.js";
-import { reviewCapReached } from "./task-review-cap.js";
 
-// #667 — bounds on the lazy dependency check in autoClaimReadyTasks below.
-// The naive "check every ready task with dependencyCount > 0 during ingest"
-// design doesn't survive this feature's own motivating scenario: a ~32-issue
-// roadmap labeled ready up front has ~31 candidates with dependencies, so
-// "only check tasks with dependencies" filters nothing — a per-sweep cap
-// alone would still mean 20 calls/project/60s = 1200/hr against a 5000/hr
-// core limit. (#759 added install-wide 429/Retry-After handling —
-// githubApiFetch/githubRequest, github-fetch.ts — as the actual backstop
-// against that overrun; these per-sweep caps below still matter on their
-// own terms, to keep one project/pass from starving the others, not just
-// to avoid tripping GitHub's limit.)
-// So the check moved into autoClaimReadyTasks itself,
-// where it only ever resolves blockers for a candidate the loop is actually
-// about to try, bounded three ways (cheapest first): a capacity pre-count
-// (§ autoClaimReadyTasks, zero calls once at cap), this TTL (skip a
-// recently-checked task with no call), and this per-sweep cap as a backstop
-// for the pathological "first N candidates are all blocked" ordering.
-const BLOCKER_RECHECK_TTL_MS = 5 * 60 * 1000;
+// #667 — the auto-claim sweep reads blockers lazily, only for a task it is about
+// to take, bounded cheapest first: the limits task-start-check.ts asks before the
+// blockers, a re-check TTL (task-blocker-check.ts) and this per-sweep cap, so one
+// long blocked roadmap cannot spend GitHub's rate limit.
 const MAX_DEPENDENCY_CHECKS_PER_SWEEP = 20;
 
 // Display-refresh pass (issue: dependency badges stuck on "Checking
@@ -86,7 +69,7 @@ const MAX_DEPENDENCY_CHECKS_PER_SWEEP = 20;
 // display concern, not gated behind autonomous-behavior toggles the way
 // claiming itself is.
 //
-// A SECOND, LONGER TTL than BLOCKER_RECHECK_TTL_MS on purpose — that one
+// A LONGER TTL than the claim gate's (task-blocker-check.ts) on purpose — that one
 // guards a claim *decision* and wants to stay tight; this one only guards a
 // *badge*, and a blocker that closes is already pushed near-real-time by
 // webhooks.ts's own blocker-close handler regardless of this TTL.
@@ -665,8 +648,6 @@ export function upsertIssueTask(
 // shape as github-pr-poller.ts's own STARTUP_STAGGER_MS.
 const STARTUP_STAGGER_MS = 2_000;
 
-export { countOccupiedSlots };
-
 /**
  * Background poller for the task watcher (Phase 2.5's thin slice, issue
  * #214; hardened in Phase 6's 6.9/#233 and 6.4/#217). Discovers open,
@@ -999,29 +980,9 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
   // seed-delivery channel is refused rather than silently spawned with no
   // instructions).
   //
-  // #667 — a candidate whose dependencyGate() isn't "clear" is skipped
-  // rather than claimed; see task-dependencies.ts for the full gate table
-  // and this file's own MAX_DEPENDENCY_CHECKS_PER_SWEEP/
-  // BLOCKER_RECHECK_TTL_MS for why the check is lazy (resolved only for a
-  // candidate this loop is actually about to try) rather than eager (during
-  // ingest, for every ready task with dependencies — which doesn't survive
-  // this feature's own motivating scenario, see those constants' comment).
-  //
-  // Capacity pre-count (#667) — a call-avoidance guard, not a correctness
-  // check: `enqueueTask` never cap-checks (queueing is unconditional, the
-  // whole point of the claim/dispatch split — see task-claim.ts), so
-  // there's no "cap" outcome left for this loop to react to after the
-  // fact. Auto-claim still needs to pace ITSELF, though — without this,
-  // one sweep would drain the entire `ready` backlog into "claimed" the
-  // instant capacity opens even slightly, turning the board's Ready column
-  // into dead weight and making `ready`'s own boardOrder-preserving queue
-  // pointless (see task-claim.ts's own doc comment on why manual claim and
-  // auto-claim queue in different places). So this counts BOTH `claimed`
-  // and `in_progress` as "occupied" — deliberately not the same set
-  // CONCURRENCY_CAPPED_STATUSES exports now (that constant is
-  // `in_progress`-only, the real dispatch-time cap) — this is pure pacing:
-  // don't queue more than there's genuine room for, given what's already
-  // either running or already waiting in line.
+  // #4916 — a task is taken only when task-start-check.ts says it can start
+  // now; the others stay `ready`. `enqueueTask` itself never cap-checks (a
+  // manual claim is always accepted).
   //
   // Gated on the runtime pause (settings.taskMaster.autoClaimPaused), the
   // roadmap's stated kill-switch requirement — distinct from the "enabled"
@@ -1054,62 +1015,61 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     const paused = getStoredSettings(app.db).taskMaster.autoClaimPaused;
 
     const ready = app.db
-      .select({
-        id: tasks.id,
-        projectId: tasks.projectId,
-        issueNumber: tasks.issueNumber,
-        dependencyCount: tasks.dependencyCount,
-        blockedBy: tasks.blockedBy,
-        blockedByCheckedAt: tasks.blockedByCheckedAt,
-        rateLimitUntil: tasks.rateLimitUntil,
-        failureReason: tasks.failureReason,
-        boardOrder: tasks.boardOrder,
-        body: tasks.body,
-        htmlUrl: tasks.htmlUrl,
-        resumeQueued: tasks.resumeQueued,
-      })
+      .select()
       .from(tasks)
       .where(and(eq(tasks.status, "ready"), isNull(tasks.archivedAt)))
       .all();
 
     // #4158 — checked for every ready task up front, so a card's hold reason
     // stays current while the sweep is at capacity or paused.
-    const fileOverlap = await createFileOverlapGate(app, ready);
-    for (const row of ready) fileOverlap.check(row);
-
-    const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
-    const occupied = countOccupiedSlots(app);
-    let remaining = maxConcurrent - occupied;
-    // #4228 — a "Do next" task, and what it waits for, is queued even while the
-    // slots are full, so dispatch takes it when one frees. Every other hold
-    // below still applies, and dispatch alone enforces `maxConcurrent`.
-    const places: ReturnType<typeof readQueuePlaces> =
-      ready.length === 0 ? new Map() : readQueuePlaces(app);
-    const isDoNext = (taskId: number) => places.get(taskId)?.doNextFor != null;
-    if (remaining <= 0 && !ready.some((row) => isDoNext(row.id))) {
-      app.log.debug(
-        { occupied, maxConcurrent },
-        "[task-watcher] at capacity, skipping auto-claim sweep entirely",
-      );
+    const overlapCheckedAt = new Date();
+    const overlap = createOverlapGate(app);
+    for (const row of ready) recordOverlapHold(app, row, await overlap.check(row));
+    if (ready.length === 0) {
       if (!doNextOnly) clearClaimPacing(app);
       return refreshedThisSweep;
     }
 
-    // #4239 — at the review limit nothing new is claimed; a park's resume
-    // (`resumeQueued`) finishes existing work and still goes through.
-    const reviewFull = reviewCapReached(app) !== null;
-    // #4215 — per-project auto-claim switch and task limit.
-    const budgets = projectClaimBudgets(app);
+    const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
+    const allProjects = app.db.select().from(projects).all();
+    const projectById = new Map(allProjects.map((p) => [p.id, p]));
+    const usage = sweepUsage(app);
+    // Tasks already queued that could start now count first.
+    const queued = app.db
+      .select()
+      .from(tasks)
+      .where(and(eq(tasks.status, "claimed"), isNull(tasks.archivedAt)))
+      .all();
+    for (const row of claimOrderFromDb(app, queued)) {
+      const project = projectById.get(row.projectId);
+      // Two waits are read off the row here instead of asked again: a hold for
+      // anything but a slot (an offline host, Codex's hook trust), and an open
+      // blocker (no GitHub call).
+      const reason = row.failureReason ?? "";
+      if (!project || (row.dispatchHeld && !isSlotWaitDetail(reason))) continue;
+      if (!row.resumeQueued && (isBlockedHoldDetail(reason) || dependencyGate(row) === "blocked")) {
+        continue;
+      }
+      const check = await startCheck(app, row, project, { overlap, usage, blockers: false });
+      if (check.ok) takeSlot(usage, row, check.hostId);
+    }
+
+    // #4228 — a "Do next" task, and what it waits for, is queued even while the
+    // slots are full, so dispatch takes it when one frees. Every other hold
+    // still applies.
+    const places = readQueuePlaces(app);
+    const isDoNext = (taskId: number) => places.get(taskId)?.doNextFor != null;
 
     let dependencyChecksThisSweep = 0;
     let cappedOut = false;
     // #4159 — host load, provider quota and rate-limit parks can lower (never
     // raise) how many NEW tasks this sweep takes.
-    const pacing = startClaimPacing(app, Math.max(remaining, 1));
+    const pacing = startClaimPacing(app, Math.max(maxConcurrent - usage.total, 1));
     const epics = startEpicClaims(app, places, maxConcurrent);
 
     for (const row of sortByPlace(ready, places)) {
-      if ((doNextOnly || remaining <= 0) && !isDoNext(row.id)) continue;
+      const doNext = isDoNext(row.id);
+      if (doNextOnly && !doNext) continue;
       if (epics.full(row.id)) continue;
       // #2940 — a parked task stays ready until the provider reset. Skipping
       // here (not failing the claim) keeps the sweep from warning every tick.
@@ -1118,63 +1078,28 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       // something else.
       const resumesPark = isParkResume(row);
       if (paused && !resumesPark) continue;
-      if (reviewFull && !row.resumeQueued) continue;
-      // #4215 — auto-claim off, or no free slot under the project's limit.
-      // Before the dependency gate (no GitHub call for a skipped task), and it
-      // uses up none of the sweep's global slots.
-      if (!budgets.hasRoom(row.projectId)) continue;
-      // #4158 — asked again here: a task claimed earlier in this pass holds
-      // files too. A park's resume is held like any other.
-      if (fileOverlap.check(row)) continue;
+      // #4215 — the project's auto-claim switch.
+      const project = projectById.get(row.projectId);
+      if (!project || project.autoClaim === false) continue;
 
-      let gateRow: DependencyGateRow = row;
-      let gate = dependencyGate(gateRow);
-
-      if (gate !== "clear") {
-        const isStale =
-          row.blockedByCheckedAt === null ||
-          Date.now() - row.blockedByCheckedAt.getTime() >= BLOCKER_RECHECK_TTL_MS;
-        const ctx = githubContext.get(row.projectId);
-
-        if (isStale && ctx && row.issueNumber !== null) {
-          if (dependencyChecksThisSweep >= MAX_DEPENDENCY_CHECKS_PER_SWEEP) {
-            cappedOut = true;
-          } else {
+      const check = await startCheck(app, row, project, {
+        overlap,
+        usage,
+        queueWhenFull: doNext,
+        blockers: {
+          known: githubContext.get(row.projectId),
+          mayRead: () => {
+            if (dependencyChecksThisSweep >= MAX_DEPENDENCY_CHECKS_PER_SWEEP) {
+              cappedOut = true;
+              return false;
+            }
             dependencyChecksThisSweep++;
             refreshedThisSweep.add(row.id);
-            await refreshTaskBlockers(app, {
-              taskId: row.id,
-              projectId: row.projectId,
-              owner: ctx.owner,
-              repo: ctx.repo,
-              issueNumber: row.issueNumber,
-              dependencyCount: row.dependencyCount,
-              token: ctx.token,
-            });
-            const [fresh] = app.db
-              .select({
-                issueNumber: tasks.issueNumber,
-                dependencyCount: tasks.dependencyCount,
-                blockedBy: tasks.blockedBy,
-              })
-              .from(tasks)
-              .where(eq(tasks.id, row.id))
-              .all();
-            if (fresh) {
-              gateRow = fresh;
-              gate = dependencyGate(gateRow);
-            }
-          }
-        }
-      }
-
-      if (gate !== "clear") {
-        app.log.debug(
-          { taskId: row.id, gate, blockedBy: gateRow.blockedBy },
-          "[task-watcher] auto-claim skipped — dependency gate not clear",
-        );
-        continue;
-      }
+            return true;
+          },
+        },
+      });
+      if (!check.ok) continue;
 
       // A park's resume or a queued round (`resumeQueued`) is work already
       // claimed, so it is never paced.
@@ -1182,18 +1107,15 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
       if (paced?.held) continue;
 
       try {
-        // enqueueTask never cap-checks (see this loop's own pre-count
-        // comment above) — its failure reasons are all genuine problems
-        // with THIS candidate (not-found/not-ready/archived/no-seed-channel), never
-        // a capacity signal, so every failure here is warn-worthy and none
-        // of them should stop the sweep the way "cap" used to.
+        // enqueueTask never cap-checks: its failure reasons are all genuine
+        // problems with THIS candidate (not-found/not-ready/archived/
+        // no-seed-channel), so every failure is warn-worthy and none of them
+        // stops the sweep.
         const claimedForEpics = epics.claiming(row.id);
-        const outcome = await enqueueTask(app, row.id, { auto: true, ...fileOverlap.asOf });
+        const outcome = await enqueueTask(app, row.id, { auto: true, overlapCheckedAt });
         if (outcome.ok) {
           claimedForEpics();
-          remaining--;
-          budgets.take(row.projectId);
-          await fileOverlap.claimed(row);
+          takeSlot(usage, row, check.hostId);
           paced?.claimed();
         } else {
           app.log.warn(

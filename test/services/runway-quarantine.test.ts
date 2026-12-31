@@ -49,7 +49,9 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
 }));
 
 import { buildApp } from "../../src/app.js";
-import { tasks } from "../../src/db/schema.js";
+import { projects, tasks } from "../../src/db/schema.js";
+import { createOverlapGate } from "../../src/services/task-file-overlap.js";
+import { startCheck } from "../../src/services/task-start-check.js";
 import { applySettingsPatch } from "../../src/services/settings.js";
 import { enqueueTask } from "../../src/services/task-claim.js";
 import {
@@ -549,7 +551,17 @@ describe("the Runway quota quarantine (issue #29)", () => {
       return res.json().id as number;
     }
 
-    it("refuses an AUTO-claim for a quarantined agent, leaving the task untouched", async () => {
+    /** What auto-claim asks before it takes a task. */
+    async function canStart(taskId: number) {
+      const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
+      const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
+      const check = await startCheck(app, task, project, { overlap: createOverlapGate(app) });
+      return check.ok || check.wait.record === "edited"
+        ? { ok: check.ok }
+        : { ...check.wait.outcome };
+    }
+
+    it("holds auto-claim for a quarantined agent, leaving the task untouched", async () => {
       const cwd = mkdtempSync(path.join(os.tmpdir(), "runway-claim-"));
       const projectId = await createProject(cwd);
       await app.inject({
@@ -560,9 +572,9 @@ describe("the Runway quota quarantine (issue #29)", () => {
       const task = insertReadyTask(projectId, 71);
       applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 100 }]));
 
-      const outcome = await enqueueTask(app, task.id, { auto: true });
+      const outcome = await canStart(task.id);
 
-      expect(outcome).toMatchObject({ ok: false, reason: "agent-quarantined" });
+      expect(outcome).toMatchObject({ ok: false, reason: "quota-held" });
       // No reservation: the task takes NO concurrency slot.
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
       expect(row.status).toBe("ready");
@@ -583,23 +595,6 @@ describe("the Runway quota quarantine (issue #29)", () => {
       applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 100 }]));
 
       const outcome = await enqueueTask(app, task.id, { auto: false });
-
-      expect(outcome.ok).toBe(true);
-      const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-      expect(row.status).toBe("claimed");
-    });
-
-    it("claims normally for an agent that is not quarantined", async () => {
-      const cwd = mkdtempSync(path.join(os.tmpdir(), "runway-claim-"));
-      const projectId = await createProject(cwd);
-      await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${projectId}`,
-        payload: { defaultAgent: "claude" },
-      });
-      const task = insertReadyTask(projectId, 73);
-
-      const outcome = await enqueueTask(app, task.id, { auto: true });
 
       expect(outcome.ok).toBe(true);
       const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
@@ -637,15 +632,15 @@ describe("the Runway quota quarantine (issue #29)", () => {
         return row;
       }
 
-      it("refuses an auto-claim whose model's provider is out of quota", async () => {
+      it("holds auto-claim when the model's provider is out of quota", async () => {
         const projectId = await opencodeProject();
         const task = insertModelTask(projectId, 81, "xai/grok-4");
         applyRunwaySnapshot(app, snapshot([{ providerId: "xai", pctUsed: 100 }]));
 
-        const outcome = await enqueueTask(app, task.id, { auto: true });
+        const outcome = await canStart(task.id);
 
-        expect(outcome).toMatchObject({ ok: false, reason: "agent-quarantined" });
-        expect(outcome.ok === false && outcome.detail).toContain("opencode/xai");
+        expect(outcome).toMatchObject({ ok: false, reason: "quota-held" });
+        expect("detail" in outcome && outcome.detail).toContain("opencode/xai");
       });
 
       it("does not hold a task on another provider's model", async () => {
@@ -653,7 +648,7 @@ describe("the Runway quota quarantine (issue #29)", () => {
         const task = insertModelTask(projectId, 82, "openrouter/some-model");
         applyRunwaySnapshot(app, snapshot([{ providerId: "xai", pctUsed: 100 }]));
 
-        const outcome = await enqueueTask(app, task.id, { auto: true });
+        const outcome = await canStart(task.id);
 
         expect(outcome.ok).toBe(true);
       });
@@ -663,9 +658,9 @@ describe("the Runway quota quarantine (issue #29)", () => {
         const task = insertModelTask(projectId, 83, null);
         applyRunwaySnapshot(app, snapshot([{ providerId: "xai", pctUsed: 100 }]));
 
-        const outcome = await enqueueTask(app, task.id, { auto: true });
+        const outcome = await canStart(task.id);
 
-        expect(outcome).toMatchObject({ ok: false, reason: "agent-quarantined" });
+        expect(outcome).toMatchObject({ ok: false, reason: "quota-held" });
       });
 
       it("claims a task with no resolved model when no opencode provider is out", async () => {
@@ -673,7 +668,7 @@ describe("the Runway quota quarantine (issue #29)", () => {
         const task = insertModelTask(projectId, 84, null);
         applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 100 }]));
 
-        const outcome = await enqueueTask(app, task.id, { auto: true });
+        const outcome = await canStart(task.id);
 
         expect(outcome.ok).toBe(true);
       });

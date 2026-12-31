@@ -1,4 +1,4 @@
-import type { StartedOverlapGate } from "./task-file-overlap.js";
+import type { OverlapGate } from "./task-file-overlap.js";
 import type { withLiveStatus } from "./session-live-info.js";
 
 // Shared by dispatchClaimedTask's and dispatchQueuedRetry's identical "cap" branches.
@@ -89,5 +89,5 @@ export type DispatchHooks = {
   /** The slot is taken and the slow host work starts now. */
   onReserved?: (hostId: string) => void;
   /** #4354 — the sweep's shared view of the files started tasks hold. */
-  fileOverlap?: StartedOverlapGate;
+  fileOverlap?: OverlapGate;
 };

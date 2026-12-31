@@ -97,6 +97,14 @@ vi.mock("../../src/services/task-github-sync.js", () => ({
   FAILURE_REASON_ISSUE_CLOSED: "GitHub issue was closed",
 }));
 
+// The one start check is covered against a real DB (task-watcher-project-slots,
+// task-watcher-do-next, task-worker-slots); this mock DB cannot answer it.
+vi.mock("../../src/services/task-start-check.js", () => ({
+  startCheck: async () => ({ ok: true, hostId: null }),
+  sweepUsage: () => ({ total: 0, byProject: new Map(), byHost: new Map(), review: 0 }),
+  takeSlot: () => {},
+}));
+
 import { resetRepoKeyCache } from "../../src/services/repo-key.js";
 import type * as GitHubModule from "../../src/services/github.js";
 import { startTaskWatcher } from "../../src/services/task-watcher.js";
@@ -132,11 +140,6 @@ function mockApp(
   conflictConfigs: { set: object; where: unknown }[] = [],
   readyTasks: { id: number; rateLimitUntil?: Date | null; body?: string }[] = [],
   trackedNonTerminal: TrackedTaskRow[] = [],
-  // #667 — rows counted toward the capacity pre-count in
-  // autoClaimReadyTasks (CONCURRENCY_CAPPED_STATUSES). Empty by default so
-  // every pre-#667 test here keeps its original "capacity is never the
-  // limiting factor, only claimTask's own mocked outcome is" behavior.
-  inFlightRows: { id: number }[] = [],
   // Display-refresh pass — resolveStaleTaskBlockers' own candidate query.
   // Empty by default so every pre-existing test here (none of which know
   // this pass exists) sees zero candidates and makes zero extra calls.
@@ -158,19 +161,12 @@ function mockApp(
     db: {
       // The ingest sweep's own project-discovery select (localProjectRows)
       // calls `.all()` directly with no `.where()` in its chain — that's
-      // `rows`. Everything past `.where()` is told apart by CHAIN SHAPE, not
-      // the projection value (real drizzle allows both `.where().all()` and
-      // `.where().orderBy().all()`, so this mirrors that): a full-row
-      // `select()` (no args) is the read-back's own trackedNonTerminal
-      // query; a projected `select({...}).where(...).all()` with NO
-      // `.orderBy()` in between is EITHER upsertIssueTask's existed-check
-      // (`.get()`, a different terminal) or autoClaimReadyTasks's capacity
-      // pre-count (`.all()`) — `inFlightRows`. autoClaimReadyTasks's own
-      // ready-tasks query is the same shape but projects `boardOrder` —
-      // `readyTasks` (claimOrder sorts them, not SQL). Every readyTasks row gets #667's new
-      // columns defaulted to `issueNumber: null` (dependencyGate's "local
-      // task, always clear" case) so a pre-#667 test's `{id}`-only row keeps
-      // claiming exactly as before.
+      // `rows`. Everything past `.where()` is told apart by CHAIN SHAPE and,
+      // for a full-row `select()`, by the status the condition asks for:
+      // `ready` is the auto-claim sweep's own query, `claimed` its queued
+      // rows, anything else the read-back's trackedNonTerminal query. Every
+      // readyTasks row defaults to `issueNumber: null` (dependencyGate's "local
+      // task, always clear" case).
       //
       // Display-refresh pass — resolveStaleTaskBlockers' own query is a
       // `select({...}).where(...).orderBy(...).all()` chain
@@ -180,24 +176,25 @@ function mockApp(
       // told apart from blockerCandidates' by projection shape too: its
       // projection includes `parentIssueNumber`, blockerCandidates' doesn't.
       select: (projection?: Record<string, unknown>) => {
-        const isReadyTasksQuery = projection !== undefined && "boardOrder" in projection;
         const isParentTitleQuery = projection !== undefined && "parentIssueNumber" in projection;
-        // #4629 — the slot count's own reads. No feature build here: its joins
-        // answer nothing, and `inFlightRows` stands for the queued tasks alone.
-        const isSlotWorkersQuery = projection !== undefined && "idle" in projection;
         const noRows = () => ({ all: () => [] });
         const joined = { innerJoin: () => joined, where: () => ({ ...noRows(), orderBy: noRows }) };
         return {
           from: () => ({
             innerJoin: () => joined,
-            all: () => rows,
+            // The sweep's own project read: every ready task has a project.
+            all: () => (rows.length > 0 ? rows : [{ id: 1 }]),
             orderBy: () => ({ all: () => rows }),
             where: (cond?: unknown) => ({
               all: () => {
-                if (projection === undefined) return trackedNonTerminal;
-                if (isSlotWorkersQuery) return [];
-                if (!isReadyTasksQuery) return inFlightRows;
-                lastReadyTasksWhere = cond;
+                // The queue order's read sees the ready rows too.
+                if (projection !== undefined && !("doNextAt" in projection)) return [];
+                if (projection === undefined) {
+                  const { params } = new SQLiteSyncDialect().sqlToQuery(cond as SQL);
+                  if (params.length === 1 && params[0] === "claimed") return [];
+                  if (params.length !== 1 || params[0] !== "ready") return trackedNonTerminal;
+                }
+                if (projection === undefined) lastReadyTasksWhere = cond;
                 return readyTasks.map((t) => ({
                   projectId: 1,
                   issueNumber: null,
@@ -1231,37 +1228,6 @@ describe("startTaskWatcher", () => {
       await vi.advanceTimersByTimeAsync(60_000);
 
       expect(mockEnqueueTask).not.toHaveBeenCalled();
-
-      cleanup();
-      vi.useRealTimers();
-    });
-
-    // Task-claim queueing (rate-limit-storm fix) — enqueueTask never
-    // returns a "cap" outcome (queueing is unconditional; see
-    // task-claim.ts's own doc comment on why manual claim and auto-claim
-    // queue in different places). Auto-claim instead paces ITSELF with a
-    // local pre-count (`occupied` — both `claimed` and `in_progress`, NOT
-    // the same set CONCURRENCY_CAPPED_STATUSES exports now) computed BEFORE
-    // trying any candidate, so this replaces the old "cap outcome logs at
-    // debug" test with the thing that actually happens at capacity: the
-    // sweep skips entirely, without calling enqueueTask even once.
-    it("skips the sweep entirely via its own local pre-count once occupied reaches maxConcurrent — no enqueueTask call at all", async () => {
-      mockResolveGitHubToken.mockReturnValue(null);
-      const readyTasks = [{ id: 40 }];
-      // app.config.MULLION_TASK_MAX_CONCURRENT is 2 in this mock app — two
-      // already-occupied rows means zero room left.
-      const inFlightRows = [{ id: 900 }, { id: 901 }];
-      const app = mockApp([], [], [], readyTasks, [], inFlightRows);
-      vi.useFakeTimers();
-      const cleanup = startTaskWatcher(app);
-
-      await vi.advanceTimersByTimeAsync(60_000);
-
-      expect(mockEnqueueTask).not.toHaveBeenCalled();
-      expect(app.log.debug).toHaveBeenCalledWith(
-        expect.objectContaining({ occupied: 2, maxConcurrent: 2 }),
-        expect.stringContaining("at capacity"),
-      );
 
       cleanup();
       vi.useRealTimers();

@@ -19,7 +19,7 @@ import { hosts, tasks } from "../db/schema.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../shared/constants.js";
 import { overloadedHost } from "./host-overload.js";
 import { broadcastTaskEvent } from "./task-events.js";
-import { countSlots, type SlotCountOptions } from "./task-slot-usage.js";
+import { countSlots, type SlotCountOptions, type SlotUsage } from "./task-slot-usage.js";
 
 export { WORKER_SLOT_WAIT_PREFIX };
 
@@ -47,26 +47,29 @@ export function countWorkersByHost(
   app: Pick<FastifyInstance, "db">,
   options: SlotCountOptions = {},
 ): Map<string, number> {
-  return countSlots(app.db, options).byHost;
+  return (options.usage ?? countSlots(app.db, options)).byHost;
 }
 
-/** The reservation transaction's handle (a drizzle better-sqlite3 transaction). */
-type Tx = Parameters<Parameters<FastifyInstance["db"]["transaction"]>[0]>[0];
+type Db = Pick<FastifyInstance["db"], "select">;
 
 /**
- * Inside the reservation transaction: is `hostId` at its per-host limit?
+ * Is `hostId` at its per-host limit, with `used` slots taken?
  * Null when there is room or the host has no limit — the common case, and the
  * only answer for a host that has no row (nothing can cap it).
  */
-export function hostSlotRefusal(tx: Tx, hostId: string): { hostId: string; limit: number } | null {
-  const [host] = tx
+export function hostSlotRefusal(
+  db: Db,
+  hostId: string,
+  used: SlotUsage,
+): { hostId: string; limit: number } | null {
+  const [host] = db
     .select({ limit: hosts.maxConcurrentTasks })
     .from(hosts)
     .where(eq(hosts.id, hostId))
     .all();
   const limit = host?.limit ?? null;
   if (limit === null) return null;
-  return (countSlots(tx).byHost.get(hostId) ?? 0) >= limit ? { hostId, limit } : null;
+  return (used.byHost.get(hostId) ?? 0) >= limit ? { hostId, limit } : null;
 }
 
 /**

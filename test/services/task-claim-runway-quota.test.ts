@@ -44,7 +44,6 @@ const { enqueueTask } = await import("../../src/services/task-claim.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
-const { countOccupiedSlots } = await import("../../src/services/task-watcher.js");
 const { isQuotaHoldDetail, resolveQuarantinedTaskTarget } =
   await import("../../src/services/task-runway-hold.js");
 const { applyRunwaySnapshot, resetRunwayQuarantine } =
@@ -218,8 +217,6 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         `Waiting for claude quota: anthropic quota exhausted, resets ${resetAt}`,
       );
       expect(codexRow.status).toBe("in_progress");
-      // Only the running codex task occupies a slot.
-      expect(countOccupiedSlots(app)).toBe(1);
 
       // Snapshot recovers: next sweep dispatches claudeTask and clears the detail.
       applyRunwaySnapshot(app, snapshot([{ providerId: "anthropic", pctUsed: 20, resetAt }]));
@@ -327,8 +324,7 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         .returning()
         .all();
 
-      // Auto-claim is refused, manual claim is accepted.
-      expect((await enqueueTask(app, manualTask.id, { auto: true })).ok).toBe(false);
+      // A manual claim is accepted.
       vi.setSystemTime(new Date(baseTime + 1_000));
       expect((await enqueueTask(app, manualTask.id, { auto: false })).ok).toBe(true);
       vi.useRealTimers();

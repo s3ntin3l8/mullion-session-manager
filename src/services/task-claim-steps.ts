@@ -7,7 +7,6 @@ import { sessions, tasks, type projects } from "../db/schema.js";
 import { describePreparing, takeFailedMaterialize } from "./checkout-materialize.js";
 import { codexTrustHold } from "./task-codex-trust-hold.js";
 import { claimHostStep, hostUpdatingReason } from "./host-holds.js";
-import { getHostRow } from "./host-registry.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { createSessionRecord, killSession } from "./session-lifecycle.js";
 import {
@@ -22,104 +21,24 @@ import { resolveWorkerSpawnModels } from "./task-model-resolve.js";
 import { freshBudget } from "./task-budget.js";
 import { NO_LOST_CONNECTION } from "./task-connection-lost.js";
 import { countSlots } from "./task-slot-usage.js";
-import { runwayQuotaHold } from "./task-runway-hold.js";
-import { holdQueuedForFeatureBuild } from "./task-feature-hold.js";
-import {
-  effectivePlacementRequirement,
-  serializePlacementRequirement,
-} from "./task-placement-resolve.js";
-import { commandRequiredBin } from "./hook-adapters/index.js";
-import {
-  commandSupportsSeed,
-  resolveAgentCommand,
-  resolveReviewAgentCommand,
-  resolveSeedDelivered,
-} from "./task-agent-resolve.js";
+import { commandSupportsSeed, resolveSeedDelivered } from "./task-agent-resolve.js";
 import { recordTaskTransition } from "./task-state.js";
-import { projectSlotRefusal } from "./task-project-slots.js";
-import { hostSlotRefusal, overloadWaitDetail, workerSlotWaitDetail } from "./task-worker-slots.js";
-import { isSlotWaitDetail, PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
+import { hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
+import { hostLabel, limitWait, totalWait } from "./task-start-check.js";
+import { isSlotWaitDetail } from "../shared/constants.js";
 import { sendBackEditedProposal } from "./task-queue-fail.js";
 import { proposalBlocksRun } from "./task-proposal.js";
-import {
-  createStartedOverlapGate,
-  recordQueuedOverlapHold,
-  type StartedOverlapGate,
-} from "./task-file-overlap.js";
+import { recordOverlapHold, type OverlapGate } from "./task-file-overlap.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { buildWorkerPrompt, taskCommitTitlePath } from "./task-prompt.js";
 import { buildFeatureWorkerPrompt } from "./task-feature-context.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
-import { capDetail, type DispatchHooks, type DispatchTaskOutcome } from "./task-claim-types.js";
+import { type DispatchHooks, type DispatchTaskOutcome } from "./task-claim-types.js";
 
 type Task = typeof tasks.$inferSelect;
 type Project = typeof projects.$inferSelect;
 type Refusal = Extract<DispatchTaskOutcome, { ok: false }>;
-
-/** A host's display name for a card, its id when none is known. */
-export function hostLabel(app: FastifyInstance, hostId: string): string {
-  return getHostRow(app, hostId)?.name || hostId;
-}
-
-/**
- * The holds on the task itself, ahead of any host work, and the worker command
- * they were judged with.
- */
-export function queuedTaskHold(
-  app: FastifyInstance,
-  task: Task,
-  project: Project,
-): { command: string; held: null } | { command: null; held: Refusal } {
-  const held = (outcome: Refusal) => ({ command: null, held: outcome });
-  // Checked on this read: it is the one the prompt is built from.
-  if (proposalBlocksRun(task)) return held(sendBackEditedProposal(app, task));
-  // #4619 — a sub-issue added to a feature build after it was queued.
-  const feature = holdQueuedForFeatureBuild(app, task);
-  if (feature !== null) return held({ ok: false, reason: "feature-held", detail: feature });
-  // Re-resolved here, not carried from enqueue time, so an edit made while the
-  // task sat queued counts.
-  const command = resolveAgentCommand(app, {
-    taskAgent: task.agent,
-    issueBody: task.body,
-    projectDefaultAgent: project.defaultAgent,
-  });
-  // Issue #4020 — a task whose agent's Runway quota ran out after it was queued
-  // waits without taking a concurrency slot or spending the give-up clock.
-  const quota = runwayQuotaHold(app, task, project, command);
-  return quota ? held(quota) : { command, held: null };
-}
-
-/** What the task's launch needs of a host. */
-export function launchNeeds(app: FastifyInstance, task: Task, project: Project, command: string) {
-  // Issue #2240 — the worker's CLI AND the reviewer's must both be on the host
-  // the task lands on (the reviewer reads the worker's worktree).
-  const reviewCommand = resolveReviewAgentCommand(app, {
-    taskReviewAgent: task.reviewAgent,
-    issueBody: task.body,
-    projectDefaultReviewAgent: project.defaultReviewAgent,
-  });
-  const requiredAgent = [command, reviewCommand]
-    .map((c) => (c === null ? null : commandRequiredBin(c)))
-    .filter((bin, i, all): bin is string => bin !== null && all.indexOf(bin) === i);
-  // Issue #1954 — the task's `Platform:` / `Host:` / `Capability:` requirement,
-  // a HARD one on every path.
-  const requirement = effectivePlacementRequirement(task);
-  const requirementJson = serializePlacementRequirement(requirement);
-  return { requiredAgent, requirement, requirementJson };
-}
-
-/**
- * The file-overlap hold ahead of any host, checkout or slot work, and the gate
- * the reservation asks again.
- */
-export async function checkOverlap(app: FastifyInstance, task: Task, hooks: DispatchHooks) {
-  const gate = hooks.fileOverlap ?? createStartedOverlapGate(app);
-  const overlapped = await gate.check(task);
-  if (overlapped !== null) return { gate, held: holdForOverlap(app, task, overlapped) };
-  recordQueuedOverlapHold(app, task, null);
-  return { gate, held: null };
-}
 
 /** Records a failed checkout on a still-queued row; 0 when the row left the queue. */
 export function recordCheckoutFailure(
@@ -184,7 +103,6 @@ export function releaseStart(
 export type HostReadiness =
   // `cwd` is null when the project is not mapped on the host.
   | { kind: "ready"; cwd: string | null }
-  | { kind: "overloaded"; detail: string }
   | { kind: "updating"; detail: string }
   | { kind: "checkout-failed"; detail: string }
   | { kind: "preparing"; detail: string }
@@ -207,9 +125,6 @@ export function readyHost(
   },
 ): HostReadiness {
   const { task, project, command, hostId } = opts;
-  // Issue #4348 — judged on the host actually dispatched to.
-  const overloaded = overloadWaitDetail(app, hostId);
-  if (overloaded !== null) return { kind: "overloaded", detail: overloaded };
   // Issue #4351 — a pinned project reaches its host without a placement
   // decision, so the hold is checked here, before anything is sent.
   if (!claimHostStep(hostId, opts.step)) {
@@ -257,11 +172,9 @@ export async function reserveStart(
     task: Task;
     hostId: string;
     hooks: DispatchHooks;
-    fileOverlap: StartedOverlapGate;
+    fileOverlap: OverlapGate;
     /** The flow's own condition on the row as it is now. */
     eligible?: (current: Task) => Refusal | null;
-    /** The flow's own limit, asked after the project limit. */
-    limit?: () => Refusal | null;
     dispatchReservation: "claim" | "retry";
     fields?: Partial<typeof tasks.$inferInsert>;
     /** For the activity feed. */
@@ -269,7 +182,6 @@ export async function reserveStart(
   },
 ): Promise<{ reserved: true; task: Task } | { reserved: false; outcome: Refusal }> {
   const { task, hostId, hooks, fileOverlap } = opts;
-  const maxConcurrent = resolveTaskMasterConfig(app).maxConcurrent;
   const notQueued: Refusal = { ok: false, reason: "not-queued" };
   const reserve = () =>
     app.db.transaction((tx) => {
@@ -282,37 +194,21 @@ export async function reserveStart(
       if (ineligible) return refuse(ineligible);
       // Placement and host reads were awaited since the caller's own check.
       if (proposalBlocksRun(current)) return { reserved: false as const, edited: true as const };
-      if (countSlots(tx).total >= maxConcurrent) {
-        return refuse({
-          ok: false,
-          reason: "cap",
-          limit: maxConcurrent,
-          detail: capDetail(maxConcurrent),
-        });
-      }
+      const used = countSlots(tx);
+      const total = totalWait(app, used);
+      if (total !== null) return refuse(total);
       // #4354 — asked again with the slot: another task may have started while
       // this dispatch was placing itself.
       const overlap = fileOverlap.peek(current);
       if (overlap !== null) return { reserved: false as const, overlap: { reason: overlap } };
-      // Issue #4215 — the project limit, then the flow's own, between the global
-      // and the host one. Project first: a full project's task then keeps the
-      // project wait, which never counts as an occupied global slot.
-      const projectFull = projectSlotRefusal(tx, current.projectId);
-      if (projectFull !== null) {
-        const { limit } = projectFull;
-        return refuse({
-          ok: false,
-          reason: "project-cap",
-          limit,
-          detail: PROJECT_SLOT_WAIT_DETAIL,
-        });
-      }
-      const limited = opts.limit?.();
-      if (limited) return refuse(limited);
+      // Issue #4215 — the project and review limits, between the global and the
+      // host one.
+      const limited = limitWait(app, tx, current, used);
+      if (limited !== null) return refuse(limited);
       // Issue #4016 — the per-host gate, AFTER the global one so a full fleet
       // still answers "cap". Counted here, in the transaction that records the
       // slot (`workerHostId`), so two dispatches cannot both see the host free.
-      const hostFull = hostSlotRefusal(tx, hostId);
+      const hostFull = hostSlotRefusal(tx, hostId, used);
       if (hostFull !== null) {
         const detail = workerSlotWaitDetail([hostLabel(app, hostId)]);
         return refuse({ ok: false, reason: "host-cap", hostId, limit: hostFull.limit, detail });
@@ -372,7 +268,7 @@ export async function reserveStart(
 
 /** #4354 — records a file-overlap hold and answers with it. */
 function holdForOverlap(app: FastifyInstance, task: Task, detail: string): Refusal {
-  recordQueuedOverlapHold(app, task, detail);
+  recordOverlapHold(app, task, detail);
   return { ok: false, reason: "file-overlap-held", detail };
 }
 

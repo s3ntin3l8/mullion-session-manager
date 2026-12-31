@@ -1,5 +1,5 @@
 // Issue #4016 — the per-host cap on Task Master workers, driven through the
-// dispatch sweep (`dispatchQueuedTasks`), not the reservation helper.
+// dispatch and auto-claim sweeps, not the reservation helper.
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -52,6 +52,7 @@ const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateFor
 const { recordTaskTransition } = await import("../../src/services/task-state.js");
 const { tasks, projects, hosts } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
+const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const hostGitModule = await import("../../src/services/host-git.js");
 
 const tmpDb = path.join(os.tmpdir(), `task-worker-slots-test-${process.pid}.db`);
@@ -319,5 +320,47 @@ describe("per-host task worker cap (#4016)", () => {
     expect(started.workerHostId).toBe(a);
     expect(started.resumeQueued).toBe(false);
     await app.close();
+  });
+
+  // #4916 — auto-claim asks the same check as the start.
+  it("keeps ready tasks of a full host in ready over several sweeps, and takes one per freed slot", async () => {
+    process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    process.env.MULLION_TASK_POLL_INTERVAL = "1";
+    const { app, a, b, project } = await setup({ aLimit: 1 });
+    const [running] = app.db
+      .insert(tasks)
+      .values({ projectId: project.id, title: "r", status: "in_progress", workerHostId: a })
+      .returning()
+      .all();
+    const ready = [a, a, a, b!].map(
+      (host, i) =>
+        app.db
+          .insert(tasks)
+          .values({
+            projectId: project.id,
+            title: `t${i}`,
+            body: `Host: ${host}`,
+            status: "ready",
+            boardOrder: i,
+          })
+          .returning()
+          .all()[0].id,
+    );
+    const statuses = () => ready.map((id) => row(app, id).status);
+
+    vi.useFakeTimers();
+    const stop = startTaskWatcher(app);
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(statuses()).toEqual(["ready", "ready", "ready", "in_progress"]);
+    expect(row(app, ready[3]).workerHostId).toBe(b);
+
+    app.db.update(tasks).set({ status: "done" }).where(eq(tasks.id, running.id)).run();
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(statuses()).toEqual(["in_progress", "ready", "ready", "in_progress"]);
+
+    stop();
+    await app.close();
+    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    delete process.env.MULLION_TASK_POLL_INTERVAL;
   });
 });

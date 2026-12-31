@@ -1,16 +1,12 @@
-import { hostUpdatingReason, withHostSteps } from "./host-holds.js";
-import { GitHubRateLimitError } from "./github-fetch.js";
+import { withHostSteps } from "./host-holds.js";
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { startMaterialize } from "./checkout-materialize.js";
 import {
-  describeTarget,
-  resolvePlacement,
-  resolveTargetHost,
-  type PlacementDecision,
-} from "./placement.js";
-import { describeRequirementSource } from "./task-placement-resolve.js";
+  effectivePlacementRequirement,
+  serializePlacementRequirement,
+} from "./task-placement-resolve.js";
 import { failQueuedTask } from "./task-queue-fail.js";
 import { isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 
@@ -18,40 +14,21 @@ import { isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 // no-branch refusal) call it through task-claim.ts's own surface.
 import { unknownOutcomeMessage } from "./session-backend.js";
 import { clearOrphanedCheckout } from "./checkout-removal.js";
-import { ensureRemoteHostProtocols } from "./host-agents.js";
-import { resolveHostBaseRef, resolveRepoRefResult } from "./host-git.js";
-import {
-  getConfiguredAppId,
-  getToken,
-  hasTransientMintFailure,
-  resolveGitHubToken,
-} from "./github-integration.js";
-import { dependencyGate, parseBlockedBy, refreshTaskBlockers } from "./task-dependencies.js";
+import { resolveHostBaseRef } from "./host-git.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 import { abandonedBranchNames, abandonedBranchesOf } from "../shared/abandoned-branches.js";
 import { isSlotWaitDetail } from "../shared/constants.js";
 import { CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
 import { isQuotaHoldDetail } from "./task-runway-hold.js";
-import {
-  BLOCKED_HOLD_PREFIX,
-  isBlockedHoldDetail,
-  UNKNOWN_BLOCKERS_DETAIL,
-} from "./task-blocked-hold.js";
 import { broadcastTaskEvent } from "./task-events.js";
 
-import {
-  TASK_LAUNCH_NEEDS,
-  type DispatchHooks,
-  type DispatchTaskOutcome,
-} from "./task-claim-types.js";
-import { holdForWorkerSlot, workerSlotWaitDetail } from "./task-worker-slots.js";
-import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
+import { type DispatchHooks, type DispatchTaskOutcome } from "./task-claim-types.js";
+import { holdForWorkerSlot } from "./task-worker-slots.js";
+import { hostLabel, startCheck } from "./task-start-check.js";
+import { createOverlapGate } from "./task-file-overlap.js";
+import { sendBackEditedProposal } from "./task-queue-fail.js";
 import { CLEARED_BUDGET } from "./task-budget.js";
 import {
-  checkOverlap,
-  hostLabel,
-  launchNeeds,
-  queuedTaskHold,
   readyHost,
   recordCheckoutFailure,
   releaseStart,
@@ -62,146 +39,6 @@ import {
 } from "./task-claim-steps.js";
 import { recordTaskTransition } from "./task-state.js";
 import { syncTaskTransition } from "./task-github-sync.js";
-
-// A blocked hold re-reads GitHub at most this often; the webhook refresh and
-// the watcher's display pass keep the stored blockers current in between.
-const BLOCKED_HOLD_RECHECK_MS = 5 * 60 * 1000;
-
-// #4218 — a task whose blockers could not be read waits too, and is re-checked
-// at most this often. Keyed per app, so a test's app never sees another's.
-const UNKNOWN_BLOCKERS_RETRY_MS = 60 * 1000;
-const unknownCheckedAt = new WeakMap<FastifyInstance, Map<number, number>>();
-
-function blockedHoldDetail(blockedBy: string | null): string {
-  const blockers = parseBlockedBy(blockedBy) ?? [];
-  const names = blockers.map((b) => (b.number > 0 ? `#${b.number}` : b.title));
-  return `${BLOCKED_HOLD_PREFIX}${names.join(", ")} to close`;
-}
-
-/** Writes a blocker hold's text on a claimed task; no give-up clock, no slot. */
-function holdForBlockers(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-  projectId: number,
-  detail: string,
-): DispatchTaskOutcome {
-  if (task.failureReason !== detail) {
-    const written = app.db
-      .update(tasks)
-      .set({ failureReason: detail })
-      .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
-      .run();
-    if (written.changes > 0) {
-      app.log.info({ taskId: task.id }, `task dispatch: ${detail} — holding the task`);
-      broadcastTaskEvent({ taskId: task.id, projectId, kind: "dispatch", ts: Date.now() });
-    }
-  }
-  return { ok: false, reason: "blocked-held", detail };
-}
-
-/**
- * Reads a task's blockers from GitHub. "impossible" means the project has no
- * repository or no token, so no later attempt can succeed either; "failed"
- * covers everything that may work next time.
- */
-async function readBlockers(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect & { issueNumber: number },
-  project: typeof projects.$inferSelect,
-): Promise<"done" | "failed" | "impossible"> {
-  try {
-    // With no GitHub connection at all, nothing needs to be asked of the host.
-    if (getConfiguredAppId(app) === null && getToken(app) === null) return "impossible";
-    const repo = await resolveRepoRefResult(app, project);
-    if (!repo.ok) return "failed";
-    if (!repo.value) return "impossible";
-    const token = await resolveGitHubToken(app, repo.value);
-    if (!token) return hasTransientMintFailure(repo.value) ? "failed" : "impossible";
-    await refreshTaskBlockers(app, {
-      taskId: task.id,
-      projectId: project.id,
-      owner: repo.value.owner,
-      repo: repo.value.repo,
-      issueNumber: task.issueNumber,
-      dependencyCount: task.dependencyCount,
-      token,
-    });
-    return "done";
-  } catch (err) {
-    // The pause was logged once where it started (#4238).
-    if (err instanceof GitHubRateLimitError) return "failed";
-    app.log.warn({ err, taskId: task.id }, "task dispatch: blocker refresh failed");
-    return "failed";
-  }
-}
-
-/**
- * Issue #2364 — the dependency gate for a task that is already `claimed`.
- * Returns a "blocked-held" outcome while the issue has an open blocker, else
- * null (dispatch proceeds). Blockers that were never observed are read first;
- * while that fails the task is held too (#4218), retried once a minute, unless
- * it can never succeed (no repository or token), which dispatches with a warning.
- */
-async function blockedHold(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-  project: typeof projects.$inferSelect,
-): Promise<DispatchTaskOutcome | null> {
-  let current = task;
-  let gate = dependencyGate(current);
-  const stale =
-    current.blockedByCheckedAt === null ||
-    Date.now() - current.blockedByCheckedAt.getTime() >= BLOCKED_HOLD_RECHECK_MS;
-  if (gate !== "clear" && (gate === "unresolved" || stale) && current.issueNumber !== null) {
-    let attempts = unknownCheckedAt.get(app);
-    if (!attempts) unknownCheckedAt.set(app, (attempts = new Map()));
-    const lastFailed = attempts.get(task.id);
-    if (
-      gate === "unresolved" &&
-      lastFailed !== undefined &&
-      Date.now() - lastFailed < UNKNOWN_BLOCKERS_RETRY_MS
-    ) {
-      return holdForBlockers(app, task, project.id, UNKNOWN_BLOCKERS_DETAIL);
-    }
-    const read = await readBlockers(app, { ...current, issueNumber: current.issueNumber }, project);
-    const [row] = app.db.select().from(tasks).where(eq(tasks.id, task.id)).all();
-    if (row) current = row;
-    gate = dependencyGate(current);
-    if (gate === "unresolved") {
-      if (read !== "impossible") {
-        attempts.set(task.id, Date.now());
-        return holdForBlockers(app, task, project.id, UNKNOWN_BLOCKERS_DETAIL);
-      }
-      app.log.warn(
-        { taskId: task.id },
-        "task dispatch: blockers cannot be checked (no repository or token) — dispatching anyway",
-      );
-    } else {
-      attempts.delete(task.id);
-    }
-  }
-  if (gate === "blocked") {
-    return holdForBlockers(app, task, project.id, blockedHoldDetail(current.blockedBy));
-  }
-  // Gate is clear (or can never be checked): drop a hold text left by an earlier
-  // sweep. (Capacity and quota waits also start "Waiting for ", but they are not
-  // this gate's to drop — task-worker-slots.ts, task-project-slots.ts,
-  // task-review-cap.ts and task-runway-hold.ts own them.)
-  if (task.failureReason && isBlockedHoldDetail(task.failureReason)) {
-    app.db
-      .update(tasks)
-      .set({ failureReason: null })
-      .where(and(eq(tasks.id, task.id), eq(tasks.status, "claimed")))
-      .run();
-    broadcastTaskEvent({
-      taskId: task.id,
-      projectId: project.id,
-      kind: "dispatch",
-      ts: Date.now(),
-    });
-  }
-  return null;
-}
 
 /**
  * Task-claim queueing (rate-limit-storm fix) — the half of the old
@@ -246,17 +83,6 @@ async function dispatchToHost(
   const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
   if (!project) return { ok: false, reason: "not-queued" };
 
-  const { command, held: taskHeld } = queuedTaskHold(app, task, project);
-  if (taskHeld) return taskHeld;
-
-  // Issue #2364 — before any worktree, placement or session work.
-  const held = await blockedHold(app, task, project);
-  if (held) return held;
-
-  // #4354 — after the blocker gate, so an open blocker is the reason shown.
-  const overlap = await checkOverlap(app, task, hooks);
-  if (overlap.held) return overlap.held;
-
   const branchName =
     task.branchName ??
     deriveTaskBranchName(task, { avoid: abandonedBranchNames(abandonedBranchesOf(task)) });
@@ -281,11 +107,8 @@ async function dispatchToHost(
   // usual load scoring among the matches), works for a `pinned` project too,
   // and is REFUSED, with a recorded reason, when nothing matches. A task with
   // no requirement is decided exactly as before.
-  const { requiredAgent, requirement, requirementJson } = launchNeeds(app, task, project, command);
-  // A placement refusal comes before any worktree is cut, so the branch and path
-  // stamped at claim time name nothing that exists; clearing them makes Retry
-  // refuse cleanly rather than try to resume them.
-  const NEVER_CUT = { worktreePath: null, branchName: null };
+  const requirement = effectivePlacementRequirement(task);
+  const requirementJson = serializePlacementRequirement(requirement);
 
   // Refuses the claim: fails the still-`claimed` task with the reason on the
   // row (see `failQueuedTask`). Refusing without RECORDING anything would
@@ -354,90 +177,30 @@ async function dispatchToHost(
     return { ok: false, reason: "placement-held", detail };
   }
 
-  // Issue #2596 — read any unread host protocol (bounded) before placement.
-  await ensureRemoteHostProtocols(app, { target: requirement });
-  let placement: PlacementDecision;
-  if (requirement !== null) {
-    const targeted = resolveTargetHost(app, {
-      project,
-      target: requirement,
-      unattended: true,
-      // Same words as the Details panel's preview, so the recorded placement
-      // reason names the source the operator was shown.
-      requestedBy: task.hostOverride !== null ? "the task's host choice" : "the task's requirement",
-      requiredAgent,
-      ...TASK_LAUNCH_NEEDS,
-    });
-    // Issue #4016 — every host the task may use is at its worker limit: a
-    // capacity wait (no 6h give-up), also for a task pinned to the host.
-    if (!targeted.ok && targeted.slotsFull !== undefined) {
-      return holdSlotWait(workerSlotWaitDetail(targeted.slotsFull, targeted.overloaded));
-    }
-    // Issue #4351 — a capacity wait too: no 6h give-up.
-    if (!targeted.ok && targeted.updating !== undefined) {
-      return holdSlotWait(hostUpdatingReason(targeted.updating.join(", ")));
-    }
-    if (!targeted.ok && targeted.transient) {
-      const requires = `this task requires ${describeTarget(app, requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)})`;
-      return holdClaim(
-        targeted.unreadable
-          ? `${requires}, but the hosts could not be checked just now. It will be tried again shortly.`
-          : `${requires}, and a matching host is registered but not eligible right now (offline, parked, ` +
-              "or no capacity reading yet). It will start once one is.",
-      );
-    }
-    if (!targeted.ok) {
-      return refuseClaim(
-        `this task requires ${describeTarget(app, requirement)} (from ${describeRequirementSource(requirement, task.hostOverride)}), ` +
-          "but no eligible host matches: a host " +
-          "has to be online, not parked, report its capacity, have a path for this project " +
-          "(Edit project → Also lives on) or a projects root it can clone a Git project into, " +
-          `and have the agent CLIs the task needs. Placement said: ${targeted.detail}. ` +
-          "Fix that, then move the task back to ready.",
-        null,
-        NEVER_CUT,
-      );
-    }
-    placement = targeted.decision;
-  } else {
-    const auto = resolvePlacement(app, {
-      project,
-      unattended: true,
-      requiredAgent,
-      ...TASK_LAUNCH_NEEDS,
-    });
-    if (auto.updating !== undefined) {
-      return holdSlotWait(hostUpdatingReason(auto.updating.join(", ")));
-    }
-    if (auto.slotsFull !== undefined) {
-      return holdSlotWait(workerSlotWaitDetail(auto.slotsFull, auto.overloaded));
-    }
-    // Issue #2241 — the project's platform flag leaves no host. Same rule as a
-    // directive: hold while a host that satisfies it could come online, fail
-    // otherwise. (A task WITH a directive never gets here: it overrides the flags.)
-    if (auto.refusal !== undefined) {
-      if (auto.refusal.transient) {
-        return holdClaim(
-          auto.refusal.unreadable
-            ? `this project's placement flags restrict where tasks may run, but the hosts could not be checked just now. It will be tried again shortly.`
-            : `this project's placement flags restrict where tasks may run, and a host that satisfies them is registered but not eligible right now (offline, parked, or no capacity reading yet). It will start once one is.`,
-        );
-      }
-      return refuseClaim(
-        `${auto.refusal.detail}. Change the flags (Edit project → Placement), or add a matching host with a path for this project (or, for a Git project, a projects root to clone it into), then move the task back to ready.`,
-        null,
-        NEVER_CUT,
-      );
-    }
-    placement = auto;
+  const gate = hooks.fileOverlap ?? createOverlapGate(app);
+  const check = await startCheck(app, task, project, { overlap: gate, atStart: true });
+  if (!check.ok) {
+    const { wait } = check;
+    if (wait.record === "edited") return sendBackEditedProposal(app, task);
+    if (wait.record === "host") return holdClaim(wait.outcome.detail!);
+    if (wait.record === "slot") holdSlotWait(wait.outcome.detail!);
+    return wait.outcome;
   }
+  const { command } = check;
+  // A placement refusal comes before any worktree is cut, so the branch and path
+  // stamped at claim time name nothing that exists; clearing them makes Retry
+  // refuse cleanly rather than try to resume them.
+  if (check.refusal) {
+    return refuseClaim(check.refusal, null, { worktreePath: null, branchName: null });
+  }
+  const placement = check.placement!;
   const start = { task, project, command, hostId: placement.hostId };
   const ready = readyHost(app, {
     ...start,
     needsCheckout: placement.needsCheckout === true,
     step: `starting task #${task.issueNumber ?? task.id}`,
   });
-  if (ready.kind === "overloaded" || ready.kind === "updating") return holdSlotWait(ready.detail);
+  if (ready.kind === "updating") return holdSlotWait(ready.detail);
   if (ready.kind === "checkout-failed") {
     const { detail } = ready;
     recordCheckoutFailure(app, task, detail, {
@@ -500,15 +263,8 @@ async function dispatchToHost(
     task,
     hostId: placement.hostId,
     hooks,
-    fileOverlap: overlap.gate,
+    fileOverlap: gate,
     dispatchReservation: "claim",
-    // Issue #4239 — fresh starts only: a queued retry is not held back.
-    limit: () => {
-      const full = reviewCapReached(app);
-      if (full === null) return null;
-      const detail = reviewCapDetail(full.inReview, full.limit);
-      return { ok: false, reason: "review-cap", limit: full.limit, detail };
-    },
   });
   if (!reservation.reserved) {
     const { outcome } = reservation;

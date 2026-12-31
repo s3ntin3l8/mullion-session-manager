@@ -192,13 +192,14 @@ describe("autoClaimReadyTasks — per-project switch and limit (#4215)", () => {
     expect(claimed()).toEqual([aTasks[0], bTasks[0], bTasks[1]]);
   });
 
-  it("counts running and waiting claimed tasks against the limit, but not held ones", async () => {
+  it("counts running and startable claimed tasks against the limit, but not blocked or host-held ones", async () => {
     const full = addProject("full", { maxConcurrentTasks: 2 });
     add(full, { status: "in_progress" });
     add(full, { status: "claimed" });
     add(full);
     const held = addProject("held", { maxConcurrentTasks: 1 });
-    add(held, { status: "claimed", dispatchHeld: true });
+    add(held, { status: "claimed", failureReason: "Waiting for #4 to close" });
+    add(held, { status: "claimed", resumeQueued: true, dispatchHeld: true });
     const next = add(held);
 
     await runOneSweep();
