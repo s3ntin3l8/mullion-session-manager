@@ -38,9 +38,8 @@ const LIVE_INFO_UNREACHABLE_MESSAGE = "host unreachable, reporting default live 
 // branches unreachable — see the plan doc for the full incident writeup.
 // `errorAt` is also excluded: a backend-internal TTL timestamp for the
 // session-reconciler's error staleness sweep (issue #320), not something the
-// frontend or deriveSessionStatus needs — see SessionInfo.errorAt's own doc
-// comment. `backgroundTasksAt` (issue #428) is excluded for the identical
-// reason — see SessionInfo.backgroundTasksAt's own doc comment. `agentSessionId`
+// frontend or deriveSessionStatus needs. `backgroundTasksAt` (issue #428) is
+// excluded for the identical reason. `agentSessionId`
 // (issue #271 follow-up) is excluded the same way: it's read directly off
 // `app.pty.get(id)` by the (local-only) promote route's own transfer
 // decision, never surfaced to the frontend or consumed by deriveSessionStatus.
