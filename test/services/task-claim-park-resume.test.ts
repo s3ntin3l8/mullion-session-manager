@@ -190,7 +190,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
         await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
           reason: "ci",
           carryApproval: true,
-          seedPrompt: seed,
+          seedPrompt: async () => seed,
         })
       ).ok,
     ).toBe(true);
@@ -216,7 +216,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       (
         await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
           reason: "review",
-          seedPrompt: "REVIEW FEEDBACK: fix it",
+          seedPrompt: async () => "REVIEW FEEDBACK: fix it",
         })
       ).ok,
     ).toBe(true);
@@ -234,7 +234,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       (
         await autoReturnTask(ctx.app, noWorktree, ctx.project, {
           reason: "review",
-          seedPrompt: "REVIEW FEEDBACK: again",
+          seedPrompt: async () => "REVIEW FEEDBACK: again",
         })
       ).ok,
     ).toBe(false);
@@ -248,7 +248,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       (
         await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
           reason: "review",
-          seedPrompt: seed,
+          seedPrompt: async () => seed,
         })
       ).ok,
     ).toBe(true);
@@ -272,7 +272,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
       await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
         reason: "ci",
         carryApproval: true,
-        seedPrompt: "CI ROUND",
+        seedPrompt: async () => "CI ROUND",
       });
       await parkAndResume(ctx);
       expect(ctx.lastModel()).toBe("sonnet");
@@ -326,7 +326,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
       reason: "ci",
       carryApproval: true,
-      seedPrompt: seed,
+      seedPrompt: async () => seed,
     });
     expect(ctx.load().approvalCarriedAt).not.toBeNull();
 
@@ -363,7 +363,7 @@ describe("a rate-limit park resumes its parked round (#3809)", () => {
     await autoReturnTask(ctx.app, ctx.load(), ctx.project, {
       reason: "ci",
       carryApproval: true,
-      seedPrompt: seed,
+      seedPrompt: async () => seed,
     });
     // Parked and resumed (the marker survives that claim), then the resumed
     // worker fails: a human Retry follows.

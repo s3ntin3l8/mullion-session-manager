@@ -133,7 +133,7 @@ describe("reconcileTasks — a conflict round that still conflicts (#4352)", () 
 
     await autoReturnTask(app, await getTask(app, taskId), project, {
       reason: "conflict",
-      seedPrompt: "rebase",
+      seedPrompt: async () => "rebase",
     });
 
     expect(await getTask(app, taskId)).toMatchObject({

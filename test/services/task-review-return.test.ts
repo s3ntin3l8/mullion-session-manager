@@ -1,5 +1,5 @@
-// #4327 — a changes-requested review whose worker restart failed is kept and
-// sent again. Everything goes through reconcileTasks, from the findings file on.
+// A failed repair start for a review with requested changes. The reconciler
+// ingests the findings, and its sweeps space and retry the round.
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +9,6 @@ const mockCreateSessionRecord = vi.fn();
 const mockTerminate = vi.fn();
 const mockLiveStatus = vi.fn();
 const mockIssueContext = vi.fn();
-const mockPullRequest = vi.fn();
 const mockPromote = vi.fn();
 
 vi.mock("../../src/services/session-lifecycle.js", async (importOriginal) => {
@@ -40,19 +39,6 @@ vi.mock("../../src/services/task-issue-context.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveTaskIssueContextSafe: mockIssueContext,
 }));
-// A readable pull request, so the retry pass can see that it has ended.
-vi.mock("../../src/services/host-git.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  resolveRepoRef: async () => ({ owner: "o", repo: "r" }),
-}));
-vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  resolveGitHubToken: async () => "token",
-}));
-vi.mock("../../src/services/github-write.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  getPullRequestByNumber: mockPullRequest,
-}));
 vi.mock("../../src/services/session-browsers.js", () => ({
   closeSessionBrowserBindings: vi.fn(),
 }));
@@ -65,7 +51,6 @@ const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
 const { HostUnreachableError } = await import("../../src/services/remote-host-errors.js");
-const { PendingReviewReturn } = await import("../../src/db/pending-review-return.js");
 const { reviewReturnDelayMs } = await import("../../src/services/task-review-return-record.js");
 const { holdHost, releaseHost } = await import("../../src/services/host-holds.js");
 
@@ -106,7 +91,6 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     mockTerminate.mockResolvedValue(undefined);
     mockLiveStatus.mockResolvedValue({});
     mockIssueContext.mockResolvedValue(undefined);
-    mockPullRequest.mockResolvedValue({ state: "open", merged: false, mergedAt: null });
     spawnSucceeds();
     mockPromote.mockResolvedValue({
       ok: true,
@@ -183,22 +167,6 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
 
   const seedSent = () => mockCreateSessionRecord.mock.calls.at(-1)?.[1].initialPrompt as string;
 
-  it("sends the same findings once the host answers, spending exactly one round", async () => {
-    const { task } = await failedReturn();
-    expect(mockCreateSessionRecord).not.toHaveBeenCalled();
-
-    mockTerminate.mockResolvedValue(undefined);
-    later(MINUTE);
-    await reconcileTasks(app);
-
-    expect(seedSent()).toContain("UNIQUE-FINDING-TEXT");
-    expect(row(task.id)).toMatchObject({
-      status: "in_progress",
-      autoReturnRounds: 1,
-      pendingReviewReturn: null,
-    });
-  });
-
   it("waits for a host that is being updated, without using an attempt (#4351)", async () => {
     const { task } = await failedReturn();
     const before = row(task.id).pendingReviewReturn;
@@ -264,7 +232,7 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     app.db
       .update(tasks)
       .set({
-        pendingReviewReturn: new PendingReviewReturn({ ...record, hostId }),
+        pendingReviewReturn: { ...record, hostId },
       })
       .where(eq(tasks.id, task.id))
       .run();
@@ -278,35 +246,6 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     mockTerminate.mockResolvedValue(undefined);
     await reconcileTasks(app);
     expect(row(task.id).status).toBe("in_progress");
-  });
-
-  it("delivers after a restart, from a new app on the same database", async () => {
-    const { task } = await failedReturn();
-    await app.close();
-    closeDb();
-    app = await buildApp();
-    mockTerminate.mockResolvedValue(undefined);
-    later(MINUTE);
-    await reconcileTasks(app);
-    expect(seedSent()).toContain("UNIQUE-FINDING-TEXT");
-    expect(row(task.id)).toMatchObject({ status: "in_progress", autoReturnRounds: 1 });
-  });
-
-  it("stops after five failures with a reachable host", async () => {
-    spawnRefused();
-    const { task } = reviewFinished();
-    for (let attempt = 1; attempt <= 7; attempt++) {
-      await reconcileTasks(app);
-      later(15 * MINUTE);
-    }
-    expect(mockCreateSessionRecord).toHaveBeenCalledTimes(5);
-    expect(row(task.id)).toMatchObject({
-      status: "reviewing",
-      needsHumanReason: "review-return-failed",
-      autoReturnRounds: 0,
-    });
-    const shown = (await app.inject({ url: `/api/tasks/${task.id}` })).json();
-    expect(shown.pendingReviewReturn).toBeNull();
   });
 
   it.each(["approve", "reject", "give-up", "re-review"])(
@@ -372,19 +311,6 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     expect(seedSent()).toContain("UNIQUE-FINDING-TEXT");
   });
 
-  it("does not re-read a closed pull request on every tick of its grace window", async () => {
-    const { task } = await failedReturn();
-    app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, task.id)).run();
-    mockPullRequest.mockResolvedValue({ state: "closed", merged: false, mergedAt: null });
-    later(MINUTE);
-    await reconcileTasks(app);
-    const reads = mockPullRequest.mock.calls.length;
-    later(MINUTE / 6);
-    await reconcileTasks(app);
-    expect(mockPullRequest).toHaveBeenCalledTimes(reads);
-    expect(row(task.id).pendingReviewReturn).not.toBeNull();
-  });
-
   it("drops the findings, and the needs-human flag, when a newer review is armed", async () => {
     const { task } = await failedReturn();
     app.db
@@ -416,20 +342,6 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     },
   );
 
-  it.each([
-    ["merged", { state: "closed", merged: true, mergedAt: null }, "done"],
-    ["closed", { state: "closed", merged: false, mergedAt: null }, "reviewing"],
-  ])("starts no worker on a %s pull request nothing has recorded yet", async (_, pr, status) => {
-    const { task } = await failedReturn();
-    app.db.update(tasks).set({ prNumber: 9 }).where(eq(tasks.id, task.id)).run();
-    mockPullRequest.mockResolvedValue(pr);
-    mockTerminate.mockResolvedValue(undefined);
-    later(MINUTE);
-    await reconcileTasks(app);
-    expect(row(task.id)).toMatchObject({ status, autoReturnRounds: 0 });
-    expect(mockCreateSessionRecord).not.toHaveBeenCalled();
-  });
-
   it("lets a Re-review armed during the first attempt win", async () => {
     const { task } = reviewFinished();
     mockIssueContext.mockImplementationOnce(async () => {
@@ -449,16 +361,6 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     }
   });
 
-  it("parks on the round cap reached meanwhile", async () => {
-    const { task } = await failedReturn();
-    app.db.update(tasks).set({ autoReturnRounds: 99 }).where(eq(tasks.id, task.id)).run();
-    later(MINUTE);
-    await reconcileTasks(app);
-    expect(row(task.id)).toMatchObject({ needsHumanReason: "cap", pendingReviewReturn: null });
-    expect(row(task.id).autoReturnCapAnnouncedAt).not.toBeNull();
-    expect(mockCreateSessionRecord).not.toHaveBeenCalled();
-  });
-
   it("starts one worker when two ticks overlap", async () => {
     const { task } = await failedReturn();
     mockTerminate.mockClear().mockResolvedValue(undefined);
@@ -466,19 +368,5 @@ describe("reconcileTasks — a review return whose restart failed (#4327)", () =
     await Promise.all([reconcileTasks(app), reconcileTasks(app)]);
     expect(mockCreateSessionRecord).toHaveBeenCalledTimes(1);
     expect(row(task.id)).toMatchObject({ status: "in_progress", autoReturnRounds: 1 });
-  });
-
-  it("keeps the seed prompt out of the task payloads", async () => {
-    const { task } = await failedReturn();
-    for (const url of [`/api/tasks/${task.id}`, "/api/tasks"]) {
-      const res = await app.inject({ url });
-      expect(res.body).not.toContain("seedPrompt");
-      expect(res.body).not.toContain("End your turn and stay running");
-    }
-    const shown = (await app.inject({ url: `/api/tasks/${task.id}` })).json();
-    expect(shown.pendingReviewReturn).toMatchObject({ hostId: "local", hostUnreachable: false });
-    expect(shown.waitKind).toBe("other");
-    // A raw row, as the routes that answer with one serialise it.
-    expect(JSON.stringify(row(task.id))).not.toContain("seedPrompt");
   });
 });

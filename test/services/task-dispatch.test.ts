@@ -525,7 +525,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       // The other review keeps the count at the limit throughout.
       const returned = await autoReturnTask(app, getTask(app, reviewing[0].id), project, {
         reason: "review",
-        seedPrompt: "fix it",
+        seedPrompt: async () => "fix it",
       });
       await dispatchQueuedTasks(app);
 
