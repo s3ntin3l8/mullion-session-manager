@@ -207,6 +207,11 @@
     "frontend/src/WorkflowChangeApproval.tsx",
     "frontend/src/workflowChange.ts"
   ],
+  "tasks-provider-fallback": [
+    "frontend/src/unified-board/TaskCard.tsx",
+    "frontend/src/taskStatusModel.ts",
+    "src/shared/provider-switch.ts"
+  ],
   "tasks-setup-failed": ["frontend/src/ui/SetupBadge.tsx"],
   "tasks-connection-lost": ["frontend/src/unified-board/TaskCard.tsx"],
   "attention": [
@@ -396,6 +401,7 @@
   ],
   "settings-task-master": [
     "frontend/src/settings/sections/TaskMasterSection.tsx",
+    "frontend/src/settings/sections/TaskMasterProviders.tsx",
     "frontend/src/settings/sections/TaskMasterProjects.tsx",
     "frontend/src/settings/agentOptions.ts",
     "frontend/src/taskConfig.ts"

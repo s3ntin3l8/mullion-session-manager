@@ -93,6 +93,18 @@ describe("TaskDetailView layout", () => {
     renderDetail(t.id);
     expect(screen.getByText(/Needs a human: worker has not started a turn/)).toBeInTheDocument();
   });
+  it("says why a run is on another provider", () => {
+    const change = { from: "opencode", to: "codex", cause: "tier", until: null, tier: "high" };
+    const t = task({
+      status: "in_progress",
+      providerSwitch: JSON.stringify({ change, outs: {} }),
+    });
+    setTasks([t]);
+    renderDetail(t.id);
+    expect(
+      screen.getByText("Runs on Codex, because opencode has no High model."),
+    ).toBeInTheDocument();
+  });
   it("shows how to resume review after the task branch diverges", () => {
     const t = task({
       status: "reviewing",

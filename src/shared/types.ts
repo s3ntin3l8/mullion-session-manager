@@ -138,6 +138,8 @@ export interface NotificationEvent {
     | "pr_ci_failed"
     | "pr_ci_passed"
     | "pr_review_submitted"
+    // #4952 — a Task Master worker started on another provider than its own.
+    | "provider_switch"
     | "pr_new_comments"
     | "pr_merged"
     | "pr_conflicts"

@@ -530,7 +530,7 @@ describe("sanitizeSettings", () => {
       const result = mergeSettings({
         taskMaster: { defaultAgent: "codex", defaultReviewAgent: "agy" },
       });
-      expect(result.taskMaster.defaultAgent).toBe("codex");
+      expect(result.taskMaster.providers).toEqual(["codex"]);
       expect(result.taskMaster.defaultReviewAgent).toBe("agy");
     });
 

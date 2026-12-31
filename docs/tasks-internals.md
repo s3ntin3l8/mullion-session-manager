@@ -4420,7 +4420,8 @@ The project setting `pushTaskBranchOnFailure` defaults to off. When enabled,
 Mullion attempts to commit any uncommitted changes as WIP and push the task
 branch to origin from the worker's host before stopping the worker on a budget
 failure or a resumable rate-limit park. A reset beyond `rateLimitMaxParkHours`
-falls outside this push path. If branch preservation fails, Mullion records the
+falls outside this push path, unless another provider can take the task and
+it is parked after all. If branch preservation fails, Mullion records the
 reason on the task and proceeds with the budget failure or park.
 
 A turn that ends right after a `stop_failure` reads as `finished`: a

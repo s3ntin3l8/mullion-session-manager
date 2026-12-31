@@ -15,6 +15,7 @@ import { recordGithubSyncError, syncTaskTransition } from "./task-github-sync.js
 import { getProjectById } from "./project-store.js";
 import { preserveTaskBranchOnFailure } from "./task-failure-push.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
+import { canContinueElsewhere } from "./task-provider.js";
 
 /** Statuses where the turn is already over, so a park cannot kill a live
  * one. `deriveSessionStatus` checks `compacting`, `subagent`, `background`
@@ -79,8 +80,11 @@ export async function parkRateLimitedTask(
   if (reset === null) return false;
 
   const maxParkMs = resolveTaskMasterConfig(app).rateLimitMaxParkHours * 3_600_000;
-  const beyondCap = reset.getTime() - Date.now() > maxParkMs;
   const project = getProjectById(app, projectId);
+  // Beyond the cap the task still parks when another provider can take it now.
+  const beyondCap =
+    reset.getTime() - Date.now() > maxParkMs &&
+    !(project && canContinueElsewhere(app, task, project, reset));
   const hostId = resolveSessionHostId(app, row);
   // The park opt-in covers resumable parks. Resets beyond the cap use the
   // existing reviewing-gate failure path, which salvages work locally.

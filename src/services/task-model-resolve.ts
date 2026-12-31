@@ -146,6 +146,15 @@ export type WorkerRoundReason = Exclude<UsageRoundReason, "claim" | "retry">;
 /** The rounds that are repairs, not task work. */
 const REPAIR_ROUNDS: readonly WorkerRoundReason[] = ["ci", "conflict", "rebase", "pr-comment"];
 
+/** The step a worker start belongs to. */
+export function workerStep(
+  featureMode: boolean | null | undefined,
+  reason: WorkerRoundReason | null | undefined,
+): "orchestrator" | "repair" | "task" {
+  if (featureMode) return "orchestrator";
+  return reason && REPAIR_ROUNDS.includes(reason) ? "repair" : "task";
+}
+
 /**
  * The model a Task Master worker runs under, or `null` when the CLI picks its
  * own. A feature build's orchestrator keeps its step in every round.
@@ -158,11 +167,7 @@ export function resolveWorkerModel(
 ): string | null {
   const cli = modelCliOf(command);
   if (cli === null) return null;
-  const step = task.featureMode
-    ? "orchestrator"
-    : reason && REPAIR_ROUNDS.includes(reason)
-      ? "repair"
-      : "task";
+  const step = workerStep(task.featureMode, reason);
   return resolveModel(app, cli, step, workerChoices(task.modelOverride, task.body));
 }
 

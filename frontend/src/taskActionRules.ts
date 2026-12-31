@@ -70,7 +70,7 @@ export function resolveTaskAgents(
   settings: AppSettings | null | undefined,
 ) {
   const projectDefaultAgent =
-    project?.defaultAgent || settings?.taskMaster?.defaultAgent || "claude";
+    project?.defaultAgent || settings?.taskMaster?.providers?.[0] || "claude";
   const projectDefaultReviewAgent =
     project?.defaultReviewAgent || settings?.taskMaster?.defaultReviewAgent || "none";
   return {

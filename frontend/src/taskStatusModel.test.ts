@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import type { Task } from "./api/types.js";
+import { describeEvent } from "./eventDescriptions.js";
 import {
   TASK_STEPS,
   isQuotaExhausted,
   isRateLimitParked,
+  providerChangeNote,
   quotaExhaustedText,
   rateLimitParkPhase,
   rateLimitParkStripText,
@@ -226,6 +228,32 @@ describe("reviewRunState", () => {
     expect(run({ reviewRunId: "a", reviewRunIngestedId: "a" })).toBe("finished"));
   it("is unsent when dispatch gave up, even if ids differ", () =>
     expect(run({ reviewRunId: "a", reviewRunUnsent: true })).toBe("unsent"));
+});
+
+describe("provider change copy (#4952)", () => {
+  const until = new Date(2030, 0, 2, 18, 0).toISOString();
+  const change = { from: "claude", to: "codex", cause: "limit", until, tier: "high" };
+  const tierChange = { ...change, from: "opencode", cause: "tier", until: null };
+  const note = (providerSwitch: string | null, status: Task["status"] = "in_progress") =>
+    providerChangeNote(task({ status, providerSwitch }));
+
+  it.each([
+    ["limit", change, /^Codex, because Claude is out until .*(18|0?6):00/],
+    ["unknown reset", { ...change, until: null }, /^Codex, because Claude is out$/],
+    ["tier", tierChange, /^Codex, because opencode has no High model$/],
+  ])("words a %s change on the card and the timeline", (_name, c, text) => {
+    const stored = JSON.stringify({ change: c, outs: {} });
+    expect(note(stored)).toMatch(text);
+    expect(note(stored, "reviewing")).toMatch(text);
+    expect(describeEvent({ kind: "provider_switch", payload: c } as never)?.text).toMatch(text);
+  });
+
+  it("says nothing without a running change", () => {
+    const stored = JSON.stringify({ change, outs: {} });
+    expect(note(stored, "ready")).toBeNull();
+    expect(note(null)).toBeNull();
+    expect(note("{not json")).toBeNull();
+  });
 });
 
 describe("rate-limit park (#2940, #3810)", () => {

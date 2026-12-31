@@ -84,7 +84,7 @@ export function issueDirectiveAgents(
  * 1. The task's own `agent` column (manual per-task override).
  * 2. The issue body's own `Agent: <name>` line.
  * 3. The project's `defaultAgent` column (6.9/#233).
- * 4. The install-wide `settings.taskMaster.defaultAgent` (#741).
+ * 4. The first of the install-wide `settings.taskMaster.providers` (#741).
  *
  * An unrecognized name at step 1, 2 or 3 is logged and falls through to the
  * next tier rather than failing the claim — a typo in an issue body
@@ -128,7 +128,7 @@ export function resolveAgentCommand(
     );
   }
 
-  return getStoredSettings(app.db).taskMaster.defaultAgent;
+  return getStoredSettings(app.db).taskMaster.providers[0];
 }
 
 /** The name that picks Hermes (the external reviewer, #2369) as a review

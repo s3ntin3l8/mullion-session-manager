@@ -93,6 +93,7 @@ describe("bellClass", () => {
     session_diff: [[{}, "dropped"]],
     message_sent: [[{}, "dropped"]],
     message_received: [[{}, "dropped"]],
+    provider_switch: [[{}, "dropped"]],
   };
 
   it("covers every NotificationEvent kind", () => {

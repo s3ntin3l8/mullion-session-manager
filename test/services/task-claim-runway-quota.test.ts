@@ -45,8 +45,7 @@ const { applySettingsPatch } = await import("../../src/services/settings.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
-const { isQuotaHoldDetail, resolveQuarantinedTaskTarget } =
-  await import("../../src/services/task-runway-hold.js");
+const { isQuotaHoldDetail, providerOut } = await import("../../src/services/task-runway-hold.js");
 const { applyRunwaySnapshot, resetRunwayQuarantine } =
   await import("../../src/services/runway-quarantine.js");
 const { resetRunwayCache } = await import("../../src/services/runway-client.js");
@@ -149,10 +148,8 @@ describe("Runway quota gate at task dispatch (issue #4020)", () => {
         resumeSeedPrompt: "ROUND",
         resumeRoundReason: "ci" as const,
       };
-      expect(resolveQuarantinedTaskTarget(app, "opencode", task)?.target).toBe("opencode/xai");
-      expect(
-        resolveQuarantinedTaskTarget(app, "opencode", { ...task, resumeSeedPrompt: null }),
-      ).toBeNull();
+      expect(providerOut(app, "opencode", task)?.target).toBe("opencode/xai");
+      expect(providerOut(app, "opencode", { ...task, resumeSeedPrompt: null })).toBeNull();
     } finally {
       applySettingsPatch(app, { models: { tiers: {}, steps: { repair: "task" } } });
       await app.close();

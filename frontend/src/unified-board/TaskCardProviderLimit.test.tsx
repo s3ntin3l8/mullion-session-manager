@@ -138,3 +138,18 @@ describe("a review held by the provider rate limit", () => {
     expect(screen.queryByText(/Round \d/)).toBeNull();
   });
 });
+
+describe("a run on another provider (#4952)", () => {
+  it("says which one and why", () => {
+    const change = { from: "opencode", to: "codex", cause: "tier", until: null, tier: "high" };
+    tasks = [
+      makeTask({
+        id: 1,
+        status: "in_progress",
+        providerSwitch: JSON.stringify({ change, outs: {} }),
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    expect(screen.getByText("Codex, because opencode has no High model")).toBeInTheDocument();
+  });
+});

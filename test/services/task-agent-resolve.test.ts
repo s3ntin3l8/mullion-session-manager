@@ -34,7 +34,7 @@ function mockApp(): FastifyInstance {
 describe("resolveAgentCommand", () => {
   beforeEach(() => {
     mockGetStoredSettings.mockReset();
-    mockGetStoredSettings.mockReturnValue({ taskMaster: { defaultAgent: "claude" } });
+    mockGetStoredSettings.mockReturnValue({ taskMaster: { providers: ["claude"] } });
   });
 
   it("prefers the task's own agent column over issue body and project default", () => {
@@ -122,7 +122,7 @@ describe("resolveReviewAgentCommand", () => {
   beforeEach(() => {
     mockGetStoredSettings.mockReset();
     mockGetStoredSettings.mockReturnValue({
-      taskMaster: { defaultAgent: "claude", defaultReviewAgent: "none" },
+      taskMaster: { providers: ["claude"], defaultReviewAgent: "none" },
     });
   });
 
@@ -196,7 +196,7 @@ describe("resolveReviewAgentCommand", () => {
 
   it("falls through to the install-wide taskMaster.defaultReviewAgent when nothing per-task or per-project configures one", () => {
     mockGetStoredSettings.mockReturnValue({
-      taskMaster: { defaultAgent: "claude", defaultReviewAgent: "codex" },
+      taskMaster: { providers: ["claude"], defaultReviewAgent: "codex" },
     });
     const app = mockApp();
     const command = resolveReviewAgentCommand(app, {
@@ -209,7 +209,7 @@ describe("resolveReviewAgentCommand", () => {
 
   it("treats an empty install-wide defaultReviewAgent as no review agent", () => {
     mockGetStoredSettings.mockReturnValue({
-      taskMaster: { defaultAgent: "claude", defaultReviewAgent: "" },
+      taskMaster: { providers: ["claude"], defaultReviewAgent: "" },
     });
     const app = mockApp();
     const command = resolveReviewAgentCommand(app, {
@@ -221,7 +221,7 @@ describe("resolveReviewAgentCommand", () => {
 
   it("resolves an unrecognized install-wide defaultReviewAgent to no review agent, logging a warning — mirrors tiers 1-3 validating against KNOWN_AGENTS", () => {
     mockGetStoredSettings.mockReturnValue({
-      taskMaster: { defaultAgent: "claude", defaultReviewAgent: "not-a-real-agent" },
+      taskMaster: { providers: ["claude"], defaultReviewAgent: "not-a-real-agent" },
     });
     const app = mockApp();
     const command = resolveReviewAgentCommand(app, {
@@ -237,7 +237,7 @@ describe("resolveReviewAgentCommand", () => {
 
   it("lets a per-task or per-project review agent beat the install-wide default", () => {
     mockGetStoredSettings.mockReturnValue({
-      taskMaster: { defaultAgent: "claude", defaultReviewAgent: "codex" },
+      taskMaster: { providers: ["claude"], defaultReviewAgent: "codex" },
     });
     const app = mockApp();
     const command = resolveReviewAgentCommand(app, {
@@ -252,7 +252,7 @@ describe("resolveReviewAgentCommand", () => {
 
 describe("resolveReviewer — hermes (#2369)", () => {
   const settings = (defaultReviewAgent = "none") => ({
-    taskMaster: { defaultAgent: "claude", defaultReviewAgent },
+    taskMaster: { providers: ["claude"], defaultReviewAgent },
   });
   const none = { issueBody: null, projectDefaultReviewAgent: null } as const;
 

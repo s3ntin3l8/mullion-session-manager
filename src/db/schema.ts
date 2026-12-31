@@ -2080,6 +2080,9 @@ export const tasks = sqliteTable(
     // spawn, and wherever `rapidExitRetryAfter` is cleared (an in_progress -> reviewing
     // write).
     rateLimitMessage: text("rate_limit_message"),
+    // JSON (shared/provider-switch.ts): why the latest start runs on another
+    // provider than its own, and usage limits whose row moved on before the reset.
+    providerSwitch: text("provider_switch"),
     // #667 — dependency-aware auto-claim. Snapshot of GitHub's
     // `issue_dependencies_summary.total_blocked_by`, written on every
     // ingest (rides the `listLabeledIssues` list response for free — see

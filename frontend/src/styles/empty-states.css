@@ -696,7 +696,8 @@
   border-color: color-mix(in srgb, var(--c) 45%, transparent);
   background: color-mix(in srgb, var(--c) 10%, transparent);
 }
-.task-card-session-strip.status-exited {
+/* Only the logo dims: faded text falls below AA contrast. */
+.task-card-session-strip.status-exited .task-card-session-strip-logo {
   opacity: 0.6;
 }
 /* The hidden "Open task" button is the card's one keyboard control: show the

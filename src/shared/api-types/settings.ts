@@ -805,12 +805,12 @@ export interface AppSettings {
     rateLimitGraceMinutes: number;
     // #3234 — longest park for a provider reset; -1 inherits the env default.
     rateLimitMaxParkHours: number;
-    // #741 — Task Master's own install-wide worker-agent default, split out
-    // of settings.launchers.defaultAgent (which only drives the terminal
-    // launcher) so terminal and Task Master agent defaults are independent.
-    // The lowest tier of resolveAgentCommand's precedence (src/services/
-    // task-agent-resolve.ts). Independent, NOT a coupled fallback.
-    defaultAgent: string;
+    // #741/#4952 — the CLIs a worker may run on, in order. The first is the
+    // lowest tier of resolveAgentCommand's precedence, independent of
+    // launchers.defaultAgent. Never empty.
+    providers: string[];
+    // Start on the next provider when one is out (task-provider.ts).
+    providerFallback: boolean;
     // #741 — Task Master's install-wide review-agent default. Previously the
     // review agent had no global fallback tier at all (opt-in per
     // project/task only); this is the new lowest tier of

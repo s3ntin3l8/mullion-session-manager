@@ -5,7 +5,8 @@
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, type tasks } from "../db/schema.js";
-import { PROJECT_SLOT_WAIT_DETAIL } from "../shared/constants.js";
+import { PROJECT_SLOT_WAIT_DETAIL, RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
+import type { ProviderChange } from "../shared/provider-switch.js";
 import { hostUpdatingReason, isHostHeld } from "./host-holds.js";
 import { ensureRemoteHostProtocols } from "./host-agents.js";
 import { getHostRow } from "./host-registry.js";
@@ -17,7 +18,8 @@ import {
   type PlacementDecision,
 } from "./placement.js";
 import { getStoredSettings } from "./settings.js";
-import { resolveAgentCommand, resolveReviewAgentCommand } from "./task-agent-resolve.js";
+import { resolveReviewAgentCommand } from "./task-agent-resolve.js";
+import { chooseProvider, mayChangeProvider } from "./task-provider.js";
 import { blockedHold } from "./task-blocker-check.js";
 import {
   capDetail,
@@ -36,7 +38,7 @@ import {
 import { projectSlotRefusal } from "./task-project-slots.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { reviewCapDetail, reviewCapReached } from "./task-review-cap.js";
-import { runwayQuotaHold } from "./task-runway-hold.js";
+import { providerOut, runwayQuotaHold } from "./task-runway-hold.js";
 import { countSlots, type SlotUsage } from "./task-slot-usage.js";
 import { withWaitKind } from "./task-wait-kind.js";
 import { hostSlotRefusal, overloadWaitDetail, workerSlotWaitDetail } from "./task-worker-slots.js";
@@ -59,6 +61,8 @@ export type StartCheck =
   | {
       ok: true;
       command: string;
+      /** Set when this start runs on another provider than the task's own. */
+      switched: ProviderChange | null;
       /** Set for a first start that was placed. */
       placement: PlacementDecision | null;
       /** No host can ever take it: the start fails the task with this. */
@@ -242,13 +246,15 @@ function autoClaimRuns(app: FastifyInstance): boolean {
 export function isInStartQueue(
   app: FastifyInstance,
   task: Pick<Task, "status" | "archivedAt" | "queuedAt" | "failureReason"> &
-    Parameters<typeof isParkResume>[0],
+    Parameters<typeof isParkResume>[0] &
+    Parameters<typeof mayChangeProvider>[1],
   project: Project,
   autoClaim = () => autoClaimRuns(app),
 ): boolean {
   if (task.status !== "ready" || task.archivedAt !== null) return false;
-  // #2940 — a parked task waits for the provider reset.
-  if (task.rateLimitUntil !== null && task.rateLimitUntil.getTime() > Date.now()) return false;
+  // #2940 — a parked task waits for the reset, unless another provider may take it.
+  const parked = task.rateLimitUntil !== null && task.rateLimitUntil.getTime() > Date.now();
+  if (parked && !mayChangeProvider(app, task)) return false;
   if (task.queuedAt !== null || task.resumeQueued || isParkResume(task)) return true;
   return project.autoClaim !== false && autoClaim();
 }
@@ -277,11 +283,16 @@ export async function startCheck(
   const feature = holdQueuedForFeatureBuild(app, task);
   if (feature !== null) return wait("none", { ok: false, reason: "feature-held", detail: feature });
   // Resolved here, so an edit made while the task sat queued counts.
-  const command = resolveAgentCommand(app, {
-    taskAgent: task.agent,
-    issueBody: task.body,
-    projectDefaultAgent: project.defaultAgent,
-  });
+  const { command, switched } = chooseProvider(app, task, project);
+  // A parked task waits out the limit of the provider it ran on, also when the
+  // chosen one is out for longer. Nothing is written: the park reason stays.
+  if (task.rateLimitUntil && task.rateLimitUntil > new Date()) {
+    const out = command === task.agentCommand ? null : providerOut(app, command, task);
+    const later = out !== null && !(out.resetAt && out.resetAt <= task.rateLimitUntil);
+    if (command === task.agentCommand || later) {
+      return wait("none", { ok: false, reason: "quota-held", detail: RATE_LIMIT_PARK_REASON });
+    }
+  }
   const quota = runwayQuotaHold(app, task, project, command);
   if (quota !== null) return wait("none", quota);
 
@@ -297,7 +308,7 @@ export async function startCheck(
     return wait("none", { ok: false, reason: "file-overlap-held", detail: overlapped });
   }
 
-  const yes = { ok: true as const, command, placement: null };
+  const yes = { ok: true as const, command, switched, placement: null };
   if (task.resumeQueued) return yes;
 
   // Issue #2596 — read any unread host protocol (bounded) before placement.

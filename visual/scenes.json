@@ -1056,6 +1056,36 @@
       }
     },
     {
+      "name": "tasks-provider-fallback",
+      "path": "/",
+      "tags": ["check"],
+      "viewports": ["desktop"],
+      "steps": [
+        {
+          "click": "role=button[name=/^Tasks/] >> nth=0"
+        },
+        {
+          "waitFor": ".task-card"
+        },
+        {
+          "click": "role=button[name=\"Display\"]"
+        },
+        {
+          "click": "text=Show archived"
+        },
+        {
+          "press": "Escape"
+        },
+        {
+          "waitFor": "text=because Claude is out"
+        }
+      ],
+      "settle": 500,
+      "emphasis": {
+        "css": ".discover-block { display: none !important; }"
+      }
+    },
+    {
       "name": "tasks-reviewer-limited",
       "path": "/",
       "tags": ["check"],
@@ -2687,7 +2717,7 @@
           "waitFor": "[data-testid^=\"task-master-project-\"] >> nth=0"
         },
         {
-          "hover": "textarea[aria-label=\"Files that may overlap\"]"
+          "hover": "text=Default review agent >> nth=0"
         }
       ],
       "settle": 500

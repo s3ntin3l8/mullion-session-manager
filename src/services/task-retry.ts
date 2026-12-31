@@ -1,4 +1,5 @@
 import { featureBuildHold } from "./task-feature-hold.js";
+import { carryProviderLimit } from "./task-provider.js";
 import { and, eq } from "drizzle-orm";
 import { CLEARED_BUDGET } from "./task-budget.js";
 import { proposalBlocksRun } from "./task-proposal.js";
@@ -123,6 +124,7 @@ export async function enqueueRetry(
       // until the old reset.
       rateLimitUntil: null,
       rateLimitMessage: null,
+      ...carryProviderLimit(app, current),
       // Issue #1997 — a retry starts a fresh queue spell.
       dispatchFailingSince: null,
       dispatchHeld: false,

@@ -26,6 +26,8 @@ import { recordTaskTransition } from "./task-state.js";
 import { hostSlotRefusal, workerSlotWaitDetail } from "./task-worker-slots.js";
 import { hostLabel, isInStartQueue, limitWait, totalWait } from "./task-start-check.js";
 import { featureBuildHold } from "./task-feature-hold.js";
+import { carryProviderLimit, recordProviderSwitch } from "./task-provider.js";
+import type { ProviderChange } from "../shared/provider-switch.js";
 import { isSlotWaitDetail, RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
 import { sendBackEditedProposal } from "./task-queue-fail.js";
 import { proposalBlocksRun } from "./task-proposal.js";
@@ -173,6 +175,8 @@ export async function reserveStart(
     task: Task;
     project: Project;
     hostId: string;
+    /** The CLI this start runs. */
+    command: string;
     hooks: DispatchHooks;
     fileOverlap: OverlapGate;
     /** The flow's own condition on the row as it is now. */
@@ -237,6 +241,8 @@ export async function reserveStart(
           dispatchReservation: opts.dispatchReservation,
           rateLimitUntil: null,
           rateLimitMessage: null,
+          // The limit that clears here still holds its provider for others.
+          ...carryProviderLimit(app, current, opts.command),
           ...(current.failureReason === RATE_LIMIT_PARK_REASON ? { failureReason: null } : {}),
           // A first start is a new spell: nothing of an earlier one rides into it.
           ...(current.resumeQueued
@@ -361,6 +367,7 @@ export async function startWorkerSession(
     /** Picks the round's model; absent for a fresh or plain retry. */
     modelRound?: Parameters<typeof resolveWorkerSpawnModels>[3];
     placementReason: string;
+    switched: ProviderChange | null;
     /** Prefixes an unknown outcome's detail on the row. */
     unknownPrefix: string;
     /** The flow's own row fields, written with the session. */
@@ -456,6 +463,7 @@ export async function startWorkerSession(
         .update(tasks)
         .set({
           ...written,
+          ...recordProviderSwitch(app, taskId, kept.id, opts.switched),
           sessionId: kept.id,
           worktreePath: kept.cwd,
           seedDelivered: false,
@@ -498,6 +506,7 @@ export async function startWorkerSession(
   }
   const patch = {
     ...written,
+    ...recordProviderSwitch(app, taskId, result.row.id, opts.switched),
     sessionId: result.row.id,
     worktreePath: result.row.cwd,
     seedDelivered,

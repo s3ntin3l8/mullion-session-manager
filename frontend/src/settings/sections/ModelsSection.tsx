@@ -83,7 +83,7 @@ export function ModelsSection() {
   const detected = useDetectedAgents();
   const [picked, setPicked] = useState<string | null>(null);
   // A narrow pane shows one CLI: it opens on the one Task Master's workers run on.
-  const shown = picked ?? settings.taskMaster.defaultAgent;
+  const shown = picked ?? settings.taskMaster.providers[0];
   const shownBin = AGENT_CLIS.some(({ bin }) => bin === shown) ? shown : AGENT_CLIS[0].bin;
   const { tiers, steps } = settings.models;
 
