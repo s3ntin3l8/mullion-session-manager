@@ -1,5 +1,6 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { MicIcon } from "../ui/icons.js";
+import type { HostMicrophoneState } from "../voice/useHostMicrophone.js";
 import type { VoiceDictationPhase } from "../voice/useVoiceDictation.js";
 
 // Push-to-talk mic button for TerminalPane, next to the "attach image"
@@ -107,6 +108,52 @@ export function VoiceMicButton({
       {listening && interimText && (
         <div className="terminal-voice-interim" aria-live="polite">
           {interimText}
+        </div>
+      )}
+    </>
+  );
+}
+
+const SHARE_MIC_TITLES: Record<HostMicrophoneState, string> = {
+  off: "Share microphone with the CLI",
+  shared: "Microphone shared — click to stop",
+  sending: "Sending audio to the CLI — click to stop",
+};
+
+/** Lends the browser's microphone to the CLI's own dictation
+ * (voice/useHostMicrophone.ts), and says so when the CLI asks for it. */
+export function ShareMicButton({
+  state,
+  wanted,
+  right,
+  onShare,
+  onStop,
+}: {
+  state: HostMicrophoneState;
+  wanted: boolean;
+  right: number;
+  onShare: () => void;
+  onStop: () => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className={`pane-tab-btn terminal-share-mic-btn ${state}`}
+        style={{ right }}
+        title={SHARE_MIC_TITLES[state]}
+        aria-label={SHARE_MIC_TITLES[state]}
+        aria-pressed={state !== "off"}
+        onClick={state === "off" ? onShare : onStop}
+      >
+        <MicIcon size={14} />
+      </button>
+      {wanted && (
+        <div className="terminal-mic-wanted" role="alert">
+          The CLI wants to record. Share your microphone, then start its dictation again.
+          <button type="button" onClick={onShare}>
+            Share microphone
+          </button>
         </div>
       )}
     </>

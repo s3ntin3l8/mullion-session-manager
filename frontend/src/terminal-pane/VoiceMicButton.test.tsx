@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { VoiceMicButton } from "./VoiceMicButton.js";
+import { ShareMicButton, VoiceMicButton } from "./VoiceMicButton.js";
 import type { VoiceMicButtonProps } from "./VoiceMicButton.js";
 
 // jsdom doesn't implement the Pointer Capture APIs at all — stub them once
@@ -106,5 +106,47 @@ describe("VoiceMicButton", () => {
     const btn = screen.getByRole("button", { name: "Start dictation" });
     expect(btn).toHaveClass("mobile-key-bar-btn");
     expect(btn).not.toHaveClass("terminal-voice-btn");
+  });
+});
+
+describe("ShareMicButton", () => {
+  it.each([
+    ["off", "Share microphone with the CLI", "onShare"],
+    ["shared", "Microphone shared — click to stop", "onStop"],
+    ["sending", "Sending audio to the CLI — click to stop", "onStop"],
+  ] as const)("shows the %s state and clicks through to %s", (state, name, called) => {
+    const props = { onShare: vi.fn(), onStop: vi.fn() };
+    render(<ShareMicButton state={state} wanted={false} right={8} {...props} />);
+    const button = screen.getByRole("button", { name });
+    expect(button).toHaveClass(state);
+    fireEvent.click(button);
+    expect(props[called]).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the microphone worklet's 16 bit conversion", () => {
+  it("scales to the 16 bit range and clamps what is beyond it", async () => {
+    let Processor!: new () => { process(inputs: Float32Array[][]): boolean; port: unknown };
+    vi.stubGlobal(
+      "AudioWorkletProcessor",
+      class {
+        port = { postMessage: vi.fn() };
+      },
+    );
+    vi.stubGlobal("registerProcessor", (_name: string, ctor: typeof Processor) => {
+      Processor = ctor;
+    });
+    const worklet = "../../public/mic-worklet.js";
+    await import(/* @vite-ignore */ worklet);
+    const processor = new Processor();
+    const input = new Float32Array(1024);
+    input.set([0, 1, -1, 2, -2, 0.5, -0.5]);
+
+    processor.process([[input]]);
+
+    const post = (processor.port as { postMessage: ReturnType<typeof vi.fn> }).postMessage;
+    const samples = new Int16Array(post.mock.calls[0]![0] as ArrayBuffer);
+    expect([...samples.slice(0, 7)]).toEqual([0, 32767, -32768, 32767, -32768, 16383, -16384]);
+    vi.unstubAllGlobals();
   });
 });

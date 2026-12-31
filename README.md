@@ -94,16 +94,19 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   dictation feature built into the CLI itself.
   **The CLIs' own dictation** (Claude Code's `/voice` and Google Antigravity's,
   F5) records on the Mullion host, which usually has no microphone. With the
-  setting `terminal.voice.hostMicrophone` on (off by default; there is no
-  switch in Settings yet, so send
-  `{"terminal":{"voice":{"hostMicrophone":true}}}` to `PATCH /api/settings`),
+  setting `terminal.voice.hostMicrophone` on (off by default; Settings ->
+  Input -> "Share microphone with CLIs"),
   new sessions on Linux hosts get an `arecord`/`pw-record` stand-in on `PATH`
   that records from the browser sharing its microphone with that session. It
   needs no packages, sound server or root; each CLI still needs its own login
   with voice dictation available (a Claude.ai account for Claude Code, a Google
-  account for Antigravity). Other CLIs, and `rec`/`parec`, are not supported,
-  and the browser side (capture and the share button) is not built yet
-  ([#4681](https://github.com/s3ntin3l8/mullion-session-manager/issues/4681)).
+  account for Antigravity). Other CLIs, and `rec`/`parec`, are not supported.
+  To share, click "Share microphone" at the top right of the session's pane
+  (shown on https or localhost only); the browser asks for permission then.
+  Audio is sent only while the CLI records. Click again to stop; sharing also
+  ends with the pane, the session or its connection, and is never restored. If
+  the CLI tries to record while nothing is shared, the pane says so: share, then
+  start the CLI's dictation again. Firefox needs version 148 or later.
   **Default hotkey collision:** Ctrl+Shift+Space is 1Password's factory
   Quick Access shortcut on Windows and Linux — if pressing it opens
   1Password instead of starting dictation, rebind either side (Settings →

@@ -43,51 +43,34 @@ describe("Settings -> Terminal -> Voice dictation", () => {
     expect(dropdownValue(screen.getByRole("combobox"))).toBe("");
   });
 
-  it("toggling 'Enable dictation' off patches terminal.voice.enabled and PATCHes it, debounced", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="input" />);
+  it.each([
+    ["Enable dictation", "enabled", false],
+    ["Dictation hotkey", "hotkeyEnabled", false],
+    ["Share microphone with CLIs", "hostMicrophone", true],
+  ] as const)(
+    "toggling '%s' patches terminal.voice.%s alone, debounced",
+    async (name, key, next) => {
+      const user = userEvent.setup();
+      render(<Settings onClose={vi.fn()} initialSection="input" />);
 
-    const toggle = await screen.findByRole("button", { name: "Enable dictation" });
-    await user.click(toggle);
+      await user.click(await screen.findByRole("button", { name }));
 
-    expect(useDashboardStore.getState().settings.terminal.voice.enabled).toBe(false);
-
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ terminal: { voice: { enabled: false } } }),
-      }),
-    );
-  });
-
-  it("toggling the hotkey off leaves 'Enable dictation' untouched", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="input" />);
-
-    const toggle = await screen.findByRole("button", { name: "Dictation hotkey" });
-    await user.click(toggle);
-
-    const voice = useDashboardStore.getState().settings.terminal.voice;
-    expect(voice.hotkeyEnabled).toBe(false);
-    expect(voice.enabled).toBe(true);
-
-    // Waited out (not fire-and-forget) so this test's debounced PATCH
-    // flushes and clears the store slice's own module-scoped
-    // pendingPatch/patchTimer before the next test runs — updateSettings()
-    // (store/slices/ui.ts) merges an in-flight pendingPatch across calls,
-    // so an unflushed patch left behind here would otherwise bleed into
-    // the next test's own PATCH body assertion.
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ terminal: { voice: { hotkeyEnabled: false } } }),
-      }),
-    );
-  });
+      expect(useDashboardStore.getState().settings.terminal.voice).toEqual({
+        ...DEFAULT_SETTINGS.terminal.voice,
+        [key]: next,
+      });
+      // Flushed so this patch cannot merge into the next test's body
+      // (store/slices/ui.ts keeps the pending one at module scope).
+      __flushPendingSettingsPatchForTests();
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/settings",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({ terminal: { voice: { [key]: next } } }),
+        }),
+      );
+    },
+  );
 
   it("renders the current hotkey chord and captures a new one into a PATCH (#1119)", async () => {
     const user = userEvent.setup();

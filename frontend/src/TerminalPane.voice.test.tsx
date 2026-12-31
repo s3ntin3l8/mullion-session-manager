@@ -27,12 +27,17 @@ import {
   mockSearchAddonFactory,
 } from "./test/terminal-pane-mocks.js";
 
-import { renderHook, screen, waitFor } from "@testing-library/react";
+import { fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
+import { voiceErrorMessage } from "./voice/support.js";
+import type { AppSettings, Host } from "./api/index.js";
 import { act } from "react";
 import { useDashboardStore } from "./store/index.js";
 import { useVoiceControls } from "./lib/terminalVoiceRegistry.js";
 import {
   renderPane,
+  makeMinimalSession,
+  fakeSocket,
+  fakeWsSend,
   stubFakeWebSocket,
   getLatestTermInstance,
   setupTerminalPaneTestLifecycle,
@@ -48,6 +53,17 @@ vi.mock("@xterm/addon-unicode11", () => mockUnicode11AddonFactory());
 vi.mock("@xterm/addon-search", () => mockSearchAddonFactory());
 
 setupTerminalPaneTestLifecycle();
+
+function setVoice(voicePatch: Partial<AppSettings["terminal"]["voice"]>) {
+  act(() =>
+    useDashboardStore.setState(({ settings: { terminal, ...settings } }) => ({
+      settings: {
+        ...settings,
+        terminal: { ...terminal, voice: { ...terminal.voice, ...voicePatch } },
+      },
+    })),
+  );
+}
 
 describe("TerminalPane voice dictation", () => {
   // Minimal fake, tracked by instance so a test can drive its
@@ -126,8 +142,10 @@ describe("TerminalPane voice dictation", () => {
     const term = getLatestTermInstance();
     const calls = term.attachCustomKeyEventHandler.mock.calls;
     const handler = calls[calls.length - 1]![0] as (event: unknown) => boolean;
+    const preventDefault = vi.fn();
+    let swallowed = false;
     act(() => {
-      handler({
+      swallowed = !handler({
         type: "keydown",
         key: chord.code,
         code: chord.code,
@@ -136,9 +154,10 @@ describe("TerminalPane voice dictation", () => {
         metaKey: chord.metaKey ?? false,
         altKey: chord.altKey ?? false,
         repeat: false,
-        preventDefault: vi.fn(),
+        preventDefault,
       });
     });
+    return { swallowed, preventDefault };
   }
 
   function releaseVoiceHotkey(code = "Space") {
@@ -151,26 +170,9 @@ describe("TerminalPane voice dictation", () => {
     stubFakeWebSocket(true);
     renderPane();
 
-    const term = getLatestTermInstance();
-    const calls = term.attachCustomKeyEventHandler.mock.calls;
-    const handler = calls[calls.length - 1]![0] as (event: unknown) => boolean;
-    const preventDefault = vi.fn();
-    let result = true;
-    act(() => {
-      result = handler({
-        type: "keydown",
-        key: " ",
-        code: "Space",
-        ctrlKey: true,
-        shiftKey: true,
-        metaKey: false,
-        altKey: false,
-        repeat: false,
-        preventDefault,
-      }) as boolean;
-    });
+    const { swallowed, preventDefault } = pressVoiceHotkey();
 
-    expect(result).toBe(false);
+    expect(swallowed).toBe(true);
     expect(preventDefault).toHaveBeenCalled();
     expect(fakeRecognitionInstances).toHaveLength(1);
     expect(latestRecognition().start).toHaveBeenCalledTimes(1);
@@ -183,34 +185,9 @@ describe("TerminalPane voice dictation", () => {
     // unconditionally overwrites the whole settings object — the
     // settings-sync effect's own [terminalSettings] dep is what re-attaches
     // the key handler with the updated getVoiceChord getter.
-    act(() => {
-      useDashboardStore.setState((s) => ({
-        settings: {
-          ...s.settings,
-          terminal: {
-            ...s.settings.terminal,
-            voice: { ...s.settings.terminal.voice, hotkeyEnabled: false },
-          },
-        },
-      }));
-    });
+    setVoice({ hotkeyEnabled: false });
 
-    const term = getLatestTermInstance();
-    const calls = term.attachCustomKeyEventHandler.mock.calls;
-    const handler = calls[calls.length - 1]![0] as (event: unknown) => boolean;
-    act(() =>
-      handler({
-        type: "keydown",
-        key: " ",
-        code: "Space",
-        ctrlKey: true,
-        shiftKey: true,
-        metaKey: false,
-        altKey: false,
-        repeat: false,
-        preventDefault: vi.fn(),
-      }),
-    );
+    pressVoiceHotkey();
 
     expect(fakeRecognitionInstances).toHaveLength(0);
   });
@@ -221,17 +198,7 @@ describe("TerminalPane voice dictation", () => {
     // Patched AFTER renderPane() for the same reason as the test above —
     // the settings-sync effect's [terminalSettings] dep is what re-attaches
     // the key handler (and re-parses voiceChordRef) with the new chord.
-    act(() => {
-      useDashboardStore.setState((s) => ({
-        settings: {
-          ...s.settings,
-          terminal: {
-            ...s.settings.terminal,
-            voice: { ...s.settings.terminal.voice, hotkey: "Ctrl+Shift+Comma" },
-          },
-        },
-      }));
-    });
+    setVoice({ hotkey: "Ctrl+Shift+Comma" });
 
     // The OLD default chord must no longer start dictation at all.
     pressVoiceHotkey({ code: "Space", ctrlKey: true, shiftKey: true });
@@ -340,17 +307,7 @@ describe("TerminalPane voice dictation", () => {
     const recognition = latestRecognition();
     fireFinal(recognition, "should never reach the prompt");
 
-    act(() => {
-      useDashboardStore.setState((s) => ({
-        settings: {
-          ...s.settings,
-          terminal: {
-            ...s.settings.terminal,
-            voice: { ...s.settings.terminal.voice, enabled: false },
-          },
-        },
-      }));
-    });
+    setVoice({ enabled: false });
 
     expect(recognition.abort).toHaveBeenCalledTimes(1);
     act(() => recognition.onend?.());
@@ -408,5 +365,172 @@ describe("TerminalPane voice mic on a coarse pointer (moves into the key bar)", 
 
     unmount();
     expect(result.current).toBeUndefined();
+  });
+});
+
+describe("TerminalPane sharing the microphone with the CLI", () => {
+  const trackStop = vi.fn();
+  const contextClose = vi.fn(() => Promise.resolve());
+  let trackEnded: () => void;
+  let getUserMedia: ReturnType<typeof vi.fn>;
+  let port: { onmessage: ((event: { data: ArrayBuffer }) => void) | null };
+  const stream = {
+    getTracks: () => [{ stop: trackStop }],
+    getAudioTracks: () => [
+      { addEventListener: (_: string, end: () => void) => (trackEnded = end) },
+    ],
+  };
+
+  beforeEach(() => {
+    trackStop.mockClear();
+    contextClose.mockClear();
+    getUserMedia = vi.fn(() => Promise.resolve(stream));
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia } });
+    vi.stubGlobal(
+      "AudioContext",
+      vi.fn(function () {
+        return {
+          audioWorklet: { addModule: () => Promise.resolve() },
+          createMediaStreamSource: () => ({ connect: vi.fn() }),
+          resume: () => Promise.resolve(),
+          close: contextClose,
+        };
+      }),
+    );
+    vi.stubGlobal(
+      "AudioWorkletNode",
+      vi.fn(function () {
+        port = { onmessage: null };
+        return { port, connect: vi.fn() };
+      }),
+    );
+  });
+
+  interface Conditions {
+    command?: string;
+    platform?: string;
+    setting?: boolean;
+  }
+
+  function renderShareable({
+    command = "claude",
+    platform = "linux",
+    setting = true,
+  }: Conditions = {}) {
+    stubFakeWebSocket(true);
+    const view = renderPane();
+    act(() =>
+      useDashboardStore.setState({
+        sessions: [makeMinimalSession({ command, resolvedHostId: "local" })],
+        hosts: [{ id: "local", platform } as Host],
+      }),
+    );
+    setVoice({ hostMicrophone: setting });
+    return view;
+  }
+
+  const shareButton = () => screen.queryByRole("button", { name: /microphone|sending audio/i });
+
+  async function share() {
+    await act(async () => {
+      fireEvent.click(shareButton()!);
+    });
+  }
+
+  function serverSays(message: Record<string, unknown>) {
+    act(() => {
+      for (const handler of fakeSocket._messageHandlers) handler({ data: JSON.stringify(message) });
+    });
+  }
+
+  const audio = () => port.onmessage?.({ data: new Int16Array([1, -1]).buffer });
+  const sent = () =>
+    fakeWsSend.mock.calls
+      .map(([data]) => data)
+      .filter((data) => typeof data === "string" && data.includes('"microphone-'))
+      .map((data) => JSON.parse(data as string) as Record<string, unknown>);
+
+  it("sends audio only while the server says recording", async () => {
+    renderShareable();
+    await share();
+    audio();
+    expect(sent()).toEqual([{ type: "microphone-share", on: true }]);
+
+    serverSays({ type: "microphone", state: "recording" });
+    expect(screen.getByRole("button", { name: /^Sending audio/ })).toBeInTheDocument();
+    audio();
+    expect(sent().at(-1)).toEqual({ type: "microphone-audio", b64: "AQD//w==" });
+
+    serverSays({ type: "microphone", state: "idle" });
+    audio();
+    expect(sent()).toHaveLength(2);
+    expect(trackStop).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (view: ReturnType<typeof renderShareable>) => void]>([
+    ["a click", () => fireEvent.click(shareButton()!)],
+    ["the pane closing", (view) => view.unmount()],
+    ["the session ending", () => serverSays({ type: "exited" })],
+    ["the socket closing", () => act(() => fakeSocket._closeHandlers.forEach((h) => h({})))],
+    ["the track ending", () => act(() => trackEnded())],
+    ["the setting turned off", () => setVoice({ hostMicrophone: false })],
+  ])("releases the microphone on %s", async (_, end) => {
+    const view = renderShareable();
+    await share();
+    serverSays({ type: "microphone", state: "recording" });
+
+    end(view);
+    audio();
+
+    expect(trackStop).toHaveBeenCalled();
+    expect(contextClose).toHaveBeenCalled();
+    expect(sent().filter((m) => m.type === "microphone-audio")).toEqual([]);
+  });
+
+  it("releases a microphone granted after the pane closed", async () => {
+    let grant!: (value: unknown) => void;
+    getUserMedia.mockReturnValue(new Promise((resolve) => (grant = resolve)));
+    const view = renderShareable();
+    await share();
+
+    view.unmount();
+    await act(async () => grant(stream));
+
+    expect(trackStop).toHaveBeenCalled();
+    expect(sent()).toEqual([]);
+  });
+
+  it("asks for the microphone only on a click of the 'wanted' message's action", async () => {
+    renderShareable();
+    serverSays({ type: "microphone", state: "wanted" });
+    expect(screen.getByText(/start its dictation again/)).toBeInTheDocument();
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Share microphone" }));
+    });
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/start its dictation again/)).not.toBeInTheDocument();
+  });
+
+  it("shows the existing message for a denied permission", async () => {
+    getUserMedia.mockRejectedValue(new DOMException("no", "NotAllowedError"));
+    renderShareable();
+    await share();
+    expect(screen.getByRole("alert")).toHaveTextContent(voiceErrorMessage("permission-denied"));
+    expect(sent()).toEqual([]);
+  });
+
+  it.each<[string, Conditions, boolean]>([
+    ["the setting is off", { setting: false }, true],
+    ["another CLI", { command: "codex" }, true],
+    ["a host that is not Linux", { platform: "darwin" }, true],
+    ["an insecure origin", {}, false],
+  ])("has no share button with %s", (_, conditions, secure) => {
+    vi.stubGlobal("isSecureContext", secure);
+    renderShareable(conditions);
+    expect(shareButton()).not.toBeInTheDocument();
   });
 });

@@ -147,6 +147,16 @@ export function InputSection() {
           onChange={(v) => updateSettings({ terminal: { voice: { lang: v } } })}
         />
       </Row>
+      <Row
+        label="Share microphone with CLIs"
+        desc="Lets Claude Code's and agy's own dictation record from this browser, on Linux hosts over HTTPS or localhost. Applies to newly started sessions."
+      >
+        <Toggle
+          on={t.voice.hostMicrophone}
+          onChange={(v) => updateSettings({ terminal: { voice: { hostMicrophone: v } } })}
+          ariaLabel="Share microphone with CLIs"
+        />
+      </Row>
     </>
   );
 }
