@@ -138,7 +138,7 @@ import { openLogDestination } from "./services/log-destination.js";
 // `git-health` and `git-lockfiles` are POSTs that only read; `git-fetch` on an
 // agent is a GET that writes.
 const CHECKOUT_WRITE_ROUTE =
-  /^((PUT|POST|DELETE) \/api\/projects\/:id\/(git-(?!health)|files?($|\/))|POST \/internal\/(git-(?!health|lockfiles)|worktree-clear-stale|run-setup|write-files|project-files\/(write|mkdir|delete|rename|upload))|GET \/internal\/git-fetch$)/;
+  /^((PUT|POST|DELETE) \/api\/projects\/:id\/(git-(?!health)|files?($|\/))|POST \/api\/sessions\/:id\/uploads$|POST \/internal\/(uploads$|git-(?!health|lockfiles)|worktree-clear-stale|run-setup|write-files|project-files\/(write|mkdir|delete|rename|upload))|GET \/internal\/git-fetch$)/;
 
 export async function buildApp() {
   // The config module's merged view of this process's environment:

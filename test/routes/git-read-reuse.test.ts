@@ -24,6 +24,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 const { buildApp } = await import("../../src/app.js");
+const { sessions } = await import("../../src/db/schema.js");
 const { gitEnv } = await import("../../src/services/git-env.js");
 const { getGitStatus, dropSavedGitReads } = await import("../../src/services/git-status.js");
 const { getDiffStats } = await import("../../src/services/git-diff.js");
@@ -82,7 +83,7 @@ describe("saved git reads", () => {
     await app.close();
   });
 
-  it("drops saved answers after a file save or a checkout, not after a read-only POST", async () => {
+  it("drops saved answers after a file save, upload or checkout, not after a read-only POST", async () => {
     git("branch", "other");
     const { app, id, status } = await projectApp();
     expect(await status()).toMatchObject({ branch: "main", isClean: true });
@@ -108,6 +109,20 @@ describe("saved git reads", () => {
     });
     expect(checkout.json()).toMatchObject({ ok: true });
     expect(await status()).toMatchObject({ branch: "other" });
+
+    // An upload directory that lost its own .gitignore shows in git status.
+    fs.mkdirSync(path.join(cwd, ".mullion-uploads"));
+    const session = app.db.insert(sessions).values({ projectId: id, command: "bash" }).returning();
+    const uploaded = await app.inject({
+      method: "POST",
+      url: `/api/sessions/${session.get().id}/uploads`,
+      headers: { "content-type": "application/octet-stream" },
+      payload: Buffer.from("x"),
+    });
+    expect(uploaded.statusCode).toBe(200);
+    expect((await status()).files).toContainEqual(
+      expect.objectContaining({ path: expect.stringContaining(".mullion-uploads") }),
+    );
     await app.close();
   });
 
