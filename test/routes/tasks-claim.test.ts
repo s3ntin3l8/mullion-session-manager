@@ -120,6 +120,8 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
     app.db.update(tasks).set({ dependencyCount: 0 }).where(eq(tasks.id, next.id)).run();
     expect(await claimed(next.id)).toMatchObject({ waitingForSlot: true });
     // The second claim's sweep must not outlive the app and the repo.
+    // One tick first: the scheduled sweep has to start before it can be awaited.
+    await new Promise<void>((r) => setImmediate(r));
     await new Promise<void>((onSwept) => void dispatchQueuedTasks(app, { onSwept }));
     fs.rmSync(cwd, { recursive: true, force: true });
     await app.close();

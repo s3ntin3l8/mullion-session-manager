@@ -37,6 +37,8 @@ import {
   getLatestTermInstance,
   makeMinimalSession,
   setupTerminalPaneTestLifecycle,
+  enableReconnect,
+  closeSocket,
 } from "./test/terminal-pane-harness.js";
 
 vi.mock("./api/index.js", () => mockApiFactory());
@@ -102,17 +104,6 @@ describe("TerminalPane no longer sends a 'viewed' ack (fix: status-clearing-sema
 // against an already-killed session fails at the WS opening handshake, which
 // every browser reports as code 1006/empty reason regardless of cause).
 describe("TerminalPane reconnect vs. session-ended (P13)", () => {
-  function enableReconnect(maxAttempts = 5) {
-    act(() => {
-      useDashboardStore.setState((s) => ({
-        settings: {
-          ...s.settings,
-          terminal: { ...s.settings.terminal, reconnect: { enabled: true, maxAttempts } },
-        },
-      }));
-    });
-  }
-
   it('shows "Session ended" (no retry) when the session is absent from store.sessions at close time', () => {
     stubFakeWebSocket(false);
     renderPane();
@@ -123,9 +114,7 @@ describe("TerminalPane reconnect vs. session-ended (P13)", () => {
     // (Hermes review, PR #592).
     useDashboardStore.setState({ sessions: [], sessionsLoaded: true });
 
-    act(() => {
-      for (const handler of fakeSocket._closeHandlers) handler({ code: 1006, reason: "" });
-    });
+    closeSocket();
 
     expect(screen.getByText("Session ended")).toBeInTheDocument();
     expect(screen.queryByText("Disconnected")).not.toBeInTheDocument();
@@ -147,9 +136,7 @@ describe("TerminalPane reconnect vs. session-ended (P13)", () => {
       enableReconnect();
       useDashboardStore.setState({ sessions: [], sessionsLoaded: false });
 
-      act(() => {
-        for (const handler of fakeSocket._closeHandlers) handler({ code: 1006, reason: "" });
-      });
+      closeSocket();
       act(() => {
         vi.advanceTimersByTime(600);
       });
@@ -169,9 +156,7 @@ describe("TerminalPane reconnect vs. session-ended (P13)", () => {
       sessions: [makeMinimalSession({ id: 1, status: "killed" })],
     });
 
-    act(() => {
-      for (const handler of fakeSocket._closeHandlers) handler({ code: 1006, reason: "" });
-    });
+    closeSocket();
 
     expect(screen.getByText("Session ended")).toBeInTheDocument();
   });
@@ -236,9 +221,7 @@ describe("TerminalPane reconnect vs. session-ended (P13)", () => {
         sessions: [makeMinimalSession({ id: 1, status: "active" })],
       });
 
-      act(() => {
-        for (const handler of fakeSocket._closeHandlers) handler({ code: 1006, reason: "" });
-      });
+      closeSocket();
       // The close handler only SCHEDULES the retry (RECONNECT_BASE_DELAY_MS,
       // TerminalPane.tsx) — status flips to "reconnecting" once that timer
       // actually fires and connect() re-runs, not synchronously on close.
@@ -261,9 +244,7 @@ describe("TerminalPane reconnect vs. session-ended (P13)", () => {
       sessions: [makeMinimalSession({ id: 1, status: "active" })],
     });
 
-    act(() => {
-      for (const handler of fakeSocket._closeHandlers) handler({ code: 1006, reason: "" });
-    });
+    closeSocket();
 
     expect(screen.getByText("Disconnected")).toBeInTheDocument();
     expect(screen.getByText("Retry now")).toBeInTheDocument();
