@@ -46,7 +46,6 @@ import { retryPendingReviewPosts } from "./task-review-post.js";
 import { processPendingReviewReturns } from "./task-review-return.js";
 import { reannounceInconclusiveReviewsAfterGrace } from "./task-late-findings.js";
 export { resetMergeBackoff } from "./task-merge-backoff.js";
-import { recheckAdoptedSeeds } from "./task-reseed.js";
 import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveHostGitStatus } from "./host-git.js";
 import { repollUnmergedDoneTasks } from "./task-merge-repoll.js";
@@ -243,12 +242,7 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   // its own `rows.length === 0` early return, or a reviewing task's
   // findings would never be processed on a tick with no claimed/in_progress
   // work at all.
-  // #2637 — alongside the Hermes sweep: a re-seed adopted after an unknown spawn
-  // outcome gets its seed typed if it never arrived (never spawns anything).
-  await Promise.all([
-    sweep(app, "hermesRuns", processHermesRuns),
-    sweep(app, "adoptedSeeds", recheckAdoptedSeeds),
-  ]);
+  await sweep(app, "hermesRuns", processHermesRuns);
   // #4629 — who of each feature build is working, then the parts that wait.
   await sweep(app, "featureSlots", settleFeatureSlots);
   // #4408 — a stranded dispatch whose left-over worker was not yet stopped.
