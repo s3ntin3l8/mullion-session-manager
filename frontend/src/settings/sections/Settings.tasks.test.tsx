@@ -623,6 +623,42 @@ describe("Settings -> Task Master", () => {
     expect(providers()).toEqual(["codex"]);
   });
 
+  it("commits a provider dragged by its handle, and says which is on no host", async () => {
+    useDashboardStore.setState((state) => ({
+      settings: {
+        ...state.settings,
+        taskMaster: { ...state.settings.taskMaster, providers: ["claude", "codex"] },
+      },
+      hosts: [
+        {
+          id: "local",
+          clis: [{ id: "agent:codex", command: "codex", kind: "agent", available: false }],
+        },
+      ] as never,
+    }));
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    const second = (await screen.findByText("Codex", { selector: ".provider-name" })).closest(
+      "li",
+    )!;
+    expect(second).toHaveTextContent("On no host");
+    // Unreported is not "nowhere".
+    expect(second.previousElementSibling).not.toHaveTextContent("On no host");
+
+    const box = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 100 }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const row = this.dataset.dragId;
+      return row === undefined ? box(0, 40) : box(Number(row) * 20, Number(row) * 20 + 20);
+    });
+    const grip = second.querySelector(".provider-grip")!;
+    const pointer = { pointerId: 1, isPrimary: true, button: 0, clientX: 10 };
+    fireEvent.pointerDown(grip, { ...pointer, clientY: 30 });
+    fireEvent.pointerMove(grip, { ...pointer, clientY: 2 });
+    fireEvent.pointerUp(grip, { ...pointer, clientY: 2 });
+    expect(useDashboardStore.getState().settings.taskMaster.providers).toEqual(["codex", "claude"]);
+  });
+
   it("lets the Default review agent dropdown override the install-wide default", async () => {
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
 

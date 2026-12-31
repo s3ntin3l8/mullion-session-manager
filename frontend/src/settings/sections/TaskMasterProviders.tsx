@@ -6,11 +6,12 @@ import { usePointerReorder } from "../../hooks/usePointerReorder.js";
 import { ChevronDownIcon, CloseIcon, GripIcon } from "../../ui/icons.js";
 import { Dropdown, Row, SecondaryButton, Toggle } from "../../ui/primitives.js";
 import { AGENT_OPTIONS } from "../agentOptions.js";
+import { cliStatus } from "../cliStatus.js";
 
 export function TaskMasterProviders() {
   const { settings, updateSettings, hosts } = useDashboardStore();
   const { providers, providerFallback } = settings.taskMaster;
-  const listRef = useRef<HTMLOListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const save = (next: string[]) => updateSettings({ taskMaster: { providers: next } });
   const move = (from: number, to: number) => {
     const next = [...providers];
@@ -24,10 +25,10 @@ export function TaskMasterProviders() {
   });
 
   const label = (bin: string) => AGENT_OPTIONS.find((o) => o.value === bin)?.label ?? bin;
-  // Only said once some host has reported its CLIs.
-  const reported = hosts.flatMap((host) => host.clis ?? []);
+  // Only said once every host has answered for it: an unread or failed probe
+  // may still hide it.
   const onNoHost = (bin: string) =>
-    reported.length > 0 && !reported.some((c) => c.command === bin && c.available);
+    hosts.length > 0 && hosts.every((host) => cliStatus(host, bin, hosts).kind === "not-installed");
   const addable = AGENT_OPTIONS.filter((o) => !providers.includes(o.value));
   const single = providers.length < 2;
 
@@ -38,8 +39,8 @@ export function TaskMasterProviders() {
         desc="The agents Task Master workers run on, in order. A task uses the first one unless its own card, issue or project names another."
         align="start"
       >
-        <div className="provider-list">
-          <ol ref={listRef} data-drop-zone="none">
+        <div ref={listRef} className="provider-list">
+          <ol data-drop-zone="none">
             {providers.map((bin, index) => (
               <li
                 key={bin}

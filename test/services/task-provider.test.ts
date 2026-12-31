@@ -54,6 +54,11 @@ const { dispatchQueuedTasks, resetDispatchStateForTests } =
 const { runwayQuotaHold } = await import("../../src/services/task-runway-hold.js");
 const { parkRateLimitedTask } = await import("../../src/services/task-rate-limit-park.js");
 const { createWorktree } = await import("../../src/services/git-worktree.js");
+const { applyRunwaySnapshot, resetRunwayQuarantine } =
+  await import("../../src/services/runway-quarantine.js");
+const { startClaimPacing } = await import("../../src/services/task-claim-pacing-sweep.js");
+const pacing = await import("../../src/services/task-claim-pacing.js");
+const placementPreview = await import("../../src/services/task-placement-preview.js");
 const rateLimitReset = await import("../../src/services/rate-limit-reset.js");
 const sessionLifecycle = await import("../../src/services/session-lifecycle.js");
 const { waitForTaskRunning } = await import("../helpers/retry-task.js");
@@ -152,6 +157,11 @@ describe("provider fallback (#4952)", () => {
     ["out 20m: waits", { list: ["claude", "codex"], out: { claude: 20 } }, "claude"],
     ["both out", { list: ["claude", "codex"], out: { claude: 180, codex: 90 } }, "claude"],
     [
+      "second out too: third",
+      { list: ["claude", "codex", "mcode"], out: { claude: 180, codex: 90 } },
+      "mcode",
+    ],
+    [
       "next not installed",
       { list: ["claude", "codex"], out: { claude: 180 }, installed: ["claude"] },
       "claude",
@@ -216,6 +226,55 @@ describe("provider fallback (#4952)", () => {
     expect(runwayQuotaHold(app, task, project(), "claude")).toMatchObject({ reason: "quota-held" });
   });
 
+  it("counts a Runway quota used up as out", () => {
+    configure(app, ["claude", "codex"]);
+    applySettingsPatch(app, {
+      runway: { providerMap: { anthropic: "claude" }, pollSeconds: 60, headroomPercent: 0 },
+    });
+    applyRunwaySnapshot(app, {
+      fetchedAt: new Date(),
+      cards: [
+        {
+          providerId: "anthropic",
+          windowType: "weekly",
+          pctUsed: 100,
+          usedValue: null,
+          limitValue: null,
+          isUnlimited: false,
+          resetAt: inMinutes(180),
+          stale: false,
+          errorType: null,
+        },
+      ],
+    });
+    install(app, ALL);
+    try {
+      expect(chooseProvider(app, insert(), project()).command).toBe("codex");
+    } finally {
+      resetRunwayQuarantine();
+    }
+  });
+
+  it("previews and paces a moved task on its new provider", async () => {
+    configure(app, ["claude", "codex"]);
+    install(app, ALL);
+    limited("claude", 180);
+    const task = insert({ queuedAt: new Date() });
+    const preview = vi.spyOn(placementPreview, "previewTaskPlacement");
+
+    const res = await app.inject({ url: `/api/tasks/${task.id}/placement-preview` });
+    expect(res.statusCode).toBe(200);
+    expect(preview.mock.lastCall?.[1].agent).toBe("codex");
+
+    preview.mockClear();
+    vi.spyOn(pacing, "claimPacing").mockReturnValue({
+      hosts: new Map([["local", { reason: "loaded" }]]),
+      agents: new Map(),
+    } as never);
+    expect(startClaimPacing(app, 1).check(task.id).held).toBe(true);
+    expect(preview.mock.lastCall?.[1].agent).toBe("codex");
+  });
+
   it("reads a stored default agent as the only provider", () => {
     const { taskMaster } = mergeSettings({ taskMaster: { defaultAgent: "codex" } });
     expect(taskMaster.providers).toEqual(["codex"]);
@@ -234,8 +293,10 @@ describe("provider fallback (#4952)", () => {
     app.db.update(tasks).set({ status: "backlog" }).where(eq(tasks.id, parked.id)).run();
     const first = insert({ body: "Model: high", queuedAt: new Date() });
 
-    const events: string[] = [];
-    app.pty.onEvent((e) => events.push(e.kind));
+    const events: unknown[] = [];
+    app.pty.onEvent((e) => {
+      if (e.kind === "provider_switch") events.push(e.payload);
+    });
     await dispatchQueuedTasks(app);
     await waitForTaskRunning(app, first.id);
     expect(row(first.id)).toMatchObject({ agentCommand: "codex", model: "gpt-high", agent: null });
@@ -244,7 +305,9 @@ describe("provider fallback (#4952)", () => {
       to: "codex",
       cause: "limit",
     });
-    expect(events).toContain("provider_switch");
+    expect(events).toContainEqual(
+      expect.objectContaining({ from: "claude", to: "codex", cause: "limit", tier: "high" }),
+    );
 
     app.db.delete(tasks).where(eq(tasks.id, parked.id)).run();
     const next = insert({ queuedAt: new Date() });

@@ -121,13 +121,16 @@ export function startClaimPacing(app: FastifyInstance, remaining: number) {
       if (!project) return unpaced;
       gathered ??= gatherSignals(app, remaining);
       const { now, settings, hosts, anyHostLoaded, rateLimits } = gathered;
-      const { command } = chooseProvider(app, task, project);
+      const { command, switched } = chooseProvider(app, task, project);
       const targets = taskClaimTargets(app, command, task);
       // Where the task would run; unknown (it would wait for a host, or cannot
       // be worked out) limits nothing, so pacing never stops the sweep.
       let hostId: string | null = null;
       try {
-        if (anyHostLoaded) hostId = previewTaskPlacement(app, task, project).hostId;
+        if (anyHostLoaded) {
+          const on = switched ? { ...task, agent: command } : task;
+          hostId = previewTaskPlacement(app, on, project).hostId;
+        }
       } catch (err) {
         app.log.warn({ err, taskId }, "[task-claim-pacing] could not work out the task's host");
       }

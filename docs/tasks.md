@@ -1900,7 +1900,9 @@ These always wait for their own provider: a CLI chosen on the card or with an
 `Agent:` line, an exact model name instead of a tier, and a feature build (with
 its parts). Reviews do not move.
 
-The change holds for one start and is not stored as the task's choice. While
+The change holds for one start and is not stored as the task's choice. The later
+rounds of a running task (review fixes, CI, rebase, a reject) stay on that
+provider; the next start asks the list again. While
 such a run lasts, the card and the task panel say why ("Codex, because Claude
 is out until 18:00"), and the timeline has a **Provider** entry. Slot limits and
 claim pacing count the task on its new provider.

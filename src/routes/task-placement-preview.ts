@@ -7,6 +7,7 @@
 import type { FastifyInstance } from "fastify";
 import { getProjectById, getTaskById } from "../services/task-store.js";
 import { previewTaskPlacement } from "../services/task-placement-preview.js";
+import { chooseProvider } from "../services/task-provider.js";
 
 export async function taskPlacementPreviewRoute(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>(
@@ -19,7 +20,8 @@ export async function taskPlacementPreviewRoute(app: FastifyInstance) {
       if (!task) return reply.notFound();
       const project = getProjectById(app, task.projectId);
       if (!project) return reply.notFound();
-      return previewTaskPlacement(app, task, project);
+      const { command, switched } = chooseProvider(app, task, project);
+      return previewTaskPlacement(app, switched ? { ...task, agent: command } : task, project);
     },
   );
 }
