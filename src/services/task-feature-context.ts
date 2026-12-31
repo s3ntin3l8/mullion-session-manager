@@ -17,7 +17,7 @@ import { isIssueUrl } from "./task-feature-hold.js";
 import { stripFencedCode } from "./issue-body-directives.js";
 import { buildFeaturePrompt, type FeaturePromptOptions } from "./task-feature-prompt.js";
 import { listTaskParts, type PlannedPart } from "./task-parts.js";
-import { explicitModelError } from "./task-model-resolve.js";
+import { explicitModelError, modelCliOf } from "./task-model-resolve.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
 
 export interface EpicSubIssue {
@@ -114,14 +114,20 @@ export async function resolvePlanModels(
     const line = lines.get(part.issueNumber ?? 0);
     const value = line ?? (part.model?.trim() || null);
     const tier = tierOf(value);
+    // `explicitModelError` accepts any name for a CLI that takes none.
     const fits =
       value === null ||
       tier !== null ||
-      (validateCliModel(value) &&
+      (modelCliOf(orchestrator.command) !== null &&
+        validateCliModel(value) &&
         explicitModelError(orchestrator.command, "model", value) === null);
     if (!fits) {
       const from = line ? ` (the Model: line of #${part.issueNumber})` : "";
-      const detail = `Part ${part.key}: "${value}"${from} is not a model of your CLI. Use max, high, medium, low or one of its model names`;
+      const why =
+        modelCliOf(orchestrator.command) === null
+          ? "cannot be set: your CLI has no model selection. Use max, high, medium or low"
+          : "is not a model of your CLI. Use max, high, medium, low or one of its model names";
+      const detail = `Part ${part.key}: "${value}"${from} ${why}`;
       return { ok: false, unread: false, detail };
     }
     resolved.push({ ...part, model: tier ?? value });

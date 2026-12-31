@@ -315,7 +315,8 @@ $M browser screenshot $S --out /tmp/shot.png
   worker waits for a person, or declares the feature finished (`tasks.stop` /
   `tasks.done`; full or session scope, own task only).
 - `task parts` / `task parts set` — a feature build's worker lists the parts of
-  its plan (`<key>\t<state>\t<pull request or session>\t<title>`), or stores the
+  its plan (`<key>\t<state>\t<pull request or session>\t<title>`, then `\t<model>` when the
+  part has one), or stores the
   plan from a JSON array of `{key, title, issueNumber?, model?, dropped?}` on stdin
   (`tasks.parts` / `tasks.parts_set`; full or session scope, own task only).
   `session spawn-child --part <key>` gives a part to a child, on the model the

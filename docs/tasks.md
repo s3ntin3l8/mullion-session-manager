@@ -718,7 +718,7 @@ epic applies to the orchestrator only.
 The orchestrator may suggest a tier per part, and the plan's note names every
 part that differs. When the plan is stored, Mullion reads each sub-issue's line
 itself, and the line wins over the orchestrator's value; only a
-[trusted author](#trusted-authors)'s line counts. A line added while the plan
+[trusted author](#trusted-authors)'s line counts, and only on a sub-issue in the epic's own repository. A line added while the plan
 waits counts once the plan is stored again. Storing fails if GitHub cannot be
 read, or if an exact name is no model of the orchestrator's CLI. A part on the
 card and in the panel shows its tier only when it differs from the Tasks step.

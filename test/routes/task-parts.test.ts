@@ -292,7 +292,11 @@ describe("parts of a feature build (#4621)", () => {
     gh.subIssues = [subIssue(1, "Model: HIGH"), subIssue(2, "```\nModel: low\n```")];
     expect((await store(parts)).result.parts).toMatchObject([{ model: "high" }, { model: null }]);
 
-    for (const extra of [{ model: "low" }, { command: "claude --model haiku" }]) {
+    for (const extra of [
+      { model: "low" },
+      { command: "claude --model haiku" },
+      { command: 'claude --model "$(echo haiku)"' },
+    ]) {
       expect((await spawn("api", extra)).error).toContain("set it in the plan");
     }
     const api = await spawn("api");
@@ -311,6 +315,10 @@ describe("parts of a feature build (#4621)", () => {
     expect((await store([{ ...part, model: "-x" }])).error).toContain("not a model of your CLI");
     gh.subIssues = null;
     expect((await store([part])).error).toContain("Store the plan again");
+    // A CLI without a model selection takes a tier only.
+    app.db.update(sessions).set({ command: "pi" }).where(eq(sessions.id, orchestrator)).run();
+    const named = { key: "api", title: "api", model: "claude-opus-4-5" };
+    expect((await store([named])).error).toContain("has no model selection");
     expect(app.db.select().from(taskParts).all()).toEqual([]);
   });
 

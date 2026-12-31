@@ -192,6 +192,13 @@ export function validateClaudeSmallModel(value: string): boolean {
   return validateCliModel(value) && !isClaudeModelAlias(value);
 }
 
+/** Whether a command line already carries its own model flag, whatever its
+ * value is. */
+export function hasModelFlag(command: string, shortFlag?: string): boolean {
+  const flag = shortFlag ? `(?:--model|${shortFlag})` : "--model";
+  return new RegExp(`(?:^|\\s)${flag}(?:[\\s=]|$)`).test(command);
+}
+
 /** ` --model '<value>'` to append to a launch command, or "" when there is no
  * model or the command already carries its own model flag (a hand-typed
  * `--model` always wins over a Mullion default). `shortFlag` covers CLIs
@@ -202,11 +209,7 @@ export function buildModelFlag(
   model: string | undefined,
   shortFlag?: string,
 ): string {
-  if (!model) return "";
-  const existing = shortFlag
-    ? new RegExp(`(?:^|\\s)(?:--model|${shortFlag})(?:[\\s=]|$)`)
-    : /(?:^|\s)--model(?:[\s=]|$)/;
-  if (existing.test(command)) return "";
+  if (!model || hasModelFlag(command, shortFlag)) return "";
   return ` --model ${shellQuote(model)}`;
 }
 

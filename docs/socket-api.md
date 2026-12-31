@@ -716,7 +716,9 @@ session-scoped caller already fully controls via `command` itself. `model`/
 the parent's own model/smallModel when omitted is opencode-only (see
 [`docs/cli.md`](cli.md#session)'s own caveat that the CLI has no flag for
 either today; only the MCP `spawn_child_session` tool or a raw socket
-client can set them). **`kind` and `env` are additionally stripped for a
+client can set them). With `part` none of that applies to `model`: the child
+starts on the model the stored plan names, and a `model` or a model flag in
+`command` is refused. **`kind` and `env` are additionally stripped for a
 SESSION-scoped caller** (`kind`: independent review, PR #426; `env`: issue
 #822): both are privilege-adjacent — `kind:"dock"` hides the child from the
 normal per-project session list, and `env` lets the caller inject arbitrary
