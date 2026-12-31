@@ -10,6 +10,7 @@
 // import the mocks module BEFORE this one.
 import { vi, beforeEach, afterEach } from "vitest";
 import { render } from "@testing-library/react";
+import { act } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -105,6 +106,22 @@ export function stubFakeWebSocket(openImmediately: boolean) {
     { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 },
   );
   vi.stubGlobal("WebSocket", fakeWebSocketCtor as unknown as typeof WebSocket);
+}
+
+export function enableReconnect(maxAttempts = 5) {
+  act(() =>
+    useDashboardStore.setState(({ settings: { terminal, ...settings } }) => ({
+      settings: {
+        ...settings,
+        terminal: { ...terminal, reconnect: { enabled: true, maxAttempts } },
+      },
+    })),
+  );
+}
+
+// An abnormal closure, which is what every unexplained drop looks like to a browser.
+export function closeSocket() {
+  act(() => fakeSocket._closeHandlers.forEach((h) => h({ code: 1006, reason: "" })));
 }
 
 // The mocked Terminal constructor returns a fresh object literal per call

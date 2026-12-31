@@ -154,17 +154,16 @@ const pidsOf = (job: ReturnType<typeof openSessionJob>) => {
 /**
  * Expects every process of the session on `endpoint` to be in the parent job
  * `slot`. A launch returns when the master serves, which is before its program
- * has started, so the session job still changes. Two listings are never of the
- * same moment: only what is in the session job both before and after the
- * parent job's listing has to be in that one.
+ * has started, so this first waits for a process besides the master.
  */
-function expectNested(slot: string, endpoint: string) {
-  const before = pidsOf(openSessionJob(endpoint));
-  const pool = pidsOf(openPoolJob(slot));
-  const session = pidsOf(openSessionJob(endpoint)).filter((pid) => before.includes(pid));
-  const seen = `session job ${before.join()}, still there ${session.join()}; ${slot} ${pool.join()}`;
-  expect(session.length, seen).toBeGreaterThan(0);
-  expect(pool, seen).toEqual(expect.arrayContaining(session));
+async function expectNested(slot: string, endpoint: string) {
+  const running = () => {
+    const pids = pidsOf(openSessionJob(endpoint));
+    expect(pids.length).toBeGreaterThan(1);
+    return pids;
+  };
+  const session = await vi.waitFor(running, 15_000);
+  expect(pidsOf(openPoolJob(slot))).toEqual(expect.arrayContaining(session));
 }
 
 /** The cores each session used over the next seconds. */
@@ -237,7 +236,7 @@ describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
     await cap(s.backend, 1);
     await s.start("1", IDLE, "background");
     await s.start("2", IDLE);
-    expectNested(poolJobName(s.dir), sessionSocketPath(s.dir, "1"));
+    await expectNested(poolJobName(s.dir), sessionSocketPath(s.dir, "1"));
     const pool = pidsOf(openPoolJob(poolJobName(s.dir)));
     const interactive = pidsOf(openSessionJob(sessionSocketPath(s.dir, "2")));
     expect(interactive.filter((pid) => pool.includes(pid))).toEqual([]);
@@ -264,7 +263,7 @@ describe.runIf(onWindows)("the background CPU cap, with real processes", () => {
       pool: "background",
     });
     cleanups.push(() => restarted.stop("2"));
-    expectNested(poolJobName(s.dir), sessionSocketPath(s.dir, "2"));
+    await expectNested(poolJobName(s.dir), sessionSocketPath(s.dir, "2"));
   }, 90_000);
 });
 
@@ -349,11 +348,11 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
     const { backend, cores, rate, first, second, startFromOuterJob, expectIn } = await setup();
 
     startFromOuterJob("1");
-    expectIn(first, "1");
+    await expectIn(first, "1");
     expect(rateOf(first)).toBe(rate);
 
     startFromOuterJob("2");
-    expectIn(second, "2");
+    await expectIn(second, "2");
     // Divided by the master itself, before its program started.
     expect(rateOf(first)! + rateOf(second)!).toBeLessThanOrEqual(rate);
     const used = await coresUsed(backend, ["1", "2"]);
@@ -368,7 +367,7 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
     const { backend, rate, first, startFromOuterJob, expectIn } = await setup();
 
     startFromOuterJob("1");
-    expectIn(first, "1");
+    await expectIn(first, "1");
     // The agent now holds the parent job.
     await backend.sampleCpu(["1"]);
     await backend.stop("1");
@@ -384,7 +383,7 @@ describe.runIf(onWindows)("background sessions from two outer jobs", () => {
     await vi.waitFor(released, { timeout: 10_000 });
 
     startFromOuterJob("2");
-    expectIn(first, "2");
+    await expectIn(first, "2");
     expect(rateOf(first)).toBe(rate);
     expect(backend.enforcesBackgroundCpuLimit()).toBe(true);
   }, 120_000);

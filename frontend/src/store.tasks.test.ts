@@ -277,6 +277,13 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
     await vi.waitFor(() => expect(useDashboardStore.getState().tasks).toEqual([]));
   });
 
+  it("claimTask says nothing when a slot is free", async () => {
+    fetchMock.mockImplementation(async () => jsonResponse(202, { ...TASK, waitingForSlot: false }));
+    useDashboardStore.setState({ toasts: [] });
+    await useDashboardStore.getState().claimTask(1);
+    expect(useDashboardStore.getState().toasts).toEqual([]);
+  });
+
   it("approveTask returns the updated task and refreshes the list", async () => {
     const task = await useDashboardStore.getState().approveTask(1);
     expect(task.status).toBe("done");

@@ -142,6 +142,15 @@
     padding-bottom: 0;
   }
 
+  .terminal-share-mic-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* Below the taller button. */
+  .terminal-mic-wanted {
+    top: 60px;
+  }
+
   /* Mobile UI overhaul, phase 3 — rows of equal-width keys (MobileKeyBar.tsx)
      that always fit the screen. The earlier single row overflowed and
      became a sideways-scrolling strip whose tail keys sat off-screen; now

@@ -42,6 +42,8 @@ import {
   getLatestTermInstance,
   decodedOscSends,
   setupTerminalPaneTestLifecycle,
+  enableReconnect,
+  closeSocket,
 } from "./test/terminal-pane-harness.js";
 
 vi.mock("./api/index.js", () => mockApiFactory());
@@ -432,14 +434,7 @@ describe("TerminalPane OSC 52 clipboard write", () => {
       term.write.mockImplementation((_data: unknown, cb?: () => void) => {
         if (cb) pendingWrites.push(cb);
       });
-      act(() => {
-        useDashboardStore.setState((s) => ({
-          settings: {
-            ...s.settings,
-            terminal: { ...s.settings.terminal, reconnect: { enabled: true, maxAttempts: 5 } },
-          },
-        }));
-      });
+      enableReconnect();
 
       // Generation 1: its geometry sentinel is queued but not yet fired.
       sendGeometryFrame();
@@ -450,9 +445,7 @@ describe("TerminalPane OSC 52 clipboard write", () => {
       // The connection drops and a reconnect fires — this is a NEW
       // generation as far as the replay guard is concerned, even though the
       // test harness's fake WebSocket constructor returns the same object.
-      act(() => {
-        for (const handler of fakeSocket._closeHandlers) handler({ code: 1006, reason: "" });
-      });
+      closeSocket();
       act(() => {
         vi.advanceTimersByTime(600);
       });

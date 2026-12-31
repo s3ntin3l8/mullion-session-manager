@@ -7,6 +7,7 @@ import type * as ChildProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { agentAuth, createInternalAgentEnv } from "../helpers/internal-routes.js";
 
 vi.mock("node-pty", () => plainNodePtyMock());
 
@@ -124,6 +125,36 @@ describe("saved git reads", () => {
       expect.objectContaining({ path: expect.stringContaining(".mullion-uploads") }),
     );
     await app.close();
+  });
+
+  it("drops saved answers after an upload on the agent that owns the checkout", async () => {
+    const env = createInternalAgentEnv();
+    env.setup();
+    try {
+      cwd = fs.mkdtempSync(path.join(env.projectsRoot, "upload-"));
+      git("init", "-b", "main");
+      const app = await buildApp();
+      const query = `cwd=${encodeURIComponent(cwd)}`;
+      const status = () =>
+        app.inject({ url: `/internal/git-status?${query}`, headers: agentAuth(app) });
+      await status();
+      const runs = statusRuns();
+      await status();
+      expect(statusRuns()).toBe(runs);
+
+      const uploaded = await app.inject({
+        method: "POST",
+        url: `/internal/uploads?${query}&name=a.txt`,
+        headers: { ...agentAuth(app), "content-type": "application/octet-stream" },
+        payload: Buffer.from("x"),
+      });
+      expect(uploaded.statusCode).toBe(200);
+      await status();
+      expect(statusRuns()).toBe(runs + 1);
+      await app.close();
+    } finally {
+      env.teardown();
+    }
   });
 
   it.each([

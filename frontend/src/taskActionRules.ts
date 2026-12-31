@@ -9,8 +9,9 @@ export const isFinished = (t: Task) =>
 /** A `ready` task a person started, or one that continues earlier work. */
 export const isQueued = (t: Task) => t.status === "ready" && (!!t.queuedAt || !!t.resumeQueued);
 
+/** Continued work is in the queue already, without a `queuedAt`. */
 export const canClaim = (t: Task, taskMasterEnabled: boolean) =>
-  taskMasterEnabled && t.status === "ready" && !t.queuedAt && !isFeatureHeld(t);
+  taskMasterEnabled && t.status === "ready" && !isQueued(t) && !isFeatureHeld(t);
 
 /** Continued work stays queued without the mark, so it offers no unclaim. */
 export const canUnclaim = (t: Task) => isQueued(t) && !t.resumeQueued;

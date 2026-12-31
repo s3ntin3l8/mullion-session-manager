@@ -1,4 +1,4 @@
-import { featureControlState, isFeatureHeld } from "../featureBuild.js";
+import { featureControlState } from "../featureBuild.js";
 import { EpicDoNext } from "../unified-board/EpicDoNext.js";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "../api/index.js";
@@ -49,6 +49,7 @@ import { goSidebarBack } from "../sidebarBack.js";
 import { CommentCard } from "./CommentCard.js";
 import { OriginFilter } from "../ui/sidebar/OriginFilter.js";
 import { TaskActions } from "../TaskActions.js";
+import { canClaim } from "../taskActionRules.js";
 import { TaskRowActions } from "./TaskRowActions.js";
 import { hasStripActions } from "../taskStatusModel.js";
 import { issueOrigin, matchesOrigin, originClass, type OriginFilterValue } from "./rowOrigin.js";
@@ -561,10 +562,6 @@ export function IssueDetailView({
   // is already queued (survives a remount).
   const isQueued = queued || !!link?.task || !!issue?.taskStatus;
 
-  // #4623 — a sub-issue of a running feature build is not claimed by itself.
-  const held = useDashboardStore((s) =>
-    s.tasks.some((t) => t.id === link?.task?.id && isFeatureHeld(t)),
-  );
   const claimTask = useDashboardStore((s) => s.claimTask);
   // An epic's actions are one row, and a build it can be offered takes the primary style.
   const openSubIssues = issue ? openSubIssueCount(issue) : 0;
@@ -704,9 +701,8 @@ export function IssueDetailView({
               </Button>
             )}
             {action.kind === "task" ? (
-              taskMaster?.enabled &&
-              !held &&
-              (action.status === "ready" || action.status === "backlog") && (
+              link?.task &&
+              canClaim(link.task, !!taskMaster?.enabled) && (
                 <Button disabled={busy !== null} onClick={claim}>
                   {busy === "claim" ? "Claiming…" : "Claim"}
                 </Button>

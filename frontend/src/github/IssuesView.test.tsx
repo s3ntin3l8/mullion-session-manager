@@ -7,7 +7,7 @@ import { issueBranchName, issueSeedPrompt } from "./issueWork.js";
 import { jsonResponse } from "../test/jsonResponse.js";
 import { useDashboardStore } from "../store/index.js";
 import { makeProject, makeSession, makeTask } from "../test/fixtures.js";
-import { useState } from "react";
+import { act, useState } from "react";
 
 const LIST = {
   issues: [
@@ -815,7 +815,7 @@ describe("Issues with a queued Task Master task but no session", () => {
       claimTask,
       openRightSidebarTask,
       projects: [makeProject({ id: 1 })],
-      tasks: [makeTask({ id: 4, projectId: 1, issueNumber: 7, status: "backlog" })],
+      tasks: [makeTask({ id: 4, projectId: 1, issueNumber: 7, status: "ready" })],
     });
     render(
       <IssueDetailView
@@ -828,6 +828,10 @@ describe("Issues with a queued Task Master task but no session", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Claim" }));
     expect(claimTask).toHaveBeenCalledWith(4);
     expect(await screen.findByText("Task #4 claimed")).toBeInTheDocument();
+    // A queued task (continued work included) has nothing left to claim.
+    const queued = makeTask({ id: 4, projectId: 1, issueNumber: 7, resumeQueued: true });
+    act(() => useDashboardStore.setState({ tasks: [{ ...queued, status: "ready" }] }));
+    expect(screen.queryByRole("button", { name: "Claim" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Open task" }));
     // Selects the task in the sidebar (not the dock), and Back returns to this issue,

@@ -35,8 +35,7 @@ export function TaskCardMenu({
   const fromEpic = epicOfMark(task);
   // The menu's form of a drag between Queue and Not queued.
   const queueItems = [
-    // Continued work is in Queue already, without a `queuedAt`.
-    ...(!task.resumeQueued && canClaim(task, taskMasterEnabled)
+    ...(canClaim(task, taskMasterEnabled)
       ? [{ key: "claim", label: "Claim", onClick: () => claim(task.id) }]
       : []),
     ...(canUnclaim(task)

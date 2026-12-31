@@ -41,6 +41,8 @@ import {
   stubFakeWebSocket,
   getLatestTermInstance,
   setupTerminalPaneTestLifecycle,
+  enableReconnect,
+  closeSocket,
 } from "./test/terminal-pane-harness.js";
 
 vi.mock("./api/index.js", () => mockApiFactory());
@@ -336,7 +338,6 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
     ["a click", () => fireEvent.click(shareButton()!)],
     ["the pane closing", (view) => view.unmount()],
     ["the session ending", () => serverSays({ type: "exited" })],
-    ["the socket closing", () => act(() => fakeSocket._closeHandlers.forEach((h) => h({})))],
     ["the track ending", () => act(() => trackEnded())],
     ["the setting turned off", () => setVoice({ hostMicrophone: false })],
   ])("releases the microphone on %s", async (_, end) => {
@@ -350,6 +351,25 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
     expect(trackStop).toHaveBeenCalled();
     expect(contextClose).toHaveBeenCalled();
     expect(sent().filter((m) => m.type === "microphone-audio")).toEqual([]);
+  });
+
+  it("releases it on a socket close and does not share again after the reconnect", async () => {
+    renderShareable();
+    enableReconnect();
+    await share();
+    serverSays({ type: "microphone", state: "recording" });
+    vi.useFakeTimers();
+    closeSocket();
+    audio();
+    expect(trackStop).toHaveBeenCalled();
+    expect(contextClose).toHaveBeenCalled();
+    expect(sent().at(-1)).toEqual({ type: "microphone-share", on: false });
+    stubFakeWebSocket(true); // the new socket, with its own send mock
+    act(() => vi.advanceTimersByTime(600));
+    act(() => fakeSocket._openHandlers.forEach((h) => h()));
+    vi.useRealTimers();
+    expect(sent()).toEqual([]);
+    expect(shareButton()).toHaveAccessibleName("Share microphone with the CLI");
   });
 
   it("releases a microphone granted after the pane closed", async () => {
