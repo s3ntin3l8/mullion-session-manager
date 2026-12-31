@@ -4,7 +4,7 @@ import type { Terminal } from "@xterm/xterm";
 // nothing at all, so the gesture fell through to the browser's own
 // pull-to-refresh instead of scrolling the scrollback.
 //
-// Root cause, verified against the installed @xterm/xterm (v6.0.0): v6
+// Root cause, verified against @xterm/xterm v6.0.0: v6
 // replaced native overflow scrolling with a VS Code-derived synthetic
 // `ScrollableElement`. It bundles VS Code's touch `Gesture` class, but
 // `Gesture.addTarget()` is never called anywhere in the package and nothing
@@ -89,7 +89,7 @@ import type { Terminal } from "@xterm/xterm";
 // scrollback lines.
 const MOVE_THRESHOLD_PX = 6;
 
-// Verified against the installed @xterm/xterm v6.0.0
+// Verified against @xterm/xterm v6.0.0
 // (common/services/CoreMouseService.ts, consumeWheelEvent): any dispatched
 // `deltaY` with magnitude under this threshold is treated as "likely a
 // trackpad" and multiplied by TRACKPAD_DAMPING_FACTOR — a correction for
