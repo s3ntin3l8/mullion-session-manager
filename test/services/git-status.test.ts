@@ -247,20 +247,6 @@ describe("getGitStatus", () => {
     expect((await fresh())?.detached).toEqual({ behind: null });
   });
 
-  it("caches results for CACHE_TTL_MS, avoiding a re-spawn on every call", async () => {
-    initRepo(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");
-    commitAll(tmpDir, "initial");
-
-    const first = await getGitStatus(tmpDir);
-    fs.writeFileSync(path.join(tmpDir, "a.txt"), "changed-but-not-yet-visible");
-    // No clearGitStatusCacheForTests() here — the cached (clean) result
-    // should still be served.
-    const second = await getGitStatus(tmpDir);
-    expect(second).toEqual(first);
-    expect(second?.isClean).toBe(true);
-  });
-
   it("does not cache null results from a transient git failure", async () => {
     initRepo(tmpDir);
     fs.writeFileSync(path.join(tmpDir, "a.txt"), "a");

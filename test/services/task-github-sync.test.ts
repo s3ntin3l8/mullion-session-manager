@@ -540,6 +540,7 @@ describe("task-github-sync", () => {
       expect(mockResolveGitDiffStats).toHaveBeenCalledWith(
         "/remote/project/.mullion-worktrees/mullion-task-1",
         "abc",
+        { fresh: true },
       );
       expect(result).toEqual({ filesChanged: 1, insertions: 2, deletions: 0 });
     });

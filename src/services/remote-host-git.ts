@@ -51,6 +51,7 @@ import type { PushResult, ComparedPush } from "./git-push.js";
 import {
   GIT_TIMEOUT_MS as GIT_STATUS_TIMEOUT_MS,
   toGitStatusFailure,
+  gitReadDrops,
   type GitStatusResult,
 } from "./git-status.js";
 import { FETCH_ORIGIN_TIMEOUT_MS, GIT_TIMEOUT_MS as GIT_REFS_TIMEOUT_MS } from "./git-refs.js";
@@ -225,6 +226,7 @@ export function createGitClient({ request, hostId, requestTransport }: GitClient
    * shared or stale result; its success is still written, so it also refreshes
    * what the next cached caller sees (the local getGitStatus does the same). */
   function sharedGitRead<T>(key: string, fresh: boolean, fetch: () => Promise<T>): Promise<T> {
+    key = `${gitReadDrops}\0${key}`; // a write through Mullion retires the saved answers
     const remember = (result: T): T => {
       const ts = Date.now();
       for (const [k, v] of gitReadCache) {

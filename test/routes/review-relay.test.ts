@@ -556,7 +556,7 @@ describe("review-request routes", () => {
     // git.status, NOT git.branch: the latter is a bare .git/HEAD
     // read that does not follow a worktree's .git file redirect, and reports
     // a detached HEAD as a short SHA instead of the "(detached)" sentinel.
-    expect(gitStatus).toHaveBeenCalledWith("/srv/remote");
+    expect(gitStatus).toHaveBeenCalledWith("/srv/remote", { fresh: true });
     expect(mocks.findPullRequestByHead).toHaveBeenCalledWith(
       "ghs_token",
       "acme",

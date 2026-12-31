@@ -402,13 +402,14 @@ export async function computeTaskDiffStat(
   // the project's own host.
   const worktreeHostId = resolveTaskWorkerHost(app, task, project);
   if (worktreeHostId === LOCAL_HOST_ID) {
-    const stats = await getDiffStats(task.worktreePath, task.baseSha);
+    const stats = await getDiffStats(task.worktreePath, task.baseSha, { fresh: true });
     return stats ?? undefined;
   }
   try {
     const { stats } = await getRemoteHostClient(app, worktreeHostId).git.diffStats(
       task.worktreePath,
       task.baseSha,
+      { fresh: true },
     );
     return stats ?? undefined;
   } catch {

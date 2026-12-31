@@ -361,7 +361,7 @@ async function preparePromotion(
   // #484 — routed through host-git.ts so this reaches a remote-hosted
   // project's own filesystem the same way worktree create/remove/prune
   // already do, always via the same forceFresh read the local path always
-  // used (Hermes review, PR #475): the default 5s-cached read could serve
+  // used (Hermes review, PR #475): the default cached read could serve
   // "clean" from before the agent's last commit — pushing on a stale read
   // would silently exclude work the human never got to see excluded,
   // exactly what this gate exists to prevent.

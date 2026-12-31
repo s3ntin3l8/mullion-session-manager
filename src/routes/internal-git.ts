@@ -153,7 +153,7 @@ export function registerGitRoutes(app: FastifyInstance): void {
   // `?fresh=1` (#484) bypasses getGitStatus's own cache — task-promote.ts's
   // dirty-tree gate needs this the same way it already does for a local
   // promotion (see getGitStatus's own `forceFresh` doc comment): a stale
-  // "clean" read served from up to CACHE_TTL_MS ago could let a push
+  // "clean" read served from up to 15s ago could let a push
   // silently exclude work an agent committed moments before approve ran.
   // Every other caller (the sidebar polls) omits it and keeps the
   // cached read.

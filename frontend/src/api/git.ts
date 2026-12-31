@@ -71,7 +71,7 @@ export const gitApi = {
 
   // undefined for the 204 "not applicable" response (see src/shared/types.ts's
   // GitStatus). `opts.fresh` (issue #433, Hermes review on PR #506) bypasses the
-  // backend's ~5s git-status cache — pass it only for an explicit user
+  // backend's 15s git-status cache — pass it only for an explicit user
   // "Fetch" action (SourceControlSection), never the 4s
   // live-refresh poll, which should keep benefiting from that cache.
   getProjectGitStatus: (
