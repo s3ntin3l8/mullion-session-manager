@@ -430,6 +430,16 @@ describe("PtyManager", () => {
       expect(session.toInfo().attentionKind).toBe("silence");
     });
 
+    it("keeps the silence watchdog after a turn end for a CLI that reports no turn start", async () => {
+      const session: ClaudeSession = await spawnSession(manager, { command: "agy" });
+      session.emitHookEvent({ kind: "progress", phase: "done" });
+      session.tick(Date.now() + 3_000); // the turn end's own ping settles
+      session.write("y"); // clears the turn end's own attention and `finished`
+      const lastOutput = emitStreak();
+      session.tick(lastOutput + 60_000);
+      expect(session.toInfo().attentionKind).toBe("silence");
+    });
+
     // Issue #4197 — a tool call that prints nothing for minutes is work, not a
     // session waiting for input. Driven through the hook ingest and tick().
     async function runSilentToolCall(end: (session: ClaudeSession) => void) {

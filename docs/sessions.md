@@ -749,7 +749,9 @@ tool start.
 
 The watchdog covers a turn whose end was never reported. Once a turn end has
 arrived, it stays off until the next turn starts, so a session waiting for a
-background test run reads as `background`, not `needs_input`.
+background test run reads as `background`, not `needs_input`. agy reports no
+turn starts, so for agy the watchdog stays on; the status still reads as
+`background` while its tasks run.
 
 ## Surviving a restart, and a reboot
 
