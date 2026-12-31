@@ -2103,10 +2103,17 @@ export class SessionRuntime {
       this.lastActivityAt !== null && now - this.lastActivityAt >= requiredSilenceMs;
 
     // Issue #4197 — a running tool call can be silent for minutes: that is
-    // work, not a dead hook pipeline.
+    // work, not a dead hook pipeline. So can a background task. Nor does silence
+    // after a reported turn end mean anything: the agent is done. Only a CLI
+    // that reports turn starts (agy does not) can end that state.
+    const backgroundBusy =
+      filterOutstandingBackgroundTasks(this.attention.backgroundTasks).length > 0;
+    const betweenTurns = this.attention.turnEndHandled && this.hookEmits.includes("turn_start");
     if (
       this.attention.state.state === "idle" &&
       this.toolInFlight === null &&
+      !backgroundBusy &&
+      !betweenTurns &&
       hadSustainedStreak &&
       silentLongEnough
     ) {
@@ -2284,7 +2291,7 @@ export class SessionRuntime {
           advanceAttention(this.attention.state, { type: "userInput", now: Date.now() }),
         );
       }
-      if (this.clearTurnLatches() || toolWasInFlight) {
+      if (this.clearTurnLatches(isSubmitInput(data)) || toolWasInFlight) {
         this.emitEvent("status_change", { reason: "genuine_user_input" });
       }
     }
@@ -2294,8 +2301,10 @@ export class SessionRuntime {
    * Clears the latches describing the PREVIOUS turn, because a new one is
    * starting (a genuine human keystroke via noteUserInput, or an agent's
    * prompt via beginAgentTurn). Returns whether anything changed.
+   * `submitted` is false for a draft keystroke, which leaves the background
+   * tasks running and so still listed.
    */
-  protected clearTurnLatches(): boolean {
+  protected clearTurnLatches(submitted = true): boolean {
     // Rich statuses — a new turn means the last finished one is superseded;
     // clear the `finished` latch so the next poll doesn't keep reporting a
     // turn that's no longer the current one. See SessionInfo.lastTurnEndedAt's
@@ -2316,9 +2325,11 @@ export class SessionRuntime {
     this.attention.turnEndPingSent = false;
     // Issue #428 — same reasoning as turn_start's own clear: the backgroundTasks
     // snapshot belongs to the finished turn, so it's stale too.
-    if (this.attention.backgroundTasks.length > 0) changed = true;
-    this.attention.backgroundTasks = [];
-    this.attention.backgroundTasksAt = null;
+    if (submitted && this.attention.backgroundTasks.length > 0) {
+      changed = true;
+      this.attention.backgroundTasks = [];
+      this.attention.backgroundTasksAt = null;
+    }
     // Follow-up to fix: status-clearing-semantics — typing into a session
     // showing a stale error IS the retry; it is as authoritative an
     // "unblocking action" as the agent's own recovery (the progress case

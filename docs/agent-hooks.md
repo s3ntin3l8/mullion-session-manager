@@ -353,7 +353,10 @@ silence-only idle detection (unlike a real `progress: done` hook message)
 has no `lastAssistantMessage` to show instead.
 
 The signal is not raised at all while a tool call is in flight (`tool_start`,
-Claude Code only): a command can print nothing for minutes. See
+Claude Code only) or a background task is running: a command can print nothing
+for minutes. For a CLI that reports `turn_start` it is also off between a
+reported turn end and the next turn, so a forwarder that dies in that window
+goes unnoticed until the next hook or input. See
 [`sessions.md`](sessions.md#a-long-tool-call-reads-as-working).
 
 ### `backgroundTasks` and the `background` status (issue #428)
@@ -503,6 +506,11 @@ end time stays and no second `agentIdle` or `turnCompleted` follows. While the s
 ended that turn, so the error stays, no `agentIdle` follows and the event carries
 no `turnCompleted` (a pending automatic continue survives it). A real `Stop`, a
 new turn, tool activity or your own input still clear the error.
+
+**Informational notifications are dropped.** `auth_success`,
+`elicitation_complete`, `elicitation_response` and `quota_auto_resume_fired`
+report something already settled, so they raise no attention. Every other type,
+an unknown one included, maps to a `notification`.
 
 `PermissionRequest` is the one **blocking** hook — see "The review gate"
 below for why it replaced the old `PreToolUse`/`Bash` gate, and why that

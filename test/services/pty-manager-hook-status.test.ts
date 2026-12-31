@@ -474,18 +474,19 @@ describe("PtyManager", () => {
     // Fresh-review finding on PR #453 — this clear path (write()'s
     // genuine-keystroke branch) wasn't exercised by any existing test with
     // backgroundTasks actually set beforehand.
-    it("issue #428: a genuine keystroke clears a latched outstanding backgroundTasks set", async () => {
+    it("issue #428: a submitted prompt clears a latched outstanding backgroundTasks set, a draft keystroke does not", async () => {
       const session = await spawnSession(manager);
 
       session.emitHookEvent(progressDone());
       expect(session.toInfo().outstandingBackgroundTasks).toHaveLength(1);
 
-      const eventsBefore = session.getEvents().length;
       session.write("y");
+      expect(session.toInfo().outstandingBackgroundTasks).toHaveLength(1);
+      expect(session.toInfo().lastTurnEndedAt).toBeNull();
 
-      const info = session.toInfo();
-      expect(info.outstandingBackgroundTasks).toEqual([]);
-      expect(info.lastTurnEndedAt).toBeNull();
+      const eventsBefore = session.getEvents().length;
+      session.write("\r");
+      expect(session.toInfo().outstandingBackgroundTasks).toEqual([]);
       const newEvents = session.getEvents().slice(eventsBefore);
       expect(newEvents.filter((e) => e.kind === "status_change")).toHaveLength(1);
 

@@ -42,12 +42,6 @@ describe("mapClaudeCodeNotification", () => {
       body: "",
     });
   });
-
-  it("maps an idle_prompt notification to progress:done instead of a notification message", () => {
-    expect(
-      mapClaudeCodeNotification({ notification_type: "idle_prompt", message: "Claude is waiting" }),
-    ).toEqual({ kind: "progress", phase: "done", source: "idle_prompt" });
-  });
 });
 
 describe("mapClaudeCodeStop", () => {
@@ -898,13 +892,20 @@ describe("mapClaudeCodeNotification — idle_prompt detection", () => {
     });
   });
 
-  it("maps unknown notification types to a regular notification", () => {
-    expect(
-      mapClaudeCodeNotification({ notification_type: "auth_success", message: "Logged in" }),
-    ).toEqual({
+  it.each([
+    "auth_success",
+    "elicitation_complete",
+    "elicitation_response",
+    "quota_auto_resume_fired",
+  ])("drops %s, which asks nothing of the user", (type) => {
+    expect(mapClaudeCodeNotification({ notification_type: type, message: "FYI" })).toBeNull();
+  });
+
+  it.each(["quota_auto_resume_stale", "some_future_type"])("still notifies for %s", (type) => {
+    expect(mapClaudeCodeNotification({ notification_type: type, message: "Look" })).toEqual({
       kind: "notification",
       title: "Claude Code",
-      body: "Logged in",
+      body: "Look",
     });
   });
 });

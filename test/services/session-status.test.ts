@@ -481,14 +481,16 @@ describe("deriveSessionStatus", () => {
     // Issue #428 — a Stop hook fired (lastTurnEndedAt latched) but backend-
     // reported backgroundTasks are still outstanding: `background`, not
     // `finished` — this is the core bug the fix addresses.
-    it("background outranks finished when backgroundTasks are still outstanding", () => {
-      expect(
-        derive({ lastTurnEndedAt: 123, outstandingBackgroundTasks: ONE_OUTSTANDING_TASK }),
-      ).toMatchObject({
-        status: "background",
-        severity: "busy",
-        detail: "1 task",
-      });
+    it("background outranks finished and a silence, but no other attention signal", () => {
+      const waiting = { lastTurnEndedAt: 123, outstandingBackgroundTasks: ONE_OUTSTANDING_TASK };
+      const background = { status: "background", severity: "busy", detail: "1 task" };
+      expect(derive(waiting)).toMatchObject(background);
+      expect(derive({ ...waiting, attention: true, attentionKind: "silence" })).toMatchObject(
+        background,
+      );
+      expect(derive({ ...waiting, attention: true, attentionKind: "bell" }).status).toBe(
+        "needs_input",
+      );
     });
 
     it("finished wins once outstandingBackgroundTasks drains to empty", () => {

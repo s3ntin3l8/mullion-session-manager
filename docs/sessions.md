@@ -735,8 +735,8 @@ Status precedence around it, highest first:
 1. `exited` and `suspended`.
 2. The hook-confirmed states: every `awaiting_*`, then `api_error` or `rate_limited`,
    `tool_failure` (once activity has stopped) and `finished`.
-3. `needs_input` from any attention signal. A `silence` confirmed before or
-   during a tool call is the one exception: it is skipped.
+3. `needs_input` from any attention signal. A `silence` is skipped while a tool
+   call or a background task is running.
 4. `working`, while a tool call is in flight.
 5. `compacting`, `subagent`, `background`, `working` from output, `idle`.
 
@@ -746,6 +746,12 @@ own keystrokes, a parent's interrupt, or the stale-status sweep. There is one
 slot: with parallel calls, the first one to end releases it, and the usual
 60-second silence watchdog applies again. Other agent CLIs do not report a
 tool start.
+
+The watchdog covers a turn whose end was never reported. It stays off while a
+background task runs, so a session waiting for a background test run reads as
+`background`, not `needs_input`. Once a turn end has arrived, it also stays off
+until the next turn starts. agy reports no turn starts, so for agy it comes back
+as soon as no background task is running.
 
 ## Surviving a restart, and a reboot
 
