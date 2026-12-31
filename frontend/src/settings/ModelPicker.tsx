@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { Dropdown, Row, TextInput } from "../ui/primitives.js";
 import { ErrorText } from "../ui/ErrorText.js";
-import { CLI_MODEL_RE } from "../cliModel.js";
+import { CLI_MODEL_RE } from "../../../src/shared/model-tiers.js";
 
 export interface ModelOption {
   value: string;

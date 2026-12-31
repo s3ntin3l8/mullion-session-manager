@@ -7,11 +7,7 @@ import {
   resolveReviewAgentCommand,
   workerAgentPinned,
 } from "./task-agent-resolve.js";
-import {
-  explicitModelError,
-  resolveClaudeSmallModel,
-  resolveOpenCodeSmallModel,
-} from "./task-model-resolve.js";
+import { explicitModelError, resolveSmallModel } from "./task-model-resolve.js";
 
 export interface TaskModelPatchBody {
   agent?: string | null;
@@ -175,13 +171,12 @@ export function resolveReviewerSmallModel(
   const family = modelFamily(reviewCommand);
   const sameFamily =
     task.agentCommand !== null && modelFamily(task.agentCommand) === family && family !== null;
-  const input = {
-    taskSmallModel: sameFamily ? task.smallModelOverride : null,
-    issueBody: task.body,
-  };
-  if (family === "opencode") return resolveOpenCodeSmallModel(app, input) ?? undefined;
-  if (family === "claude-code") return resolveClaudeSmallModel(app, input) ?? undefined;
-  return undefined;
+  return (
+    resolveSmallModel(app, reviewCommand, {
+      smallModelOverride: sameFamily ? task.smallModelOverride : null,
+      body: task.body,
+    }) ?? undefined
+  );
 }
 
 // Issue #2491 — the task-level model columns a claim/retry-time agent change

@@ -27,7 +27,8 @@ vi.mock("./api/index.js", async (orig) => {
 });
 
 import { TaskModelControls } from "./TaskModelControls.js";
-import { resolvedDefaultModel } from "./lib/taskModelDefault.js";
+import { defaultTaskModel } from "./models/defaultTaskModel.js";
+import { DEFAULT_MODEL_SETTINGS } from "../../src/shared/model-tiers.js";
 import {
   allDropdowns,
   dropdownOptions,
@@ -37,15 +38,13 @@ import {
 } from "./test/dropdown.js";
 
 const settings = {
-  claudeCode: { defaultModel: "opus", reviewerModel: null, smallModel: "claude-haiku-5-5" },
-  codex: { defaultModel: "gpt-5", reviewerModel: null },
-  agy: { defaultModel: null, reviewerModel: null },
-  mcode: { defaultModel: null, reviewerModel: null },
-  grok: { defaultModel: null, reviewerModel: null },
-  opencode: {
-    implementerModel: "openrouter/foo",
-    reviewerModel: null,
-    defaultSmallModel: null,
+  models: {
+    ...DEFAULT_MODEL_SETTINGS,
+    tiers: {
+      claude: { high: "fable", medium: "opus", low: "claude-haiku-5-5" },
+      codex: { medium: "gpt-5" },
+      opencode: { medium: "openrouter/foo" },
+    },
   },
 } as unknown as AppSettings;
 
@@ -186,20 +185,21 @@ describe("TaskModelControls", () => {
   });
 });
 
-describe("resolvedDefaultModel", () => {
-  it("prefers the issue-body directive over the install default", () => {
-    expect(resolvedDefaultModel("codex", "implementer", "Model: gpt-9", settings)).toBe("gpt-9");
-    expect(
-      resolvedDefaultModel("codex", "reviewer", "Reviewer-Model: r1\nModel: m", settings),
-    ).toBe("r1");
-    expect(resolvedDefaultModel("claude-code", "small", "SmallModel: s", settings)).toBe("s");
+describe("defaultTaskModel", () => {
+  const plain = { body: null, featureMode: false };
+  it("prefers the issue-body directive over the step's tier", () => {
+    const of = (body: string) => ({ body, featureMode: false });
+    expect(defaultTaskModel("codex", "implementer", of("Model: gpt-9"), settings)).toBe("gpt-9");
+    const both = of("Reviewer-Model: r1\nModel: m");
+    expect(defaultTaskModel("codex", "reviewer", both, settings)).toBe("r1");
+    expect(defaultTaskModel("claude-code", "small", of("SmallModel: s-1"), settings)).toBe("s-1");
   });
-  it("falls back to install-wide defaults per role", () => {
-    expect(resolvedDefaultModel("claude-code", "small", null, settings)).toBe("claude-haiku-5-5");
-    expect(resolvedDefaultModel("opencode", "implementer", null, settings)).toBe("openrouter/foo");
-    expect(resolvedDefaultModel("opencode", "reviewer", null, settings)).toBeNull();
-    expect(resolvedDefaultModel("codex", "reviewer", null, settings)).toBe("gpt-5");
-    expect(resolvedDefaultModel("codex", "small", null, settings)).toBeNull();
-    expect(resolvedDefaultModel("codex", "implementer", null, null)).toBeNull();
+  it("falls back to the tier of the role's step", () => {
+    expect(defaultTaskModel("claude-code", "small", plain, settings)).toBe("claude-haiku-5-5");
+    expect(defaultTaskModel("claude-code", "implementer", plain, settings)).toBe("opus");
+    const feature = { body: null, featureMode: true };
+    expect(defaultTaskModel("claude-code", "implementer", feature, settings)).toBe("fable");
+    expect(defaultTaskModel("codex", "reviewer", plain, settings)).toBe("gpt-5");
+    expect(defaultTaskModel("codex", "implementer", plain, null)).toBeNull();
   });
 });

@@ -1035,32 +1035,20 @@ reviewing`. There is no marker to write, tool to call, or endpoint to hit.
   branchdam-mobile tasks #66/#67 are the concrete case this closed: an
   opencode worker invoked the superpowers `brainstorming` skill, asked a
   clarifying question nobody answered, and failed with no commits.
-- **Delegate sizeable, independent parts to a cheaper model — when one is
-  configured.** A CLI-specific clause, rendered only when (1) the worker's
-  command resolves to an agent that has a subagent primitive, (2) the install
-  set a **Delegate model** for that CLI (Settings → Models, the `delegateModel`
-  field next to each CLI's default and reviewer model; empty means no
-  delegation guidance at all), and (3) that model is cheaper than the one the
-  worker actually runs (`getAdapterDelegationHint` in
-  `hook-adapters/index.ts`; a plain shell gets nothing). Claim, retry, and follow-up
-  prompts (reject, red CI, review feedback, rebase, PR comments)
-  all resolve and carry the same delegation context, so a worker re-seeded
-  into a fresh agent session receives the guidance too. The clause names the
-  configured model, tells the worker a subagent adds its own cost so only
-  independent, sizeable parts are worth handing off, and tells it to brief the
-  subagent fully because it sees nothing else.
-
-  "Cheaper" is decided by each adapter's `modelTier` (`hook-adapters/
-delegation.ts`): Claude `haiku < sonnet < opus < fable`, Codex `luna <
-terra < sol < astra` (from the descriptions `codex debug models` prints). **`opusplan` ranks as Sonnet** — it is Opus only while
-  planning, and a Task Master worker is never in plan mode, so it effectively
-  runs Sonnet and is not told to delegate to Sonnet. A model an adapter cannot
-  rank (the CLI's own default, an opencode/agy/mcode id) shows the clause unless
-  the two names are identical: the operator chose the delegate on purpose. The
-  one exception is a Claude delegate outside the four `Task`-tool aliases below,
-  which shows no clause at all. The
-  worker's model is resolved exactly as the spawn resolves `--model`
-  (`task-delegation.ts`), so a task's `Model:` line is honoured.
+- **Delegate sizeable, independent parts to a cheaper model — when the tier
+  table says so.** A CLI-specific clause, rendered only when (1) the worker's
+  command resolves to an agent that has a subagent primitive, (2) the **Handing
+  work to subagents** step names a tier with a model, and (3) that tier is below
+  the worker's and its model is another one (`resolveWorkerDelegation`,
+  `task-delegation.ts`). The worker's tier is the highest one whose cell holds
+  its model; a model in no cell, or the CLI's own default, is told. A plain
+  shell gets nothing. Claim, retry, and follow-up prompts (reject, red CI,
+  review feedback, rebase, PR comments) all carry it, so a worker re-seeded into
+  a fresh agent session receives the guidance too. The clause names the model,
+  tells the worker a subagent adds its own cost so only independent, sizeable
+  parts are worth handing off, and tells it to brief the subagent fully because
+  it sees nothing else. The worker's model is resolved exactly as the spawn
+  resolves `--model`, so a task's `Model:` line is honoured.
 
   The clause names each CLI's own delegation primitive and its own way of
   choosing the child's model — Claude Code's `Task` tool takes a
@@ -1083,9 +1071,8 @@ terra < sol < astra` (from the descriptions `codex debug models` prints). **`opu
   model") and named no model, and across ~930 Claude Code worker transcripts
   none made a subagent call. Claude Code's `Task` tool accepts only the four
   aliases `sonnet | opus | haiku | fable` for its `model`, so the clause maps a
-  stored full id or `[1m]` variant to one of those, shows no clause for a
-  delegate that belongs to none of the four families, and the Claude Delegate
-  picker offers only them.
+  stored full id or `[1m]` variant to one of those and shows no clause for a
+  model that belongs to none of the four families.
 
   Every variant of the clause ends by keeping the worker responsible for the
   final commit on the branch. That is load-bearing, not boilerplate: a

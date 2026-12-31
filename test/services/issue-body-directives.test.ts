@@ -2,17 +2,17 @@ import { describe, it, expect, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 
 vi.mock("../../src/services/settings.js", () => ({
-  getStoredSettings: () => ({ opencode: { implementerModel: null, reviewerModel: null } }),
+  getStoredSettings: () => ({ models: { tiers: {}, steps: { task: "medium" } } }),
 }));
 
 import { stripFencedCode } from "../../src/services/issue-body-directives.js";
 import { parsePlacementRequirement } from "../../src/services/task-placement-resolve.js";
 import { issueDirectiveAgents } from "../../src/services/task-agent-resolve.js";
-import { resolveOpenCodeModel } from "../../src/services/task-model-resolve.js";
+import { resolveWorkerModel } from "../../src/services/task-model-resolve.js";
 import { isManualOnly } from "../../src/services/task-watcher.js";
 
 const app = { log: { warn: vi.fn() }, db: {} } as unknown as FastifyInstance;
-const model = (body: string) => resolveOpenCodeModel(app, { issueBody: body });
+const model = (body: string) => resolveWorkerModel(app, "opencode", { body });
 
 // #3101's snippet: `host: app.config.HOST,` inside a TypeScript block.
 const SNIPPET = "Spec.\n\n```ts\nconst o = {\n  host: app.config.HOST,\n};\n```\n";

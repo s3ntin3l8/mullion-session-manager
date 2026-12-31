@@ -564,7 +564,10 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
           )}
         />
       </Row>
-      <Row label="Models" desc="Which model each agent runs, per round too, is set on one page.">
+      <Row
+        label="Models"
+        desc="Which model each agent runs, and which tier each step uses, is set on one page."
+      >
         <SecondaryButton onClick={onOpenModels}>Settings → Models</SecondaryButton>
       </Row>
       <Row

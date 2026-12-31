@@ -93,7 +93,12 @@ describe("fresh reject and rebase workers receive delegation context", () => {
         const settings = await app.inject({
           method: "PATCH",
           url: "/api/settings",
-          payload: { claudeCode: { defaultModel: "opus", delegateModel } },
+          payload: {
+            models: {
+              tiers: { claude: { medium: "opus", low: "sonnet" } },
+              steps: { subagent: delegateModel ? "low" : "off" },
+            },
+          },
         });
         expect(settings.statusCode).toBe(200);
         const [session] = app.db
@@ -129,7 +134,7 @@ describe("fresh reject and rebase workers receive delegation context", () => {
         const builder = mode === "reject" ? buildRejectPrompt : buildRebasePrompt;
         expect(builder).toHaveBeenCalledWith(
           expect.objectContaining({
-            delegation: { workerModel: "opus", delegateModel },
+            delegation: delegateModel,
           }),
         );
         const rendered = vi.mocked(builder).mock.results[0].value as string;

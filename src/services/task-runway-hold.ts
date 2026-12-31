@@ -9,7 +9,7 @@ import {
   type QuarantinedTargetInfo,
 } from "./runway-quarantine.js";
 import { broadcastTaskEvent } from "./task-events.js";
-import { resolveOpenCodeModel, resolveRoundModel } from "./task-model-resolve.js";
+import { resolveWorkerModel } from "./task-model-resolve.js";
 
 // Issue #4020 — a quota hold's reason starts with the same "Waiting for "
 // prefix as blockedHold and workerSlotWaitDetail, so blockedHold must not
@@ -36,7 +36,7 @@ export function quotaHoldDetail(info: QuarantinedTargetInfo): string {
  * `opencode/<provider>` when the agent is opencode).
  *
  * A queued resume of a parked round is checked against that round's
- * `roundModels` entry, the model it will spawn on. A re-placement that then
+ * step's model, the one it will spawn on. A re-placement that then
  * drops a host-bound seed is only decided later, so it is gated as the round.
  */
 export function taskClaimTargets(
@@ -51,14 +51,7 @@ export function taskClaimTargets(
   return claimTargets(
     app,
     command,
-    commandIsOpencode(command)
-      ? resolveOpenCodeModel(app, {
-          taskModel: task.modelOverride ?? null,
-          issueBody: task.body,
-          role: "implementer",
-          roundModel: resolveRoundModel(app, command, roundReason, task.featureMode),
-        })
-      : null,
+    commandIsOpencode(command) ? resolveWorkerModel(app, command, task, roundReason) : null,
   );
 }
 

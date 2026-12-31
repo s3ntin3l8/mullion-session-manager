@@ -64,13 +64,7 @@ import {
   type CreateSessionBody,
 } from "../services/session-lifecycle.js";
 import { commandSupportsSeed, resolveSeedDelivered } from "../services/task-agent-resolve.js";
-import {
-  explicitModelError,
-  resolveCliModel,
-  resolveClaudeSmallModel,
-  resolveOpenCodeModel,
-  resolveOpenCodeSmallModel,
-} from "../services/task-model-resolve.js";
+import { explicitModelError, resolveModel } from "../services/task-model-resolve.js";
 import {
   adapterHasResumeSessionArgs,
   commandIsOpencode,
@@ -769,25 +763,22 @@ export async function sessionsRoute(app: FastifyInstance) {
         resolvedModel =
           extractModelFlag(request.body.command, commandModelShortFlag(request.body.command)) ??
           explicitModel ??
-          resolveCliModel(app, modelCli, { issueBody: null }) ??
+          resolveModel(app, modelCli, "medium") ??
           undefined;
         // smallModel only means something to Claude Code (its
         // ANTHROPIC_DEFAULT_HAIKU_MODEL); for codex/agy it stays undefined
         // so it's dropped.
         if (modelCli === "claude-code") {
           resolvedSmallModel =
-            explicitSmallModel ?? resolveClaudeSmallModel(app, { issueBody: null }) ?? undefined;
+            explicitSmallModel ?? resolveModel(app, modelCli, "background") ?? undefined;
         }
       } else if (isOpencode) {
         resolvedModel =
-          explicitModel ??
-          parentModel ??
-          resolveOpenCodeModel(app, { issueBody: null, role: "implementer" }) ??
-          undefined;
+          explicitModel ?? parentModel ?? resolveModel(app, "opencode", "medium") ?? undefined;
         resolvedSmallModel =
           explicitSmallModel ??
           parentSmallModel ??
-          resolveOpenCodeSmallModel(app, { issueBody: null }) ??
+          resolveModel(app, "opencode", "background") ??
           undefined;
       }
       // Else: no model concept for this command (bash, npm scripts, an

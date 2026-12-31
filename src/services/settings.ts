@@ -48,7 +48,12 @@ export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 import { DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS } from "../shared/constants.js";
 import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
-import { sanitizeRoundModels, withWholeRoundModels } from "../shared/round-models.js";
+import {
+  DEFAULT_MODEL_SETTINGS,
+  sanitizeModelSettings,
+  withWholeModelTiers,
+} from "../shared/model-tiers.js";
+import { convertModelSettings } from "./legacy-model-settings.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
 import { parseSavedViews } from "../shared/saved-task-views.js";
@@ -205,17 +210,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   server: {
     logLevel: "inherit",
   },
-  opencode: {
-    implementerModel: null,
-    reviewerModel: null,
-    defaultSmallModel: null,
-    delegateModel: null,
-  },
-  claudeCode: { defaultModel: null, reviewerModel: null, smallModel: null, delegateModel: null },
-  codex: { defaultModel: null, reviewerModel: null, delegateModel: null },
-  agy: { defaultModel: null, reviewerModel: null, delegateModel: null },
-  mcode: { defaultModel: null, reviewerModel: null, delegateModel: null },
-  grok: { defaultModel: null, reviewerModel: null, delegateModel: null },
+  models: DEFAULT_MODEL_SETTINGS,
   notifications: {
     channels: {
       browser: true,
@@ -358,7 +353,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
     featureBudgetHours: 24,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
-    roundModels: {},
   },
 };
 
@@ -382,8 +376,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
 // reliable signal for "is this field declared nullable," since `base` drifts
 // away from null the moment the field is first set.
 //
-// Regression: `opencode.implementerModel`/`reviewerModel`/`defaultSmallModel`
-// (issue #957/#958) are this schema's first fields whose default is `null`.
+// Regression: the opencode model settings
+// (issue #957/#958, since replaced by `models`) were this schema's first fields
+// whose default is `null`.
 // Before this nullability check existed, such a field could never transition
 // null -> a value (`sameType(null, "x")` was always false) NOR back from a
 // value -> null (`sameType("x", null)` was also always false) — Settings ->
@@ -790,6 +785,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
       // back to inherit rather than forwarding it to the emulator.
       emulatorGpu: sanitizeEmulatorGpu(settings.devices.emulatorGpu),
     },
+    models: sanitizeModelSettings(settings.models),
     server: {
       logLevel:
         settings.server.logLevel === "inherit" ||
@@ -829,7 +825,6 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
         settings.taskMaster.fileOverlapIgnore,
         DEFAULT_SETTINGS.taskMaster.fileOverlapIgnore,
       ),
-      roundModels: sanitizeRoundModels(settings.taskMaster.roundModels),
       enabled:
         settings.taskMaster.enabled === "inherit" ||
         settings.taskMaster.enabled === "on" ||
@@ -1123,10 +1118,14 @@ function withRawMcpServers(merged: AppSettings, raw: unknown): AppSettings {
 
 /** Deep-merges a possibly-partial/older stored blob over the current defaults. */
 export function mergeSettings(stored: unknown): AppSettings {
+  const raw =
+    isPlainObject(stored) && !isPlainObject(stored.models)
+      ? { ...stored, models: convertModelSettings(stored) }
+      : stored;
   const merged = sanitizeSettings(
-    withWholeRoundModels(
-      withRawMcpServers(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, stored), stored), stored),
-      stored,
+    withWholeModelTiers(
+      withRawMcpServers(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, raw), raw), raw),
+      raw,
     ),
   );
   // Relay settings saved before `provider` existed were Hermes-only: keep
@@ -1216,7 +1215,7 @@ export function applySettingsPatch(
   const patch = withoutAppliedSnapshot(rawPatch);
   const previous = getStoredSettings(app.db);
   const next: AppSettings = sanitizeSettings(
-    withWholeRoundModels(
+    withWholeModelTiers(
       withRawMcpServers(
         withRawProviderMap(deepMerge(previous, patch, DEFAULT_SETTINGS), patch),
         patch,

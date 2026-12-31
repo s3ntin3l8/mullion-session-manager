@@ -7,8 +7,8 @@ import type { ModelOption } from "./settings/ModelPicker.js";
 import { CLAUDE_SMALL_MODELS, commandModelCli, useModelOptions } from "./models/modelCatalogs.js";
 import type { ModelCli } from "./models/modelCatalogs.js";
 import type { AppSettings, Task } from "./api/index.js";
-import { resolvedDefaultModel } from "./lib/taskModelDefault.js";
-import type { ModelRole } from "./lib/taskModelDefault.js";
+import { defaultTaskModel } from "./models/defaultTaskModel.js";
+import type { ModelRole } from "../../src/shared/model-tiers.js";
 
 // Issue #2491 — the task detail panel's model controls, next to the Agent and
 // Review agent dropdowns. The provider step exists only for opencode (its ids
@@ -162,7 +162,7 @@ export function TaskModelControls({
           cli={workerCli}
           role="implementer"
           value={task.modelOverride ?? null}
-          resolved={resolvedDefaultModel(workerCli, "implementer", task.body, settings)}
+          resolved={defaultTaskModel(workerCli, "implementer", task, settings)}
           onChange={(v) => save({ model: v })}
           sidebar={sidebar}
         />
@@ -175,7 +175,7 @@ export function TaskModelControls({
           cli={smallCli}
           role="small"
           value={task.smallModelOverride ?? null}
-          resolved={resolvedDefaultModel(smallCli, "small", task.body, settings)}
+          resolved={defaultTaskModel(smallCli, "small", task, settings)}
           onChange={(v) => save({ smallModel: v })}
           sidebar={sidebar}
         />
@@ -188,7 +188,7 @@ export function TaskModelControls({
           cli={reviewerCli}
           role="reviewer"
           value={task.reviewerModel ?? null}
-          resolved={resolvedDefaultModel(reviewerCli, "reviewer", task.body, settings)}
+          resolved={defaultTaskModel(reviewerCli, "reviewer", task, settings)}
           onChange={(v) => save({ reviewerModel: v })}
           sidebar={sidebar}
         />

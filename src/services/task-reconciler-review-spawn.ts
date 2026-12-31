@@ -20,9 +20,8 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import { clearConflictHold, holdConflictingReview, resolveReviewCi } from "./task-review-gate.js";
 import { canSpawnReviewer } from "./task-approval-state.js";
 import { resolveReviewAgentCommand } from "./task-agent-resolve.js";
-import { resolveCliModel, resolveOpenCodeModel } from "./task-model-resolve.js";
+import { modelCliOf, resolveModel, taskChoices } from "./task-model-resolve.js";
 import { resolveReviewerSmallModel } from "./task-model-patch.js";
-import { commandIsOpencode, commandModelCli } from "./hook-adapters/index.js";
 import { spawnReviewAgentNow } from "./task-review-spawn.js";
 import { REVIEW_SPAWN_CLAIM_STALE_MS, reviewerChoiceUnchanged } from "./task-reviewer-choice.js";
 import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task-auto-rebase.js";
@@ -211,24 +210,18 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           }
           if (waitForLimitedReviewer(app, task, reviewCommand, now)) return;
 
-          const reviewCliModelAgent = commandModelCli(reviewCommand);
-          const reviewModel = commandIsOpencode(reviewCommand)
-            ? (resolveOpenCodeModel(app, {
-                // Not task.model / modelOverride: those are the *worker's*
-                // record and choice, and passing them here would outrank (and
-                // so silently discard) the reviewer-role directive and setting.
-                // The reviewer's own task-level choice is reviewerModel.
-                taskModel: task.reviewerModel ?? null,
-                issueBody: task.body,
-                role: "reviewer",
-              }) ?? undefined)
-            : reviewCliModelAgent !== null
-              ? (resolveCliModel(app, reviewCliModelAgent, {
-                  taskModel: task.reviewerModel ?? null,
-                  issueBody: task.body,
-                  role: "reviewer",
-                }) ?? undefined)
-              : undefined;
+          const reviewCli = modelCliOf(reviewCommand);
+          // Not task.model / modelOverride: those are the *worker's* record and
+          // choice. The reviewer's own task-level choice is reviewerModel.
+          const reviewModel =
+            reviewCli === null
+              ? undefined
+              : (resolveModel(
+                  app,
+                  reviewCli,
+                  "review",
+                  taskChoices(task.reviewerModel, task.body, "reviewer"),
+                ) ?? undefined);
           const reviewSmallModel = resolveReviewerSmallModel(app, task, reviewCommand);
 
           const ci = await resolveReviewCi(

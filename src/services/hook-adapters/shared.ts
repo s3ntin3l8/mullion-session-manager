@@ -1,3 +1,8 @@
+import {
+  isClaudeModelAlias,
+  validateCliModel,
+  validateOpenCodeModel,
+} from "../../shared/model-tiers.js";
 import path from "node:path";
 import { resolveMcpServers, type ResolvedMcpServer } from "../../shared/mcp-servers.js";
 import type { HookAdapterContext, PromptFraming } from "./types.js";
@@ -162,11 +167,7 @@ export function tomlString(value: string): string {
   return `"${escapeTomlBasicString(value)}"`;
 }
 
-// Unlike opencode's `provider/model`, these CLIs take bare names (`sonnet`,
-// `gpt-5`, `claude-opus-4-5[1m]`). The value ends up in a shell command
-// line, so this is a strict allowlist with no whitespace, quotes, `$`,
-// backticks, or leading `-` (which would read as another flag).
-const CLI_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,127}$/;
+export { isClaudeModelAlias, validateCliModel, validateOpenCodeModel };
 
 /**
  * The LAST dotted `x.y.z` in a CLI's `--version` output, or null (issue
@@ -180,35 +181,6 @@ export function parseLastDottedVersion(output: string): string | null {
   return [...output.matchAll(/(\d+)\.(\d+)\.(\d+)/g)].at(-1)?.[0] ?? null;
 }
 
-export function validateCliModel(value: string): boolean {
-  return CLI_MODEL_RE.test(value);
-}
-
-/**
- * Claude Code's model ALIASES — the short names `--model` accepts and Claude
- * Code itself resolves (`haiku` → the current Haiku, `opusplan` → Opus for
- * planning / Sonnet for execution, an optional `[1m]` suffix for the 1M-token
- * window). Fine for the main model flag; NOT a valid value for
- * `ANTHROPIC_DEFAULT_HAIKU_MODEL`, which is what the `haiku` alias itself
- * resolves TO and therefore needs a full model id (issue #2032).
- *
- * Detected STRUCTURALLY, not from a list: an alias is a bare word — letters
- * only (plus the optional `[1m]`). A real model id always carries a digit or a
- * separator (`claude-haiku-5-5`, `anthropic.claude-haiku-5-5-v1:0`,
- * `claude-haiku@20260101`, an ARN), so a new LETTER-ONLY alias Claude Code adds
- * later is caught without touching this file. Limits, accepted: an alias that
- * itself carries a digit (`sonnet4`) would be read as a full id and exported —
- * every alias to date is letters-only, so extend this rule if that changes —
- * and a gateway model whose whole id is one bare word is treated as an alias.
- * Acceptable for the one slot where the alternative is breaking every
- * haiku-backed feature.
- */
-const CLAUDE_MODEL_ALIAS_RE = /^[a-z]+(\[1m\])?$/i;
-
-export function isClaudeModelAlias(value: string): boolean {
-  return CLAUDE_MODEL_ALIAS_RE.test(value);
-}
-
 /**
  * A value Claude Code's small-model slot (`ANTHROPIC_DEFAULT_HAIKU_MODEL`) can
  * actually hold: a safe CLI model name that is a full model id, not an alias.
@@ -218,29 +190,6 @@ export function isClaudeModelAlias(value: string): boolean {
  */
 export function validateClaudeSmallModel(value: string): boolean {
   return validateCliModel(value) && !isClaudeModelAlias(value);
-}
-
-/**
- * opencode's model shape: `provider/model`, optionally `#variant`.
- *
- * The sibling of validateCliModel above, and it lives here for the same
- * reason: this module is a leaf (no imports beyond node builtins and a
- * type-only one), so anything that must validate an opencode model without
- * dragging in the adapter graph can import it here.
- *
- * The check is deliberately LINEAR, not a regex. An earlier implementation
- * split the string between two `\S+` groups at every "/" before backtracking
- * to try the next one, which is polynomial in the number of "/" — and the
- * code path is reachable with attacker-controlled text (issue #1423), where
- * a project reviewer agent's frontmatter is operator-authored but still
- * arrives over HTTP. The rewrite as a plain substring search keeps the same
- * semantics (a "/" strictly between the first and last character; a "/"
- * immediately at either boundary, e.g. "/foo" or "foo/", does not count on
- * its own) while being linear and non-backtracking.
- */
-export function validateOpenCodeModel(value: string): boolean {
-  if (value.length < 3 || /\s/.test(value)) return false;
-  return value.slice(1, -1).includes("/");
 }
 
 /** ` --model '<value>'` to append to a launch command, or "" when there is no

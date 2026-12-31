@@ -4,7 +4,7 @@ import { readFileSync, mkdirSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { HookAdapterContext, HookAgentAdapter, HookLaunchPlan } from "./types.js";
-import { codexModelTier, delegationText } from "./delegation.js";
+import { delegationText } from "./delegation.js";
 import {
   shellQuote,
   tomlString as posixTomlString,
@@ -880,7 +880,6 @@ export const codexAdapter: HookAgentAdapter = {
         `give the child \`model: "${delegateModel}"\` (with a low or medium reasoning effort) for the parts ` +
         "you delegate.",
     ),
-  modelTier: codexModelTier,
   // `codex [OPTIONS] [PROMPT]` — "Optional user prompt to start the
   // session," a plain trailing positional in interactive mode (the default;
   // `exec`/`review` subcommands are the non-interactive path and aren't

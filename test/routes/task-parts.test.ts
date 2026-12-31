@@ -242,7 +242,7 @@ describe("parts of a feature build (#4621)", () => {
     expect(late.ok).toBe(false);
   });
 
-  it("starts a part's child on the Delegate model, else the worker default", async () => {
+  it("starts a part's child on the Tasks tier model", async () => {
     const launch = (model?: string) =>
       resolveFeatureChild(app, {
         parentSessionId: orchestrator,
@@ -255,20 +255,19 @@ describe("parts of a feature build (#4621)", () => {
     // The teardown deletes the feature branch on origin, which nothing here pushes.
     git(worktree, "push", "-q", "origin", FEATURE);
     await plan("api");
-    const claudeCode = async (claudeCode: object) =>
+    const tiers = async (claude: object) =>
       app.inject({
         method: "PATCH",
         url: "/api/settings",
-        payload: { claudeCode },
+        payload: { models: { tiers: { claude } } },
         headers: { authorization: `Bearer ${TEST_TOKEN}` },
       });
     expect(model(launch())).toBeUndefined();
-    await claudeCode({ defaultModel: "opus" });
+    // The Tasks step: a part is task work.
+    await tiers({ medium: "opus", low: "sonnet" });
     expect(model(launch())).toBe("opus");
-    await claudeCode({ delegateModel: "sonnet" });
-    expect(model(launch())).toBe("sonnet");
     expect(model(launch("haiku"))).toBe("haiku");
-    await claudeCode({ defaultModel: null, delegateModel: null });
+    await tiers({});
   });
 
   it("opens no second pull request after a lost answer", async () => {

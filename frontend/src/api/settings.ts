@@ -5,6 +5,7 @@
 // — a deliberate deviation from the roadmap's suggested domain list, noted
 // in this PR's write-up. Split out of the former flat frontend/src/api.ts
 // (PR 22 of the refactoring roadmap).
+import { DEFAULT_MODEL_SETTINGS } from "../../../src/shared/model-tiers.js";
 import { request } from "./client.js";
 import { trackSettingsWrite } from "./settingsWrites.js";
 import type {
@@ -311,18 +312,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   server: {
     logLevel: "inherit",
   },
-  claudeCode: { defaultModel: null, reviewerModel: null, smallModel: null, delegateModel: null },
-  codex: { defaultModel: null, reviewerModel: null, delegateModel: null },
-  agy: { defaultModel: null, reviewerModel: null, delegateModel: null },
-  // Issue: mcode support — mcode takes `-m <provider/model>`.
-  mcode: { defaultModel: null, reviewerModel: null, delegateModel: null },
-  grok: { defaultModel: null, reviewerModel: null, delegateModel: null },
-  opencode: {
-    implementerModel: null,
-    reviewerModel: null,
-    defaultSmallModel: null,
-    delegateModel: null,
-  },
+  models: DEFAULT_MODEL_SETTINGS,
   mcpServers: {},
   taskBoard: { savedViews: [] },
   taskMaster: {
@@ -352,7 +342,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
     featureBudgetHours: 24,
     defaultAgent: "claude",
     defaultReviewAgent: "none",
-    roundModels: {},
   },
 };
 

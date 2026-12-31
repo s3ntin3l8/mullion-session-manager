@@ -50,18 +50,12 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   selection and optional live-sync preview worktrees, and session status
   signals (exited detection, activity/attention) so you always know what's
   running and what needs you.
-- **Per-CLI default model.** Settings → Models sets a default model for each
-  agent CLI independently. Claude Code, Codex, and agy each get one "Default
-  model," added as a `--model` flag to new sessions and Task Master workers
-  (a launcher command that already passes its own `--model` is left alone,
-  and a task's own `Model:` directive overrides the default). opencode
-  instead gets three roles — implementer, reviewer, and a small model for
-  lightweight jobs like generating titles — covering Task Master's
-  implementer/reviewer sessions and small-model jobs (a task's own
-  `Reviewer-Model:`/`SmallModel:` directive overrides those). A fourth
-  setting, **Delegate model**, names the cheaper model a Task Master worker
-  is told to hand sizeable, independent parts to; it is shown only when it is
-  cheaper than the model the worker runs, and empty means no delegation text.
+- **A model per tier, a tier per step.** Settings → Models names a model for
+  each CLI in four tiers (Max, High, Medium, Low) and picks the tier each step
+  of work runs on: tasks, a feature build's orchestrator, reviews, repair rounds
+  and handing work to subagents. Changing a step's tier moves every CLI at once.
+  A new session uses Medium, an empty tier uses the next one towards Medium, and
+  a launcher that passes its own `--model` or a task's own `Model:` line wins.
 - **Settings, reorganized.** Settings is grouped into Personal/Sessions &
   agents/Workspace/Connections/System sections, and several values that used
   to be env-var-only are now editable from the UI at runtime (GitHub polling

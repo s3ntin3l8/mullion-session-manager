@@ -9,7 +9,7 @@
 
 import type { CacheDirId } from "./storage.js";
 import type { LogLevel, OptInId } from "../constants.js";
-import type { RoundModels } from "../round-models.js";
+import type { ModelSettings } from "../model-tiers.js";
 import type { SavedTaskView } from "../saved-task-views.js";
 
 // ---------------------------------------------------------------------------
@@ -562,14 +562,6 @@ export interface AppSettings {
   // rate-limit tradeoff nobody tunes from a browser, and making it live
   // would require timer-lifecycle churn (a reconfigure decorator) that isn't
   // worth it for the value.
-  // Issue #957 — install-wide default opencode model per role, each a
-  // `provider/model` string (e.g. "openrouter/minimax-m3",
-  // "anthropic/claude-sonnet-4-5"). Applied at spawn time to
-  // OPENCODE_CONFIG_CONTENT.model by the opencode adapter's prepareLaunch.
-  // The lowest tier of resolveOpenCodeModel's precedence chain
-  // (src/services/task-model-resolve.ts). `null` means "no override; let
-  // opencode pick via its own priority chain (last-used / first model)" —
-  // today's behavior, unchanged.
   // Runtime overrides for env-configured behaviour knobs. Same sentinel
   // shape as taskMaster below: -1 / "inherit" means "use the env default"
   // (resolved in services/runtime-config.ts), anything else wins over it.
@@ -757,50 +749,9 @@ export interface AppSettings {
     // LOG_LEVEL. Applied live to the root logger.
     logLevel: "inherit" | LogLevel;
   };
-  opencode: {
-    implementerModel: string | null;
-    reviewerModel: string | null;
-    // Issue #958 — opencode's `small_model` config key, used for
-    // lightweight tasks (title generation, summarization) that don't
-    // need the full model. Single setting, not per-role — it's a
-    // property of the model itself, not the task.
-    defaultSmallModel: string | null;
-    // The model a Task Master worker is told to delegate sizeable,
-    // independent parts to (hook-adapters/delegation.ts). `null` = no
-    // delegation guidance at all.
-    delegateModel: string | null;
-  };
-  // Install-wide default `--model` per non-opencode CLI (the lowest tier of
-  // resolveCliModel's precedence chain). Free-form because each CLI names
-  // models differently (`sonnet`, `gpt-5`, ...); `null` means "no flag, let
-  // the CLI pick".
-  claudeCode: {
-    defaultModel: string | null;
-    reviewerModel: string | null;
-    smallModel: string | null;
-    // See `opencode.delegateModel`. A full model id or alias; compared against
-    // the worker's own model so a Sonnet (or `opusplan`) worker is not told
-    // to delegate to Sonnet.
-    delegateModel: string | null;
-  };
-  codex: {
-    defaultModel: string | null;
-    reviewerModel: string | null;
-    delegateModel: string | null;
-  };
-  agy: { defaultModel: string | null; reviewerModel: string | null; delegateModel: string | null };
-  // Issue: mcode support — mcode takes `-m <provider/model>`, the same shape
-  // the other CLI-model agents take.
-  mcode: {
-    defaultModel: string | null;
-    reviewerModel: string | null;
-    delegateModel: string | null;
-  };
-  grok: {
-    defaultModel: string | null;
-    reviewerModel: string | null;
-    delegateModel: string | null;
-  };
+  // Which model each step of work runs on: a tier per step and a model per CLI
+  // and tier (model-tiers.ts). `tiers` is replaced whole by a PATCH.
+  models: ModelSettings;
   // Extra MCP servers for every session (Claude Code, Codex, opencode, agy, mcode, grok), by name (`[a-z0-9_-]`,
   // `mullion` reserved). The whole map is replaced by a PATCH that carries it.
   mcpServers: Record<string, McpServerEntry>;
@@ -842,9 +793,6 @@ export interface AppSettings {
     // Repo-relative path patterns (`*`, `**`) that never cause that hold;
     // empty = every file counts.
     fileOverlapIgnore: string[];
-    // Model per follow-up round and agent; empty = no override. The whole map
-    // is replaced by a PATCH that carries it.
-    roundModels: RoundModels;
     // GitHub logins trusted in addition to OWNER/MEMBER/COLLABORATOR
     // authors (task-trust.ts). Unioned with MULLION_TASK_TRUSTED_LOGINS,
     // not sentinel-overridden.

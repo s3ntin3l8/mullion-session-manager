@@ -20,14 +20,9 @@ import { getAdapterDelegationHint } from "../../../src/services/hook-adapters/in
 // `spawn_agent` to a Claude Code worker, or telling a Codex worker to pass
 // a `model` field its schema may not expose, would both be actively
 // misleading.
-// A worker whose own model is unknown (the CLI's default) is always shown the
-// clause for a configured delegate, so these tests exercise the wording; the
-// tier comparison itself is in delegation.test.ts.
-const ctx = (delegateModel: string) => ({ workerModel: null, delegateModel });
-
 describe("getAdapterDelegationHint", () => {
   it("names Claude Code's Task tool and its per-call model override", () => {
-    const hint = getAdapterDelegationHint("claude", ctx("sonnet"));
+    const hint = getAdapterDelegationHint("claude", "sonnet");
     expect(hint).toBeTruthy();
     expect(hint).toContain("Task tool");
     expect(hint).toContain("subagent");
@@ -55,7 +50,7 @@ describe("getAdapterDelegationHint", () => {
   });
 
   it("names Codex's spawn_agent without assuming the model override is exposed", () => {
-    const hint = getAdapterDelegationHint("codex", ctx("gpt-6-luna"));
+    const hint = getAdapterDelegationHint("codex", "gpt-6-luna");
     expect(hint).toBeTruthy();
     expect(hint).toContain("spawn_agent");
     expect(hint).toContain('`model: "gpt-6-luna"`');
@@ -68,7 +63,7 @@ describe("getAdapterDelegationHint", () => {
   });
 
   it("names opencode's subagent tool and its per-call model", () => {
-    const hint = getAdapterDelegationHint("opencode", ctx("anthropic/claude-sonnet-5-5"));
+    const hint = getAdapterDelegationHint("opencode", "anthropic/claude-sonnet-5-5");
     expect(hint).toBeTruthy();
     // Verified against the installed opencode v2.1.3's subagent-tool input
     // schema: `agent` (the subagent type), `description`, `prompt`, `model`
@@ -108,7 +103,7 @@ describe("getAdapterDelegationHint", () => {
   });
 
   it("names agy's invoke_subagent and its model/modelTier", () => {
-    const hint = getAdapterDelegationHint("agy", ctx("gemini-flash"));
+    const hint = getAdapterDelegationHint("agy", "gemini-flash");
     expect(hint).toBeTruthy();
     expect(hint).toContain("invoke_subagent");
     expect(hint).toContain("modelTier");
@@ -116,7 +111,7 @@ describe("getAdapterDelegationHint", () => {
   });
 
   it("gives grok the model as the user's explicit request, which its tool asks for", () => {
-    const hint = getAdapterDelegationHint("grok", ctx("grok-code-fast"));
+    const hint = getAdapterDelegationHint("grok", "grok-code-fast");
     expect(hint).toMatch(/user explicitly requests/);
     expect(hint).toContain('`model: "grok-code-fast"`');
   });
@@ -127,66 +122,25 @@ describe("getAdapterDelegationHint", () => {
       ["claude-haiku-5-5", "haiku"],
       ["opusplan", "sonnet"],
     ]) {
-      const hint = getAdapterDelegationHint("claude", {
-        workerModel: "fable",
-        delegateModel: stored,
-      });
+      const hint = getAdapterDelegationHint("claude", stored);
       expect(hint).toContain(`\`model: "${alias}"\``);
     }
   });
 
   it("names no clause for a Claude delegate outside the Task tool's model enum", () => {
-    expect(
-      getAdapterDelegationHint("claude", {
-        workerModel: "fable",
-        delegateModel: "my-custom-model",
-      }),
-    ).toBeNull();
-  });
-
-  it("returns null when no Delegate model is configured", () => {
-    for (const command of ["claude", "codex", "opencode", "agy", "grok"]) {
-      expect(getAdapterDelegationHint(command, { workerModel: null, delegateModel: null })).toBe(
-        null,
-      );
-    }
-  });
-
-  it("returns null when the delegate is not cheaper than the worker's model", () => {
-    // opusplan is Opus only while planning; a Task Master worker is never in
-    // plan mode, so it already runs Sonnet.
-    for (const workerModel of ["opusplan", "sonnet", "sonnet[1m]", "claude-sonnet-5-5", "haiku"]) {
-      expect(
-        getAdapterDelegationHint("claude", { workerModel, delegateModel: "sonnet" }),
-      ).toBeNull();
-    }
-    expect(
-      getAdapterDelegationHint("claude", { workerModel: "opus", delegateModel: "sonnet" }),
-    ).toContain('`model: "sonnet"`');
-    expect(
-      getAdapterDelegationHint("claude", { workerModel: "fable[1m]", delegateModel: "sonnet" }),
-    ).toBeTruthy();
-    expect(
-      getAdapterDelegationHint("codex", {
-        workerModel: "gpt-6.1-sol",
-        delegateModel: "gpt-6-luna",
-      }),
-    ).toBeTruthy();
-    expect(
-      getAdapterDelegationHint("codex", { workerModel: "gpt-6-luna", delegateModel: "gpt-6-luna" }),
-    ).toBeNull();
+    expect(getAdapterDelegationHint("claude", "my-custom-model")).toBeNull();
   });
 
   it("returns null for a command no adapter matches", () => {
-    expect(getAdapterDelegationHint("bash", ctx("sonnet"))).toBeNull();
-    expect(getAdapterDelegationHint("zsh -lc 'ls'", ctx("sonnet"))).toBeNull();
-    expect(getAdapterDelegationHint("", ctx("sonnet"))).toBeNull();
+    expect(getAdapterDelegationHint("bash", "sonnet")).toBeNull();
+    expect(getAdapterDelegationHint("zsh -lc 'ls'", "sonnet")).toBeNull();
+    expect(getAdapterDelegationHint("", "sonnet")).toBeNull();
   });
 
   it.each(["claude", "codex", "opencode", "agy", "grok"])(
     "keeps the worker responsible for the result in %s's clause",
     (command) => {
-      const hint = getAdapterDelegationHint(command, ctx("sonnet"))!;
+      const hint = getAdapterDelegationHint(command, "sonnet")!;
       // A delegated implementation must not be able to satisfy Task Master's
       // "commits past base" gate on its own, or the reviewer would judge a diff
       // the worker never read.

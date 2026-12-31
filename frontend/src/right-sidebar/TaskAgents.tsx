@@ -5,7 +5,7 @@ import { commandToBinary } from "../cliLogos.js";
 import { ORCHESTRATOR } from "../featureBuild.js";
 import { useAsyncData } from "../hooks/useAsyncData.js";
 import { describeTaskHost, hasRemoteHosts, hostDisplayName } from "../lib/hostBadge.js";
-import { resolvedDefaultModel } from "../lib/taskModelDefault.js";
+import { defaultTaskModel } from "../models/defaultTaskModel.js";
 import { commandModelCli } from "../models/modelCatalogs.js";
 import {
   HERMES_REVIEW_OPTION,
@@ -138,11 +138,11 @@ export function TaskAgents({ task }: { task: Task }) {
     !editable && (task.sessionId !== null || task.workerRoundModel !== null)
       ? task.workerRoundModel
       : (task.modelOverride ??
-        (workerCli ? resolvedDefaultModel(workerCli, "implementer", task.body, settings) : null));
+        (workerCli ? defaultTaskModel(workerCli, "implementer", task, settings) : null));
   const workerWord = task.featureMode ? ORCHESTRATOR : "Worker";
   const aWorker = task.featureMode ? "an orchestrator" : "a worker";
   const reviewerModel = reviewerCli
-    ? (task.reviewerModel ?? resolvedDefaultModel(reviewerCli, "reviewer", task.body, settings))
+    ? (task.reviewerModel ?? defaultTaskModel(reviewerCli, "reviewer", task, settings))
     : null;
 
   const workerName =

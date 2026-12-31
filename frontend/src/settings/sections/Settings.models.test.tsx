@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ModelsSection } from "./ModelsSection.js";
+import { TaskMasterSection } from "./TaskMasterSection.js";
+import { filterSettingsSections, SECTIONS } from "../settingsSections.js";
 import { useDashboardStore } from "../../store/index.js";
 import { __flushPendingSettingsPatchForTests } from "../../store/slices/ui.js";
 import { DEFAULT_SETTINGS } from "../../api/index.js";
@@ -29,9 +31,6 @@ const DETECTED_AGENTS = ["claude", "codex", "opencode", "agy", "mcode", "grok"].
   path: `/usr/bin/${id}`,
   emits: [] as string[],
 }));
-
-/** The page shows one CLI at a time. */
-const openCli = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
 
 describe("Settings -> Models", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -94,407 +93,154 @@ describe("Settings -> Models", () => {
     vi.unstubAllGlobals();
   });
 
-  it("populates the opencode selects from the catalog", async () => {
-    render(<ModelsSection />);
-    openCli("opencode");
-
-    for (const name of [
-      "opencode implementer model",
-      "opencode reviewer model",
-      "opencode small model",
-    ]) {
-      const select = screen.getByRole("combobox", { name });
-      await waitFor(() =>
-        expect(dropdownOptions(select).map((o) => o.label)).toEqual([
-          "opencode default",
-          ...MODELS,
-        ]),
-      );
-    }
-  });
-
-  it('labels grok\'s default entry "Auto" and saves it as default', async () => {
-    routeFetch({ "/api/grok/models": () => jsonResponse(200, ["default"]) });
-    render(<ModelsSection />);
-    openCli("Grok Build");
-
-    const select = screen.getByRole("combobox", { name: "Grok Build reviewer model" });
-    await waitFor(() => expect(dropdownOptions(select).map((o) => o.label)).toContain("Auto"));
-    pickDropdownOption(select, "default");
-
-    expectPatch({ grok: { reviewerModel: "default" } });
-  });
-
-  it("offers opusplan for Claude Code and PATCHes it", async () => {
-    render(<ModelsSection />);
-
-    const select = screen.getByRole("combobox", { name: "Claude Code implementer model" });
-    const options = dropdownOptions(select).map((o) => o.value);
-    expect(options).toEqual(expect.arrayContaining(["opusplan", "opusplan[1m]", "__custom__"]));
-    pickDropdownOption(select, "opusplan");
-
-    expect(useDashboardStore.getState().settings.claudeCode.defaultModel).toBe("opusplan");
-    await expectPatch({ claudeCode: { defaultModel: "opusplan" } });
-  });
-
-  it("saves a Claude Code delegate model and clears it back to no delegation", async () => {
-    render(<ModelsSection />);
-
-    const select = screen.getByRole("combobox", { name: "Claude Code delegate model" });
-    expect(dropdownValue(select)).toBe("");
-    pickDropdownOption(select, "sonnet");
-    expect(useDashboardStore.getState().settings.claudeCode.delegateModel).toBe("sonnet");
-    await expectPatch({ claudeCode: { delegateModel: "sonnet" } });
-
-    pickDropdownOption(select, "");
-    expect(useDashboardStore.getState().settings.claudeCode.delegateModel).toBeNull();
-  });
-
-  it("saves a Claude Code small model (a full id)", async () => {
-    render(<ModelsSection />);
-
-    pickDropdownOption(
-      screen.getByRole("combobox", { name: "Claude Code small model" }),
-      "claude-haiku-5-5",
-    );
-
-    expect(useDashboardStore.getState().settings.claudeCode.smallModel).toBe("claude-haiku-5-5");
-    await expectPatch({ claudeCode: { smallModel: "claude-haiku-5-5" } });
-  });
-
-  // Issue #2032 — the small model becomes ANTHROPIC_DEFAULT_HAIKU_MODEL, the
-  // variable the `haiku` alias resolves TO, so an alias there breaks every
-  // haiku-backed feature (e.g. /goal). The picker must not offer aliases.
-  it("does not offer model aliases as a small model", () => {
-    render(<ModelsSection />);
-    const select = screen.getByRole("combobox", { name: "Claude Code small model" });
-    const values = dropdownOptions(select).map((o) => o.value);
-    for (const alias of ["haiku", "sonnet", "opus", "fable", "opusplan"]) {
-      expect(values).not.toContain(alias);
-    }
-    expect(values).toContain("claude-haiku-5-5");
-  });
-
-  it("warns when an alias is already stored as the small model", () => {
+  const cell = (name: string) => screen.getByRole("combobox", { name: `${name} model` });
+  const custom = (name: string) =>
+    screen.getByRole("textbox", { name: new RegExp(`${name} model \\(custom`) });
+  const stored = () => useDashboardStore.getState().settings.models;
+  const show = (tiers: Record<string, object>, over: object = {}) => {
     useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        claudeCode: {
-          defaultModel: null,
-          reviewerModel: null,
-          delegateModel: null,
-          smallModel: "haiku",
+      settings: { ...DEFAULT_SETTINGS, ...over, models: { ...DEFAULT_SETTINGS.models, tiers } },
+    });
+    return render(<ModelsSection />);
+  };
+
+  it("shows a cell per CLI and tier, an empty one naming the tier it uses", () => {
+    show({ claude: { high: "opus" } });
+
+    expect(dropdownValue(cell("Claude Code High"))).toBe("opus");
+    const emptyLabel = (name: string) => dropdownOptions(cell(name))[0].label;
+    expect(emptyLabel("Claude Code Max")).toBe("Same as High");
+    expect(emptyLabel("Claude Code Low")).toBe("Same as Medium");
+    expect(emptyLabel("Claude Code Medium")).toBe("Claude Code default");
+    expect(emptyLabel("Codex High")).toBe("Same as Medium");
+  });
+
+  // The whole tier map is sent, so an emptied cell is one that is left out.
+  it("saves a cell and clears it, keeping the other cells", () => {
+    show({ claude: { high: "opus" }, codex: { medium: "gpt-5.6-sol" } });
+
+    pickDropdownOption(cell("Claude Code Medium"), "opusplan");
+    expectPatch({
+      models: {
+        tiers: {
+          claude: { high: "opus", medium: "opusplan" },
+          codex: { medium: "gpt-5.6-sol" },
         },
       },
-      settingsLoaded: true,
     });
-    render(<ModelsSection />);
-    expect(screen.getByText(/is a model alias, not a full model id/)).toBeTruthy();
+    pickDropdownOption(cell("Codex Medium"), "");
+    expect(stored().tiers).toEqual({ claude: { high: "opus", medium: "opusplan" }, codex: {} });
   });
 
-  it("shows no alias warning for a full id or an unset small model", () => {
-    render(<ModelsSection />);
-    expect(screen.queryByText(/is a model alias/)).toBeNull();
+  it("offers the full small model id in Claude Code's Low cell only", () => {
+    show({});
+    const values = (name: string) => dropdownOptions(cell(name)).map((o) => o.value);
+    expect(values("Claude Code Low")).toEqual(expect.arrayContaining(["claude-haiku-5-5"]));
+    expect(values("Claude Code Medium")).not.toContain("claude-haiku-5-5");
   });
 
-  it("PATCHes null when a CLI is set back to its default", async () => {
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        codex: { defaultModel: "gpt-5.6-sol", reviewerModel: null, delegateModel: null },
-      },
-      settingsLoaded: true,
-    });
-    render(<ModelsSection />);
-    openCli("Codex");
-
-    const select = screen.getByRole("combobox", { name: "Codex implementer model" });
-    expect(dropdownValue(select)).toBe("gpt-5.6-sol");
-    pickDropdownOption(select, "");
-
-    await expectPatch({ codex: { defaultModel: null } });
+  it.each([
+    ["Codex", "gpt-5.6-sol"],
+    ["Antigravity", "gemini-3.1-pro-high"],
+    ["MiniMax Code", "minimax/MiniMax-M3"],
+    ["Grok Build", "grok-4.6"],
+    ["opencode", "openrouter/minimax-m3"],
+  ])("offers %s's own models and saves the choice", async (cli, model) => {
+    show({});
+    const select = cell(`${cli} Low`);
+    await waitFor(() => expect(dropdownOptions(select).map((o) => o.value)).toContain(model));
+    pickDropdownOption(select, model);
+    expect(Object.values(stored().tiers)).toEqual([{ low: model }]);
   });
 
-  it("saves a custom model ID on blur", async () => {
+  it("sets a step's tier, and offers As task and Off only where they apply", () => {
+    show({});
+    const radios = (step: string) =>
+      within(screen.getByRole("radiogroup", { name: step })).getAllByRole("radio");
+    const labels = (step: string) => radios(step).map((radio) => radio.textContent);
+    const tiers = ["Max", "High", "Medium", "Low"];
+    expect(labels("Tasks")).toEqual(tiers);
+    expect(labels("Repair rounds")).toEqual(["As task", ...tiers]);
+    expect(labels("Handing work to subagents")).toEqual(["Off", ...tiers]);
+
+    fireEvent.click(radios("Reviews")[1]);
+    expectPatch({ models: { steps: { review: "high" } } });
+    // The narrow pane's dropdown writes the same setting.
+    pickDropdownOption(screen.getByRole("combobox", { name: "Repair rounds" }), "low");
+    expect(stored().steps).toMatchObject({ review: "high", repair: "low" });
+  });
+
+  it("saves a custom model ID on blur or Enter, not while typing", async () => {
     const user = userEvent.setup();
-    render(<ModelsSection />);
+    show({});
 
-    pickDropdownOption(
-      screen.getByRole("combobox", { name: "Claude Code implementer model" }),
-      "__custom__",
-    );
-    const input = screen.getByRole("textbox", { name: /Claude Code implementer model \(custom/ });
+    pickDropdownOption(cell("Claude Code Medium"), "__custom__");
     // `[[` is user-event's escape for a literal `[`.
-    await user.type(input, "claude-opus-4-5[[1m]");
-    // Nothing is saved while typing.
+    await user.type(custom("Claude Code Medium"), "claude-opus-4-5[[1m]");
     await settle();
     expect(patchBodies()).toEqual([]);
     await user.tab();
+    expect(stored().tiers.claude).toEqual({ medium: "claude-opus-4-5[1m]" });
 
-    await expectPatch({ claudeCode: { defaultModel: "claude-opus-4-5[1m]" } });
-  });
-
-  it("saves a custom model ID on Enter", async () => {
-    const user = userEvent.setup();
-    render(<ModelsSection />);
-    openCli("Codex");
-
-    pickDropdownOption(
-      screen.getByRole("combobox", { name: "Codex implementer model" }),
-      "__custom__",
-    );
-    await user.type(
-      screen.getByRole("textbox", { name: /Codex implementer model \(custom/ }),
-      "gpt-7{Enter}",
-    );
-
-    await expectPatch({ codex: { defaultModel: "gpt-7" } });
+    pickDropdownOption(cell("Codex Medium"), "__custom__");
+    await user.type(custom("Codex Medium"), "gpt-7{Enter}");
+    expect(stored().tiers.codex).toEqual({ medium: "gpt-7" });
   });
 
   it("rejects an invalid custom model ID with an inline error and no PATCH", async () => {
     const user = userEvent.setup();
-    render(<ModelsSection />);
+    show({});
 
-    pickDropdownOption(
-      screen.getByRole("combobox", { name: "Claude Code implementer model" }),
-      "__custom__",
-    );
-    await user.type(
-      screen.getByRole("textbox", { name: /Claude Code implementer model \(custom/ }),
-      "bad model;rm",
-    );
+    pickDropdownOption(cell("Claude Code Medium"), "__custom__");
+    await user.type(custom("Claude Code Medium"), "bad model;rm");
     await user.tab();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/letters, digits/i);
     await settle();
     expect(patchBodies()).toEqual([]);
-    expect(useDashboardStore.getState().settings.claudeCode.defaultModel).toBeNull();
+    expect(stored().tiers).toEqual({});
   });
 
-  it("clears the setting when the custom field is emptied", async () => {
+  it("opens in custom mode for a value the list doesn't know, and follows it", async () => {
     const user = userEvent.setup();
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        claudeCode: {
-          defaultModel: "claude-opus-4-5",
-          reviewerModel: null,
-          delegateModel: null,
-          smallModel: null,
-        },
-      },
-      settingsLoaded: true,
-    });
-    render(<ModelsSection />);
-
-    const input = screen.getByRole("textbox", { name: /Claude Code implementer model \(custom/ });
-    await user.clear(input);
-    await user.tab();
-
-    await expectPatch({ claudeCode: { defaultModel: null } });
-  });
-
-  it("opens in custom mode for a stored value the list doesn't know", () => {
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        claudeCode: {
-          defaultModel: "claude-opus-4-5",
-          reviewerModel: null,
-          delegateModel: null,
-          smallModel: null,
-        },
-      },
-      settingsLoaded: true,
-    });
-    render(<ModelsSection />);
-
-    expect(
-      dropdownValue(screen.getByRole("combobox", { name: "Claude Code implementer model" })),
-    ).toBe("__custom__");
-    expect(
-      screen.getByRole("textbox", { name: /Claude Code implementer model \(custom/ }),
-    ).toHaveValue("claude-opus-4-5");
-  });
-
-  // Each CLI's select offers that CLI's own catalog and saves only the field it
-  // stands for, under that CLI's own settings key.
-  it.each([
-    ["Codex", "delegate", "gpt-5.6-sol", { codex: { delegateModel: "gpt-5.6-sol" } }],
-    [
-      "Antigravity",
-      "implementer",
-      "gemini-3.1-pro-high",
-      { agy: { defaultModel: "gemini-3.1-pro-high" } },
-    ],
-    [
-      "Antigravity",
-      "delegate",
-      "claude-sonnet-4-6",
-      { agy: { delegateModel: "claude-sonnet-4-6" } },
-    ],
-    [
-      "MiniMax Code",
-      "implementer",
-      "minimax/MiniMax-M3.1-Flash",
-      { mcode: { defaultModel: "minimax/MiniMax-M3.1-Flash" } },
-    ],
-    [
-      "MiniMax Code",
-      "delegate",
-      "minimax/MiniMax-M3",
-      { mcode: { delegateModel: "minimax/MiniMax-M3" } },
-    ],
-    ["Grok Build", "reviewer", "grok-4.6", { grok: { reviewerModel: "grok-4.6" } }],
-    [
-      "opencode",
-      "implementer",
-      "anthropic/claude-sonnet-4-5",
-      { opencode: { implementerModel: "anthropic/claude-sonnet-4-5" } },
-    ],
-    [
-      "opencode",
-      "small",
-      "openrouter/minimax-m3",
-      { opencode: { defaultSmallModel: "openrouter/minimax-m3" } },
-    ],
-    [
-      "opencode",
-      "delegate",
-      "openrouter/minimax-m3",
-      { opencode: { delegateModel: "openrouter/minimax-m3" } },
-    ],
-  ])(
-    "offers %s's own models as its %s model and saves the choice",
-    async (cli, role, model, patch) => {
-      render(<ModelsSection />);
-      openCli(cli);
-      const select = screen.getByRole("combobox", { name: `${cli} ${role} model` });
-      await waitFor(() => expect(dropdownOptions(select).map((o) => o.value)).toContain(model));
-      pickDropdownOption(select, model);
-
-      expect(useDashboardStore.getState().settings).toMatchObject(patch);
-      expectPatch(patch);
-    },
-  );
-
-  it("shows a hint when the opencode catalog fails to load, without blanking agy", async () => {
-    routeFetch({ "/api/opencode/models": () => jsonResponse(500, { message: "boom" }) });
-    render(<ModelsSection />);
-    openCli("opencode");
-
-    expect(await screen.findByText(/couldn't load the model list/i)).toBeInTheDocument();
-    openCli("Antigravity");
-    const agySelect = screen.getByRole("combobox", { name: "Antigravity implementer model" });
-    await waitFor(() =>
-      expect(dropdownOptions(agySelect).map((o) => o.label)).toContain("gemini-3.1-pro-high"),
-    );
-  });
-
-  // The backend's listOpenCodeModels() swallows every exec failure (including
-  // "opencode not installed") into a 200 `[]`, so THIS branch — not the
-  // HTTP-error one above — is what a user without opencode actually sees.
-  it("shows a hint when the opencode catalog is empty (e.g. opencode not installed)", async () => {
-    routeFetch({ "/api/opencode/models": () => jsonResponse(200, []) });
-    render(<ModelsSection />);
-    openCli("opencode");
-
-    expect(
-      await screen.findByText(/No models found.*opencode is installed.*provider configured/i),
-    ).toBeInTheDocument();
-  });
-
-  it("shows hints when the agy catalog fails or is empty", async () => {
-    routeFetch({ "/api/agy/models": () => jsonResponse(500, { message: "boom" }) });
-    const first = render(<ModelsSection />);
-    openCli("Antigravity");
-    expect(await screen.findByText(/couldn't load the agy model list/i)).toBeInTheDocument();
-    first.unmount();
-
-    routeFetch({ "/api/agy/models": () => jsonResponse(200, []) });
-    render(<ModelsSection />);
-    openCli("Antigravity");
-    expect(await screen.findByText(/agy is installed and signed in/i)).toBeInTheDocument();
-  });
-
-  it("tolerates a malformed (non-array) catalog response", async () => {
-    routeFetch({ "/api/agy/models": () => jsonResponse(200, { models: AGY_MODELS }) });
-    render(<ModelsSection />);
-    openCli("Antigravity");
-
-    expect(await screen.findByText(/agy is installed and signed in/i)).toBeInTheDocument();
-  });
-
-  it("opening Custom… and leaving the field doesn't reset a stored default", async () => {
-    const user = userEvent.setup();
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        claudeCode: {
-          defaultModel: "opus",
-          reviewerModel: null,
-          delegateModel: null,
-          smallModel: null,
-        },
-      },
-      settingsLoaded: true,
-    });
-    render(<ModelsSection />);
-
-    pickDropdownOption(
-      screen.getByRole("combobox", { name: "Claude Code implementer model" }),
-      "__custom__",
-    );
-    const input = screen.getByRole("textbox", { name: /Claude Code implementer model \(custom/ });
-    expect(input).toHaveValue("opus");
-    await user.click(input);
-    await user.tab();
-
-    await settle();
-    expect(patchBodies()).toEqual([]);
-    expect(useDashboardStore.getState().settings.claudeCode.defaultModel).toBe("opus");
-  });
-
-  it("re-syncs the custom field when the stored value changes underneath it", async () => {
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        claudeCode: {
-          defaultModel: "claude-opus-4-5",
-          reviewerModel: null,
-          delegateModel: null,
-          smallModel: null,
-        },
-      },
-      settingsLoaded: true,
-    });
-    render(<ModelsSection />);
-    const input = screen.getByRole("textbox", { name: /Claude Code implementer model \(custom/ });
+    show({ claude: { medium: "claude-opus-4-5" } });
+    expect(dropdownValue(cell("Claude Code Medium"))).toBe("__custom__");
+    const input = custom("Claude Code Medium");
     expect(input).toHaveValue("claude-opus-4-5");
 
     act(() => {
       useDashboardStore.setState({
         settings: {
           ...DEFAULT_SETTINGS,
-          claudeCode: {
-            defaultModel: "claude-sonnet-4-6",
-            reviewerModel: null,
-            delegateModel: null,
-            smallModel: null,
-          },
+          models: { ...DEFAULT_SETTINGS.models, tiers: { claude: { medium: "my-model-2" } } },
         },
       });
     });
+    await waitFor(() => expect(input).toHaveValue("my-model-2"));
 
-    await waitFor(() => expect(input).toHaveValue("claude-sonnet-4-6"));
+    await user.clear(input);
+    await user.tab();
+    expect(stored().tiers.claude).toEqual({});
+  });
+
+  it("opening Custom… and leaving the field doesn't reset a stored model", async () => {
+    const user = userEvent.setup();
+    show({ claude: { medium: "opus" } });
+
+    pickDropdownOption(cell("Claude Code Medium"), "__custom__");
+    expect(custom("Claude Code Medium")).toHaveValue("opus");
+    await user.click(custom("Claude Code Medium"));
+    await user.tab();
+
+    await settle();
+    expect(patchBodies()).toEqual([]);
+    expect(stored().tiers.claude).toEqual({ medium: "opus" });
   });
 
   it("lists Codex models from the live catalog, falling back to a snapshot when it's empty", async () => {
-    const first = render(<ModelsSection />);
-    openCli("Codex");
-    const select = screen.getByRole("combobox", { name: "Codex implementer model" });
+    const first = show({});
     await waitFor(() =>
-      expect(dropdownOptions(select).map((o) => o.value)).toEqual([
+      expect(dropdownOptions(cell("Codex Medium")).map((o) => o.value)).toEqual([
         "",
         ...CODEX_MODELS,
         "__custom__",
@@ -503,300 +249,64 @@ describe("Settings -> Models", () => {
     first.unmount();
 
     routeFetch({ "/api/codex/models": () => jsonResponse(200, []) });
-    render(<ModelsSection />);
-    openCli("Codex");
-    const fallback = screen.getByRole("combobox", { name: "Codex implementer model" });
+    show({});
     await waitFor(() =>
-      expect(dropdownOptions(fallback).map((o) => o.label)).toContain("gpt-6-astra"),
+      expect(dropdownOptions(cell("Codex Medium")).map((o) => o.label)).toContain("gpt-6-astra"),
     );
-    expect(dropdownOptions(fallback).map((o) => o.label)).not.toContain("gpt-5.5");
   });
 
-  // The reviewer is the last line of defence on a Task Master task: a
-  // separate session with its own context, judging the diff against the
-  // issue's acceptance criteria. When it resolves to the implementer's
-  // model it is still a separate context, but not a second opinion in the
-  // sense that matters — same weights, same blind spots. The dropdown can
-  // only show which model is selected, so the warning has to be stated.
-  describe("reviewer/implementer model collapse", () => {
-    // The note compares the models the two roles ACTUALLY run — the
-    // worker's and the reviewer's — and those come from two independent
-    // agent settings, so they can be different CLIs. It belongs to no
-    // tab: inside one it would be missed while another is open.
-    //
-    // Only fires when both models are explicitly configured: with nothing
-    // configured there is no deliberate choice being silently inherited, so
-    // warning would be noise about nothing.
-    const warning = /Your reviewer runs on the same model as your worker/i;
-
-    const withAgents = (
-      workerAgent: string,
-      reviewAgent: string,
-      extra: Record<string, unknown> = {},
-    ) => ({
-      ...DEFAULT_SETTINGS,
-      taskMaster: {
-        ...DEFAULT_SETTINGS.taskMaster,
-        defaultAgent: workerAgent,
-        defaultReviewAgent: reviewAgent,
-      },
-      ...extra,
-    });
-
-    it("warns once, whichever CLI is open, when both roles land on the same model", () => {
-      useDashboardStore.setState({
-        settings: withAgents("claude", "claude", {
-          claudeCode: {
-            defaultModel: "opusplan",
-            reviewerModel: null,
-            delegateModel: null,
-            smallModel: null,
-          },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      expect(screen.getByText(warning)).toBeInTheDocument();
-      openCli("Codex");
-      expect(screen.getByText(warning)).toHaveTextContent("(opusplan, set under Claude Code)");
-    });
-
-    it("names both per-task directives in the note", () => {
-      // A task's `Reviewer-Model:` line outranks the install-wide tier, so
-      // an unqualified "no second opinion" would be false for exactly the
-      // users who pinned one — and reads as their directive being ignored,
-      // which is the opposite of what the backend does. The clause was
-      // dropped once already; this pins it.
-      //
-      // `Model:` is named alongside it because it applies to BOTH roles:
-      // the panel cannot see task bodies, so a task's `Model:` can create a
-      // collapse the panel never sees, and can also make the model named
-      // here the wrong one.
-      useDashboardStore.setState({
-        settings: withAgents("claude", "claude", {
-          claudeCode: {
-            defaultModel: "opusplan",
-            reviewerModel: null,
-            delegateModel: null,
-            smallModel: null,
-          },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      // Assert on the note's OWN text, not on fragments of it. The previous
-      // pair of assertions — /A task's own/i and /applies to both roles/i —
-      // pinned that a per-task clause EXISTS, but neither one is about
-      // `Model:`: the note's final clause still says "applies to both roles"
-      // after `Model:` is dropped from the first one, so the whole point of
-      // this commit's copy was unpinned.
-      //
-      // The lookbehind is load-bearing, and it is the whole reason this
-      // assertion can be trusted. WITHOUT it the regex matches inside
-      // `"Reviewer-Model:"` — that token ENDS with the substring `Model:` —
-      // so renaming the first clause's `Model:` to `Reviewer-Model:` leaves
-      // the note reading "Reviewer-Model: / Reviewer-Model:", which still
-      // contains the run "Model: / Reviewer-Model:" and still matches. The
-      // `(?<![-\w])` says the `Model:` must not be the tail of a
-      // hyphenated token.
-      //
-      // Verified by mutation, both ways:
-      //   - rename ONLY the first clause's `Model:` → `Reviewer-Model:`
-      //     (leaving the "/ Reviewer-Model:" that follows it) → red;
-      //   - rename BOTH occurrences → `Reviewer-Model:` → red.
-      const note = screen.getByText(/no second opinion/i).closest("p");
-      expect(note?.textContent ?? "").toMatch(/(?<![-\w])Model:\s*\/\s*Reviewer-Model:/);
-      // The note's TRAILING clause is a second, separate claim: that
-      // `Model:` — not just `Reviewer-Model:` — applies to BOTH roles.
-      // Deleting that clause wholesale used to leave this file green, so the
-      // claim is pinned here too, with the same lookbehind:
-      // "Reviewer-Model: applies to both roles" must not satisfy it.
-      //
-      // What is pinned is the "applies to both roles" claim, not the whole
-      // clause: the consequence half ("so it can also make them the same")
-      // is prose the assertion does not reach, and deleting just that half
-      // still leaves this test green. Read the assertion as covering the
-      // claim it names, not the sentence around it.
-      expect(note?.textContent ?? "").toMatch(/(?<![-\w])Model:\s*applies to both roles/);
-    });
-
-    it("does NOT warn when the review agent is a different CLI with a different model", () => {
-      // The case that matters most: a reviewer on a different CLI is the
-      // cheapest way to get a genuinely different model. Codee's own two
-      // roles are identical (gpt-5 vs gpt-5), but the worker runs claude
-      // on opusplan — so there IS a second opinion and no warning.
-      useDashboardStore.setState({
-        settings: withAgents("claude", "codex", {
-          claudeCode: {
-            defaultModel: "opusplan",
-            reviewerModel: null,
-            delegateModel: null,
-            smallModel: null,
-          },
-          codex: { defaultModel: "gpt-5", reviewerModel: null, delegateModel: null },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      expect(screen.queryByText(warning)).not.toBeInTheDocument();
-    });
-
-    it("does not warn when the reviewer names a different model", () => {
-      useDashboardStore.setState({
-        settings: withAgents("claude", "claude", {
-          claudeCode: { defaultModel: "opusplan", reviewerModel: "haiku", smallModel: null },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      expect(screen.queryByText(warning)).not.toBeInTheDocument();
-    });
-
-    it("does not warn when neither role has a model configured", () => {
-      useDashboardStore.setState({
-        settings: withAgents("claude", "claude", {
-          claudeCode: {
-            defaultModel: null,
-            reviewerModel: null,
-            delegateModel: null,
-            smallModel: null,
-          },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      expect(screen.queryByText(warning)).not.toBeInTheDocument();
-    });
-
-    it("warns for opencode when both roles name the same model", () => {
-      // opencode is the one family with divergent fallback semantics — its
-      // roles never cross-fall-back — so it is the case most worth pinning
-      // at the component level too.
-      useDashboardStore.setState({
-        settings: withAgents("opencode", "opencode", {
-          opencode: {
-            implementerModel: "opencode-go/minimax-m3.1-flash-free",
-            reviewerModel: "opencode-go/minimax-m3.1-flash-free",
-            defaultSmallModel: null,
-          },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      expect(screen.getByText(warning)).toBeInTheDocument();
-    });
-
-    it("does not warn for opencode when the reviewer model is unset", () => {
-      // opencode's roles never cross-fall-back: an unset reviewer model
-      // means "no override" (opencode's own default), so it is not the
-      // implementer's model and there is no install-wide collapse to report.
-      useDashboardStore.setState({
-        settings: withAgents("opencode", "opencode", {
-          opencode: {
-            implementerModel: "opencode-go/minimax-m3.1-flash-free",
-            reviewerModel: null,
-            defaultSmallModel: null,
-          },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      expect(screen.queryByText(warning)).not.toBeInTheDocument();
-    });
-
-    it("does not warn when there is no review agent", () => {
-      useDashboardStore.setState({
-        settings: withAgents("claude", "none", {
-          claudeCode: {
-            defaultModel: "opusplan",
-            reviewerModel: null,
-            delegateModel: null,
-            smallModel: null,
-          },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-      expect(screen.queryByText(warning)).not.toBeInTheDocument();
-    });
-
-    it("keeps the live region mounted, so the warning's arrival is announced", () => {
-      // A polite live region only reliably announces a MUTATION to a region
-      // that already existed: one inserted together with its content is
-      // missed by most screen readers. And the note appears exactly when
-      // the reviewer dropdown changes — the case this is for.
-      //
-      // So the region must exist BEFORE the warning does, and be the SAME
-      // node afterwards. A region mounted with its content, or re-created
-      // on the change, fails the identity assertion below.
-      useDashboardStore.setState({
-        settings: withAgents("claude", "claude", {
-          claudeCode: { defaultModel: "opusplan", reviewerModel: "haiku", smallModel: null },
-        }) as typeof DEFAULT_SETTINGS,
-        settingsLoaded: true,
-      });
-      render(<ModelsSection />);
-
-      const region = screen.getAllByRole("status")[0]!;
-      // Mounted, and empty — the reviewer is on haiku and the worker on
-      // opusplan, so there is nothing to say yet.
-      expect(region.textContent ?? "").toBe("");
-
-      // Collapse the reviewer onto the worker's model: the note appears.
-      act(() => {
-        useDashboardStore.setState({
-          settings: withAgents("claude", "claude", {
-            claudeCode: {
-              defaultModel: "opusplan",
-              reviewerModel: null,
-              delegateModel: null,
-              smallModel: null,
-            },
-          }) as typeof DEFAULT_SETTINGS,
-          settingsLoaded: true,
-        });
-      });
-
-      // The SAME node, still mounted, now carrying the text. A region
-      // re-created on the change would have a different identity.
-      expect(screen.getAllByRole("status")[0]).toBe(region);
-      expect(region.textContent ?? "").toMatch(/no second opinion/i);
-    });
+  it('labels grok\'s default entry "Auto"', async () => {
+    routeFetch({ "/api/grok/models": () => jsonResponse(200, ["default"]) });
+    show({});
+    await waitFor(() =>
+      expect(dropdownOptions(cell("Grok Build Medium")).map((o) => o.label)).toContain("Auto"),
+    );
   });
 
-  it("opens on the worker's CLI and says when a CLI is not on this host", async () => {
+  // The backend's listOpenCodeModels() swallows every exec failure (including
+  // "opencode not installed") into a 200 `[]`, so that is the empty case.
+  it.each([
+    ["opencode", 500, { message: "boom" }, /couldn't load the model list/i],
+    ["opencode", 200, [], /No models found.*opencode is installed.*provider configured/i],
+    ["agy", 500, { message: "boom" }, /couldn't load the agy model list/i],
+    ["agy", 200, [], /agy is installed and signed in/i],
+    ["agy", 200, { models: AGY_MODELS }, /agy is installed and signed in/i],
+  ])("notes what is wrong with the %s catalog (%s)", async (cli, status, payload, note) => {
+    routeFetch({ [`/api/${cli}/models`]: () => jsonResponse(status, payload) });
+    show({});
+    expect(await screen.findByText(note)).toBeInTheDocument();
+  });
+
+  it("opens a narrow pane on the worker's CLI and notes a CLI missing on this host", async () => {
     routeFetch({ "/api/agents": () => jsonResponse(200, DETECTED_AGENTS.slice(0, 1)) });
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, defaultAgent: "codex" },
-      },
-    });
-    render(<ModelsSection />);
+    show({}, { taskMaster: { ...DEFAULT_SETTINGS.taskMaster, defaultAgent: "codex" } });
+    const picker = screen.getByRole("radiogroup", { name: "Agent CLI" });
+    const row = (name: string) => screen.getByRole("group", { name });
 
-    expect(screen.getByRole("radio", { name: "Codex" })).toBeChecked();
-    expect(await screen.findByText("Not detected on this host.")).toBeInTheDocument();
-    // Only Claude Code and opencode have a small model.
-    expect(screen.queryByRole("combobox", { name: "Codex small model" })).toBeNull();
+    expect(within(picker).getByRole("radio", { name: "Codex" })).toBeChecked();
+    expect(row("Codex")).toHaveClass("is-picked");
+    expect(await within(row("Codex")).findByText("Not detected on this host.")).toBeInTheDocument();
+    expect(within(row("Claude Code")).queryByText("Not detected on this host.")).toBeNull();
 
-    openCli("Claude Code");
-    expect(screen.queryByText("Not detected on this host.")).toBeNull();
+    fireEvent.click(within(picker).getByRole("radio", { name: "opencode" }));
+    expect(row("opencode")).toHaveClass("is-picked");
+    expect(row("Codex")).not.toHaveClass("is-picked");
   });
 
   it("does not call a CLI missing when detection fails", async () => {
     routeFetch({ "/api/agents": () => jsonResponse(500, { message: "boom" }) });
-    render(<ModelsSection />);
+    show({});
     await act(async () => {});
     expect(screen.queryByText("Not detected on this host.")).toBeNull();
   });
 
-  it("does not carry an open Custom… field over to the next CLI", () => {
-    render(<ModelsSection />);
-    pickDropdownOption(
-      screen.getByRole("combobox", { name: "Claude Code implementer model" }),
-      "__custom__",
-    );
-    openCli("Codex");
-    expect(screen.queryByRole("textbox")).toBeNull();
+  it("is linked from the Task Master page and found by a search for a step", async () => {
+    const onOpenModels = vi.fn();
+    render(<TaskMasterSection onOpenModels={onOpenModels} />);
+    await userEvent.click(screen.getByRole("button", { name: "Settings → Models" }));
+    expect(onOpenModels).toHaveBeenCalledOnce();
+    for (const query of ["round", "CI fix", "rebase", "tier", "subagent"]) {
+      expect(filterSettingsSections(SECTIONS, query).map((s) => s.id)).toContain("models");
+    }
   });
 });

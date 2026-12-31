@@ -119,16 +119,6 @@ describe("deepMerge", () => {
     const result = deepMerge(base, { theme: null }, defaults);
     expect(result.theme).toBe("dark");
   });
-
-  it("a {opencode:{implementerModel:...}} patch survives deepMerge end to end, same failure mode as the taskMaster case below", () => {
-    // Uses the real DEFAULT_SETTINGS shape (not a synthetic fixture) —
-    // mergeSettings(patch) is `deepMerge(DEFAULT_SETTINGS, patch)`, i.e.
-    // base === defaults at this call site, so this exercises the
-    // `defaults = base` fallback path exactly like getStoredSettings does
-    // on a fresh DB.
-    const result = mergeSettings({ opencode: { implementerModel: "anthropic/claude-sonnet-4-5" } });
-    expect(result.opencode.implementerModel).toBe("anthropic/claude-sonnet-4-5");
-  });
 });
 
 describe("sanitizeExternalReadRoots", () => {
@@ -1014,25 +1004,69 @@ describe("sanitizeSettings runway.headroomPercent", () => {
   });
 });
 
-describe("taskMaster.roundModels (#4165)", () => {
-  it("is empty by default", () => {
-    expect(mergeSettings({}).taskMaster.roundModels).toEqual({});
+describe("model settings stored before tiers (#4948)", () => {
+  const converted = (stored: object) => mergeSettings(stored).models;
+
+  it("gives a new install Claude Code's tiers and the default steps", () => {
+    expect(converted({})).toEqual(DEFAULT_SETTINGS.models);
   });
 
-  it("keeps a stored map and drops unknown reasons, agents and blank values", () => {
-    const loaded = mergeSettings({
-      taskMaster: {
-        roundModels: {
-          conflict: { claude: " sonnet ", codex: "", other: "x" },
-          // A kind of round that no longer exists is dropped without an error.
-          suggestions: { claude: "opus" },
-          review: { claude: "opus" },
-          ci: { claude: 5 },
-          rebase: "nope",
+  it("leaves an install on the models it started before, telling no worker anew", () => {
+    const sol = "gpt-6.2-sol";
+    expect(
+      converted({
+        claudeCode: {
+          defaultModel: "sonnet",
+          delegateModel: "sonnet",
+          smallModel: "claude-haiku-5-5",
         },
+        codex: { defaultModel: sol, reviewerModel: sol, delegateModel: sol },
+        taskMaster: { roundModels: { feature: { claude: "opus" } } },
+      }),
+    ).toEqual({
+      tiers: {
+        claude: { max: "fable", high: "opus", medium: "sonnet", low: "haiku" },
+        codex: { medium: sol },
       },
+      steps: DEFAULT_SETTINGS.models.steps,
     });
-    expect(loaded.taskMaster.roundModels).toEqual({ conflict: { claude: "sonnet" } });
-    expect(loaded.taskMaster.defaultAgent).toBe("claude");
+  });
+
+  it("moves a cheaper Delegate model to Low and turns the subagent step on", () => {
+    const models = converted({
+      claudeCode: { defaultModel: "opus", delegateModel: "sonnet", smallModel: "claude-haiku-5-5" },
+    });
+    expect(models.steps.subagent).toBe("low");
+    expect(models.tiers.claude).toMatchObject({ medium: "opus", low: "sonnet" });
+  });
+
+  it("holds a different Reviewer model in High and points Reviews at it", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const stored = {
+      codex: { defaultModel: "gpt-6-sol", reviewerModel: "gpt-6-astra" },
+      opencode: { implementerModel: "a/b", delegateModel: "a/c", defaultSmallModel: "a/d" },
+      agy: { defaultModel: "$(x)" },
+      taskMaster: { defaultReviewAgent: "codex", roundModels: { ci: { codex: "gpt-6-luna" } } },
+    };
+    const models = converted(stored);
+    converted(stored);
+    expect(models.steps).toMatchObject({ review: "high", subagent: "low" });
+    expect(models.tiers).toMatchObject({
+      codex: { medium: "gpt-6-sol", high: "gpt-6-astra" },
+      opencode: { medium: "a/b", low: "a/c" },
+    });
+    expect(models.tiers.agy).toBeUndefined();
+    // Each dropped value is logged, once.
+    const logged = warn.mock.calls.map(([line]) => String(line));
+    expect(logged.filter((line) => line.includes("gpt-6-luna"))).toHaveLength(1);
+    expect(logged.filter((line) => line.includes("a/d"))).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it("leaves stored tiers and steps as they are", () => {
+    const models = { tiers: { claude: { medium: "sonnet" } }, steps: { review: "max" } };
+    const merged = converted({ models, claudeCode: { defaultModel: "opus" } });
+    expect(merged.tiers).toEqual(models.tiers);
+    expect(merged.steps.review).toBe("max");
   });
 });

@@ -46,7 +46,10 @@ const { closeDb } = await import("../../src/db/client.js");
 const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { retryTask } = await import("../helpers/retry-task.js");
 const { buildWorkerPrompt } = await import("../../src/services/task-prompt.js");
-const { tasks } = await import("../../src/db/schema.js");
+const { tasks, sessions, projects } = await import("../../src/db/schema.js");
+const { reseedTaskIfSessionExited } = await import("../../src/services/task-reseed.js");
+const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
+const { eq } = await import("drizzle-orm");
 const { createTaskGitRepo, createTaskProject, insertFailedTaskWithPreservedBranch } =
   await import("../helpers/task-retry-fixture.js");
 
@@ -79,10 +82,67 @@ describe("worker spawns pass the delegation context to the prompt", () => {
     await app.inject({
       method: "PATCH",
       url: "/api/settings",
-      payload: { claudeCode: { defaultModel: "opus", delegateModel: "sonnet" } },
+      payload: {
+        models: {
+          tiers: { claude: { medium: "opus", low: "sonnet" } },
+          steps: { subagent: "low" },
+        },
+      },
     });
     return { app, cwd, projectId };
   }
+
+  it("starts a task, a repair round, an orchestrator and a CLI review on their tiers", async () => {
+    process.env.MULLION_TASK_MASTER_ENABLED = "true";
+    const { app, cwd, projectId } = await setup();
+    await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: {
+        models: {
+          tiers: { claude: { max: "fable", high: "opus", medium: "sonnet", low: "haiku" } },
+          steps: { repair: "low", review: "max" },
+        },
+      },
+    });
+    const load = (id: number) => app.db.select().from(tasks).where(eq(tasks.id, id)).get()!;
+    const modelOf = (sessionId: number | null) =>
+      app.db.select().from(sessions).where(eq(sessions.id, sessionId!)).get()!.model;
+    const [task] = app.db
+      .insert(tasks)
+      .values({ projectId, issueNumber: 94, title: "t", status: "ready" })
+      .returning()
+      .all();
+    expect((await markStart(app, task.id)).ok).toBe(true);
+    expect((await dispatchClaimedTask(app, task.id)).ok).toBe(true);
+    const worker = load(task.id);
+    expect(modelOf(worker.sessionId)).toBe("sonnet");
+
+    const project = app.db.select().from(projects).where(eq(projects.id, projectId)).get()!;
+    const nextRound = async (featureMode: boolean, roundReason?: "ci") => {
+      const row = { ...load(task.id), featureMode };
+      await reseedTaskIfSessionExited(app, row, project, "go on", "test", {
+        force: true,
+        roundReason,
+      });
+      return modelOf(load(task.id).sessionId);
+    };
+    expect(await nextRound(false, "ci")).toBe("haiku");
+    // A feature build's orchestrator keeps its own tier in a repair round too.
+    expect(await nextRound(true, "ci")).toBe("opus");
+
+    app.db
+      .update(tasks)
+      .set({ status: "reviewing", reviewingAt: new Date(), reviewAgent: "claude" })
+      .where(eq(tasks.id, task.id))
+      .run();
+    await reconcileTasks(app);
+    expect(modelOf(load(task.id).reviewSessionId)).toBe("fable");
+
+    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    fs.rmSync(cwd, { recursive: true, force: true });
+    await app.close();
+  });
 
   it("claim: the resolved worker model and the configured delegate model", async () => {
     const { app, cwd, projectId } = await setup();
@@ -98,7 +158,7 @@ describe("worker spawns pass the delegation context to the prompt", () => {
     expect(buildWorkerPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: "claim",
-        delegation: { workerModel: "opus", delegateModel: "sonnet" },
+        delegation: "sonnet",
       }),
     );
     fs.rmSync(cwd, { recursive: true, force: true });
@@ -114,7 +174,7 @@ describe("worker spawns pass the delegation context to the prompt", () => {
     expect(buildWorkerPrompt).toHaveBeenCalledWith(
       expect.objectContaining({
         mode: "retry",
-        delegation: { workerModel: "opus", delegateModel: "sonnet" },
+        delegation: "sonnet",
       }),
     );
     fs.rmSync(cwd, { recursive: true, force: true });

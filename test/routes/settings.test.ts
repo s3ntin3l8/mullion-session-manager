@@ -179,32 +179,18 @@ describe("settings route", () => {
   // first PATCH (null -> string) already failed too, but this two-step
   // shape is what a real user does in Settings -> Models: pick a model,
   // then clear it back to "None".
-  it("sets then clears an opencode.implementerModel patch (null -> string -> null)", async () => {
+  it("replaces the tier map whole, merges steps and drops a wrong value", async () => {
     const app = await buildApp();
+    const tiers = { opencode: { medium: "a/b" } };
 
-    const set = await patchSettings(app, {
-      opencode: { implementerModel: "anthropic/claude-sonnet-4-5" },
-    });
-    expect(set.json().opencode.implementerModel).toBe("anthropic/claude-sonnet-4-5");
+    const set = await patchSettings(app, { models: { tiers } });
+    expect(set.json().models.tiers).toEqual(tiers);
+    const step = await patchSettings(app, { models: { steps: { review: "high" } } });
+    expect(step.json().models.tiers).toEqual(tiers);
 
-    const cleared = await patchSettings(app, { opencode: { implementerModel: null } });
-    expect(cleared.json().opencode.implementerModel).toBeNull();
-    // Siblings untouched by either patch.
-    expect(cleared.json().opencode.reviewerModel).toBeNull();
-
-    await app.close();
-  });
-
-  // Code review on the null-transition fix above caught that its first
-  // version over-widened: it accepted ANY scalar (string/number/boolean)
-  // for a null-defaulted field, not just that field's actual `string | null`
-  // type. A number here must still be dropped, exactly like a type-mismatch
-  // patch on any other field.
-  it("rejects a numeric opencode.implementerModel patch, leaving the field null", async () => {
-    const app = await buildApp();
-
-    const res = await patchSettings(app, { opencode: { implementerModel: 42 } });
-    expect(res.json().opencode.implementerModel).toBeNull();
+    const cleared = await patchSettings(app, { models: { tiers: {}, steps: { review: 42 } } });
+    expect(cleared.json().models.tiers).toEqual({});
+    expect(cleared.json().models.steps).toMatchObject({ review: "high", task: "medium" });
 
     await app.close();
   });
