@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import Fastify from "fastify";
 import {
   SESSION_ID_PATTERN,
   SESSION_ID_SCHEMA,
@@ -61,6 +62,27 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
     });
   });
 
+  // Issue #1117 — the primary adds the microphone flag on top of the caller's env.
+  it("accepts a full caller env plus the host-microphone flag", async () => {
+    const app = Fastify();
+    app.post("/", { schema: structuredClone(spawnSessionSchema) }, async () => ({}));
+    const env = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`K${i}`, "v"]));
+    const res = await app.inject({
+      method: "POST",
+      url: "/",
+      payload: {
+        id: "1",
+        cwd: "/tmp",
+        command: "bash",
+        cols: 80,
+        rows: 24,
+        env: { ...env, MULLION_HOST_MICROPHONE: "1" },
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    await app.close();
+  });
+
   it("spawnSessionSchema", () => {
     expect(spawnSessionSchema).toEqual({
       body: {
@@ -83,7 +105,7 @@ describe("internal-schemas.ts — byte-identical output regression guard", () =>
           projectId: { type: "integer" },
           env: {
             type: "object",
-            maxProperties: 16,
+            maxProperties: 17,
             additionalProperties: { type: "string", maxLength: 256 },
           },
           briefingOverride: { type: "string", maxLength: 8192 },

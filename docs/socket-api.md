@@ -40,8 +40,9 @@ a versioned install (`deploy/install.sh`).
 macOS or Windows; on Windows the endpoint is a named pipe narrowed to the current user and SYSTEM,
 `src/cli/ipc-path.mjs`) gets `MULLION_SOCKET_PATH` pointing at the agent's `relay.sock`, which carries the
 connection to the primary at **session scope** (the same wire protocol; the handshake token is
-validated on the agent). The streaming ops (`sessions.attach`, `events.subscribe`) work there
-too: each runs on its own relayed connection, is re-checked against the session every 30 seconds
+validated on the agent). The streaming ops (`sessions.attach`, `events.subscribe`,
+`sessions.microphone`) work there too: each runs on its own relayed connection, is re-checked
+against the session every 30 seconds
 and ends with a `{"id":N,"type":"closed","reason":...}` frame when the session is gone or moved.
 `501 not-available-over-relay` is only what a connection with no socket behind it (a test sink)
 answers. `MULLION_CONTROL_UNAVAILABLE=remote-host` (the CLI/MCP
