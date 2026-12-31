@@ -177,7 +177,7 @@ describe("listAgyModels (format drift)", () => {
   });
 });
 
-// Verbatim from grok 2.0.31, in an isolated home.
+// The shape grok 2.0.31 prints; the signed-out sample is verbatim.
 const GROK_OUTPUT =
   "Default model: default\n\nAvailable models:\n  * default (default)\n  - second\n";
 const GROK_SIGNED_OUT =

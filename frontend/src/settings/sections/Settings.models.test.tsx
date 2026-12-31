@@ -113,6 +113,18 @@ describe("Settings -> Models", () => {
     }
   });
 
+  it('labels grok\'s default entry "Auto" and saves it as default', async () => {
+    routeFetch({ "/api/grok/models": () => jsonResponse(200, ["default"]) });
+    render(<ModelsSection />);
+    openCli("Grok Build");
+
+    const select = screen.getByRole("combobox", { name: "Grok Build reviewer model" });
+    await waitFor(() => expect(dropdownOptions(select).map((o) => o.label)).toContain("Auto"));
+    pickDropdownOption(select, "default");
+
+    expectPatch({ grok: { reviewerModel: "default" } });
+  });
+
   it("offers opusplan for Claude Code and PATCHes it", async () => {
     render(<ModelsSection />);
 
