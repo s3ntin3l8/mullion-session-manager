@@ -286,7 +286,7 @@ describe("reconcileTasks — stalled in-flight worker nudge & early fail", () =>
 
     expect(await tick(noticed + NUDGE_TURN_GRACE_MS - MIN)).toEqual({ action: "none" });
     expect(await tick(noticed + NUDGE_TURN_GRACE_MS + MIN)).toMatchObject({ action: "fail" });
-    lastActivityAt = noticed + MIN;
+    lastActivityAt = noticed + 5_000; // inside the echo window: nothing was typed
     expect(await tick(noticed + NUDGE_TURN_GRACE_MS + MIN)).toEqual({ action: "none" });
     expect(prompt).toHaveBeenCalledTimes(1);
     prompt.mockRestore();

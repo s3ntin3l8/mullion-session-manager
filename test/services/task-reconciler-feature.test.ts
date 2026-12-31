@@ -368,9 +368,13 @@ describe("reconcileTasks — feature builds (#4620)", () => {
     const { app, taskId } = await setup();
     mockPrompt.mockResolvedValue("unsupported");
     worker = kind === "limit" ? failed() : finished();
-    await tick(app, taskId);
-    // Past the idle confirmation, or past the limit's grace: the first prompt.
-    advance(kind === "limit" ? 60 * MINUTE : FEATURE_IDLE_CONFIRM_MS);
+    const first = await tick(app, taskId);
+    // The first prompt, well short of FEATURE_UNTYPABLE_MS.
+    advance(
+      kind === "limit"
+        ? first.featureLimitUntil!.getTime() - Date.now() + 1
+        : FEATURE_IDLE_CONFIRM_MS,
+    );
     expect((await tick(app, taskId)).needsHumanReason).toBe("feature-stop");
     expect(mockPrompt).toHaveBeenCalledTimes(1);
   });

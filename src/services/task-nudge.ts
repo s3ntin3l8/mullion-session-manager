@@ -389,7 +389,9 @@ export async function nudgeStalledWorker(
     task.lastStallNudgedAt.getTime() >= task.claimedAt.getTime()
       ? task.lastStallNudgedAt.getTime()
       : null;
-  if (stallNudgedAt !== null && info.lastActivityAt <= stallNudgedAt + NUDGE_ECHO_WINDOW_MS) {
+  // Only a typed nudge (it stamps both columns) can echo back as output.
+  const echoMs = task.lastNudgedAt?.getTime() === stallNudgedAt ? NUDGE_ECHO_WINDOW_MS : 0;
+  if (stallNudgedAt !== null && info.lastActivityAt <= stallNudgedAt + echoMs) {
     const silentSinceNudgeMs = now.getTime() - Math.max(stallNudgedAt, info.lastActivityAt);
     return silentSinceNudgeMs < NUDGE_TURN_GRACE_MS
       ? { action: "none" }
