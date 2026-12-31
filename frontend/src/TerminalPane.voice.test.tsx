@@ -336,7 +336,6 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
     ["a click", () => fireEvent.click(shareButton()!)],
     ["the pane closing", (view) => view.unmount()],
     ["the session ending", () => serverSays({ type: "exited" })],
-    ["the socket closing", () => act(() => fakeSocket._closeHandlers.forEach((h) => h({})))],
     ["the track ending", () => act(() => trackEnded())],
     ["the setting turned off", () => setVoice({ hostMicrophone: false })],
   ])("releases the microphone on %s", async (_, end) => {
@@ -350,6 +349,23 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
     expect(trackStop).toHaveBeenCalled();
     expect(contextClose).toHaveBeenCalled();
     expect(sent().filter((m) => m.type === "microphone-audio")).toEqual([]);
+  });
+
+  it("releases it on a socket close and does not share again after the reconnect", async () => {
+    renderShareable();
+    const { settings } = useDashboardStore.getState();
+    const terminal = { ...settings.terminal, reconnect: { enabled: true, maxAttempts: 5 } };
+    act(() => useDashboardStore.setState({ settings: { ...settings, terminal } }));
+    await share();
+    const closed = fakeSocket;
+    stubFakeWebSocket(true);
+    act(() => closed._closeHandlers.forEach((h) => h({})));
+    await vi.waitFor(() => expect(fakeSocket._openHandlers).not.toHaveLength(0));
+    act(() => fakeSocket._openHandlers.forEach((h) => h()));
+    audio();
+    expect(trackStop).toHaveBeenCalled();
+    expect(sent()).toEqual([]);
+    expect(shareButton()).toHaveAccessibleName("Share microphone with the CLI");
   });
 
   it("releases a microphone granted after the pane closed", async () => {

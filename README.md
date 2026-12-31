@@ -95,8 +95,8 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   dictation feature built into the CLI itself.
   **The CLIs' own dictation** (Claude Code's `/voice` and Google Antigravity's,
   F5) records on the Mullion host, which usually has no microphone. With the
-  setting `terminal.voice.hostMicrophone` on (off by default; Settings ->
-  Input -> "Share microphone with CLIs"),
+  setting `terminal.voice.hostMicrophone` on (off by default; Settings →
+  Keyboard & input → "Share microphone with CLIs"),
   new sessions on Linux hosts get an `arecord`/`pw-record` stand-in on `PATH`
   that records from the browser sharing its microphone with that session. It
   needs no packages, sound server or root; each CLI still needs its own login

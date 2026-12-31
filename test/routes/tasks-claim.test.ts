@@ -22,6 +22,8 @@ vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 vi.mock("../../src/services/task-promote.js", () => mockTaskPromoteFactory());
 
+const { dispatchQueuedTasks } = await import("../../src/services/task-dispatch.js");
+
 describe("POST /api/tasks/:id/claim (issue #216)", () => {
   setupTasksRouteTestLifecycle("tasks-claim-route-test");
 
@@ -113,11 +115,12 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
     const claimed = async (id: number) => (await POST(app, `/api/tasks/${id}/claim`, {})).json();
 
     expect(await claimed(task.id)).toMatchObject({ startQueue: true, waitingForSlot: false });
-    app.db.update(tasks).set({ status: "in_progress" }).where(eq(tasks.id, task.id)).run();
+    await started(app, task.id);
     const next = await insertTask(app, projectId, 42);
     app.db.update(tasks).set({ dependencyCount: 0 }).where(eq(tasks.id, next.id)).run();
     expect(await claimed(next.id)).toMatchObject({ waitingForSlot: true });
-
+    // The second claim's sweep must not outlive the app and the repo.
+    await new Promise<void>((onSwept) => void dispatchQueuedTasks(app, { onSwept }));
     fs.rmSync(cwd, { recursive: true, force: true });
     await app.close();
   });

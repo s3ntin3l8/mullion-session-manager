@@ -147,6 +147,15 @@
      became a sideways-scrolling strip whose tail keys sat off-screen; now
      each row is a grid of `minmax(0, 1fr)` columns (8 keys ≈ 40px each even
      at 320px) and less-used keys live in the second row behind ⋯. */
+  .terminal-share-mic-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* Below the taller button. */
+  .terminal-mic-wanted {
+    top: 60px;
+  }
+
   .mobile-key-bar {
     position: relative;
     display: flex;

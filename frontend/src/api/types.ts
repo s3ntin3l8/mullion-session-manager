@@ -1857,7 +1857,10 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   waitKind?: TaskWaitKind | null;
   /** The server's `isInStartQueue`: a Ready task that starts without anyone doing anything. */
   startQueue?: boolean;
-  /** On a claim's response only: no slot is free for the task now. */
+  /**
+   * On a claim's response only: no slot is free for the task now. A host limit
+   * counts only for a pinned project; an auto-placed task's host is not known.
+   */
   waitingForSlot?: boolean;
   // #4327, #4488 — set while the worker is still to be restarted for an
   // auto-return (review findings, CI, PR comments) after a failed restart.

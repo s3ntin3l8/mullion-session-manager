@@ -283,7 +283,7 @@ describe("a planned feature build", () => {
     seed([task]);
     const { container } = render(<FeatureParts task={task} />);
     expect(container.innerHTML).toBe("");
-    expect(canClaim(task, true)).toBe(true);
+    expect(canClaim(task, true)).toBe(false);
     expect(featureControlState([task], "o/r", 7).canStart).toBe(false);
   });
 
