@@ -686,6 +686,8 @@ export async function seedDemo({
     // fixture (tasks-queued scene) waiting: dispatch must never start it.
     body: JSON.stringify({
       taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 },
+      // A model only one of the demo's hosts offers (settings-models scenes).
+      models: { tiers: { codex: { max: "gpt-6-astra" } } },
     }),
   });
   const { taskMaster } = await api("/api/settings");

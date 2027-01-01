@@ -282,6 +282,10 @@
 .settings-tiers-cell {
   min-width: 0;
 }
+.model-select-note {
+  font-size: 0.6875rem;
+  color: var(--muted);
+}
 .settings-tiers-picker,
 .settings-tiers-tier,
 .settings-step-narrow {

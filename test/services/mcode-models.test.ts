@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildApp } from "../../src/app.js";
 import {
   listMcodeModels,
   parseMcodeModelCatalog,
@@ -395,44 +394,5 @@ provider:
     ]);
     expect(a).toEqual(["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"]);
     expect(b).toEqual(["other/Only-Here"]);
-  });
-
-  it("returns minimax/DeepSeek-Flash from GET /api/mcode/models even when absent from whitelist", async () => {
-    const dir = dataDir(`
-defaultModel: minimax/DeepSeek-Flash
-provider:
-  minimax:
-    models:
-      MiniMax-M3: {}
-      MiniMax-M3.1-Flash: {}
-      MiniMax-M4: {}
-      DeepSeek-Flash: {}
-    model_order:
-      - MiniMax-M4
-      - DeepSeek-Flash
-      - MiniMax-M3.1-Flash
-      - MiniMax-M3
-    whitelist:
-      - MiniMax-M4
-      - MiniMax-M3
-      - MiniMax-M3.1-Flash
-`);
-    const prev = process.env.MINIMAX_DATA_DIR;
-    process.env.MINIMAX_DATA_DIR = dir;
-    const app = await buildApp();
-    try {
-      const response = await app.inject({ method: "GET", url: "/api/mcode/models" });
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual([
-        "minimax/MiniMax-M4",
-        "minimax/DeepSeek-Flash",
-        "minimax/MiniMax-M3.1-Flash",
-        "minimax/MiniMax-M3",
-      ]);
-    } finally {
-      await app.close();
-      if (prev === undefined) delete process.env.MINIMAX_DATA_DIR;
-      else process.env.MINIMAX_DATA_DIR = prev;
-    }
   });
 });

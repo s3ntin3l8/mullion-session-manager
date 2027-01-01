@@ -326,6 +326,11 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
       );
     },
 
+    models(cli: string): Promise<string[]> {
+      // Past the agent's own 10s cap on the CLI.
+      return request(`/internal/models/${encodeURIComponent(cli)}`, undefined, 15_000);
+    },
+
     // Issue #432 — the client half of the skills-discovery triple; see
     // routes/internal.ts's /internal/skills for the agent-side resolveWithinRoots
     // containment this relies on, same as agentRules above.

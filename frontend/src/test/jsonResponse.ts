@@ -29,3 +29,9 @@ export function jsonResponse(status: number, body?: unknown): Response {
     headers: { "content-type": "application/json" },
   });
 }
+
+/** What `GET /api/models/:cli` answers when one host offers `models`. */
+export const modelList = (models: string[]) => ({
+  hosts: models.length > 0 ? [{ id: "local", name: "This machine" }] : [],
+  models: models.map((id) => ({ id, hosts: ["local"] })),
+});
