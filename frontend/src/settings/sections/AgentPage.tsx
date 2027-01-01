@@ -1,20 +1,25 @@
 // Settings → Agents, one agent: its state on every host, its model per tier
 // and how its sessions start.
-import { AGENT_CLIS } from "../../../../src/shared/agent-clis.js";
+import { AGENT_CLIS, managedCli } from "../../../../src/shared/agent-clis.js";
 import {
   MODEL_TIERS,
   TIER_LABELS,
   usedTier,
   type ModelTier,
 } from "../../../../src/shared/model-tiers.js";
+import type { CliAction, CliJobStatus } from "../../../../src/shared/types.js";
+import { api } from "../../api/index.js";
 import { CLAUDE_MODELS, CLAUDE_SMALL_MODELS, useModelOptions } from "../../models/modelCatalogs.js";
 import { formatRelativeAge } from "../../relativeTime.js";
 import { useDashboardStore } from "../../store/index.js";
 import { ErrorText } from "../../ui/ErrorText.js";
+import { KebabMenu } from "../../ui/KebabMenu.js";
+import type { KebabMenuItem } from "../../ui/KebabMenu.js";
 import { Eyebrow, Row, SecondaryButton, Toggle } from "../../ui/primitives.js";
-import { hostLabel } from "../cliStatus.js";
+import { hostLabel, mainAction } from "../cliStatus.js";
 import type { HostLine } from "../cliStatus.js";
 import { ModelSelect } from "../ModelPicker.js";
+import type { useCliJobs } from "../useCliJobs.js";
 
 /** Per host: a check in flight, or why the last one failed. */
 export type Checks = Record<string, { busy?: boolean; error?: string } | undefined>;
@@ -27,31 +32,61 @@ export function AgentPage({
   skipFlag,
   checks,
   onCheck,
+  cliJobs,
+  onSignIn,
 }: {
   bin: string;
   lines: readonly HostLine[];
   skipFlag: string | undefined;
   checks: Checks;
   onCheck: (hostId: string) => void;
+  cliJobs: ReturnType<typeof useCliJobs>;
+  onSignIn: (hostId: string) => void;
 }) {
   const { settings, updateSettings, hostsLoaded } = useDashboardStore();
   const { hiddenAgents: hidden, skipPermissionsAgents: skipped = [] } = settings.launchers;
   const flip = (list: string[]) =>
     list.includes(bin) ? list.filter((x) => x !== bin) : [...list, bin];
   const cli = AGENT_CLIS.find((c) => c.bin === bin);
+  const { jobs, errors, start, attempt } = cliJobs;
+  const updatable = lines.filter((line) => {
+    const status = jobs[line.host.id]?.[bin];
+    const action = mainAction(line, status?.job);
+    return action.kind === "update" && !action.busy && !status?.blocked;
+  });
   return (
     <>
       <section aria-label="Hosts">
-        <Eyebrow title="Hosts" />
+        <div className="agent-hosts-head">
+          <Eyebrow title="Hosts" />
+          {updatable.length > 1 && (
+            <SecondaryButton
+              onClick={() => {
+                for (const { host } of updatable) void start(host.id, bin, "update");
+              }}
+            >
+              Update all
+            </SecondaryButton>
+          )}
+        </div>
         {lines.length === 0 && (hostsLoaded ? "No hosts yet." : "Loading…")}
-        {lines.map((line) => (
-          <AgentHostRow
-            key={line.host.id}
-            {...line}
-            check={checks[line.host.id]}
-            onCheck={() => onCheck(line.host.id)}
-          />
-        ))}
+        {lines.map((line) => {
+          const id = line.host.id;
+          return (
+            <AgentHostRow
+              key={id}
+              bin={bin}
+              {...line}
+              check={checks[id]}
+              onCheck={() => onCheck(id)}
+              jobStatus={jobs[id]?.[bin]}
+              error={errors[`${id} ${bin}`]}
+              onStart={(action) => void start(id, bin, action)}
+              onSignIn={() => onSignIn(id)}
+              onAutoUpdate={(on) => void attempt(id, bin, () => api.setCliAutoUpdate(id, bin, on))}
+            />
+          );
+        })}
       </section>
       {cli && <AgentModels cli={cli} />}
       <section aria-label="Starting sessions">
@@ -78,17 +113,64 @@ export function AgentPage({
 }
 
 function AgentHostRow({
+  bin,
   host,
   status,
   check,
   onCheck,
-}: HostLine & { check: Checks[string]; onCheck: () => void }) {
+  jobStatus,
+  error,
+  onStart,
+  onSignIn,
+  onAutoUpdate,
+}: HostLine & {
+  bin: string;
+  check: Checks[string];
+  onCheck: () => void;
+  jobStatus: CliJobStatus | undefined;
+  error: string | undefined;
+  onStart: (action: CliAction) => void;
+  onSignIn: () => void;
+  onAutoUpdate: (on: boolean) => void;
+}) {
   const { entry, note } = status;
   const path = entry?.blocked?.path ?? entry?.path;
+  const label = managedCli(bin)!.label;
+  const name = hostLabel(host);
+  const job = jobStatus?.job;
+  const action = mainAction({ host, status }, job);
+  const changes = action.kind === "install" || action.kind === "update";
+  const blocked = changes && !action.busy ? jobStatus?.blocked : null;
+  const reachable =
+    host.health !== "offline" && !host.approvalPending && !host.machineIdentityRevoked;
+  const checkOff = check?.busy || host.approvalPending;
+  const menu: KebabMenuItem[] = [
+    {
+      key: "auto",
+      label: "Update automatically",
+      desc: `Installs a new release when no ${label} session is working on this host`,
+      role: "menuitemcheckbox",
+      checked: !!jobStatus?.autoUpdate,
+      onClick: () => onAutoUpdate(!jobStatus?.autoUpdate),
+    },
+    ...(action.kind === "check"
+      ? []
+      : [{ key: "check", label: "Check again", onClick: onCheck, disabled: checkOff }]),
+    ...(action.kind !== "sign-in" && reachable && entry?.available
+      ? [
+          {
+            key: "sign-in",
+            label: entry.signIn === "signed-in" ? "Sign in again" : "Sign in",
+            onClick: onSignIn,
+            opensOverlay: true,
+          },
+        ]
+      : []),
+  ];
   return (
     <div className="agent-host" data-testid={`agent-host-${host.id}`}>
       <div className="agent-host-text">
-        {hostLabel(host)}
+        {name}
         <small className={status.tone}>
           {entry?.version && `${entry.version} · `}
           {status.text}
@@ -105,16 +187,44 @@ function AgentHostRow({
           {host.agentsCheckedAt
             ? `checked ${formatRelativeAge(Date.parse(host.agentsCheckedAt))}`
             : "never checked"}
+          {jobStatus?.autoUpdate && " · updates automatically"}
         </small>
+        {job?.state === "queued" && <small>Waiting for another change on this host</small>}
+        {job?.state === "failed" && status.kind !== "up-to-date" && (
+          <ErrorText>
+            {job.action === "install" ? "Install" : "Update"} failed: {job.reason}
+          </ErrorText>
+        )}
+        {jobStatus?.gaveUp && <small>Tried twice automatically. Update it here.</small>}
+        {blocked && <small className="warn">{blocked}</small>}
+        {jobStatus?.keepsSessions && action.kind === "update" && (
+          <small>Open sessions keep their version until you restart them.</small>
+        )}
+        {error && <ErrorText>{error}</ErrorText>}
         {check?.error && <ErrorText>Check failed: {check.error}</ErrorText>}
       </div>
-      <SecondaryButton
-        onClick={onCheck}
-        disabled={check?.busy || host.approvalPending}
-        ariaLabel={`Check ${hostLabel(host)}`}
-      >
-        {check?.busy ? "Checking…" : "Check"}
-      </SecondaryButton>
+      {action.kind === "check" ? (
+        <SecondaryButton onClick={onCheck} disabled={checkOff} ariaLabel={`Check ${name}`}>
+          {check?.busy ? "Checking…" : "Check"}
+        </SecondaryButton>
+      ) : (
+        <SecondaryButton
+          className={action.kind === "sign-in" ? undefined : "agent-host-primary"}
+          onClick={() =>
+            action.kind === "sign-in" ? onSignIn() : onStart(action.kind as CliAction)
+          }
+          disabled={action.busy || !!blocked}
+          ariaLabel={`${action.label} ${label} on ${name}`}
+        >
+          {action.label}
+        </SecondaryButton>
+      )}
+      <KebabMenu
+        items={menu}
+        title={`More for ${name}`}
+        triggerClassName="settings-secondary-btn agent-host-more"
+        sheet={{ title: name, closeLabel: "Close host actions" }}
+      />
     </div>
   );
 }

@@ -2,12 +2,14 @@
 // (#4884, #4996): the one source of Settings → Agents' list and pages.
 import { cliUpdates } from "../../../src/shared/agent-versions.js";
 import { LOCAL_HOST_ID, normalizeAgentId } from "../api/index.js";
+import type { CliJob } from "../../../src/shared/types.js";
 import type { Agent, Host } from "../api/index.js";
 
 export type CliStatusKind =
   | "cant-launch"
   | "couldnt-check"
   | "update"
+  | "signed-out"
   | "up-to-date"
   | "latest-unknown"
   | "installed"
@@ -66,6 +68,7 @@ export function cliStatus(host: Host, id: string, fleet: readonly Host[]): CliSt
     const where = update.published ? "" : ", on another host";
     return at("update", `Update available (${update.latest}${where})`, "warn");
   }
+  if (entry.signIn === "signed-out") return at("signed-out", "Installed, not signed in", "warn");
   return entry.version && host.latestCliVersions?.[entry.command]
     ? at("up-to-date", "Up to date", "ok")
     : at("latest-unknown", "Latest version unknown", "dim");
@@ -90,6 +93,7 @@ const STATES: ReadonlyArray<[StateKey, string, string?]> = [
   ["couldnt-check", "Couldn't check"],
   ["update", "Update available", "Update"],
   ["update needed", "Update needed"],
+  ["signed-out", "Not signed in"],
   ["trust pending", "Trust pending"],
   ["not-checked", "Not checked yet", "Not checked"],
   ["not-reported", "Not reported"],
@@ -135,4 +139,34 @@ export function agentState(
       ? everywhere
       : `${some} on ${at.length} host${at.length === 1 ? "" : "s"}`;
   return { text, tone: at[0].status.note ? "warn" : at[0].status.tone, lines };
+}
+
+const isOpen = (job: CliJob | null | undefined) =>
+  job?.state === "queued" || job?.state === "running";
+
+export interface HostMainAction {
+  kind: "install" | "update" | "sign-in" | "check";
+  label: string;
+  /** A job is queued or running. */
+  busy?: boolean;
+}
+
+/** The one button of a host's row. */
+export function mainAction(line: HostLine, job: CliJob | null | undefined): HostMainAction {
+  const { kind } = line.status;
+  const { host } = line;
+  const check: HostMainAction = { kind: "check", label: "Check" };
+  if (host.health === "offline" || host.approvalPending || host.machineIdentityRevoked)
+    return check;
+  if (isOpen(job)) {
+    const label = job!.action === "install" ? "Installing…" : "Updating…";
+    return { kind: job!.action, label, busy: true };
+  }
+  const needed = kind === "not-installed" ? "install" : kind === "update" ? "update" : null;
+  if (needed) {
+    const failed = job?.state === "failed" && job.action === needed;
+    const label = needed === "install" ? "Install" : "Update";
+    return { kind: needed, label: failed ? "Try again" : label };
+  }
+  return kind === "signed-out" ? { kind: "sign-in", label: "Sign in" } : check;
 }

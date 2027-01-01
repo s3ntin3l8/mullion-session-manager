@@ -35,6 +35,8 @@ import {
 export interface KebabMenuItem {
   key: string;
   label: string;
+  // A line under the label that says what the item does.
+  desc?: string;
   // Shown in place of `label` once armed (e.g. "Click again to delete").
   // Only meaningful together with `confirm: true`.
   armLabel?: string;
@@ -400,6 +402,7 @@ export function KebabMenu({
           {item.icon}
           <span style={{ flex: 1 }}>
             {armedKey === item.key && item.armLabel ? item.armLabel : item.label}
+            {item.desc && <small className="pane-tab-overflow-desc">{item.desc}</small>}
           </span>
           {item.role === "menuitemcheckbox" && item.checked && armedKey !== item.key && (
             <CheckIcon size={13} style={{ color: "var(--c)", flexShrink: 0 }} />

@@ -132,6 +132,27 @@
   min-width: 0;
   font-size: 0.8125rem;
 }
+.agent-hosts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.settings-secondary-btn.agent-host-primary {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: #fff;
+}
+.settings-secondary-btn.agent-host-primary:disabled {
+  opacity: 0.5;
+}
+.pane-tab-overflow-desc {
+  display: block;
+  max-width: 260px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: normal;
+}
 .agent-tiers {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -155,6 +176,9 @@
   display: none;
 }
 @media (pointer: coarse) {
+  .list-page .agent-host-more {
+    min-width: 44px;
+  }
   .settings-nav-away .settings-back-btn {
     width: 44px;
     height: 44px;

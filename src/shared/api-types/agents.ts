@@ -82,6 +82,12 @@ export interface CliJobStatus {
   job: CliJob | null;
   /** Why the CLI can't be changed now; null when it can. */
   blocked: string | null;
+  /** Open sessions keep their version until they are restarted. */
+  keepsSessions?: boolean;
+  /** The host updates this CLI by itself. */
+  autoUpdate?: boolean;
+  /** The automatic update tried this release twice and stopped. */
+  gaveUp?: boolean;
 }
 
 export interface BrowserDestination {

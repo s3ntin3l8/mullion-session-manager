@@ -42,22 +42,13 @@ function openEntry(app: FastifyInstance, hostId: string, bin: string): Entry | u
   return entry?.job.finishedAt === null ? entry : undefined;
 }
 
-/** Why the CLI can't be changed on this host now, for a person; null when it can. */
-export function cliChangeBlocker(
-  app: FastifyInstance,
-  hostId: string,
-  cli: AgentCli,
-): string | null {
-  if (app.config.MULLION_DEMO) return "A demo installs nothing";
-  const platform = hostId === LOCAL_HOST_ID ? process.platform : getHostRow(app, hostId)?.platform;
-  const risk =
-    cli.openSessionRisk ??
-    (platform === "linux"
-      ? null
-      : "only on Linux is it known that open sessions keep working through an update");
-  if (risk === null) return null;
-  const open = app.db
-    .select({ command: sessions.command })
+const platformOf = (app: FastifyInstance, hostId: string) =>
+  hostId === LOCAL_HOST_ID ? process.platform : getHostRow(app, hostId)?.platform;
+
+/** The sessions of this CLI whose program may be running on this host. */
+export function openCliSessions(app: FastifyInstance, hostId: string, bin: string) {
+  return app.db
+    .select({ session: sessions })
     .from(sessions)
     .leftJoin(projects, eq(sessions.projectId, projects.id))
     .where(
@@ -67,7 +58,24 @@ export function cliChangeBlocker(
       ),
     )
     .all()
-    .filter((row) => commandCliBin(row.command) === cli.bin).length;
+    .map((row) => row.session)
+    .filter((session) => commandCliBin(session.command) === bin);
+}
+
+/** Why the CLI can't be changed on this host now, for a person; null when it can. */
+export function cliChangeBlocker(
+  app: FastifyInstance,
+  hostId: string,
+  cli: AgentCli,
+): string | null {
+  if (app.config.MULLION_DEMO) return "A demo installs nothing";
+  const risk =
+    cli.openSessionRisk ??
+    (platformOf(app, hostId) === "linux"
+      ? null
+      : "only on Linux is it known that open sessions keep working through an update");
+  if (risk === null) return null;
+  const open = openCliSessions(app, hostId, cli.bin).length;
   if (open === 0) return null;
   return `${cli.label} has ${open} open session${open === 1 ? "" : "s"} on this host, and ${risk}`;
 }
@@ -77,7 +85,12 @@ export function cliJobStatuses(app: FastifyInstance, hostId: string): Record<str
   return Object.fromEntries(
     MANAGED_CLIS.map((cli) => [
       cli.bin,
-      { job: jobs?.get(cli.bin)?.job ?? null, blocked: cliChangeBlocker(app, hostId, cli) },
+      {
+        job: jobs?.get(cli.bin)?.job ?? null,
+        blocked: cliChangeBlocker(app, hostId, cli),
+        // Seen to keep working, on Linux only (docs/multi-host.md).
+        keepsSessions: !cli.openSessionRisk && platformOf(app, hostId) === "linux",
+      },
     ]),
   );
 }

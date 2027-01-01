@@ -1,8 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { managedCli } from "../shared/agent-clis.js";
+import { autoUpdateState } from "../services/cli-auto-update.js";
 import { cliJobStatuses, startCliJob } from "../services/cli-jobs.js";
+import { startCliSignIn } from "../services/cli-sign-in.js";
 import { gateOperation } from "../services/host-agents.js";
 import { LOCAL_HOST_ID, getHostRow } from "../services/host-registry.js";
+import { readHostSettings, writeHostSettings } from "../services/host-settings.js";
 import { pendingHostReply } from "./hosts.js";
 import { CHANGE_PARAMS, type ChangeParams } from "./internal-cli-change.js";
 
@@ -10,8 +13,49 @@ export async function cliJobsRoute(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>("/api/hosts/:id/agents/jobs", async (request, reply) => {
     const { id } = request.params;
     if (!getHostRow(app, id)) return reply.notFound();
-    return cliJobStatuses(app, id);
+    return Object.fromEntries(
+      Object.entries(cliJobStatuses(app, id)).map(([bin, status]) => [
+        bin,
+        { ...status, ...autoUpdateState(app, id, bin) },
+      ]),
+    );
   });
+
+  // The HTTP API takes a person's credential only: a session's token is for the
+  // control socket, which has no such operation.
+  app.put<{ Params: { id: string; cli: string }; Body: { on: boolean } }>(
+    "/api/hosts/:id/agents/:cli/auto-update",
+    {
+      schema: {
+        params: { type: "object", properties: { cli: CHANGE_PARAMS.cli } },
+        body: { type: "object", required: ["on"], properties: { on: { type: "boolean" } } },
+      },
+    },
+    async (request, reply) => {
+      const { id, cli } = request.params;
+      if (!getHostRow(app, id)) return reply.notFound();
+      const others = (readHostSettings(app, id).autoUpdateClis ?? []).filter((b) => b !== cli);
+      writeHostSettings(app, id, {
+        autoUpdateClis: request.body.on ? [...others, cli] : others,
+      });
+      return reply.code(204).send();
+    },
+  );
+
+  app.post<{ Params: { id: string; cli: string } }>(
+    "/api/hosts/:id/agents/:cli/sign-in",
+    { schema: { params: { type: "object", properties: { cli: CHANGE_PARAMS.cli } } } },
+    async (request, reply) => {
+      const { id } = request.params;
+      if (!getHostRow(app, id)) return reply.notFound();
+      if (id !== LOCAL_HOST_ID) {
+        const pending = pendingHostReply(app, id, reply);
+        if (pending) return pending;
+      }
+      const result = await startCliSignIn(app, id, managedCli(request.params.cli)!);
+      return "refused" in result ? reply.conflict(result.refused) : result;
+    },
+  );
 
   // Answers at once: the job's state is read with the route above.
   app.post<{ Params: ChangeParams & { id: string } }>(

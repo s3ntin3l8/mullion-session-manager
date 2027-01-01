@@ -45,6 +45,8 @@ const CATALOGS: Record<string, string[]> = {
 };
 
 let hosts: Host[];
+/** Each host's `GET …/agents/jobs`. */
+let jobs: Record<string, object>;
 let refused: Record<string, string>;
 let posts: string[];
 let patches: string[];
@@ -80,12 +82,17 @@ beforeEach(() => {
   posts = [];
   patches = [];
   models = {};
+  jobs = {};
   hosts = [host("local", [cli("claude", { version: "2.0.0" }), missing("pi")])];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (init?.method === "POST") posts.push(url);
+      if (init?.method === "POST" || init?.method === "PUT") posts.push(url);
+      const of = /^\/api\/hosts\/([^/]+)\/agents\/jobs$/.exec(url)?.[1];
+      if (of) return jsonResponse(200, jobs[of] ?? {});
+      if (url.endsWith("/sign-in")) return jsonResponse(200, { sessionId: 7 });
+      if (url === "/api/sessions") return jsonResponse(200, []);
       if (init?.method === "PATCH") patches.push(init.body as string);
       const why = refused[/^\/api\/hosts\/([^/]+)\/agents\/refresh$/.exec(url)?.[1] ?? ""];
       if (why) return jsonResponse(503, { message: why });
@@ -106,8 +113,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const closed = vi.fn();
 const ui = (section: SettingsSectionLink = "agents") => (
-  <Settings onClose={vi.fn()} initialSection={section} phone={width < 700} backStack />
+  <Settings onClose={closed} initialSection={section} phone={width < 700} backStack />
 );
 const list = () => screen.getByRole("navigation", { name: "Agents" });
 const item = (name: string) => within(list()).getByRole("button", { name: new RegExp(`^${name}`) });
@@ -203,6 +211,73 @@ describe("Settings -> Agents: list and hosts", () => {
     await show();
     await waitFor(() => expect(posts).toEqual(["/api/hosts/local/agents/refresh"]));
     expect(item("Claude Code")).toHaveTextContent("Not checked yet");
+  });
+});
+
+describe("Settings -> Agents: host buttons", () => {
+  const job = (action: string, state: string, reason: string | null = null) => ({
+    claude: { job: { action, state, reason }, blocked: null },
+  });
+  const row = (id: string, name: RegExp) => within(line(id)).getByRole("button", { name });
+  beforeEach(() => {
+    const old = cli("claude", { version: "1.0.0" });
+    hosts = [
+      host("local", [old]),
+      host("box", [old]),
+      host("bare", [missing("claude")]),
+      host("out", [cli("claude", { version: "2.0.0", signIn: "signed-out" })]),
+      host("asleep", [old], { health: "offline" }),
+    ];
+  });
+
+  it("offers one action per host, and Update all starts each host's own update", async () => {
+    await show();
+    expect(item("Claude Code")).toHaveTextContent("Update on 2 hosts");
+    row("bare", /^Install Claude Code/);
+    row("asleep", /^Check /);
+    expect(line("out")).toHaveTextContent("Installed, not signed in");
+
+    fireEvent.click(screen.getByRole("button", { name: "Update all" }));
+    await waitFor(() =>
+      expect(posts).toEqual([
+        "/api/hosts/local/agents/claude/update",
+        "/api/hosts/box/agents/claude/update",
+      ]),
+    );
+  });
+
+  it("shows a running job, a failure with Try again, and why a change is blocked", async () => {
+    jobs = {
+      bare: job("install", "running"),
+      box: job("update", "failed", "npm is not here"),
+      local: {
+        claude: { job: null, blocked: "Claude Code has 1 open session", keepsSessions: true },
+      },
+    };
+    await show();
+    await waitFor(() => expect(row("bare", /^Installing…/)).toBeDisabled());
+    expect(line("box")).toHaveTextContent("Update failed: npm is not here");
+    row("box", /^Try again/);
+    expect(row("local", /^Update Claude Code/)).toBeDisabled();
+    expect(line("local")).toHaveTextContent(/has 1 open session.*keep their version/);
+    expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
+  });
+
+  it("switches automatic updates on from the host's menu", async () => {
+    await show();
+    fireEvent.click(row("local", /^More for/));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /Update automatically/ }));
+    await waitFor(() => expect(posts).toEqual(["/api/hosts/local/agents/claude/auto-update"]));
+  });
+
+  it("signs in in a terminal on that host, and closes Settings for it", async () => {
+    const opened = vi.fn();
+    useDashboardStore.setState({ requestOpenSession: opened });
+    await show();
+    fireEvent.click(row("out", /^Sign in/));
+    await waitFor(() => expect(opened).toHaveBeenCalledWith(7));
+    expect(closed).toHaveBeenCalled();
+    expect(posts).toContain("/api/hosts/out/agents/claude/sign-in");
   });
 });
 

@@ -1,5 +1,6 @@
 {
   "launcher-cli-missing-on-host": [
+    "frontend/src/settings/useCliJobs.ts",
     "frontend/src/launchers/launcherHosts.ts",
     "frontend/src/launchers/MissingCliNotice.tsx",
     "frontend/src/launchers/SessionLauncher.tsx",
@@ -314,7 +315,16 @@
     "frontend/src/ProjectTaskSettingsFields.tsx",
     "frontend/src/sidebar/ProjectEditModal.tsx"
   ],
+  "settings-agent-install": [
+    "visual/hooks-cli-status.mjs",
+    "frontend/src/settings/sections/AgentsSection.tsx",
+    "frontend/src/settings/sections/AgentPage.tsx",
+    "frontend/src/settings/useCliJobs.ts",
+    "frontend/src/settings/cliStatus.ts",
+    "frontend/src/styles/list-page.css"
+  ],
   "settings-agent": [
+    "frontend/src/settings/useCliJobs.ts",
     "visual/hooks-cli-status.mjs",
     "frontend/src/settings/ListPage.tsx",
     "frontend/src/settings/sections/AgentsSection.tsx",

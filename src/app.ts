@@ -24,6 +24,7 @@ import { controlSocketPlugin } from "./plugins/control-socket.js";
 import { githubPRPollerPlugin } from "./plugins/github-pr-poller.js";
 import { taskUsagePlugin } from "./plugins/task-usage.js";
 import { taskWatcherPlugin } from "./plugins/task-watcher.js";
+import { cliAutomationPlugin } from "./plugins/cli-automation.js";
 import { webhookReconcilerPlugin } from "./plugins/webhook-reconciler.js";
 import { gitFetcherPlugin } from "./plugins/git-fetcher.js";
 import { githubApiBasePlugin } from "./plugins/github-api-base.js";
@@ -590,6 +591,7 @@ export async function buildApp() {
   await app.register(sshAgentPlugin);
   await app.register(githubPRPollerPlugin);
   await app.register(taskWatcherPlugin);
+  await app.register(cliAutomationPlugin);
   // Must run before the app starts (see registerDispatchCleanup's own doc
   // comment — `app.addHook` throws once Fastify considers the instance
   // "started", which happens on the very first request/inject) — not a
