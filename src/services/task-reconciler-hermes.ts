@@ -180,8 +180,6 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
         if (isParkedWithoutCommit(task)) return;
         if (!task.worktreePath || task.prNumber === null || isAheadHeld(task)) return;
         if (isTaskHostHeld(app, task)) return;
-        // Same hold as processPendingReviewSpawns.
-        if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) return;
         const reviewer = resolveReviewer(app, {
           taskReviewAgent: task.reviewAgent,
           issueBody: task.body,

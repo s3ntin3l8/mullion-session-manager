@@ -1144,7 +1144,7 @@ leans on.
 
 **Review phase of a `reviewing` task with no live review.** `deriveReviewPhase`
 (`task-approval-state.ts`) names what the board shows while no reviewer runs:
-`rebase-rate-limited`, `head-diverged`, `no-reviewer`,
+`head-diverged`, `no-reviewer`,
 `push-failed` or `awaiting-review`. `push-failed` is a task with no `prNumber`
 and a non-null `githubSyncError`: GitHub has no pull request for the branch (the push was refused, or the
 push worked but opening the PR failed), so no review can start until the
@@ -1984,8 +1984,8 @@ resets a review (`CLEARED_REVIEW_RUN`, `task-review-handle.ts`), because a run
 has no fresh id per round the way a session does. Two reconcile passes drive it:
 
 - `processHermesDispatch` (after `processPendingReviewSpawns`) starts the run
-  for a `reviewing` task with a PR and no review handle: same CI wait, same
-  backoff hold (`rapidExitRetryAfter`) and same claim slot
+  for a `reviewing` task with a PR and no review handle: same CI wait and
+  same claim slot
   (`reviewSpawnClaimedAt`) as the session spawn. The prompt is `buildReviewPrompt` in `reply` mode with a
   `clone` workspace, so Hermes checks out the PR head itself and replies with
   the findings JSON; Mullion posts the review. An unreachable Hermes is retried

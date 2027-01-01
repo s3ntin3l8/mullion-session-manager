@@ -40,12 +40,7 @@ export type ApprovalState = "awaiting-human" | "auto-pending";
 
 /** The reason review dispatch is pending. */
 export type ReviewPhase =
-  | "rebasing"
-  | "rebase-rate-limited"
-  | "awaiting-review"
-  | "no-reviewer"
-  | "head-diverged"
-  | "push-failed";
+  "rebasing" | "awaiting-review" | "no-reviewer" | "head-diverged" | "push-failed";
 
 /** `settings.taskMaster` with its two switches as booleans. */
 export type ResolvedTaskMasterConfig = Omit<

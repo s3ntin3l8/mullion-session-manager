@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "2135415a-524d-438a-815d-e6084431f82b",
+  "id": "eba4141c-9f2a-4c00-a410-6e9f4224eee2",
   "prevId": "73e4b54e-a227-42df-8226-9c83d94875df",
   "tables": {
     "automation_tokens": {
@@ -1038,13 +1038,6 @@
         "background_cpu_borrow_percent": {
           "name": "background_cpu_borrow_percent",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "settings": {
-          "name": "settings",
-          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
@@ -3036,13 +3029,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "env_imported_at": {
-          "name": "env_imported_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "updated_at": {
           "name": "updated_at",
           "type": "integer",
@@ -4192,13 +4178,6 @@
         "dispatch_reservation": {
           "name": "dispatch_reservation",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "rapid_exit_retry_after": {
-          "name": "rapid_exit_retry_after",
-          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

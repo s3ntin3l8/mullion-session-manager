@@ -152,10 +152,6 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           if (task.needsHumanReason === "off-branch") return; // #4523
           if (isParkedWithoutCommit(task)) return;
           if (isAheadHeld(task)) return; // not pushed yet: no review
-          // The worker is to start again then, in this worktree.
-          if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) {
-            return;
-          }
           const reviewCommand = resolveReviewAgentCommand(app, {
             taskReviewAgent: task.reviewAgent,
             issueBody: task.body,

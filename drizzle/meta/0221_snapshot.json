@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f86de679-4b91-4109-a9e0-86893cdd12b6",
-  "prevId": "2135415a-524d-438a-815d-e6084431f82b",
+  "id": "f907672a-6046-4186-bb1b-b470bb4fea56",
+  "prevId": "eba4141c-9f2a-4c00-a410-6e9f4224eee2",
   "tables": {
     "automation_tokens": {
       "name": "automation_tokens",
@@ -267,37 +267,6 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "cli_releases": {
-      "name": "cli_releases",
-      "columns": {
-        "bin": {
-          "name": "bin",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "version": {
-          "name": "version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "released_at": {
-          "name": "released_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
@@ -1073,13 +1042,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "settings": {
-          "name": "settings",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "machine_credential_enc": {
           "name": "machine_credential_enc",
           "type": "text",
@@ -1134,6 +1096,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "settings": {
+          "name": "settings",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         }
       },
@@ -3067,18 +3036,18 @@
           "notNull": true,
           "autoincrement": false
         },
-        "env_imported_at": {
-          "name": "env_imported_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "updated_at": {
           "name": "updated_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "env_imported_at": {
+          "name": "env_imported_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         }
       },
@@ -4223,13 +4192,6 @@
         "dispatch_reservation": {
           "name": "dispatch_reservation",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "rapid_exit_retry_after": {
-          "name": "rapid_exit_retry_after",
-          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

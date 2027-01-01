@@ -245,7 +245,6 @@ const TASK_ROW_COLUMNS = {
   rebaseStartedAt: tasks.rebaseStartedAt,
   // A worker's rate-limit hold: read only to derive `reviewPhase`, so the card
   // says the review waits for the quota rather than "waiting for the review to start".
-  rapidExitRetryAfter: tasks.rapidExitRetryAfter,
   releaseRequestedAt: tasks.releaseRequestedAt,
   releaseError: tasks.releaseError,
   failureReason: tasks.failureReason,

@@ -294,11 +294,6 @@ export function reviewPhaseText(
     return `${hadReview ? "Reviewed, then conflicted with main — " : "Conflicted with main — "}auto-rebasing; re-review starts${when}`;
   }
   if (phase === "head-diverged") return `Needs a human: ${needsHumanText(phase)}`;
-  if (phase === "rebase-rate-limited") {
-    // The review waits on the rebase, and the rebase on the quota's reset.
-    const when = reReviewAt ? ` ${formatRelativeUntil(reReviewAt)}` : " after the reset";
-    return `${hadReview ? "Reviewed, then conflicted with main — " : "Conflicted with main — "}the auto-rebase worker hit its usage limit; retrying${when}`;
-  }
   if (phase === "push-failed") {
     return "There is no pull request yet, so no review will start until the GitHub error is fixed (see the task's GitHub sync error)";
   }
