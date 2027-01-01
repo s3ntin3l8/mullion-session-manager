@@ -10,6 +10,7 @@ import type { HostStatusDisplay } from "../hostStatus.js";
 import { cliStatus } from "./cliStatus.js";
 import type { ListPageEntry } from "./ListPage.js";
 import { updatePhaseText } from "./updatePhaseText.js";
+import { currentUpdateFailure } from "./sections/updateFailureText.js";
 
 /** What sessions and tasks see of the host: its role, how busy it is, its task limit. */
 export function hostSummary(host: Host): string {
@@ -157,6 +158,7 @@ export function hostListState(
     return warn(step ? updatePhaseText(update.status) : "Updating…");
   }
   if (status.label && status.label !== "online") return warn(status.label);
+  if (currentUpdateFailure(update, false)) return warn("Online, Mullion update failed");
   if (update && !update.upToDate && update.hostVersion) {
     return warn("Online, Mullion update available");
   }

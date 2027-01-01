@@ -69,6 +69,10 @@
 .settings-form .settings-row-control input {
   min-height: 36px;
 }
+.settings-form .settings-row-control > .ui-input {
+  display: block;
+  margin-left: auto;
+}
 .settings-form .settings-form-field-actions,
 .settings-form .settings-form-field-stack {
   display: flex;

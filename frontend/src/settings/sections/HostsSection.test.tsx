@@ -845,6 +845,7 @@ describe("HostsSection — a failed agent update", () => {
 
   it("announces the reason and offers to try again, clearing it on click", () => {
     renderWith(status({ error: "checksum mismatch" }));
+    expect(screen.getByText("Online, Mullion update failed")).toBeInTheDocument();
     expect(row().getByRole("alert")).toHaveTextContent("Update failed: checksum mismatch");
     vi.spyOn(api, "applyHostUpdate").mockReturnValue(new Promise(() => {}));
 
