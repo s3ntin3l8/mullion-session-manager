@@ -68,6 +68,8 @@ export const AGENT_OPERATIONS = [
   "terminal-palette",
   // Issue #4205: `PUT /internal/background-pool`.
   "background-pool",
+  // Issue #4988: `PUT /internal/host-settings`.
+  "host-settings",
   // `expectedMtimeMs` on the agent-rules and dock-config writes. An agent
   // without it strips the field and writes unchecked.
   "file-mtime-check",
@@ -172,6 +174,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "browser-files",
   "session-subagent-transcript",
   "background-pool",
+  "host-settings",
   "session-usage",
   "file-mtime-check",
   "setup-retire",

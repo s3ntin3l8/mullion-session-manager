@@ -5,14 +5,15 @@ import userEvent from "@testing-library/user-event";
 import { HostConfigModal } from "./HostConfigModal.js";
 import { api } from "./api/index.js";
 import type { Host, HostConfig } from "./api/index.js";
-import { makeHost } from "./test/fixtures.js";
+import type { HostSettingsState } from "../../src/shared/types.js";
+import { makeHost, makeLocalHost } from "./test/fixtures.js";
 import type * as ApiModule from "./api/index.js";
 
 vi.mock("./api/index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
   return {
     ...actual,
-    api: { ...actual.api, getHostConfig: vi.fn(), setHostProjectsRoots: vi.fn() },
+    api: { ...actual.api, getHostConfig: vi.fn(), setHostSettings: vi.fn() },
   };
 });
 
@@ -28,6 +29,12 @@ function makeConfig(overrides: Partial<HostConfig> = {}): HostConfig {
     ...overrides,
   };
 }
+
+/** What the host answers to a saved change. */
+const saved = (over: Partial<HostSettingsState> = {}) => ({
+  ...makeLocalHost().hostSettings!,
+  ...over,
+});
 
 const onSave = vi.fn();
 const onTest = vi.fn();
@@ -46,7 +53,7 @@ const Dialog = (host: Partial<Host>) => (
 
 beforeEach(() => {
   vi.mocked(api.getHostConfig).mockReset();
-  vi.mocked(api.setHostProjectsRoots).mockReset();
+  vi.mocked(api.setHostSettings).mockReset();
 });
 
 // #819/#822 SSH-agent follow-up — three distinct sshAuthSock states, each
@@ -202,24 +209,32 @@ describe("HostConfigModal — editable projects roots", () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       editable({ projectsRootsLocked: true, projectsRootsOverrideIgnored: true }),
     );
-    vi.mocked(api.setHostProjectsRoots).mockResolvedValue(
-      editable({ projectsRootsLocked: true, projectsRootsOverrideIgnored: false }),
-    );
+    vi.mocked(api.setHostSettings).mockImplementation(async () => {
+      vi.mocked(api.getHostConfig).mockResolvedValue(
+        editable({ projectsRootsLocked: true, projectsRootsOverrideIgnored: false }),
+      );
+      return saved();
+    });
     renderRemote();
     expect(await screen.findByText(/being ignored while the host is pinned/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit roots" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Reset to default" }));
-    await waitFor(() => expect(api.setHostProjectsRoots).toHaveBeenCalledWith("mac-1", null));
+    await waitFor(() =>
+      expect(api.setHostSettings).toHaveBeenCalledWith("mac-1", {
+        projectsRoots: ["/Users/x/mullion-projects"],
+      }),
+    );
     await waitFor(() =>
       expect(screen.queryByText(/being ignored while the host is pinned/)).toBeNull(),
     );
   });
 
-  it("says to upgrade a host whose Mullion predates the field", async () => {
-    vi.mocked(api.getHostConfig).mockResolvedValue(
-      makeConfig({ projectsRoots: ["/Users/x/mullion-projects"] }),
-    );
-    renderRemote();
+  it.each([
+    ["predates the field", undefined, {}],
+    ["cannot be sent its settings", false, { needsUpdate: true }],
+  ])("says to upgrade a host whose Mullion %s", async (_name, projectsRootsLocked, over) => {
+    vi.mocked(api.getHostConfig).mockResolvedValue(editable({ projectsRootsLocked }));
+    render(<Dialog id="mac-1" name="macbook" hostSettings={saved(over)} />);
     expect(await screen.findByText(/too old to change its roots/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit roots" })).toBeNull();
   });
@@ -227,12 +242,15 @@ describe("HostConfigModal — editable projects roots", () => {
   it("saves an edited list, trimmed, and shows the host's fresh config", async () => {
     const user = userEvent.setup();
     vi.mocked(api.getHostConfig).mockResolvedValue(editable());
-    vi.mocked(api.setHostProjectsRoots).mockResolvedValue(
-      editable({
-        projectsRoots: ["/Users/x/a", "/Users/x/b"],
-        projectsRootsSource: "override",
-      }),
-    );
+    vi.mocked(api.setHostSettings).mockImplementation(async () => {
+      vi.mocked(api.getHostConfig).mockResolvedValue(
+        editable({
+          projectsRoots: ["/Users/x/a", "/Users/x/b"],
+          projectsRootsSource: "override",
+        }),
+      );
+      return saved();
+    });
     renderRemote();
     await user.click(await screen.findByRole("button", { name: "Edit roots" }));
     const first = screen.getByRole("textbox", { name: "Root 1" });
@@ -243,7 +261,9 @@ describe("HostConfigModal — editable projects roots", () => {
     await user.click(screen.getByRole("button", { name: "Save roots" }));
 
     await waitFor(() =>
-      expect(api.setHostProjectsRoots).toHaveBeenCalledWith("mac-1", ["/Users/x/a", "/Users/x/b"]),
+      expect(api.setHostSettings).toHaveBeenCalledWith("mac-1", {
+        projectsRoots: ["/Users/x/a", "/Users/x/b"],
+      }),
     );
     expect(await screen.findByText("/Users/x/a, /Users/x/b")).toBeInTheDocument();
     expect(screen.getByText(/Set from this dialog/)).toBeInTheDocument();
@@ -258,14 +278,14 @@ describe("HostConfigModal — editable projects roots", () => {
     await user.click(screen.getByRole("button", { name: "Remove root 1" }));
     await user.click(screen.getByRole("button", { name: "Save roots" }));
     expect(await screen.findByText(/Add at least one directory/)).toBeInTheDocument();
-    expect(api.setHostProjectsRoots).not.toHaveBeenCalled();
+    expect(api.setHostSettings).not.toHaveBeenCalled();
   });
 
   it("shows the host's refusal and keeps the draft open", async () => {
     const user = userEvent.setup();
     vi.mocked(api.getHostConfig).mockResolvedValue(editable());
-    vi.mocked(api.setHostProjectsRoots).mockRejectedValue(
-      new Error('"/nope" does not exist on this host'),
+    vi.mocked(api.setHostSettings).mockResolvedValue(
+      saved({ refused: { projectsRoots: '"/nope" does not exist on this host' } }),
     );
     renderRemote();
     await user.click(await screen.findByRole("button", { name: "Edit roots" }));
@@ -286,7 +306,7 @@ describe("HostConfigModal — editable projects roots", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("textbox", { name: "Root 1" })).toBeNull();
     expect(screen.getByText("/Users/x/mullion-projects")).toBeInTheDocument();
-    expect(api.setHostProjectsRoots).not.toHaveBeenCalled();
+    expect(api.setHostSettings).not.toHaveBeenCalled();
   });
 
   it("Reset to default removes the saved override and shows what it goes back to", async () => {
@@ -294,13 +314,20 @@ describe("HostConfigModal — editable projects roots", () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       editable({ projectsRoots: ["/Users/x/saved"], projectsRootsSource: "override" }),
     );
-    vi.mocked(api.setHostProjectsRoots).mockResolvedValue(editable());
+    vi.mocked(api.setHostSettings).mockImplementation(async () => {
+      vi.mocked(api.getHostConfig).mockResolvedValue(editable());
+      return saved();
+    });
     renderRemote();
     expect(
       await screen.findByText(/Reset goes back to the host's own setting/),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Reset to default" }));
-    await waitFor(() => expect(api.setHostProjectsRoots).toHaveBeenCalledWith("mac-1", null));
+    await waitFor(() =>
+      expect(api.setHostSettings).toHaveBeenCalledWith("mac-1", {
+        projectsRoots: ["/Users/x/mullion-projects"],
+      }),
+    );
     expect(await screen.findByText(/From the host's own PROJECTS_ROOTS/)).toBeInTheDocument();
   });
 });

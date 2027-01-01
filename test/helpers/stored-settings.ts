@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import Database from "better-sqlite3";
 import { vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 
@@ -34,4 +36,16 @@ export async function limitClaims(maxConcurrent: number): Promise<void> {
     ...real(app),
     maxConcurrent,
   }));
+}
+
+/** For a suite that changes BROWSER_ENABLED, DEVICE_EMULATOR_GPU or PROJECTS_ROOTS
+ * between apps on one database: these are copied into this machine's host row
+ * once too (#4988), so the next app copies them again. Call it before buildApp(). */
+export function forgetHostSettings(): void {
+  const file = process.env.DATABASE_URL!.replace(/^file:/, "");
+  if (!fs.existsSync(file)) return;
+  const db = new Database(file);
+  const table = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'hosts'").get();
+  if (table) db.prepare("UPDATE hosts SET settings = NULL").run();
+  db.close();
 }

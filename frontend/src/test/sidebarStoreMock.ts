@@ -90,7 +90,7 @@ export function storeState() {
     hideEndedSessions: store.hideEndedSessions,
     showTaskSessions: store.showTaskSessions,
     setShowTaskSessions,
-    settings: { sessions: { confirmBeforeKill: false }, projectRoots: [] },
+    settings: { sessions: { confirmBeforeKill: false } },
     settingsLoaded: true,
     viewMode: store.viewMode,
     setViewMode,

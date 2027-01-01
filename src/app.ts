@@ -547,7 +547,7 @@ export async function buildApp() {
   // identity and so cannot connect until it is re-paired.
   warnHostsNeedingRepairAtBoot(app);
   // browserPlugin before ptyPlugin/hooksPlugin: they read app.browserEnabled,
-  // resolved once at boot from the env default + the stored Settings override.
+  // resolved once at boot from this host's stored setting.
   await app.register(browserPlugin);
   await app.register(ptyPlugin);
   // How much CPU each background session and everything else use.

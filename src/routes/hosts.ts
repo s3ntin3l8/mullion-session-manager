@@ -48,7 +48,10 @@ import {
   HOST_AWAITING_APPROVAL_MESSAGE,
   hostUnreachableText,
 } from "../services/remote-host-errors.js";
-import { MAX_PROJECTS_ROOTS } from "../services/agent-projects-roots.js";
+import { cleanEmulatorGpu, DEVICE_EMULATOR_GPU_PATTERN } from "../services/device-defaults.js";
+import { hostSettingsState, writeHostSettings } from "../services/host-settings.js";
+import { changeHostSettings } from "../services/host-settings-sync.js";
+import type { HostValues } from "../shared/types.js";
 import { buildAgentConfig } from "./internal.js";
 import { latestCliVersions } from "../services/cli-latest-versions.js";
 import { appVersion, reportedVersion } from "./server-info.js";
@@ -278,6 +281,7 @@ export async function hostsRoute(app: FastifyInstance) {
         // Issue #3156 — null = not reported (an older agent, or nothing read yet).
         sessionEnv: agentEntry?.sessionEnv ?? null,
         protocol: protocolStatus(agentEntry?.protocol),
+        hostSettings: hostSettingsState(app, host.id),
         // Issue #2450 — channel readiness, separate from pairing/credential
         // state (hasMachineIdentity / machineIdentityRevoked above).
         channel: channelStatus(app, host.id),
@@ -590,34 +594,26 @@ export async function hostsRoute(app: FastifyInstance) {
     }
   });
 
-  // Issue #1951 follow-up — edit a REMOTE host's project roots from the config
-  // dialog. The roots are the agent's own containment barrier for its file and
-  // git routes, so the decision is the AGENT's: it validates the list, may be
-  // pinned by its operator (PROJECTS_ROOTS_LOCKED), and persists the change.
-  // This route only relays that and translates the agent's refusal (HTTP 422
-  // `{status, error}` — a 4xx so the body survives RemoteHostClient) into the
-  // status a browser should see. `roots: null` removes the saved override and
-  // goes back to the host's env value. The local host is not editable here: its
-  // roots are Settings → Projects & discovery's (a DB value), not an env one.
-  app.put<{ Params: { id: string }; Body: { roots: string[] | null } }>(
-    "/api/hosts/:id/config/projects-roots",
+  // Issue #4988 — the one way to set a host's own settings; GET /api/hosts
+  // lists them as `hostSettings`. A remote host decides itself: what it refuses
+  // is not stored and comes back in `refused`. For a host that is offline the
+  // change is stored (`pending`) and sent when it connects. The HTTP API takes
+  // a person's credential only, never a session's token.
+  app.put<{ Params: { id: string }; Body: HostValues }>(
+    "/api/hosts/:id/settings",
     {
       schema: {
         body: {
           type: "object",
-          required: ["roots"],
+          minProperties: 1,
           additionalProperties: false,
           properties: {
-            roots: {
-              anyOf: [
-                { type: "null" },
-                {
-                  type: "array",
-                  minItems: 1,
-                  maxItems: MAX_PROJECTS_ROOTS,
-                  items: { type: "string", minLength: 1, maxLength: 1024 },
-                },
-              ],
+            browserEnabled: { type: "boolean" },
+            emulatorGpu: { type: "string", pattern: DEVICE_EMULATOR_GPU_PATTERN },
+            projectsRoots: {
+              type: "array",
+              maxItems: 100,
+              items: { type: "string", pattern: "\\S", maxLength: 1024 },
             },
           },
         },
@@ -625,40 +621,26 @@ export async function hostsRoute(app: FastifyInstance) {
     },
     async (request, reply) => {
       const { id } = request.params;
+      const { emulatorGpu } = request.body;
+      if (emulatorGpu !== undefined && !cleanEmulatorGpu(emulatorGpu)) {
+        return reply.badRequest("emulatorGpu is not a graphics mode");
+      }
       if (id === LOCAL_HOST_ID) {
-        return reply.badRequest(
-          "This machine's project roots are set in Settings → Projects & discovery",
-        );
+        // The folders are not checked here, as before: on this machine they say
+        // where to look for projects, and the person may use any (#4988).
+        writeHostSettings(app, id, request.body);
+        return hostSettingsState(app, id);
       }
       const pending = pendingHostReply(app, id, reply);
       if (pending) return pending;
+      const gate = await gateOperation(app, id, "host-settings");
+      if (!gate.ok && gate.code === "unsupported") return reply.code(501).send(gate);
       try {
-        return await getRemoteHostClient(app, id).config.setProjectsRoots(request.body.roots);
+        const refused = await changeHostSettings(app, id, request.body);
+        return { ...hostSettingsState(app, id), refused };
       } catch (err) {
-        if (err instanceof HostRequestError) {
-          if (err.statusCode === 404) {
-            return reply.code(501).send({
-              statusCode: 501,
-              error: "Not Implemented",
-              message: "This host's Mullion is too old to change its project roots — upgrade it",
-            });
-          }
-          if (err.statusCode === 422) {
-            try {
-              const refusal = JSON.parse(err.body) as { status?: unknown; error?: unknown };
-              if (typeof refusal.error === "string") {
-                return refusal.status === 409
-                  ? reply.conflict(refusal.error)
-                  : reply.badRequest(refusal.error);
-              }
-            } catch {
-              // fall through to the generic forwarding below
-            }
-          }
-          return forwardHostRequestError(reply, err);
-        }
-        app.log.warn({ hostId: id, err }, "host unreachable, project roots not changed");
-        return replyHostUnreachable(reply, id, err, "changing the project roots");
+        if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
+        return replyHostUnreachable(reply, id, err, "changing the host's settings");
       }
     },
   );

@@ -73,12 +73,8 @@ export function expandHome(p: string): string {
 }
 
 /** Parse a comma-separated PROJECTS_ROOTS-style env value into expanded,
- * trimmed, non-empty directory paths. Shared by the primary's own
- * PROJECTS_ROOTS fallback (routes/projects.ts's resolveProjectRoots, used
- * when Settings -> Projects & discovery hasn't been customized) and an
- * "agent" role's discovery endpoint (routes/internal.ts, issue #26), which
- * has no DB/Settings at all and so always resolves its roots straight from
- * its own env var. `expandHome` here always resolves against *this host's*
+ * trimmed, non-empty directory paths: the starting value of a host's project
+ * folders (services/host-settings.ts). `expandHome` here always resolves against *this host's*
  * home dir — the one the roots actually live on. */
 export function parseProjectsRootsEnv(raw: string): string[] {
   return raw

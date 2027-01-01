@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useDashboardStore } from "../../store/index.js";
+import { saveLocalHostSettings, useLocalHostSettings } from "../../hooks/useLocalHostSettings.js";
 import { api, RateLimitedError } from "../../api/index.js";
 import type { DetectCheckoutsResult, ServerInfo } from "../../api/index.js";
 import { CloseIcon, FolderIcon, PlusIcon, RefreshIcon } from "../../ui/icons.js";
@@ -87,19 +88,19 @@ export function ProjectsSection() {
     }
   };
 
-  const roots = settings.projectRoots;
+  const roots = useLocalHostSettings()?.projectsRoots ?? [];
   const [addingRoot, setAddingRoot] = useState(false);
   const [newRootPath, setNewRootPath] = useState("");
 
   const commitAddRoot = () => {
     const path = newRootPath.trim();
-    if (path) updateSettings({ projectRoots: [...roots, path] });
+    if (path) saveLocalHostSettings({ projectsRoots: [...roots, path] });
     setNewRootPath("");
     setAddingRoot(false);
   };
 
   const removeRoot = (path: string) => {
-    updateSettings({ projectRoots: roots.filter((r) => r !== path) });
+    saveLocalHostSettings({ projectsRoots: roots.filter((r) => r !== path) });
   };
 
   const readable = settings.externalReadRoots;
@@ -153,7 +154,7 @@ export function ProjectsSection() {
         ))}
         {roots.length === 0 && (
           <div style={{ fontSize: "0.75rem", color: "var(--dim)", padding: "4px 2px" }}>
-            No roots configured. Using the server's default roots ({info?.projectsRoots || "none"}).
+            No roots configured.
           </div>
         )}
       </StyledList>

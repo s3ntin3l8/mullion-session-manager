@@ -45,7 +45,6 @@ export const SETTING_RULES = {
   "sessions.maxChildSessionsPerParent": { min: 1, max: 50 },
   "sessions.fanOutQuotaWarnPercent": { min: 0, max: 100 },
   "hosts.staleAfterDays": { min: 0, max: 36500, integer: true },
-  "browser.enabled": { values: ["inherit", "on", "off"] },
   "server.logLevel": { values: LOG_LEVELS },
   "taskMaster.pacing.maxLoadPerCore": { min: 0.1, max: 100 },
   "taskMaster.pacing.quotaSlowdownPercent": { min: 1, max: 100 },

@@ -14,7 +14,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync } 
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
-import { effectiveProjectsRoots } from "./agent-projects-roots.js";
+import { effectiveProjectsRoots } from "./host-settings.js";
 import {
   cloneTempPid,
   isCloneBusy,

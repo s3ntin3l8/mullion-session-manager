@@ -54,15 +54,10 @@ export const useDashboardStore = create<DashboardState>()((...a) => ({
 }));
 
 // --- Public re-exports -----------------------------------------------
-// The exact same 11 names store.ts exported before the split (verified via
+// The names store.ts exported before the split (verified via
 // `grep -c '^export'` against the pre-split file) — every external
 // `from "./store/index.js"` import site keeps resolving the same symbols.
-export {
-  LIVE_REFRESH_INTERVAL_MS,
-  SIDEBAR_MIN_WIDTH,
-  SIDEBAR_MAX_WIDTH,
-  FALLBACK_RUNTIME_ENV,
-} from "./constants.js";
+export { LIVE_REFRESH_INTERVAL_MS, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from "./constants.js";
 export { eventKey } from "./helpers.js";
 export type { ResolvedTheme, ViewMode, TerminalPrefs, SplitRequest } from "./types.js";
 export { clearTaskMasterEnvCacheForTests };

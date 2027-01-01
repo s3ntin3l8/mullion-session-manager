@@ -46,7 +46,6 @@ const NUMBERS: [string, number, number, number[]][] = [
 // [setting, accepted values], the default first; anything else gives it.
 const CHOICES: [string, string[]][] = [
   ["layoutMode", ["auto", "phone", "tablet", "desktop"]],
-  ["browser.enabled", ["inherit", "on", "off"]],
   ["server.logLevel", ["info", "fatal", "error", "warn", "debug", "trace"]],
   ["taskMaster.enabled", ["off", "on"]],
   ["taskMaster.skipPermissions", ["off", "on"]],

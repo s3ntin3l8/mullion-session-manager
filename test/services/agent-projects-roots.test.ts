@@ -10,14 +10,12 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { FastifyInstance } from "fastify";
 import {
   MAX_PROJECTS_ROOTS,
   readProjectsRootsOverride,
   resolveAgentProjectsRootsPath,
-  resolveEffectiveProjectsRoots,
+  saveHostSettings,
   validateProjectsRoots,
-  writeProjectsRootsOverride,
 } from "../../src/services/agent-projects-roots.js";
 
 // Issue #1951 follow-up — an agent's editable project roots. The state file and
@@ -28,11 +26,6 @@ import {
 const originalHome = process.env.HOME;
 let sandbox: string;
 let home: string;
-
-const app = (env: string, locked = false) =>
-  ({
-    config: { PROJECTS_ROOTS: env, PROJECTS_ROOTS_LOCKED: locked },
-  }) as unknown as FastifyInstance;
 
 const mkdir = (...parts: string[]) => {
   const dir = path.join(sandbox, ...parts);
@@ -45,7 +38,7 @@ beforeEach(() => {
   home = mkdir("home", "me");
   process.env.HOME = home;
   // A write to a fresh path must not be served from a previous test's cache.
-  writeProjectsRootsOverride(null);
+  saveHostSettings({ roots: null });
 });
 
 afterEach(() => {
@@ -175,16 +168,16 @@ describe("the saved override", () => {
   it("is absent until saved, then round-trips, then can be removed", () => {
     expect(readProjectsRootsOverride()).toBeNull();
     const a = mkdir("work", "a");
-    writeProjectsRootsOverride([a]);
+    saveHostSettings({ roots: [a] });
     expect(existsSync(resolveAgentProjectsRootsPath())).toBe(true);
     expect(readProjectsRootsOverride()).toEqual([a]);
-    writeProjectsRootsOverride(null);
+    saveHostSettings({ roots: null });
     expect(readProjectsRootsOverride()).toBeNull();
     expect(existsSync(resolveAgentProjectsRootsPath())).toBe(false);
   });
 
   it("removing an override that was never saved is not an error", () => {
-    expect(() => writeProjectsRootsOverride(null)).not.toThrow();
+    expect(() => saveHostSettings({ roots: null })).not.toThrow();
   });
 
   it("treats a corrupt or wrongly-shaped file as no override, never as an empty list", () => {
@@ -225,7 +218,7 @@ describe("the saved override", () => {
     // file's mtime never moves to trigger a re-check - so the verdict must not
     // be remembered.
     const a = mkdir("work", "a");
-    writeProjectsRootsOverride([a]);
+    saveHostSettings({ roots: [a] });
     expect(readProjectsRootsOverride()).toEqual([a]);
     // Same file content and mtime, but the directory is gone ...
     const file = resolveAgentProjectsRootsPath();
@@ -243,43 +236,9 @@ describe("the saved override", () => {
   it("serves a repeated read from the mtime cache but notices an edit", () => {
     const a = mkdir("work", "a");
     const b = mkdir("work", "b");
-    writeProjectsRootsOverride([a]);
+    saveHostSettings({ roots: [a] });
     expect(readProjectsRootsOverride()).toEqual([a]);
-    writeProjectsRootsOverride([b]);
+    saveHostSettings({ roots: [b] });
     expect(readProjectsRootsOverride()).toEqual([b]);
-  });
-});
-
-describe("resolveEffectiveProjectsRoots", () => {
-  it("uses the env value when there is no override", () => {
-    expect(resolveEffectiveProjectsRoots(app("/srv/a, /srv/b"))).toEqual({
-      roots: ["/srv/a", "/srv/b"],
-      source: "env",
-      overrideIgnored: false,
-    });
-  });
-
-  it("prefers a saved override", () => {
-    const a = mkdir("work", "a");
-    writeProjectsRootsOverride([a]);
-    expect(resolveEffectiveProjectsRoots(app("/srv/a"))).toEqual({
-      roots: [a],
-      source: "override",
-      overrideIgnored: false,
-    });
-  });
-
-  it("ignores a saved override when the host's operator pinned the roots, and says so", () => {
-    const a = mkdir("work", "a");
-    writeProjectsRootsOverride([a]);
-    expect(resolveEffectiveProjectsRoots(app("/srv/a", true))).toEqual({
-      roots: ["/srv/a"],
-      source: "env",
-      overrideIgnored: true,
-    });
-  });
-
-  it("does not report an ignored override when there is none", () => {
-    expect(resolveEffectiveProjectsRoots(app("/srv/a", true)).overrideIgnored).toBe(false);
   });
 });

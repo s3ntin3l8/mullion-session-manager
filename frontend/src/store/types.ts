@@ -13,6 +13,7 @@ import type {
   ScaffoldConflict,
   ScaffoldGenerateJob,
 } from "../api/projects.js";
+import type { HostSettingsState, HostValues } from "../../../src/shared/types.js";
 import type { HostEditableRole } from "../../../src/shared/constants.js";
 import type {
   AppSettings,
@@ -756,6 +757,8 @@ export interface HostsSlice {
   // responsible for catching that and offering the cascade retry, matching
   // the design of the underlying DELETE /api/hosts/:id endpoint.
   deleteHost: (id: string, opts?: { cascade?: boolean }) => Promise<void>;
+  /** Issue #4988 — shown at once; rejects, and reloads, when it was not saved. */
+  updateHostSettings: (id: string, change: HostValues) => Promise<HostSettingsState>;
   pingHost: (id: string) => Promise<boolean>;
 }
 

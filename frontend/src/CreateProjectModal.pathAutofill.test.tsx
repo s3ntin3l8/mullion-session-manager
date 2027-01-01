@@ -60,7 +60,7 @@ beforeEach(() => {
 });
 
 // Issue #2901 — the modal opens with the base project folder prefilled (the
-// user's `projectRoots[0]`), and the Display name fills the path in from it,
+// user's first project folder), and the Display name fills the path in from it,
 // so nobody has to retype "/home/you/projects/<name>" by hand.
 //
 // These live in their own file: CreateProjectModal.test.tsx is at its size

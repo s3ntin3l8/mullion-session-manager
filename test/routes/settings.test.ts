@@ -165,9 +165,9 @@ describe("settings route", () => {
   it("replaces arrays outright rather than merging element-wise", async () => {
     const app = await buildApp();
 
-    await patchSettings(app, { projectRoots: ["~/work", "~/fun"] });
-    const cleared = await patchSettings(app, { projectRoots: [] });
-    expect(cleared.json().projectRoots).toEqual([]);
+    await patchSettings(app, { externalReadRoots: ["~/work", "~/fun"] });
+    const cleared = await patchSettings(app, { externalReadRoots: [] });
+    expect(cleared.json().externalReadRoots).toEqual([]);
 
     await app.close();
   });

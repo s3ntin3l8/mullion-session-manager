@@ -13,6 +13,9 @@ import {
   type AgentProtocolInfo,
   type HostProtocolStatus,
 } from "../shared/agent-protocol.js";
+import { syncHostSettings } from "./host-settings-sync.js";
+import type { HostSettingsState } from "../shared/types.js";
+import type { AgentConfig } from "./remote-host-client-types.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
 import { resolveHostTransport } from "./agent-channel-tunnel.js";
 import { hosts } from "../db/schema.js";
@@ -46,6 +49,10 @@ export interface HostAgentEntry {
   updateStatus?: UpdateStatus | null;
   /** The host's `PROJECTS_ROOTS` (where a managed clone goes); absent/null when unknown. */
   projectsRoots?: string[] | null;
+  /** The configuration the host last reported, and the stored settings it
+   * refused then (#4988). */
+  config?: AgentConfig;
+  settingsRefused?: HostSettingsState["refused"];
   /** The negotiated protocol (issue #2248); absent/null when not read yet. */
   protocol?: HostProtocol | null;
   /**
@@ -166,7 +173,17 @@ export class HostAgentTracker {
    */
   patch(
     hostId: string,
-    fields: Partial<Pick<HostAgentEntry, "capabilities" | "mullionVersion" | "updateStatus">>,
+    fields: Partial<
+      Pick<
+        HostAgentEntry,
+        | "capabilities"
+        | "mullionVersion"
+        | "updateStatus"
+        | "projectsRoots"
+        | "config"
+        | "settingsRefused"
+      >
+    >,
   ): void {
     const entry = this.entries.get(hostId);
     if (entry) this.entries.set(hostId, { ...entry, ...fields });
@@ -320,8 +337,9 @@ async function readRemoteHostAgents(
   // A failed read keeps the last known version: the Hosts row goes on showing it.
   let mullionVersion: string | null = tracker.get(hostId)?.mullionVersion ?? null;
   let projectsRoots: string[] | null = tracker.get(hostId)?.projectsRoots ?? null;
+  let config: AgentConfig | undefined;
   try {
-    const config = await client.config.read();
+    config = await client.config.read();
     mullionVersion = config.version ?? null;
     if (Array.isArray(config.projectsRoots)) projectsRoots = config.projectsRoots;
   } catch {
@@ -376,9 +394,16 @@ async function readRemoteHostAgents(
     mullionVersion,
     updateStatus,
     projectsRoots,
+    config: config ?? tracker.get(hostId)?.config,
+    settingsRefused: tracker.get(hostId)?.settingsRefused,
     protocol,
     protocolStale,
   });
+  // Every connect reads the host's status, so a host that was offline, updated
+  // or approved meanwhile gets its stored settings here.
+  if (!protocolStale && requireOperation(app, hostId, "host-settings").ok) {
+    void syncHostSettings(app, hostId, config);
+  }
 }
 
 const forcedReads = new WeakMap<HostAgentTracker, (hostId: string) => Promise<void>>();

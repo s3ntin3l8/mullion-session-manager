@@ -3,7 +3,12 @@
 // frontend/src/api.ts (PR 22 of the refactoring roadmap).
 import { request } from "./client.js";
 import type { HostEditableRole } from "../../../src/shared/constants.js";
-import type { CliAction, CliJobStatus } from "../../../src/shared/types.js";
+import type {
+  CliAction,
+  CliJobStatus,
+  HostSettingsState,
+  HostValues,
+} from "../../../src/shared/types.js";
 import type { DetectCheckoutsResult, Host, HostConfig, HostUpdateRun } from "./types.js";
 
 export const hostsApi = {
@@ -110,12 +115,12 @@ export const hostsApi = {
 
   getHostConfig: (id: string) => request<HostConfig>(`/api/hosts/${encodeURIComponent(id)}/config`),
 
-  // Issue #1951 follow-up — save (or, with null, remove) a remote host's
-  // project-roots override; resolves to the host's fresh config.
-  setHostProjectsRoots: (id: string, roots: string[] | null) =>
-    request<HostConfig>(`/api/hosts/${encodeURIComponent(id)}/config/projects-roots`, {
+  // Issue #4988 — changes only the given values. `refused` names what the host
+  // did not take, `pending` that it gets the change when it connects.
+  setHostSettings: (id: string, change: HostValues) =>
+    request<HostSettingsState>(`/api/hosts/${encodeURIComponent(id)}/settings`, {
       method: "PUT",
-      body: JSON.stringify({ roots }),
+      body: JSON.stringify(change),
     }),
 
   // Issue #647 / roadmap 7.8.

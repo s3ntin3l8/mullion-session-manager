@@ -50,7 +50,7 @@ import {
 } from "../services/agent-bundle-state.js";
 import { uninstallBundleContent, runBundleSyncExclusive } from "../services/bundle-sync.js";
 import { execSetupRecipe, readLocalSetupLog } from "../services/setup-recipe.js";
-import { effectiveProjectsRoots } from "../services/agent-projects-roots.js";
+import { effectiveProjectsRoots } from "../services/host-settings.js";
 import {
   gitWorktreeCreateSchema,
   gitWorktreeRemoveSchema,

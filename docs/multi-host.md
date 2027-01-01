@@ -2328,15 +2328,47 @@ look like a broken one. It returns to the live state on its own — the
 session list is refreshed every few seconds, so the first refresh after the
 host wakes brings the real status back.
 
+## Settings the primary stores for a host
+
+Three settings differ per host: the browser switch, the emulator graphics mode
+and the project roots. The primary stores them with the host (`hosts.settings`),
+also for this machine.
+
+- **Taken over once.** An agent host starts on its own `BROWSER_ENABLED`,
+  `DEVICE_EMULATOR_GPU` and `PROJECTS_ROOTS`. When it connects, the primary
+  stores the value the host uses for each setting it has nothing stored for. A
+  roots list saved from the dialog earlier is taken over as it is. From then on
+  the stored value counts, and changing the variable on the host has no effect.
+- **Sent on connect and on change**, in one request (`PUT
+/internal/host-settings`), and only what the host does not have yet. A change
+  for an offline host is stored and sent when it connects; until then the host
+  is listed with `hostSettings.pending`. The agent keeps the values in
+  `~/.mullion/agent-projects-roots.json`, so it uses them after a restart
+  without the primary too.
+- **When it applies:** roots on the next request, the graphics mode at the next
+  emulator start, the browser switch when the host's Mullion restarts
+  (`restartNeeded`). Mullion does not restart the host for it.
+- **The host decides.** It checks each value itself and answers for each one. A
+  value it refuses is not used: the host keeps what it had.
+- A host that waits for approval, or whose identity was revoked, is neither read
+  nor sent anything.
+- **An older agent** keeps its own values (`needsUpdate`) until it is updated,
+  and an older primary still changes the roots of a newer agent through `PUT
+/internal/projects-roots`.
+
+`GET /api/hosts` lists the values and these states per host as `hostSettings`.
+`PUT /api/hosts/:id/settings` changes them; it takes a signed-in person, not a
+session's token.
+
 ## Changing an agent's project roots
 
 An agent's **project roots** (`PROJECTS_ROOTS`) are the folders it scans for
 projects **and the containment barrier for its file and git routes**: a path
 outside them is refused (`… must be within this agent's PROJECTS_ROOTS`). They
-come from the agent's own `.env`, and can be changed from the primary without
+start as the agent's own `.env` value, and can be changed from the primary without
 logging in to the host: **Settings → Hosts → the host's Settings → Details → Projects
 roots → Edit roots** (add/remove directories, **Save roots**; **Reset to
-default** goes back to the `.env` value).
+default** goes back to the value in the host's `.env` now).
 
 - It takes effect on the **next request** — the agent re-reads its roots every
   time — with no restart. Projects that fall outside the new roots stop being
@@ -2350,6 +2382,8 @@ default** goes back to the `.env` value).
   `MULLION_HOME`, the sessions directory and the database file are refused as a
   root whether the root contains them or sits inside them. At most 16, never
   empty.
+  The list in the host's own `.env` is the operator's and is not checked; sending
+  exactly that list back means "use your own value" and saves nothing.
 - It is stored as a small override file on the agent
   (`~/.mullion/agent-projects-roots.json`), **not** by rewriting its `.env`
   (which holds the agent token). A missing or unreadable file means "no
@@ -2359,7 +2393,8 @@ default** goes back to the `.env` value).
   that is not mounted right now) falls back to the `.env` roots and applies
   again by itself once the path is back.
 - **The host's operator can forbid it:** set `PROJECTS_ROOTS_LOCKED=true` in
-  the agent's environment and the primary cannot set the roots at all (the
+  the agent's environment and the primary cannot set the roots at all, nor does
+  it take them over (the
   dialog says so, and a previously saved override is ignored). A stale override
   saved before the pin is reported by the dialog, which offers **Reset to
   default** to clear it — clearing is allowed because it only moves toward the

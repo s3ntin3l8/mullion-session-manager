@@ -116,7 +116,7 @@ export const schema = {
     },
     // Pins an AGENT's PROJECTS_ROOTS: when true, the roots can only come from
     // the env value above and the primary's Settings → Hosts → config dialog
-    // cannot override them (PUT /internal/projects-roots answers 409, and a
+    // cannot override them (PUT /internal/host-settings refuses them, and a
     // previously saved override is ignored). Enforced on the agent itself, not
     // in the UI — PROJECTS_ROOTS is the containment barrier for the file and
     // git routes, and the host's own operator decides whether the primary may
@@ -836,9 +836,8 @@ export const schema = {
     // login shell: the emulator inherits the service process environment via
     // systemd-run --user --scope. See docs/device-panel.md. Common values: auto,
     // host, swiftshader_indirect, swangle_indirect, guest.
-    // Deliberately not an enum: newer emulators add modes. Settings → Devices
-    // can override this for the next emulator start (settings.devices.emulatorGpu);
-    // changing this env var still needs a restart to become the new default.
+    // Deliberately not an enum: newer emulators add modes. Only the starting
+    // value: what the primary stores for the host counts (#4988).
     DEVICE_EMULATOR_GPU: {
       type: "string",
       default: DEFAULT_DEVICE_EMULATOR_GPU,

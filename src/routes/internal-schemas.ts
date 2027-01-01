@@ -461,6 +461,16 @@ export const projectsRootsSchema = {
   },
 } as const;
 
+// Untyped: applyHostSettings checks each value, and one bad value must not stop
+// the others.
+export const hostSettingsSchema = {
+  body: {
+    type: "object",
+    additionalProperties: false,
+    properties: { browserEnabled: {}, emulatorGpu: {}, projectsRoots: {} },
+  },
+} as const;
+
 // Issue #1951 — `sessions.prompt` / `sessions.wait_for_output` for a child on
 // this host, proxied by the primary. The text bound is a character count (the
 // primary has already enforced MAX_PROMPT_BYTES in bytes, which is never

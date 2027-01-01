@@ -1,4 +1,5 @@
 import { useBusyAction } from "./hooks/useBusyAction.js";
+import { useLocalHostSettings } from "./hooks/useLocalHostSettings.js";
 import {
   useCallback,
   useEffect,
@@ -164,7 +165,6 @@ export function Sidebar({
     hideEndedSessions,
     showTaskSessions,
     settings,
-    settingsLoaded,
     projectsLoaded,
     projectsError,
     activeWorkspaceId,
@@ -177,7 +177,6 @@ export function Sidebar({
       hideEndedSessions: s.hideEndedSessions,
       showTaskSessions: s.showTaskSessions,
       settings: s.settings,
-      settingsLoaded: s.settingsLoaded,
       // The three states an empty project list can be in — still loading,
       // loaded-and-empty, and failed. Without these, "Welcome to Mullion"
       // covered all three, so a failed fetch looked like a fresh install
@@ -187,6 +186,7 @@ export function Sidebar({
       activeWorkspaceId: s.activeWorkspaceId,
     })),
   );
+  const projectRoot = useLocalHostSettings()?.projectsRoots?.[0];
   const [addProjectOpen, setAddProjectOpen] = useState(false);
   // Lifted here (rather than owned entirely inside DiscoverProjects) so the
   // "Welcome to Mullion" empty state's "Scan for repos" button can force it
@@ -880,7 +880,7 @@ export function Sidebar({
         <Presence when={addProjectOpen}>
           <CreateProjectModal
             hosts={hosts}
-            initialPath={settingsLoaded ? (settings.projectRoots[0] ?? "") : ""}
+            initialPath={projectRoot ?? ""}
             onClose={() => {
               setAddProjectOpen(false);
               // Phase 4 (Gap F) — only surface the offer once the modal

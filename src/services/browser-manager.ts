@@ -269,7 +269,7 @@ export function sanitizeDownloadFilename(name: string): string {
 }
 
 const BROWSER_DISABLED_MESSAGE =
-  "Browser feature is disabled — turn it on in Settings → Browser (or set BROWSER_ENABLED=true), then restart the Mullion server.";
+  "Browser feature is disabled — turn it on in Settings → Browser, then restart the Mullion server.";
 
 // Listeners live beside the entry, not on it, so ManagedBrowser stays a plain
 // data shape that tests can construct.

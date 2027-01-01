@@ -1397,7 +1397,6 @@ export interface ServerInfo {
   dbPath: string;
   uptimeSeconds: number;
   rateLimit: { max: number; window: string };
-  projectsRoots: string;
   crsConfigDir: string;
   // Issue #28 — whether the subdomain preview proxy is configured at all
   // (PREVIEW_BASE_HOST set server-side), and if so the base host a browser
@@ -1416,17 +1415,6 @@ export interface ServerInfo {
   taskMasterEnabled: boolean;
   // The label a task issue needs (MULLION_TASK_LABEL).
   taskMasterEnv: { issueLabel: string };
-  // Env defaults for the settings below that override them at runtime
-  // (src/services/runtime-config.ts), shown as "Server default: N".
-  runtimeEnv: {
-    browserEnabled: boolean;
-    deviceEmulatorGpu: string;
-  };
-  // What this process booted with for the restart-required settings; a saved
-  // value that differs takes effect after a restart.
-  running: {
-    browserEnabled: boolean;
-  };
   // Host-level feature gates, set by the server administrator.
   features: {
     browser: boolean;
@@ -1872,7 +1860,7 @@ export { LOG_LEVELS, type LogLevel } from "../../../src/shared/constants.js";
 // A recursive partial — every level of AppSettings is independently
 // patchable (e.g. `{ terminal: { fontSize: 18 } }` without also sending
 // `terminal.cursorStyle`), matching the backend's deep-merge PATCH. Arrays
-// (projectRoots) are a leaf, not recursed into — the backend replaces them
+// (externalReadRoots) are a leaf, not recursed into — the backend replaces them
 // outright rather than merging element-wise.
 type DeepPartial<T> =
   T extends Array<unknown> ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;

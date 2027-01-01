@@ -1,6 +1,5 @@
 import type { FastifyInstance } from "fastify";
 import { localDeviceKinds, localDevicePlatforms } from "../services/device-kinds.js";
-import { runtimeEnvDefaults } from "../services/runtime-config.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 
 // The running version lives in a service: two services need it (host-agents.ts
@@ -65,12 +64,7 @@ export async function serverInfoRoute(app: FastifyInstance) {
         max: app.config.RATE_LIMIT_MAX,
         window: app.config.RATE_LIMIT_WINDOW,
       },
-      // Read-only display for Settings -> Server info (deploy-time env
-      // default — the *editable* runtime list lives in settings.projectRoots
-      // via GET /api/settings, see src/routes/projects.ts's
-      // resolveProjectRoots). Neither of these is secret, just local
-      // filesystem paths this server was configured with.
-      projectsRoots: app.config.PROJECTS_ROOTS,
+      // Not secret, just a local filesystem path this server was configured with.
       crsConfigDir: app.config.CRS_CONFIG_DIR,
       // Issue #28 — the frontend builds a preview pane's iframe src from
       // this ("preview-<slug>.<previewBaseHost>") and uses previewsEnabled
@@ -93,15 +87,7 @@ export async function serverInfoRoute(app: FastifyInstance) {
       taskMasterEnabled: resolveTaskMasterConfig(app).enabled,
       // The label a task issue needs, for the prompts the dashboard seeds.
       taskMasterEnv: { issueLabel: app.config.MULLION_TASK_LABEL },
-      // Env defaults for the settings the UI can override at runtime (see
-      // services/runtime-config.ts), shown as "Server default: N".
-      runtimeEnv: runtimeEnvDefaults(app),
       // Host-level feature gates. Read-only: they wire plugins at boot.
-      // What this process booted with for the restart-required settings, so
-      // the UI can flag a saved value that differs.
-      running: {
-        browserEnabled: app.browserEnabled,
-      },
       features: {
         browser: app.browserEnabled,
         // The EFFECTIVE device-panel gate, not the raw flag: on a platform

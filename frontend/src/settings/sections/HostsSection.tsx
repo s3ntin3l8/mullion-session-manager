@@ -8,13 +8,19 @@ import { isHostUpdateRunFinished } from "../hostUpdateRunState.js";
 import { deriveHostStatus, type PingState } from "../../hostStatus.js";
 import { usePolling } from "../../hooks/usePolling.js";
 import { PlusIcon } from "../../ui/icons.js";
-import { GroupHeading, SecondaryButton, StyledList } from "../../ui/primitives.js";
+import {
+  GroupHeading,
+  NumberField,
+  Row,
+  SecondaryButton,
+  StyledList,
+} from "../../ui/primitives.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 import { BridgesSection } from "./BridgesSection.js";
 import { HostRow } from "./HostRow.js";
 import { HostPairingDialog, HostPairings } from "./HostPairings.js";
 import { AutomationTokensSection } from "./AutomationTokensSection.js";
-import { HostStaleAfterSetting } from "../RuntimeSettings.js";
+import { clampSetting, settingRange } from "../../../../src/shared/settings-rules.js";
 import { HostAddressSettings } from "../HostAddressSettings.js";
 import { Presence } from "../../ui/Presence.js";
 
@@ -35,6 +41,30 @@ const isUpdating = ({ update }: Host) =>
   !!update &&
   ((!!update.run && !isHostUpdateRunFinished(update.run)) ||
     HOST_UPDATE_IN_FLIGHT_PHASES.has(update.status.phase));
+
+function HostStaleAfterSetting() {
+  const { settings, updateSettings } = useDashboardStore();
+  const [draft, setDraft] = useState<number | null>(null);
+  return (
+    <Row
+      label="Flag offline hosts after"
+      desc="Offer to remove hosts not seen for this many days. 0 never flags hosts; nothing is removed automatically."
+    >
+      <NumberField
+        value={draft ?? settings.hosts.staleAfterDays}
+        {...settingRange("hosts.staleAfterDays")}
+        suffix="days"
+        onChange={setDraft}
+        onCommit={(value) => {
+          setDraft(null);
+          updateSettings({
+            hosts: { staleAfterDays: clampSetting("hosts.staleAfterDays", Math.trunc(value)) },
+          });
+        }}
+      />
+    </Row>
+  );
+}
 
 export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () => void }) {
   const { hosts, refreshHosts, updateHost, deleteHost, pingHost } = useDashboardStore();

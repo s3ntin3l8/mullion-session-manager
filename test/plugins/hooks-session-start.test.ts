@@ -14,6 +14,7 @@ import {
 import { buildAgentGuideBlock, sessionAgentGuidePath } from "../../src/services/agent-guide.js";
 import { sessionBriefingPath } from "../../src/services/project-briefing.js";
 import { sessionWorkflowConventionsPath } from "../../src/services/workflow-conventions.js";
+import { forgetHostSettings } from "../helpers/stored-settings.js";
 
 // The `session_start` reply (#271): the context a starting agent session is
 // handed — the agent guide pointer, the pinned project briefing, the workflow
@@ -132,6 +133,7 @@ describe("hooksPlugin (issue #172)", () => {
 
     it("adds the browser routing line only when BROWSER_ENABLED is on", async () => {
       process.env.BROWSER_ENABLED = "true";
+      forgetHostSettings();
       try {
         const { socket, reply } = await sessionStart();
         // Pins that hooks.ts forwards the flag: with it unset the expected
@@ -141,6 +143,7 @@ describe("hooksPlugin (issue #172)", () => {
         socket.destroy();
       } finally {
         delete process.env.BROWSER_ENABLED;
+        forgetHostSettings();
       }
     });
 

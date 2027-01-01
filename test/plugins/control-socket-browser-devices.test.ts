@@ -13,6 +13,7 @@ import {
   ask,
   SCOPE_REFUSED,
 } from "../helpers/control-socket.js";
+import { forgetHostSettings } from "../helpers/stored-settings.js";
 
 const ptyMock = createControlSocketPtyMock();
 vi.mock("../../src/services/hook-adapters/codex-trust.js", () => ({
@@ -45,6 +46,7 @@ describe("browser and device ops (Phase 4, #189)", () => {
   describe("browser ops (Phase 4, #189)", () => {
     beforeEach(() => {
       process.env.BROWSER_ENABLED = "true";
+      forgetHostSettings();
     });
     afterEach(() => {
       delete process.env.BROWSER_ENABLED;
@@ -107,6 +109,7 @@ describe("browser and device ops (Phase 4, #189)", () => {
 
     it("browser.action 400s when BROWSER_ENABLED is false", async () => {
       delete process.env.BROWSER_ENABLED;
+      forgetHostSettings();
       await start();
       const { sessionId } = await createRealSession(app, ptyMock);
       const socket = await fullScopeSocket(app);

@@ -1,5 +1,3 @@
-import type { ServerInfo } from "../api/index.js";
-
 // How often the live-refresh loop re-fetches sessions so status badges
 // (activity/attention/exited) reflect the backend without waiting on a
 // mutation. Paused while the tab is hidden (visibilitychange) — no point
@@ -43,13 +41,6 @@ export const RIGHT_SIDEBAR_MIN_WIDTH = 260;
 export const RIGHT_SIDEBAR_MAX_WIDTH = 560;
 export const RIGHT_SIDEBAR_DEFAULT_WIDTH = 340;
 export const DEFAULT_RIGHT_SIDEBAR_VIEW = "git";
-
-// Shown until GET /api/server-info has answered; must match src/plugins/env.ts's
-// defaults.
-export const FALLBACK_RUNTIME_ENV: ServerInfo["runtimeEnv"] = {
-  browserEnabled: false,
-  deviceEmulatorGpu: "swiftshader_indirect",
-};
 
 // How long to wait after the last updateSettings() call before firing the
 // PATCH — long enough that a slider/number-field drag collapses into one

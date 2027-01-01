@@ -4,9 +4,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CreateProjectModal } from "./CreateProjectModal.js";
 import { useDashboardStore } from "./store/index.js";
-import { DEFAULT_SETTINGS } from "./api/index.js";
 import { api } from "./api/index.js";
-import { makeHost } from "./test/fixtures.js";
+import { makeHost, makeLocalHost } from "./test/fixtures.js";
 import type * as ApiModule from "./api/index.js";
 import { pickDropdownOption } from "./test/dropdown.js";
 
@@ -71,8 +70,8 @@ describe("CreateProjectModal folder picker", () => {
     { roots: ["/configured"], expected: "/configured" },
     { roots: [], expected: "~" },
   ])("falls back to $expected when the path field is empty", async ({ roots, expected }) => {
-    const previous = useDashboardStore.getState().settings;
-    useDashboardStore.setState({ settings: { ...DEFAULT_SETTINGS, projectRoots: roots } });
+    const previous = useDashboardStore.getState().hosts;
+    useDashboardStore.setState({ hosts: [makeLocalHost({ projectsRoots: roots })] });
     vi.mocked(api.listDirectories).mockResolvedValue({
       path: "/resolved",
       parent: "/",
@@ -86,7 +85,7 @@ describe("CreateProjectModal folder picker", () => {
       expect(api.listDirectories).toHaveBeenCalledWith(expected, { hidden: false });
       expect(await screen.findByText(/too large to show every entry/)).toBeVisible();
     } finally {
-      useDashboardStore.setState({ settings: previous });
+      useDashboardStore.setState({ hosts: previous });
     }
   });
 

@@ -14,8 +14,7 @@ import { createPhysicalIosEngine } from "../services/ios-device.js";
 import { devices } from "../db/schema.js";
 import type { DeviceKind } from "../services/device-drivers/types.js";
 import { resolveSessionsDirs } from "./pty.js";
-import { resolveDeviceEmulatorLaunch } from "../services/runtime-config.js";
-import { DEFAULT_SETTINGS, getStoredSettings } from "../services/settings.js";
+import { ownHostSettings } from "../services/host-settings.js";
 import {
   androidSdkNotFoundReason,
   applyAndroidSdkDetection,
@@ -169,12 +168,11 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
     videoMaxFps: app.config.DEVICE_VIDEO_MAX_FPS,
     videoBitRate: app.config.DEVICE_VIDEO_BIT_RATE,
     emulatorGpu: app.config.DEVICE_EMULATOR_GPU,
-    // Settings → Devices can override the env default. Read here, on every
+    // This host's stored mode, else the env value. Read here, on every
     // spawn, rather than once at boot: a GPU change should apply the
     // next time an emulator starts. DeviceManager still never touches app.db
     // itself — this callback is the same seam as onPortAssigned.
-    resolveEmulatorLaunch: () =>
-      resolveDeviceEmulatorLaunch(app.db ? getStoredSettings(app.db) : DEFAULT_SETTINGS, app),
+    resolveEmulatorLaunch: () => ({ gpu: ownHostSettings(app).emulatorGpu }),
     sessionsDir: sessionsDirs.current,
     // Issue #1770 — the ownership SET, so a device scope created before the
     // sessions dir moved is still this instance's own.
