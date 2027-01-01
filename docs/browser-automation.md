@@ -11,7 +11,7 @@ The browser pane is fully integrated into the tiled Dockview layout (`BrowserPan
 ## Architecture & Lifecycle
 
 - **Pooled Playwright Instance:** Browsers are managed by `BrowserManager` (`src/services/browser-manager.ts`). Mullion runs **one Chromium browser instance per execution target** — see below — rather than per session.
-- **On-Demand Launch:** Chromium launches headlessly on the host the first time a bound session is opened or an automation call is made. It is gated by the host's browser switch (Settings → Browser for this machine).
+- **On-Demand Launch:** Chromium launches headlessly on the host the first time a bound session is opened or an automation call is made. It is gated by the host's browser switch (Settings → Hosts for this machine).
 - **SSRF & Security Guards:** Headless Chromium is launched with `--no-sandbox` (for container compatibility) but is strictly restricted by `src/routes/browser.ts` to navigate **only** to `http://` or `https://` schemes. Direct filesystem (`file://`) or internal (`chrome://`) navigation is blocked to prevent local data exfiltration.
 
 ---
@@ -452,7 +452,7 @@ GET /ws/browser/:sessionId
 
 ## 5. Configuration and stream settings
 
-A switch per host (default off) gates the whole feature: Settings → Browser for
+A switch per host (default off) gates the whole feature: Settings → Hosts for
 this machine, with `BROWSER_ENABLED` as the
 [starting value](configuration.md#settings-stored-per-host). A change needs a
 restart. The pool size (4 open targets per

@@ -1,5 +1,6 @@
 import { useDashboardStore } from "../../store/index.js";
 import { Row, Segmented, Toggle } from "../../ui/primitives.js";
+import { SettingsGroup } from "../../ui/settingsForm.js";
 import { DOCK_UNAVAILABLE } from "../../lib/dockAvailability.js";
 import { useDockUnavailableReason } from "../../lib/useDockUnavailableReason.js";
 
@@ -13,7 +14,7 @@ export function DockSection() {
   const unavailable = useDockUnavailableReason();
   const reason = unavailable ? DOCK_UNAVAILABLE[unavailable].text : null;
   return (
-    <>
+    <SettingsGroup title="Previews">
       {reason && (
         <div className="settings-footer-note">
           {reason.charAt(0).toUpperCase() + reason.slice(1)}, so its Docker services and log panes
@@ -78,6 +79,6 @@ export function DockSection() {
           onChange={(v) => updateSettings({ dock: { autoAttachDockerLogs: v } })}
         />
       </Row>
-    </>
+    </SettingsGroup>
   );
 }

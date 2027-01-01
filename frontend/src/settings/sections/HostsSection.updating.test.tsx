@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 // Issue #4392 — a host row while its update runs: the step, the time it has
 // taken on that host, and the note about a slow install.
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { HostsSection } from "./HostsSection.js";
+import type { OpenPage } from "../ListPage.js";
 import { useDashboardStore } from "../../store/index.js";
 import type { HostUpdateStatus } from "../../api/index.js";
 import { makeHost } from "../../test/fixtures.js";
+
+function Hosts({ at }: { at?: string }) {
+  const [open, setOpen] = useState<OpenPage | null>(at ? { id: at, title: "" } : null);
+  return <HostsSection layout="columns" open={open} onOpen={setOpen} onOpenAgents={() => {}} />;
+}
 import { SLOW_INSTALL_HINT } from "../updatePhaseText.js";
 
 const info = (
@@ -50,7 +57,7 @@ describe("HostsSection — an update under way", () => {
     useDashboardStore.setState({
       hosts: [makeHost({ id: "h1", name: "win-pc", hasMachineIdentity: true, update })],
     });
-    render(<HostsSection />);
+    render(<Hosts />);
   };
 
   it.each<[number | undefined, string, boolean]>([

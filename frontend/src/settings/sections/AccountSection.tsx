@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../../api/index.js";
 import { useAuthStatus } from "../../authContext.js";
-import { Eyebrow, SecondaryButton } from "../../ui/primitives.js";
+import { SecondaryButton } from "../../ui/primitives.js";
 
 const METHOD_LABELS = {
   authentik: "Authentik gateway",
@@ -33,7 +33,6 @@ export function AccountSection() {
 
   return (
     <>
-      <Eyebrow title="Account" desc="Your identity, as reported by the sign-in provider." />
       {gatewayIdentityUnavailable && (
         <div className="settings-footer-note">Identity details are not available.</div>
       )}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SERVER_INFO_FIXTURE } from "../../test/serverInfoFixture.js";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import { useDashboardStore } from "../../store/index.js";
@@ -179,6 +179,10 @@ describe("Settings -> Integrations -> Import Browser Cookies", () => {
       if (url === "/api/server-info" && method === "GET") {
         return Promise.resolve(jsonResponse(200, SERVER_INFO_FIXTURE));
       }
+      // The page's other two groups ask for these.
+      if (url === "/api/projects/duplicates" || url === "/api/hosts") {
+        return new Promise<Response>(() => {});
+      }
       unexpectedCalls.push(`${method} ${url}`);
       return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
     });
@@ -194,14 +198,20 @@ describe("Settings -> Integrations -> Import Browser Cookies", () => {
     vi.unstubAllGlobals();
   });
 
+  /** The cookies sit behind their row on Projects & previews. */
+  const openCookies = () => {
+    render(<Settings onClose={vi.fn()} initialSection="projects" />);
+    fireEvent.click(screen.getByText("Browser cookies"));
+  };
+
   it("shows an empty state when nothing has been imported for the selected project", async () => {
-    render(<Settings onClose={vi.fn()} initialSection="browser" />);
+    openCookies();
     expect(await screen.findByText("No cookie profiles imported yet")).toBeInTheDocument();
   });
 
   it("imports a profile and lists it", async () => {
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="browser" />);
+    openCookies();
     await screen.findByText("No cookie profiles imported yet");
 
     await user.type(
@@ -221,7 +231,7 @@ describe("Settings -> Integrations -> Import Browser Cookies", () => {
 
   it("shows an inline error when the import fails, without adding a row", async () => {
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="browser" />);
+    openCookies();
     await screen.findByText("No cookie profiles imported yet");
 
     await user.type(
@@ -247,7 +257,7 @@ describe("Settings -> Integrations -> Import Browser Cookies", () => {
       },
     ]);
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="browser" />);
+    openCookies();
 
     expect(await screen.findByText("personal")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Delete" }));
@@ -273,7 +283,7 @@ describe("Settings -> Integrations -> Import Browser Cookies", () => {
       },
     ]);
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="browser" />);
+    openCookies();
 
     expect(await screen.findByText("personal")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Delete" }));
@@ -293,7 +303,7 @@ describe("Settings -> Integrations -> Import Browser Cookies", () => {
         importedAt: "2026-01-01T00:00:00.000Z",
       },
     ]);
-    render(<Settings onClose={vi.fn()} initialSection="browser" />);
+    openCookies();
     await screen.findByText("No cookie profiles imported yet");
 
     pickDropdownOption(getDropdownByLabel("project-a"), "project-b");

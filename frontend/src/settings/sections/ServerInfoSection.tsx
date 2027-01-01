@@ -8,7 +8,8 @@ import { describeError } from "../../lib/describeError.js";
 import { formatRelativeAge } from "../../relativeTime.js";
 import { choiceOptions } from "../../../../src/shared/settings-rules.js";
 import { useDashboardStore } from "../../store/index.js";
-import { Dropdown, Eyebrow, Row, SecondaryButton } from "../../ui/primitives.js";
+import { Dropdown, Row, SecondaryButton } from "../../ui/primitives.js";
+import { SettingsGroup, SettingsMore } from "../../ui/settingsForm.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { reloadAfterUpdate } from "../../postUpdateReload.js";
@@ -164,99 +165,108 @@ export function ServerInfoSection() {
 
   return (
     <>
-      <div className="settings-health-banner">
-        <span className="settings-health-dot" />
-        <span className="settings-health-label">Healthy</span>
-        <span className="settings-health-status">Server is responding</span>
-        <span className="settings-health-uptime">uptime {formatUptime(info.uptimeSeconds)}</span>
-      </div>
+      <SettingsGroup title="Mullion">
+        <UpdatesSubsection />
+        <LogLevelSetting />
+        <SettingsMore
+          label="Diagnostics"
+          desc={`Healthy, uptime ${formatUptime(info.uptimeSeconds)}`}
+        >
+          <div className="settings-health-banner">
+            <span className="settings-health-dot" />
+            <span className="settings-health-label">Healthy</span>
+            <span className="settings-health-status">Server is responding</span>
+            <span className="settings-health-uptime">
+              uptime {formatUptime(info.uptimeSeconds)}
+            </span>
+          </div>
 
-      <div className="settings-stat-grid">
-        {/* The stats probe is its own, smaller failure: the CPU and RAM
+          <div className="settings-stat-grid">
+            {/* The stats probe is its own, smaller failure: the CPU and RAM
             cards are simply missing, so the section says so in place
             rather than going blank. Spans the grid so the other cards
             (Version, Role, …) keep their own rows. */}
-        {statsError && (
-          <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 10 }}>
-            <ErrorText style={{ flex: 1 }}>{statsError}</ErrorText>
-            <SecondaryButton onClick={reloadStats}>Retry</SecondaryButton>
-          </div>
-        )}
-        {stats && (
-          <>
+            {statsError && (
+              <div style={{ gridColumn: "1 / -1", display: "flex", alignItems: "center", gap: 10 }}>
+                <ErrorText style={{ flex: 1 }}>{statsError}</ErrorText>
+                <SecondaryButton onClick={reloadStats}>Retry</SecondaryButton>
+              </div>
+            )}
+            {stats && (
+              <>
+                <div className="settings-stat-card">
+                  <div className="settings-stat-label">CPU</div>
+                  <div className="settings-stat-value">
+                    {stats.cpu.loadAverage1m.toFixed(2)} 1m load / {stats.cpu.logicalCores} logical
+                    cores
+                  </div>
+                </div>
+                <div className="settings-stat-card">
+                  <div className="settings-stat-label">RAM</div>
+                  <div className="settings-stat-value">
+                    {formatBytes(stats.memory.freeBytes)} free /{" "}
+                    {formatBytes(stats.memory.totalBytes)}
+                  </div>
+                </div>
+              </>
+            )}
             <div className="settings-stat-card">
-              <div className="settings-stat-label">CPU</div>
+              <div className="settings-stat-label">Version</div>
+              <div className="settings-stat-value">{info.version}</div>
+            </div>
+            <div className="settings-stat-card">
+              <div className="settings-stat-label">Role</div>
               <div className="settings-stat-value">
-                {stats.cpu.loadAverage1m.toFixed(2)} 1m load / {stats.cpu.logicalCores} logical
-                cores
+                {info.role === "primary" ? "Primary" : "Agent"}
               </div>
             </div>
             <div className="settings-stat-card">
-              <div className="settings-stat-label">RAM</div>
-              <div className="settings-stat-value">
-                {formatBytes(stats.memory.freeBytes)} free / {formatBytes(stats.memory.totalBytes)}
+              <div className="settings-stat-label">Environment</div>
+              <div className="settings-stat-value">{info.nodeEnv}</div>
+            </div>
+            <div className="settings-stat-card">
+              <div className="settings-stat-label">Port</div>
+              <div className="settings-stat-value">{info.port}</div>
+            </div>
+            <div className="settings-stat-card">
+              <div className="settings-stat-label">Encryption at rest</div>
+              <div className={`settings-stat-value${info.encryptionEnabled ? " good" : ""}`}>
+                {info.encryptionEnabled && <span className="settings-stat-value-dot" />}
+                {info.encryptionEnabled ? "On" : "Off"}
               </div>
             </div>
-          </>
-        )}
-        <div className="settings-stat-card">
-          <div className="settings-stat-label">Version</div>
-          <div className="settings-stat-value">{info.version}</div>
-        </div>
-        <div className="settings-stat-card">
-          <div className="settings-stat-label">Role</div>
-          <div className="settings-stat-value">{info.role === "primary" ? "Primary" : "Agent"}</div>
-        </div>
-        <div className="settings-stat-card">
-          <div className="settings-stat-label">Environment</div>
-          <div className="settings-stat-value">{info.nodeEnv}</div>
-        </div>
-        <div className="settings-stat-card">
-          <div className="settings-stat-label">Port</div>
-          <div className="settings-stat-value">{info.port}</div>
-        </div>
-        <div className="settings-stat-card">
-          <div className="settings-stat-label">Encryption at rest</div>
-          <div className={`settings-stat-value${info.encryptionEnabled ? " good" : ""}`}>
-            {info.encryptionEnabled && <span className="settings-stat-value-dot" />}
-            {info.encryptionEnabled ? "On" : "Off"}
           </div>
-        </div>
-      </div>
 
-      <div className="settings-info-table">
-        <div className="settings-info-row zebra">
-          <span className="settings-info-key">Sessions directory</span>
-          <span className="settings-info-value">{info.sessionsDir}</span>
-        </div>
-        <div className="settings-info-row">
-          <span className="settings-info-key">Database</span>
-          <span className="settings-info-value">{info.dbPath}</span>
-        </div>
-        <div className="settings-info-row zebra">
-          <span className="settings-info-key">Rate limit</span>
-          <span className="settings-info-value">
-            {info.rateLimit.max} req / {info.rateLimit.window}
-          </span>
-        </div>
-        <div className="settings-info-row">
-          <span className="settings-info-key">Browser pane</span>
-          <span className="settings-info-value">{info.features.browser ? "On" : "Off"}</span>
-        </div>
-        <div className="settings-info-row zebra">
-          <span className="settings-info-key">Android devices</span>
-          <span className="settings-info-value">{androidDevicesLabel(info.features)}</span>
-        </div>
-      </div>
+          <div className="settings-info-table">
+            <div className="settings-info-row zebra">
+              <span className="settings-info-key">Sessions directory</span>
+              <span className="settings-info-value">{info.sessionsDir}</span>
+            </div>
+            <div className="settings-info-row">
+              <span className="settings-info-key">Database</span>
+              <span className="settings-info-value">{info.dbPath}</span>
+            </div>
+            <div className="settings-info-row zebra">
+              <span className="settings-info-key">Rate limit</span>
+              <span className="settings-info-value">
+                {info.rateLimit.max} req / {info.rateLimit.window}
+              </span>
+            </div>
+            <div className="settings-info-row">
+              <span className="settings-info-key">Browser pane</span>
+              <span className="settings-info-value">{info.features.browser ? "On" : "Off"}</span>
+            </div>
+            <div className="settings-info-row zebra">
+              <span className="settings-info-key">Android devices</span>
+              <span className="settings-info-value">{androidDevicesLabel(info.features)}</span>
+            </div>
+          </div>
 
-      <div className="settings-footer-note">
-        Set by the server administrator. These values can't be changed here.
-      </div>
-
-      <Eyebrow title="Logging" />
-      <LogLevelSetting />
-
-      <UpdatesSubsection />
+          <div className="settings-footer-note">
+            Set by the server administrator. These values can't be changed here.
+          </div>
+        </SettingsMore>
+      </SettingsGroup>
     </>
   );
 }
@@ -370,8 +380,6 @@ function UpdatesSubsection() {
 
   return (
     <>
-      <Eyebrow title="Updates" desc="Checks GitHub releases for a newer version of Mullion." />
-
       {checkError && <ErrorText>{checkError}</ErrorText>}
 
       {!checkError && !check && <div className="settings-readonly-value">Checking…</div>}

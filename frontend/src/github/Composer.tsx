@@ -24,7 +24,7 @@ function PostsAs({ identity }: { identity?: GitHubWriteIdentity | null }) {
       Posts as @{identity.login}
       {identity.kind === "app" ? " (Mullion App; connect your account to post as you)" : ""}
       {identity.canWrite === false &&
-        " — this token can't write to this repo; reconnect in Settings → GitHub"}
+        " — this token can't write to this repo; reconnect in Settings → GitHub & reviews"}
     </div>
   );
 }

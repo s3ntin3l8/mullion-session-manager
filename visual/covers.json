@@ -346,8 +346,9 @@
     "frontend/src/styles/list-page.css"
   ],
   "settings-host-dialog": [
-    "frontend/src/HostConfigModal.tsx",
-    "frontend/src/settings/sections/HostsSection.tsx"
+    "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/settings/sections/HostPage.tsx",
+    "frontend/src/settings/sections/BridgesSection.tsx"
   ],
   "settings-hosts": [
     "frontend/src/settings/sections/HostsSection.tsx",
@@ -355,37 +356,27 @@
     "frontend/src/settings/sections/HostUpdateRun.tsx",
     "frontend/src/settings/hostUpdateRunState.ts",
     "frontend/src/settings/sections/HostPairings.tsx",
-    "frontend/src/settings/sections/BridgesSection.tsx",
-    "frontend/src/settings/sections/AutomationTokensSection.tsx",
-    "frontend/src/settings/sections/HostRow.tsx",
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
     "frontend/src/settings/sections/HostUpdateFailure.tsx",
     "frontend/src/settings/sections/updateFailureText.ts",
-    "frontend/src/settings/HostAddressSettings.tsx"
+    "frontend/src/settings/hostFacts.ts"
   ],
   "settings-hosts-update-failed": [
     "frontend/src/settings/sections/HostsSection.tsx",
     "frontend/src/settings/updatePhaseText.ts",
     "frontend/src/settings/sections/HostPairings.tsx",
-    "frontend/src/settings/sections/BridgesSection.tsx",
-    "frontend/src/settings/sections/AutomationTokensSection.tsx",
-    "frontend/src/settings/sections/HostRow.tsx",
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
     "frontend/src/settings/sections/HostUpdateFailure.tsx",
     "frontend/src/settings/sections/updateFailureText.ts",
-    "frontend/src/settings/HostAddressSettings.tsx"
+    "frontend/src/settings/sections/HostPage.tsx"
   ],
   "settings-hosts-update-unavailable": [
-    "frontend/src/settings/sections/HostsSection.tsx",
     "frontend/src/settings/updatePhaseText.ts",
     "frontend/src/settings/sections/HostUpdateRun.tsx",
     "frontend/src/settings/hostUpdateRunState.ts",
     "frontend/src/settings/sections/HostPairings.tsx",
-    "frontend/src/settings/sections/BridgesSection.tsx",
-    "frontend/src/settings/sections/AutomationTokensSection.tsx",
-    "frontend/src/settings/sections/HostRow.tsx",
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
-    "frontend/src/settings/HostAddressSettings.tsx"
+    "frontend/src/settings/sections/HostPage.tsx"
   ],
   "settings-hosts-updating": [
     "frontend/src/settings/sections/HostsSection.tsx",
@@ -393,13 +384,11 @@
     "frontend/src/settings/sections/HostUpdateRun.tsx",
     "frontend/src/settings/hostUpdateRunState.ts",
     "frontend/src/settings/sections/HostPairings.tsx",
-    "frontend/src/settings/sections/BridgesSection.tsx",
-    "frontend/src/settings/sections/AutomationTokensSection.tsx",
-    "frontend/src/settings/sections/HostRow.tsx",
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
     "frontend/src/settings/sections/HostUpdateFailure.tsx",
     "frontend/src/settings/sections/updateFailureText.ts",
-    "frontend/src/settings/HostAddressSettings.tsx"
+    "frontend/src/settings/sections/HostPage.tsx",
+    "frontend/src/settings/hostFacts.ts"
   ],
   "settings-task-master": [
     "frontend/src/settings/sections/TaskMasterSection.tsx",
@@ -465,5 +454,20 @@
     "frontend/src/BrowserOpenExternal.tsx",
     "frontend/src/lib/browserOpenExternal.ts",
     "frontend/src/right-sidebar/BrowserSidebarView.tsx"
+  ],
+  "settings-hosts-page": [
+    "frontend/src/settings/sections/HostPage.tsx",
+    "frontend/src/settings/sections/HostsSection.tsx",
+    "frontend/src/ui/settingsForm.tsx"
+  ],
+  "settings-general": [
+    "frontend/src/settings/sections/AppearanceSection.tsx",
+    "frontend/src/settings/sections/AccountSection.tsx",
+    "frontend/src/ui/settingsForm.tsx"
+  ],
+  "settings-github-reviews": [
+    "frontend/src/settings/sections/GitHubSection.tsx",
+    "frontend/src/settings/sections/ReviewRelaySection.tsx",
+    "frontend/src/ui/settingsForm.tsx"
   ]
 }

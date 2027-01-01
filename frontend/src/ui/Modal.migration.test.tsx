@@ -20,7 +20,6 @@ import { CreateGroupModal } from "../CreateGroupModal.js";
 const MIGRATED_MODAL_FILES = [
   "../CreateProjectModal.tsx",
   "../CreateGroupModal.tsx",
-  "../HostConfigModal.tsx",
   "../PairBridgeModal.tsx",
   "../GitHubDeviceFlowModal.tsx",
   "../SavedUrlModal.tsx",

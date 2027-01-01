@@ -3,29 +3,25 @@ import { useDashboardStore, LIVE_REFRESH_INTERVAL_MS } from "../../store/index.j
 import { api, ApiError, LOCAL_HOST_ID } from "../../api/index.js";
 import { hasRemoteHosts } from "../../lib/hostBadge.js";
 import type { Host } from "../../api/index.js";
-import { HostConfigModal } from "../../HostConfigModal.js";
 import { isHostUpdateRunFinished } from "../hostUpdateRunState.js";
 import { deriveHostStatus, type PingState } from "../../hostStatus.js";
 import { usePolling } from "../../hooks/usePolling.js";
-import { PlusIcon } from "../../ui/icons.js";
-import {
-  GroupHeading,
-  NumberField,
-  Row,
-  SecondaryButton,
-  StyledList,
-} from "../../ui/primitives.js";
+import { ClockIcon, HostsIcon, PlusIcon } from "../../ui/icons.js";
+import { Row, SecondaryButton } from "../../ui/primitives.js";
+import { SettingsForm, SettingsGroup, SettingsNumber } from "../../ui/settingsForm.js";
 import { ErrorText } from "../../ui/ErrorText.js";
-import { BridgesSection } from "./BridgesSection.js";
-import { HostRow } from "./HostRow.js";
+import { hostListState } from "../hostFacts.js";
+import { ListPage } from "../ListPage.js";
+import type { ListPageProps } from "../ListPage.js";
+import { HostPage } from "./HostPage.js";
 import { HostPairingDialog, HostPairings } from "./HostPairings.js";
-import { AutomationTokensSection } from "./AutomationTokensSection.js";
-import { clampSetting, settingRange } from "../../../../src/shared/settings-rules.js";
-import { HostAddressSettings } from "../HostAddressSettings.js";
 import { Presence } from "../../ui/Presence.js";
 
 /** The host list's refresh interval while an update runs. */
 export const HOST_UPDATE_POLL_MS = 2000;
+
+/** The list entry for what concerns no single host. */
+const ALL_HOSTS = "all-hosts";
 
 const NOT_TESTED: PingState = { status: "unknown", lastCheckedAtSnapshot: null };
 
@@ -44,30 +40,27 @@ const isUpdating = ({ update }: Host) =>
 
 function HostStaleAfterSetting() {
   const { settings, updateSettings } = useDashboardStore();
-  const [draft, setDraft] = useState<number | null>(null);
   return (
     <Row
       label="Flag offline hosts after"
       desc="Offer to remove hosts not seen for this many days. 0 never flags hosts; nothing is removed automatically."
     >
-      <NumberField
-        value={draft ?? settings.hosts.staleAfterDays}
-        {...settingRange("hosts.staleAfterDays")}
+      <SettingsNumber
+        setting="hosts.staleAfterDays"
+        value={settings.hosts.staleAfterDays}
         suffix="days"
-        onChange={setDraft}
-        onCommit={(value) => {
-          setDraft(null);
-          updateSettings({
-            hosts: { staleAfterDays: clampSetting("hosts.staleAfterDays", Math.trunc(value)) },
-          });
-        }}
+        onCommit={(staleAfterDays) => updateSettings({ hosts: { staleAfterDays } })}
       />
     </Row>
   );
 }
 
-export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () => void }) {
-  const { hosts, refreshHosts, updateHost, deleteHost, pingHost } = useDashboardStore();
+export function HostsSection({
+  onOpenAgents,
+  ...page
+}: ListPageProps & { onOpenAgents: () => void }) {
+  const { hosts, hostsLoaded, refreshHosts, updateHost, deleteHost, pingHost } =
+    useDashboardStore();
 
   const staleHosts = hosts.filter((host) => host.id !== LOCAL_HOST_ID && host.stale);
   const [now, setNow] = useState(Date.now);
@@ -75,8 +68,6 @@ export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () =>
   const [removingStale, setRemovingStale] = useState(false);
   const [remainingStale, setRemainingStale] = useState<Host[]>([]);
   const [pairing, setPairing] = useState<{ host?: Host } | null>(null);
-  const [settingsId, setSettingsId] = useState<string | null>(null);
-  const settingsHost = hosts.find((h) => h.id === settingsId);
   const [pingStatus, setPingStatus] = useState<Record<string, PingState>>({});
   // A host that 409s on delete (still owns projects) — offers a cascade
   // retry inline instead of a second confirm dialog, since the backend's
@@ -207,149 +198,167 @@ export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () =>
       });
   };
 
-  return (
-    <>
-      <GroupHeading
-        title="Registered hosts"
-        desc="Other machines running Mullion that this dashboard can run sessions on."
-      />
-      <StyledList>
-        {[
-          ...hosts.filter((h) => h.id === LOCAL_HOST_ID),
-          ...hosts.filter((h) => h.id !== LOCAL_HOST_ID),
-        ].map((host) => (
-          <HostRow
-            key={host.id}
-            host={host}
-            now={now}
-            click={pingStatus[host.id] ?? NOT_TESTED}
-            busy={busyIds.includes(host.id)}
-            update={host.update}
-            updating={(applyingUpdate[host.id] ?? false) || isUpdating(host)}
-            run={(action) => run(host, action)}
-            onUpdate={(force) => applyHostUpdate(host, force)}
-            onDismissUpdate={() => run(host, api.dismissHostUpdateRun(host.id).then(refreshHosts))}
-            onSettings={() => setSettingsId(host.id)}
-            onRepair={() => setPairing({ host })}
-            onDelete={() => void handleDelete(host)}
-          />
-        ))}
-      </StyledList>
+  const ordered = [
+    ...hosts.filter((h) => h.id === LOCAL_HOST_ID),
+    ...hosts.filter((h) => h.id !== LOCAL_HOST_ID),
+  ];
+  const statusOf = (host: Host) =>
+    host.id === LOCAL_HOST_ID
+      ? { dot: "on" as const, label: "online", color: "var(--status-success-fg)" }
+      : deriveHostStatus(host, pingStatus[host.id] ?? NOT_TESTED);
+  const updatingHost = (host: Host) => (applyingUpdate[host.id] ?? false) || isUpdating(host);
+  const errorLine = (id: string) => errors[id] && <ErrorText key={id}>{errors[id]}</ErrorText>;
 
-      {staleHosts.length > 0 && (
-        <div style={{ marginTop: 16 }}>
-          <GroupHeading
-            title="Remove stale hosts"
-            desc="These hosts have been offline for a long time and have no active sessions. Select the hosts you want to remove."
-          />
-          {staleHosts.map((host) => (
-            <label key={host.id} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-              <input
-                type="checkbox"
-                checked={selectedStaleIds.includes(host.id)}
-                disabled={removingStale || !!cascadePrompt}
-                onChange={(event) =>
-                  setSelectedStaleIds((ids) =>
-                    event.target.checked ? [...ids, host.id] : ids.filter((id) => id !== host.id),
-                  )
-                }
-              />
-              {host.name}
-            </label>
-          ))}
-          <SecondaryButton
-            disabled={
-              removingStale ||
-              !!cascadePrompt ||
-              !staleHosts.some((host) => selectedStaleIds.includes(host.id))
-            }
-            onClick={() =>
-              void removeStaleHosts(staleHosts.filter((host) => selectedStaleIds.includes(host.id)))
-            }
-          >
-            {removingStale ? "Removing…" : "Remove selected hosts"}
-          </SecondaryButton>
-        </div>
-      )}
-
-      {cascadePrompt && (
-        <div className="settings-cascade-warning">
-          <span>{cascadePrompt.message}</span>
-          <div style={{ display: "flex", gap: 8 }}>
-            <SecondaryButton onClick={confirmCascadeDelete}>
-              Delete host and its projects
-            </SecondaryButton>
-            <SecondaryButton
-              onClick={() => {
-                setCascadePrompt(null);
-                setRemainingStale([]);
-              }}
-            >
-              Cancel
-            </SecondaryButton>
-          </div>
-        </div>
-      )}
-      {Object.entries(errors).map(
-        ([id, message]) =>
-          message && (
-            <ErrorText key={id} style={{ marginTop: 8 }}>
-              {message}
-            </ErrorText>
-          ),
-      )}
-
-      <div style={{ marginTop: 10 }}>
-        <button className="settings-add-btn" onClick={() => setPairing({})}>
-          <PlusIcon size={13} />
-          Add host
-        </button>
+  const cascade = cascadePrompt && (
+    <div className="settings-cascade-warning">
+      <span>{cascadePrompt.message}</span>
+      <div style={{ display: "flex", gap: 8 }}>
+        <SecondaryButton onClick={confirmCascadeDelete}>
+          Delete host and its projects
+        </SecondaryButton>
+        <SecondaryButton
+          onClick={() => {
+            setCascadePrompt(null);
+            setRemainingStale([]);
+          }}
+        >
+          Cancel
+        </SecondaryButton>
       </div>
+    </div>
+  );
 
+  const fleet = (
+    <SettingsForm testId="hosts-fleet">
+      <HostPairings />
       {!hasRemoteHosts(hosts) && (
-        <div style={{ fontSize: "0.71875rem", color: "var(--dim)", marginTop: 10 }}>
+        <div className="settings-row-desc">
           No remote hosts yet. Every project runs on this machine until you add one.
         </div>
       )}
+      <SettingsGroup title="Offline hosts">
+        <HostStaleAfterSetting />
+        {staleHosts.length > 0 && (
+          <SettingsGroup
+            title="Remove stale hosts"
+            desc="These hosts have been offline for a long time and have no active sessions. Select the hosts you want to remove."
+          >
+            {staleHosts.map((host) => (
+              <label key={host.id} className="settings-actions">
+                <input
+                  type="checkbox"
+                  checked={selectedStaleIds.includes(host.id)}
+                  disabled={removingStale || !!cascadePrompt}
+                  onChange={(event) =>
+                    setSelectedStaleIds((ids) =>
+                      event.target.checked ? [...ids, host.id] : ids.filter((id) => id !== host.id),
+                    )
+                  }
+                />
+                {host.name}
+              </label>
+            ))}
+            <SecondaryButton
+              disabled={
+                removingStale ||
+                !!cascadePrompt ||
+                !staleHosts.some((host) => selectedStaleIds.includes(host.id))
+              }
+              onClick={() =>
+                void removeStaleHosts(
+                  staleHosts.filter((host) => selectedStaleIds.includes(host.id)),
+                )
+              }
+            >
+              {removingStale ? "Removing…" : "Remove selected hosts"}
+            </SecondaryButton>
+          </SettingsGroup>
+        )}
+      </SettingsGroup>
+      {Object.keys(errors).map(errorLine)}
+    </SettingsForm>
+  );
 
-      <HostPairings />
+  const entries = ordered.map((host) => ({
+    id: host.id,
+    title: host.id === LOCAL_HOST_ID ? "This machine" : host.name,
+    icon: <HostsIcon size={16} />,
+    state: hostListState(host, hosts, {
+      status: statusOf(host),
+      updating: updatingHost(host),
+      failed: !!errors[host.id],
+      now,
+    }),
+  }));
 
+  return (
+    <>
+      <ListPage
+        {...page}
+        label="Hosts"
+        entries={
+          hostsLoaded || hosts.length > 0
+            ? [
+                ...entries,
+                {
+                  id: ALL_HOSTS,
+                  title: "Pairing & offline hosts",
+                  icon: <ClockIcon size={16} />,
+                  state: staleHosts.length
+                    ? { text: `${staleHosts.length} stale`, tone: "warn" as const }
+                    : { text: "All hosts", tone: "dim" as const },
+                },
+              ]
+            : []
+        }
+        action={
+          <SecondaryButton onClick={() => setPairing({})} icon={<PlusIcon size={12} />}>
+            Add host
+          </SecondaryButton>
+        }
+        footer={null}
+      >
+        {(id) => {
+          const host = hosts.find((h) => h.id === id);
+          return (
+            <>
+              {cascade}
+              {!host ? (
+                fleet
+              ) : (
+                <>
+                  {errorLine(host.id)}
+                  <HostPage
+                    host={host}
+                    hosts={hosts}
+                    now={now}
+                    status={statusOf(host)}
+                    busy={busyIds.includes(host.id)}
+                    updating={updatingHost(host)}
+                    run={(action) => run(host, action)}
+                    onUpdate={(force) => applyHostUpdate(host, force)}
+                    onTest={() => testConnection(host)}
+                    onRepair={() => setPairing({ host })}
+                    onDelete={() => void handleDelete(host)}
+                    onSave={(patch) => {
+                      clearError(host);
+                      // Also above the page, for a save that fails after it was left.
+                      return updateHost(host.id, patch).catch((err: unknown) => {
+                        fail(host, err);
+                        throw err;
+                      });
+                    }}
+                    onOpenAgents={onOpenAgents}
+                  />
+                </>
+              )}
+            </>
+          );
+        }}
+      </ListPage>
       <Presence when={pairing !== null}>
         {pairing && <HostPairingDialog host={pairing.host} onClose={() => setPairing(null)} />}
       </Presence>
-      <Presence when={settingsHost !== undefined}>
-        {settingsHost && (
-          <HostConfigModal
-            host={settingsHost}
-            status={deriveHostStatus(settingsHost, pingStatus[settingsHost.id] ?? NOT_TESTED)}
-            onSave={(patch) => {
-              clearError(settingsHost);
-              // Also under the list, for a save that fails after the dialog closed.
-              return updateHost(settingsHost.id, patch).catch((err: unknown) => {
-                fail(settingsHost, err);
-                throw err;
-              });
-            }}
-            onTest={() => testConnection(settingsHost)}
-            onOpenAgents={onOpenAgents}
-            onClose={() => setSettingsId(null)}
-          />
-        )}
-      </Presence>
-
-      <details className="storage-details">
-        <summary>Advanced: addresses, offline hosts, automation tokens, SSH bridges</summary>
-        <div style={{ marginTop: 16 }}>
-          <HostAddressSettings />
-          <HostStaleAfterSetting />
-        </div>
-        <div style={{ marginTop: 28 }}>
-          <AutomationTokensSection />
-        </div>
-        <div style={{ marginTop: 28 }}>
-          <BridgesSection />
-        </div>
-      </details>
     </>
   );
 }

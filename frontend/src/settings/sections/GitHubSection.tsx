@@ -5,7 +5,6 @@ import { GitHubDeviceFlowModal } from "../../GitHubDeviceFlowModal.js";
 import { formatRelativeAge } from "../../relativeTime.js";
 import { GitHubIcon } from "../../ui/icons.js";
 import {
-  GroupHeading,
   ListRow,
   Row,
   SecondaryButton,
@@ -15,7 +14,7 @@ import {
 } from "../../ui/primitives.js";
 import { ConfirmButton } from "../../ui/ConfirmButton.js";
 import { ErrorText } from "../../ui/ErrorText.js";
-import { SettingsForm, SettingsGroup } from "../SettingsForm.js";
+import { SettingsGroup, SettingsMore } from "../../ui/settingsForm.js";
 import { Presence } from "../../ui/Presence.js";
 
 // One credential for the whole install (issue #27), not per-project — see
@@ -82,102 +81,97 @@ export function GitHubSection() {
   };
 
   return (
-    <SettingsForm>
-      <SettingsGroup
-        title="Account"
-        desc="Connect a GitHub account to see each project's issues, pull requests, and CI status."
-      >
-        <StyledList>
-          <ListRow
-            testId="github-integration-row"
-            icon={<GitHubIcon size={16} />}
-            dot={integration?.connected ? "on" : "off"}
-            title={loading ? "Checking…" : (integration?.login ?? "Not connected")}
-            subtitle={
-              integration?.connected
-                ? integration.tokenType === "oauth"
-                  ? "Connected via device flow"
-                  : "Connected via personal access token"
-                : "No account connected"
-            }
-            trailing={
-              integration?.connected ? (
-                // Two clicks, not one: this revokes the credential on the
-                // server, and there is no undo. The title says so, the same
-                // way the bridge revoke and the device delete do (see
-                // BridgesSection.tsx and DevicesSection.tsx).
-                <ConfirmButton
-                  title="Disconnect this GitHub account. Issues, pull requests and CI status stop being shown until you connect again."
-                  onConfirm={disconnect}
-                  disabled={disconnecting}
-                >
-                  Disconnect
-                </ConfirmButton>
-              ) : undefined
-            }
-          />
-        </StyledList>
+    <SettingsGroup
+      title="GitHub"
+      desc="Connect a GitHub account to see each project's issues, pull requests, and CI status."
+    >
+      <StyledList>
+        <ListRow
+          testId="github-integration-row"
+          icon={<GitHubIcon size={16} />}
+          dot={integration?.connected ? "on" : "off"}
+          title={loading ? "Checking…" : (integration?.login ?? "Not connected")}
+          subtitle={
+            integration?.connected
+              ? integration.tokenType === "oauth"
+                ? "Connected via device flow"
+                : "Connected via personal access token"
+              : "No account connected"
+          }
+          trailing={
+            integration?.connected ? (
+              // Two clicks, not one: this revokes the credential on the
+              // server, and there is no undo. The title says so, the same
+              // way the bridge revoke and the device delete do (see
+              // BridgesSection.tsx and DevicesSection.tsx).
+              <ConfirmButton
+                title="Disconnect this GitHub account. Issues, pull requests and CI status stop being shown until you connect again."
+                onConfirm={disconnect}
+                disabled={disconnecting}
+              >
+                Disconnect
+              </ConfirmButton>
+            ) : undefined
+          }
+        />
+      </StyledList>
 
-        {!integration?.connected && integration?.deviceFlowAvailable && (
-          <div style={{ marginTop: 10 }}>
-            <SecondaryButton
-              onClick={() => setDeviceFlowOpen(true)}
-              icon={<GitHubIcon size={13} />}
-            >
-              Connect with GitHub
-            </SecondaryButton>
-          </div>
-        )}
+      {!integration?.connected && integration?.deviceFlowAvailable && (
+        <div style={{ marginTop: 10 }}>
+          <SecondaryButton onClick={() => setDeviceFlowOpen(true)} icon={<GitHubIcon size={13} />}>
+            Connect with GitHub
+          </SecondaryButton>
+        </div>
+      )}
 
-        {!integration?.connected && (
-          <div style={{ marginTop: 10 }}>
-            <Row
-              label="Personal access token"
-              desc="A fine-grained token with read access to Contents, Issues, and Pull requests."
-              align="start"
-            >
-              <div className="settings-form-field-actions">
-                <TextInput
-                  className="ui-input-fill"
-                  type="password"
-                  autoComplete="off"
-                  placeholder="github_pat_…"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") connect();
-                  }}
-                />
-                <SecondaryButton onClick={connect} disabled={connecting || !token.trim()}>
-                  {connecting ? "Connecting…" : "Connect"}
-                </SecondaryButton>
-              </div>
-            </Row>
-          </div>
-        )}
+      {!integration?.connected && (
+        <div style={{ marginTop: 10 }}>
+          <Row
+            label="Personal access token"
+            desc="A fine-grained token with read access to Contents, Issues, and Pull requests."
+            align="start"
+          >
+            <div className="settings-form-field-actions">
+              <TextInput
+                className="ui-input-fill"
+                type="password"
+                autoComplete="off"
+                placeholder="github_pat_…"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") connect();
+                }}
+              />
+              <SecondaryButton onClick={connect} disabled={connecting || !token.trim()}>
+                {connecting ? "Connecting…" : "Connect"}
+              </SecondaryButton>
+            </div>
+          </Row>
+        </div>
+      )}
 
-        {error && <ErrorText style={{ marginTop: 8 }}>{error}</ErrorText>}
+      {error && <ErrorText style={{ marginTop: 8 }}>{error}</ErrorText>}
 
-        {integration && !integration.deviceFlowAvailable && (
-          <div style={{ fontSize: "0.71875rem", color: "var(--dim)", marginTop: 12 }}>
-            "Connect with GitHub" becomes available once the server administrator configures a
-            GitHub OAuth App.
-          </div>
-        )}
+      {integration && !integration.deviceFlowAvailable && (
+        <div style={{ fontSize: "0.71875rem", color: "var(--dim)", marginTop: 12 }}>
+          "Connect with GitHub" becomes available once the server administrator configures a GitHub
+          OAuth App.
+        </div>
+      )}
 
-        <Presence when={deviceFlowOpen}>
-          <GitHubDeviceFlowModal
-            onClose={() => setDeviceFlowOpen(false)}
-            onConnected={() => {
-              api
-                .getGitHubIntegration()
-                .then(setIntegration)
-                .catch(() => {});
-              setDeviceFlowOpen(false);
-            }}
-          />
-        </Presence>
-      </SettingsGroup>
+      <Presence when={deviceFlowOpen}>
+        <GitHubDeviceFlowModal
+          onClose={() => setDeviceFlowOpen(false)}
+          onConnected={() => {
+            api
+              .getGitHubIntegration()
+              .then(setIntegration)
+              .catch(() => {});
+            setDeviceFlowOpen(false);
+          }}
+        />
+      </Presence>
       <WebhooksSection integration={integration} />
 
       <GitHubAppSection
@@ -220,7 +214,7 @@ export function GitHubSection() {
             .catch(() => {})
         }
       />
-    </SettingsForm>
+    </SettingsGroup>
   );
 }
 
@@ -338,8 +332,12 @@ function GitHubAppSection({
   };
 
   return (
-    <div data-testid={testId} className="settings-form-group">
-      <GroupHeading title={title} desc={desc} />
+    <SettingsMore
+      testId={testId}
+      label={title}
+      desc={githubApp?.configured ? "Configured" : "Not set up"}
+    >
+      <div className="settings-row-desc">{desc}</div>
       <StyledList>
         <ListRow
           testId={rowTestId}
@@ -483,7 +481,7 @@ function GitHubAppSection({
       )}
 
       {error && <ErrorText style={{ marginTop: 8 }}>{error}</ErrorText>}
-    </div>
+    </SettingsMore>
   );
 }
 
@@ -532,11 +530,10 @@ function WebhooksSection({ integration }: { integration: GitHubIntegration | nul
 
   return (
     <>
-      <div className="settings-form-group">
-        <GroupHeading
-          title="Webhooks"
-          desc="Get pull request and CI updates from GitHub as they happen."
-        />
+      <SettingsMore label="Webhooks" desc={webhookStatus?.enabled ? "Receiving events" : "Off"}>
+        <div className="settings-row-desc">
+          Get pull request and CI updates from GitHub as they happen.
+        </div>
         <StyledList>
           <ListRow
             icon={<GitHubIcon size={16} />}
@@ -555,10 +552,12 @@ function WebhooksSection({ integration }: { integration: GitHubIntegration | nul
                   ? "Receiving real-time updates"
                   : "Checking for updates periodically"
             }
-            trailing={<Toggle on={webhookStatus?.enabled ?? false} onChange={toggle} />}
+            trailing={
+              <Toggle ariaLabel="Webhooks" on={webhookStatus?.enabled ?? false} onChange={toggle} />
+            }
           />
         </StyledList>
-      </div>
+      </SettingsMore>
 
       {webhookError && <ErrorText style={{ marginTop: 8 }}>{webhookError}</ErrorText>}
     </>

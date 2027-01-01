@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
 import { useDashboardStore } from "../../store/index.js";
-import { saveLocalHostSettings, useLocalHostSettings } from "../../hooks/useLocalHostSettings.js";
 import { api, RateLimitedError } from "../../api/index.js";
 import type { DetectCheckoutsResult, ServerInfo } from "../../api/index.js";
 import { CloseIcon, FolderIcon, PlusIcon, RefreshIcon } from "../../ui/icons.js";
 import { DuplicateProjectsBanner } from "./DuplicateProjectsBanner.js";
 import {
-  GroupHeading,
   ListRow,
   NumberField,
   Row,
@@ -15,6 +13,7 @@ import {
   Toggle,
   TextInput,
 } from "../../ui/primitives.js";
+import { SettingsGroup, SettingsMore } from "../../ui/settingsForm.js";
 import { settingRange } from "../../../../src/shared/settings-rules.js";
 
 export function ProjectsSection() {
@@ -88,21 +87,6 @@ export function ProjectsSection() {
     }
   };
 
-  const roots = useLocalHostSettings()?.projectsRoots ?? [];
-  const [addingRoot, setAddingRoot] = useState(false);
-  const [newRootPath, setNewRootPath] = useState("");
-
-  const commitAddRoot = () => {
-    const path = newRootPath.trim();
-    if (path) saveLocalHostSettings({ projectsRoots: [...roots, path] });
-    setNewRootPath("");
-    setAddingRoot(false);
-  };
-
-  const removeRoot = (path: string) => {
-    saveLocalHostSettings({ projectsRoots: roots.filter((r) => r !== path) });
-  };
-
   const readable = settings.externalReadRoots;
   const [addingReadable, setAddingReadable] = useState(false);
   const [newReadablePath, setNewReadablePath] = useState("");
@@ -130,177 +114,138 @@ export function ProjectsSection() {
   return (
     <>
       <DuplicateProjectsBanner />
-      <GroupHeading title="Project roots" desc="Folders Mullion scans for git repositories." />
-      <StyledList>
-        {roots.map((root) => (
-          <ListRow
-            key={root}
-            icon={<FolderIcon size={15} />}
-            title={
-              <span style={{ fontFamily: "Geist Mono, monospace", fontSize: "0.78125rem" }}>
-                {root}
-              </span>
-            }
-            trailing={
-              <span
-                onClick={() => removeRoot(root)}
-                style={{ cursor: "pointer", display: "flex", color: "var(--dim)" }}
-                title="Remove"
-              >
-                <CloseIcon size={14} />
-              </span>
-            }
-          />
-        ))}
-        {roots.length === 0 && (
-          <div style={{ fontSize: "0.75rem", color: "var(--dim)", padding: "4px 2px" }}>
-            No roots configured.
+      <SettingsGroup title="Repositories">
+        <Row
+          label="Discover now"
+          desc="Scan the project folders of every host for new repositories."
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {rescanStatus && (
+              <span style={{ fontSize: "0.71875rem", color: "var(--dim)" }}>{rescanStatus}</span>
+            )}
+            <SecondaryButton
+              onClick={rescan}
+              disabled={rescanning}
+              icon={<RefreshIcon size={13} />}
+            >
+              Rescan
+            </SecondaryButton>
           </div>
-        )}
-      </StyledList>
-      <div style={{ marginTop: 7 }}>
-        {addingRoot ? (
-          <TextInput
-            className="ui-input-fill"
-            autoFocus
-            placeholder="~/work"
-            value={newRootPath}
-            onChange={(e) => setNewRootPath(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commitAddRoot();
-              if (e.key === "Escape") {
-                setNewRootPath("");
-                setAddingRoot(false);
-              }
-            }}
-            onBlur={commitAddRoot}
-          />
-        ) : (
-          <button className="settings-add-btn" onClick={() => setAddingRoot(true)}>
-            <PlusIcon size={13} />
-            Add a root directory
-          </button>
-        )}
-      </div>
+        </Row>
 
-      <GroupHeading
-        title="Readable paths"
-        desc="Folders outside your projects whose files can be opened read-only from a terminal path or Open file by path — e.g. an agent's plans. Keep them narrow: never a whole ~/.claude, which also holds credentials."
-      />
-      <StyledList>
-        {readable.map((root) => (
-          <ListRow
-            key={root}
-            icon={<FolderIcon size={15} />}
-            title={
-              <span style={{ fontFamily: "Geist Mono, monospace", fontSize: "0.78125rem" }}>
-                {root}
-              </span>
-            }
-            trailing={
-              <span
-                onClick={() =>
-                  updateSettings({ externalReadRoots: readable.filter((r) => r !== root) })
+        <Row
+          label="Auto-detect checkouts on other hosts"
+          desc="When a host comes online, record where each project lives on it, if the host has exactly one clone with the same origin remote. It never overwrites a path you set or a host whose path you removed. Off by default: these paths also decide where a session's children may be sent."
+        >
+          <Toggle
+            on={settings.autoDetectHostCheckouts}
+            onChange={(v) => updateSettings({ autoDetectHostCheckouts: v })}
+          />
+        </Row>
+        <Row
+          label="Detect checkouts now"
+          desc="Look for each project's clone on every online host now (needs the setting above)."
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {detectStatus && (
+              <span style={{ fontSize: "0.71875rem", color: "var(--dim)" }}>{detectStatus}</span>
+            )}
+            <SecondaryButton
+              onClick={() => void detectNow()}
+              disabled={detecting}
+              icon={<RefreshIcon size={13} />}
+            >
+              Detect
+            </SecondaryButton>
+          </div>
+        </Row>
+
+        <Row
+          label="Git auto-fetch interval"
+          desc="How often to fetch from the remote for projects with auto-fetch on. 0 turns it off."
+        >
+          <NumberField
+            value={settings.sessions.gitAutoFetchIntervalSeconds}
+            {...settingRange("sessions.gitAutoFetchIntervalSeconds")}
+            width={46}
+            suffix="seconds"
+            onChange={(v) => updateSettings({ sessions: { gitAutoFetchIntervalSeconds: v } })}
+          />
+        </Row>
+        <Row
+          label="Global config directory"
+          desc="Where global launchers and dock defaults are stored."
+        >
+          <span className="settings-readonly-value">{info?.crsConfigDir ?? "…"}</span>
+        </Row>
+
+        <SettingsMore
+          label="Readable paths"
+          desc={`${readable.length} folder${readable.length === 1 ? "" : "s"}`}
+        >
+          <div className="settings-row-desc">
+            Folders outside your projects whose files can be opened read-only from a terminal path
+            or Open file by path — e.g. an agent's plans. Keep them narrow: never a whole ~/.claude,
+            which also holds credentials.
+          </div>
+          <StyledList>
+            {readable.map((root) => (
+              <ListRow
+                key={root}
+                icon={<FolderIcon size={15} />}
+                title={
+                  <span style={{ fontFamily: "Geist Mono, monospace", fontSize: "0.78125rem" }}>
+                    {root}
+                  </span>
                 }
-                style={{ cursor: "pointer", display: "flex", color: "var(--dim)" }}
-                title="Remove"
-              >
-                <CloseIcon size={14} />
-              </span>
-            }
-          />
-        ))}
-        {readable.length === 0 && (
-          <div style={{ fontSize: "0.75rem", color: "var(--dim)", padding: "4px 2px" }}>
-            No readable paths — files outside a project can't be opened.
+                trailing={
+                  <span
+                    onClick={() =>
+                      updateSettings({ externalReadRoots: readable.filter((r) => r !== root) })
+                    }
+                    style={{ cursor: "pointer", display: "flex", color: "var(--dim)" }}
+                    title="Remove"
+                  >
+                    <CloseIcon size={14} />
+                  </span>
+                }
+              />
+            ))}
+            {readable.length === 0 && (
+              <div style={{ fontSize: "0.75rem", color: "var(--dim)", padding: "4px 2px" }}>
+                No readable paths — files outside a project can't be opened.
+              </div>
+            )}
+          </StyledList>
+          <div style={{ marginTop: 7 }}>
+            {addingReadable ? (
+              <TextInput
+                className="ui-input-fill"
+                autoFocus
+                placeholder="~/.codex/plans"
+                value={newReadablePath}
+                onChange={(e) => setNewReadablePath(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitAddReadable();
+                  if (e.key === "Escape") {
+                    setNewReadablePath("");
+                    setAddingReadable(false);
+                  }
+                }}
+                onBlur={commitAddReadable}
+              />
+            ) : (
+              <button className="settings-add-btn" onClick={() => setAddingReadable(true)}>
+                <PlusIcon size={13} />
+                Add a readable folder
+              </button>
+            )}
           </div>
-        )}
-      </StyledList>
-      <div style={{ marginTop: 7 }}>
-        {addingReadable ? (
-          <TextInput
-            className="ui-input-fill"
-            autoFocus
-            placeholder="~/.codex/plans"
-            value={newReadablePath}
-            onChange={(e) => setNewReadablePath(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") commitAddReadable();
-              if (e.key === "Escape") {
-                setNewReadablePath("");
-                setAddingReadable(false);
-              }
-            }}
-            onBlur={commitAddReadable}
-          />
-        ) : (
-          <button className="settings-add-btn" onClick={() => setAddingReadable(true)}>
-            <PlusIcon size={13} />
-            Add a readable folder
-          </button>
-        )}
-      </div>
-
-      <Row label="Discover now" desc="Scan the roots for new repositories.">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {rescanStatus && (
-            <span style={{ fontSize: "0.71875rem", color: "var(--dim)" }}>{rescanStatus}</span>
-          )}
-          <SecondaryButton onClick={rescan} disabled={rescanning} icon={<RefreshIcon size={13} />}>
-            Rescan
-          </SecondaryButton>
+        </SettingsMore>
+        <div style={{ fontSize: "0.71875rem", color: "var(--dim)", marginTop: 10 }}>
+          {projects.length} project{projects.length === 1 ? "" : "s"} registered in total.
         </div>
-      </Row>
-
-      <Row
-        label="Auto-detect checkouts on other hosts"
-        desc="When a host comes online, record where each project lives on it, if the host has exactly one clone with the same origin remote. It never overwrites a path you set or a host whose path you removed. Off by default: these paths also decide where a session's children may be sent."
-      >
-        <Toggle
-          on={settings.autoDetectHostCheckouts}
-          onChange={(v) => updateSettings({ autoDetectHostCheckouts: v })}
-        />
-      </Row>
-      <Row
-        label="Detect checkouts now"
-        desc="Look for each project's clone on every online host now (needs the setting above)."
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {detectStatus && (
-            <span style={{ fontSize: "0.71875rem", color: "var(--dim)" }}>{detectStatus}</span>
-          )}
-          <SecondaryButton
-            onClick={() => void detectNow()}
-            disabled={detecting}
-            icon={<RefreshIcon size={13} />}
-          >
-            Detect
-          </SecondaryButton>
-        </div>
-      </Row>
-
-      <Row
-        label="Git auto-fetch interval"
-        desc="How often to fetch from the remote for projects with auto-fetch on. 0 turns it off."
-      >
-        <NumberField
-          value={settings.sessions.gitAutoFetchIntervalSeconds}
-          {...settingRange("sessions.gitAutoFetchIntervalSeconds")}
-          width={46}
-          suffix="seconds"
-          onChange={(v) => updateSettings({ sessions: { gitAutoFetchIntervalSeconds: v } })}
-        />
-      </Row>
-      <Row
-        label="Global config directory"
-        desc="Where global launchers and dock defaults are stored."
-      >
-        <span className="settings-readonly-value">{info?.crsConfigDir ?? "…"}</span>
-      </Row>
-
-      <div style={{ fontSize: "0.71875rem", color: "var(--dim)", marginTop: 10 }}>
-        {projects.length} project{projects.length === 1 ? "" : "s"} registered in total.
-      </div>
+      </SettingsGroup>
     </>
   );
 }

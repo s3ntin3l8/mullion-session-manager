@@ -191,7 +191,7 @@ describe("the needs re-pair chip (issue #3619)", () => {
     expect(chip?.text).toBe(NEEDS_REPAIR_WORD);
     expect(chip?.text).toBe("needs re-pair");
     expect(chip?.title).toMatch(/no machine identity/);
-    expect(chip?.title).toMatch(/Re-pair in the host row menu/);
+    expect(chip?.title).toMatch(/Re-pair on the host's page/);
     // The removed paths are no longer mentioned.
     expect(chip?.title).not.toMatch(/MULLION_AGENT_TOKEN|MULLION_PRIMARY_URL|release after/);
   });

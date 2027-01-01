@@ -236,30 +236,6 @@ describe("ProjectsSection: root path inputs", () => {
     });
   });
 
-  it("adds a project root on Enter, trimmed", async () => {
-    const user = userEvent.setup();
-    render(<ProjectsSection />);
-
-    await user.click(screen.getByRole("button", { name: /Add a root directory/ }));
-    await user.type(screen.getByPlaceholderText("~/work"), "  ~/src  {Enter}");
-
-    expect(updateHostSettings).toHaveBeenCalledWith("local", {
-      projectsRoots: ["~/work", "~/src"],
-    });
-    expect(screen.queryByPlaceholderText("~/work")).not.toBeInTheDocument();
-  });
-
-  it("discards a half-typed project root on Escape", async () => {
-    const user = userEvent.setup();
-    render(<ProjectsSection />);
-
-    await user.click(screen.getByRole("button", { name: /Add a root directory/ }));
-    await user.type(screen.getByPlaceholderText("~/work"), "~/src{Escape}");
-
-    expect(updateHostSettings).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /Add a root directory/ })).toBeInTheDocument();
-  });
-
   it("adds a readable root on Enter but ignores a duplicate", async () => {
     const user = userEvent.setup();
     render(<ProjectsSection />);

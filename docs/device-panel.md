@@ -318,7 +318,7 @@ every simulator boot because its HID connection goes stale across a reboot.
 
 **The Settings → Devices page** has one section per platform. **Android** holds
 the Android devices (emulators and phones), **Create an emulator** and **Pair a
-phone or tablet**, the emulator GPU setting, and **SDK system
+phone or tablet**, and **SDK system
 images**; **iOS Simulator** holds the simulators and **Add a simulator**. A
 platform no host can run is not shown (an iOS-only Mac has no Android section
 and no SDK images), and a host reports what it runs in `GET /api/devices/hosts`
@@ -366,12 +366,12 @@ encoded in software on the same guest vCPUs that render it. A phone-native
 screen (e.g. 1344×2992) is far more pixels than a panel of a few hundred CSS
 pixels can show, so the stream is bounded by default:
 
-| Variable                | Default                | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ----------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DEVICE_VIDEO_MAX_SIZE` | `1280`                 | Longest side of the streamed video, px (scrcpy `--max-size`). `0` = native.                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `DEVICE_VIDEO_MAX_FPS`  | `60`                   | Frame-rate cap (scrcpy `--max-fps`). `0` = uncapped.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `DEVICE_VIDEO_BIT_RATE` | `8000000`              | H.264 bit rate, bits/s. Lower it for a remote viewer.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `DEVICE_EMULATOR_GPU`   | `swiftshader_indirect` | Emulator `-gpu` mode. The default is software rendering (works headless anywhere). `host` requires a usable GLX display and access to the host graphics driver stack; restart Mullion and confirm the emulator uses the host GPU. See [Host GPU rendering](#host-gpu-rendering) for setup. Other common values: `auto`, `swangle_indirect`, `guest`. Only the [starting value](configuration.md#settings-stored-per-host): Settings → Devices changes it for the next emulator start. |
+| Variable                | Default                | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEVICE_VIDEO_MAX_SIZE` | `1280`                 | Longest side of the streamed video, px (scrcpy `--max-size`). `0` = native.                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `DEVICE_VIDEO_MAX_FPS`  | `60`                   | Frame-rate cap (scrcpy `--max-fps`). `0` = uncapped.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `DEVICE_VIDEO_BIT_RATE` | `8000000`              | H.264 bit rate, bits/s. Lower it for a remote viewer.                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `DEVICE_EMULATOR_GPU`   | `swiftshader_indirect` | Emulator `-gpu` mode. The default is software rendering (works headless anywhere). `host` requires a usable GLX display and access to the host graphics driver stack; restart Mullion and confirm the emulator uses the host GPU. See [Host GPU rendering](#host-gpu-rendering) for setup. Other common values: `auto`, `swangle_indirect`, `guest`. Only the [starting value](configuration.md#settings-stored-per-host): the host's page under Settings → Hosts changes it for the next emulator start. |
 
 ### Host GPU rendering
 
@@ -400,7 +400,7 @@ the render device and make the graphics libraries available explicitly; the
 exact setup depends on the host and its GPU driver.
 
 Once the host display and GPU are available to Mullion, choose `host` in
-Settings → Devices and start the emulator again. Confirm that the emulator
+Settings → Hosts → the host and start the emulator again. Confirm that the emulator
 uses the host GPU before comparing performance. This accelerates guest graphics
 rendering; scrcpy's H.264 encoding remains software-based, so host GPU rendering
 does not remove that cost or guarantee a faster stream on every workload.
@@ -666,7 +666,7 @@ to be landscape opens as a grid pane. The store puts a created or paired device 
 as the API returns it, ahead of its follow-up list read: opening its screen at
 once would otherwise find the id missing from a loaded list, which the
 stale-screen rule (`useLeaveStaleDeviceScreen`) takes for a deleted device. Installing SDK system
-images, the emulator GPU setting, and iOS simulators stay in
+images and iOS simulators stay in
 Settings → Devices: with no system image installed the form says so and links
 there. The demo instance (`MULLION_DEMO`) lists fixed AVD names
 (`DEMO_AVDS`), so the form has something to pick without an Android SDK.

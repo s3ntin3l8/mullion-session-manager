@@ -187,7 +187,7 @@ export interface AppSettings {
   // project onto it automatically if the host has exactly ONE clone whose
   // `origin` matches the project's (never overwriting an entry, never a host
   // the operator declined). Off by default because `hostCwds` is also where
-  // session-scoped children may be sent. Settings -> Projects & discovery.
+  // session-scoped children may be sent. Settings -> Projects & previews.
   autoDetectHostCheckouts: boolean;
   // Folders OUTSIDE any project the file viewer may open read-only (an agent
   // CLI's plan/artifact dirs, e.g. ~/.claude/plans). Absolute or `~/`-prefixed

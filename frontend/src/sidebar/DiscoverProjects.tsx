@@ -33,7 +33,7 @@ export function DiscoverHostPicker({ discovery }: { discovery: DiscoveredProject
 }
 
 // Discovery found nothing to offer (or failed): the hint that points at
-// Settings → Projects, with a rescan.
+// Settings, with a rescan.
 export function DiscoverEmptyState({
   discovery,
   onOpenSettingsProjects,

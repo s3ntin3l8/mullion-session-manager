@@ -5,7 +5,7 @@ import { useDashboardStore } from "../../store/index.js";
 import { api, LOCAL_HOST_ID } from "../../api/index.js";
 import { resolveAgentLogo } from "../../cliLogos.js";
 import { ErrorText } from "../../ui/ErrorText.js";
-import { FileTextIcon, RefreshIcon, TerminalPromptIcon } from "../../ui/icons.js";
+import { ClockIcon, FileTextIcon, RefreshIcon, TerminalPromptIcon } from "../../ui/icons.js";
 import { Dropdown, Eyebrow, Row, SecondaryButton } from "../../ui/primitives.js";
 import { MANAGED_CLIS } from "../../../../src/shared/agent-clis.js";
 import { AGENT_OPTIONS } from "../agentOptions.js";
@@ -16,9 +16,11 @@ import { useCopy } from "../useCopy.js";
 import type { ListPageProps } from "../ListPage.js";
 import { AgentPage } from "./AgentPage.js";
 import type { Checks } from "./AgentPage.js";
+import { RunwaySection } from "./RunwaySection.js";
 
 const SHELL = "shell";
 const LAUNCHERS = "global-launchers";
+const USAGE_LIMITS = "runway";
 const SHELL_OPTIONS = [
   { value: "zsh", label: "zsh" },
   { value: "bash", label: "bash" },
@@ -174,6 +176,12 @@ export function AgentsSection({ onClose, ...page }: ListPageProps & { onClose: (
           icon: <FileTextIcon size={16} />,
           state: { text: "actions.json", tone: "dim" },
         },
+        {
+          id: USAGE_LIMITS,
+          title: "Usage limits",
+          icon: <ClockIcon size={16} />,
+          state: { text: "Runway", tone: "dim" },
+        },
       ]}
       action={
         <>
@@ -191,7 +199,9 @@ export function AgentsSection({ onClose, ...page }: ListPageProps & { onClose: (
       footer={<Defaults shell={page.open?.id !== SHELL} />}
     >
       {(id) =>
-        id === LAUNCHERS ? (
+        id === USAGE_LIMITS ? (
+          <RunwaySection />
+        ) : id === LAUNCHERS ? (
           <GlobalLaunchers />
         ) : id === SHELL ? (
           <section aria-label="Starting sessions">

@@ -2511,7 +2511,7 @@
       "steps": [
         { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
         {
-          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"Appearance\")"
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"General\")"
         },
         { "click": ".settings-nav-item:has-text(\"Agents\")" },
         { "click": "button[data-page=\"codex\"], .list-page-head .ui-dropdown-field" },
@@ -2530,7 +2530,7 @@
       "steps": [
         { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
         {
-          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"Appearance\")"
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"General\")"
         },
         { "click": ".settings-nav-item:has-text(\"Agents\")" },
         { "click": "button[data-page=\"codex\"]" },
@@ -2557,18 +2557,9 @@
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
-        {
-          "click": "role=button[name=\"Settings\"]"
-        },
-        {
-          "click": ".settings-nav-item:has-text(\"Hosts\")"
-        },
-        {
-          "waitFor": "text=\"Registered hosts\""
-        },
-        {
-          "waitFor": "text=\"mac-mini\" >> nth=0"
-        }
+        { "click": "role=button[name=\"Settings\"]" },
+        { "click": ".settings-nav-item:has-text(\"Hosts\")" },
+        { "waitFor": "nav[aria-label=\"Hosts\"] >> text=mac-mini" }
       ],
       "settle": 500
     },
@@ -2578,24 +2569,12 @@
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
-        {
-          "click": "role=button[name=\"Settings\"]"
-        },
-        {
-          "click": ".settings-nav-item:has-text(\"Hosts\")"
-        },
-        {
-          "click": ".settings-list-row:has-text(\"mac-mini\") button:has-text(\"Settings\")"
-        },
-        {
-          "waitFor": "text=\"mac-mini settings\""
-        },
-        {
-          "click": "summary:has-text(\"Details: folders\")"
-        },
-        {
-          "hover": "role=button[name=\"Settings → Agents\"]"
-        }
+        { "click": "role=button[name=\"Settings\"]" },
+        { "click": ".settings-nav-item:has-text(\"Hosts\")" },
+        { "click": "button[data-page=\"5f0c7a2e-3b1d-4c8e-9a6f-2d4b8e1c7a90\"]" },
+        { "click": "summary:has-text(\"Details\")" },
+        { "waitFor": "text=\"/Users/demo/mullion/data/sessions\"" },
+        { "hover": "role=button[name=\"Settings → Agents\"]" }
       ],
       "settle": 500
     },
@@ -2605,18 +2584,10 @@
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
-        {
-          "click": "role=button[name=\"Settings\"]"
-        },
-        {
-          "click": ".settings-nav-item:has-text(\"Hosts\")"
-        },
-        {
-          "waitFor": "text=\"Registered hosts\""
-        },
-        {
-          "waitFor": "text=/GitHub limit, retry at/"
-        }
+        { "click": "role=button[name=\"Settings\"]" },
+        { "click": ".settings-nav-item:has-text(\"Hosts\")" },
+        { "click": "button[data-page=\"5f0c7a2e-3b1d-4c8e-9a6f-2d4b8e1c7a90\"]" },
+        { "waitFor": "text=/GitHub limit, retry at/" }
       ],
       "settle": 500
     },
@@ -2626,18 +2597,10 @@
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
-        {
-          "click": "role=button[name=\"Settings\"]"
-        },
-        {
-          "click": ".settings-nav-item:has-text(\"Hosts\")"
-        },
-        {
-          "waitFor": "text=\"Registered hosts\""
-        },
-        {
-          "waitFor": "text=/Update failed:/"
-        }
+        { "click": "role=button[name=\"Settings\"]" },
+        { "click": ".settings-nav-item:has-text(\"Hosts\")" },
+        { "click": "button[data-page=\"5f0c7a2e-3b1d-4c8e-9a6f-2d4b8e1c7a90\"]" },
+        { "waitFor": "text=/Update failed:/ >> nth=0" }
       ],
       "settle": 500
     },
@@ -2647,24 +2610,11 @@
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
-        {
-          "click": "role=button[name=\"Settings\"]"
-        },
-        {
-          "click": ".settings-nav-item:has-text(\"Hosts\")"
-        },
-        {
-          "waitFor": "text=\"Registered hosts\""
-        },
-        {
-          "waitFor": "text=\"Waiting for 2 steps to finish\""
-        },
-        {
-          "waitFor": "text=\"Updated, 1 of 5 sessions lost\""
-        },
-        {
-          "waitFor": "text=\"Installing… 3 min\""
-        }
+        { "click": "role=button[name=\"Settings\"]" },
+        { "click": ".settings-nav-item:has-text(\"Hosts\")" },
+        { "click": "button[data-page=\"5f0c7a2e-3b1d-4c8e-9a6f-2d4b8e1c7a90\"]" },
+        { "waitFor": "text=\"Waiting for 2 steps to finish\"" },
+        { "waitFor": "nav[aria-label=\"Hosts\"] >> text=\"Installing… 3 min\"" }
       ],
       "settle": 500
     },
@@ -2716,18 +2666,57 @@
       "tags": ["check", "audit"],
       "viewports": ["desktop"],
       "steps": [
+        { "click": "role=button[name=\"Settings\"]" },
+        { "click": ".settings-nav-item:has-text(\"Context & tools\")" },
+        { "waitFor": "[data-testid=\"mcp-servers-section\"]" },
+        { "waitFor": "text=\"docs\" >> nth=0" },
+        { "hover": "[data-testid=\"mcp-servers-section\"]" }
+      ],
+      "settle": 500
+    },
+    {
+      "name": "settings-general",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop", "tablet", "unfolded", "phone"],
+      "steps": [
+        { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
         {
-          "click": "role=button[name=\"Settings\"]"
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"General\")"
         },
+        { "click": ".settings-nav-item:has-text(\"General\")" },
+        { "waitFor": "text=\"Balance panes after dragging\"" }
+      ],
+      "settle": 500
+    },
+    {
+      "name": "settings-hosts-page",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop", "tablet", "unfolded", "phone"],
+      "steps": [
+        { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
         {
-          "click": ".settings-nav-item:has-text(\"MCP servers\")"
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"General\")"
         },
+        { "click": ".settings-nav-item:has-text(\"Hosts\")" },
+        { "click": "button[data-page=\"local\"], .list-page-head .ui-dropdown-field" },
+        { "waitFor": "text=\"Features on this host\"" }
+      ],
+      "settle": 500
+    },
+    {
+      "name": "settings-github-reviews",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop", "tablet", "unfolded", "phone"],
+      "steps": [
+        { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
         {
-          "waitFor": "[data-testid=\"mcp-servers-section\"]"
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"General\")"
         },
-        {
-          "waitFor": "text=\"docs\" >> nth=0"
-        }
+        { "click": ".settings-nav-item:has-text(\"GitHub & reviews\")" },
+        { "waitFor": "[data-testid=\"review-relay-section\"]" }
       ],
       "settle": 500
     },

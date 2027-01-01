@@ -205,21 +205,26 @@ async function stubHostUpdates(context, scene) {
   });
 }
 
-const STUBBED_GETS = {
-  // The demo's "mac-mini" never connects, so this would answer 503.
-  "settings-host-dialog": {
-    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/config`]: {
-      role: "agent",
-      version: "0.4.0",
-      projectsRoots: ["/Users/demo/projects"],
-      projectsRootsSource: "env",
-      projectsRootsLocked: false,
-      sessionsDir: "/Users/demo/mullion/data/sessions",
-      crsConfigDir: "",
-      browserEnabled: false,
-      sshAuthSock: null,
-    },
+// The demo's "mac-mini" never connects, so its page would get a 503 for this.
+const REMOTE_HOST_CONFIG = {
+  [`/api/hosts/${DEMO_REMOTE_HOST_ID}/config`]: {
+    role: "agent",
+    version: "0.4.0",
+    projectsRoots: ["/Users/demo/projects"],
+    projectsRootsSource: "env",
+    projectsRootsLocked: false,
+    sessionsDir: "/Users/demo/mullion/data/sessions",
+    crsConfigDir: "",
+    browserEnabled: false,
+    sshAuthSock: null,
   },
+};
+
+const STUBBED_GETS = {
+  "settings-host-dialog": REMOTE_HOST_CONFIG,
+  "settings-hosts-updating": REMOTE_HOST_CONFIG,
+  "settings-hosts-update-unavailable": REMOTE_HOST_CONFIG,
+  "settings-hosts-update-failed": REMOTE_HOST_CONFIG,
   "session-handoff": { "/api/agents": HANDOFF_AGENTS },
   "session-handoff-host": { "/api/agents": HANDOFF_AGENTS },
   // A host with no devices. The demo seeds three device rows

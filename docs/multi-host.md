@@ -37,14 +37,14 @@ talking to an agent's `/internal/*` routes over HTTP + WebSocket
 ## Setting up an agent host
 
 For a **single new headless host**, the recommended path is a **one-time
-pairing code**. In **Settings → Hosts & SSH bridges**, open **Add host**,
+pairing code**. In **Settings → Hosts**, open **Add host**,
 select **Generate pairing code**, and run the install command on the agent. The installer reads the code from
 stdin and redeems it for an identity in `$SESSIONS_DIR/agent-identity.json`
 (`0600`). It keeps the code out of `.env`, process arguments and logs.
 
 For **zero-touch fleet deploys** (e.g. an Ansible playbook provisioning many
 hosts without manual per-host UI steps), mint one-off pairing codes via
-**automation tokens** (Settings → Hosts → Advanced → _Automation tokens_). See
+**automation tokens** (Settings → Server → _Automation tokens_). See
 [`deploy/README.md`](../deploy/README.md)'s "Automating agent deploys"
 section for the full deploy-tooling contract (`install.sh --role agent`,
 the systemd unit, an example Ansible role); the protocol itself is
@@ -94,7 +94,7 @@ refuses to boot rather than running uncredentialed.
 
 Newly-enrolled hosts are distinguishable from manually-registered ones via
 the API's `origin: "enrolled" | "manual"` field on `GET /api/hosts` —
-a Settings → Hosts & SSH bridges UI badge surfacing this (so an unexpected
+a Settings → Hosts UI badge surfacing this (so an unexpected
 enrolled host is easy to spot at a glance, not just via the API) hasn't
 shipped yet; the data is there for a follow-up to render it.
 
@@ -130,12 +130,12 @@ returned **exactly once** in `machine_credential`.
   nothing about any host row is read or changed. Pairing is the only way a host
   gets a credential. An identity that expires (90 days unused) does not reopen
   the row to its token either; the recovery is _Re-pair_.
-- **Revocation is final.** `POST /api/hosts/:id/revoke` (Settings → Hosts & SSH bridges →
-  the row's menu → _Revoke identity_) drops the credential, its grace copy
+- **Revocation is final.** `POST /api/hosts/:id/revoke` (Settings → Hosts →
+  the host → _Revoke identity_) drops the credential, its grace copy
   and the live session. The agent's next registration gets `401`, and it
   does **not** fall back to its bootstrap token to regain the identity: it
   logs the rejection and stops. To bring a revoked host back onto the **same**
-  host row, use Settings → Hosts & SSH bridges → row menu → _Re-pair_ (or `POST
+  host row, use Settings → Hosts → the host → _Re-pair_ (or `POST
 /api/host-pairings` with `{"hostId": "<id>"}`) and run the agent-side redeem
   with the code (through `deploy/install.sh` that means
   `MULLION_AGENT_PAIRING_CODE_STDIN=1` **and `MULLION_AGENT_PAIRING_FORCE=1`** —
@@ -257,14 +257,14 @@ host has an unacknowledged `replaced` event within the last 30 days (queried via
 
 ### Add host with a one-time pairing code
 
-In **Settings → Hosts & SSH bridges**, select **Add host**, then
+In **Settings → Hosts**, select **Add host**, then
 **Generate pairing code**. For a Mac or Windows machine, open the pairing link on that machine in the
 Mullion desktop app. For a headless Linux or macOS host, copy and run the install
 command there. Pairing grants permission to run sessions. Configure SSH key
 sharing separately with an SSH-agent bridge.
 
 ```text
-Settings → Hosts & SSH bridges
+Settings → Hosts
   Add host → Generate pairing code
              ├─ Pairing link · server address · pairing code
              └─ Install command (Linux / macOS)
@@ -457,7 +457,7 @@ configuration or main Traefik router.
 
 ### Automation tokens (minting pairing codes from Ansible or CI)
 
-For automated fleets (replacing the removed fleet-wide `MULLION_ENROLLMENT_SECRET`), operators can mint **automation tokens** (`mat_<64 hex>`) in Settings → Hosts → Advanced → _Automation tokens_ (or `POST /api/automation-tokens`):
+For automated fleets (replacing the removed fleet-wide `MULLION_ENROLLMENT_SECRET`), operators can mint **automation tokens** (`mat_<64 hex>`) in Settings → Server → _Automation tokens_ (or `POST /api/automation-tokens`):
 
 - **Single capability:** an automation token is accepted **only** on `POST /api/host-pairings` to mint one-off pairing codes (`POST /api/internal/pair` still redeems every code). It is rejected with `401` on every other route, including `GET /api/hosts` and `/api/automation-tokens`.
 - **Scopes:** `enroll` allows minting a code without `hostId` (new hosts); `repair` allows minting a host-bound code with `hostId` (rebuilding/re-pairing an existing host). Calling with the wrong scope returns `403`.
@@ -747,7 +747,7 @@ explicit request:
   (transiently) rather than falling back. The refusal names the flags, never
   other hosts.
 
-When two projects are merged (**Settings → Projects**), the survivor takes the
+When two projects are merged (**Settings → Projects & previews**), the survivor takes the
 duplicate's flags only if it has none of its own; the whole column moves as one,
 so a survivor that already has flags does not gain the duplicate's capabilities.
 
@@ -895,7 +895,7 @@ roots has no origin to match and gets name matches only.
 `<path>`" as a one-click button (or several, when more than one clone matches; a
 name-only match is labelled "same name only"). Clicking it fills the field; nothing is saved
 until you save the dialog. A path Mullion filled in on its own carries an **auto-detected**
-badge until you save the dialog, which keeps it. Settings → Projects & discovery has the
+badge until you save the dialog, which keeps it. Settings → Projects & previews has the
 **Auto-detect checkouts on other hosts** switch and a **Detect** button that runs the sweep
 on every host now, one host at a time. If the server rate-limits it (that route allows 10 calls a
 minute), it stops, says how many hosts it did not ask and how long to wait, and does not count
@@ -942,7 +942,7 @@ existingName, existingHostId }` when the new `cwd` (or a `hostCwds` entry) is al
 
 - `GET /api/projects/duplicates` groups projects by the same origin key the create gate uses;
   the **survivor** is the oldest (by `createdAt`, then id). Each duplicate carries what would
-  move (`counts`) and, if it cannot be merged right now, a `refusal`. Settings → Projects shows
+  move (`counts`) and, if it cannot be merged right now, a `refusal`. Settings → Projects & previews shows
   them as a banner with a confirm that counts the tasks, running sessions and previews.
 - `POST /api/projects/:id/merge { into }` merges `:id` into `into`, in one transaction, and
   returns the survivor. The survivor gains the duplicate's `hostId` → `cwd` in `hostCwds` (set
@@ -969,7 +969,7 @@ existingName, existingHostId }` when the new `cwd` (or a `hostCwds` entry) is al
   panels once the project list has loaded.
 
 **Auto-fill (opt-in).** `settings.autoDetectHostCheckouts` (off by default; Settings →
-Projects & discovery) lets Mullion fill the map in for you: when a host comes online
+Projects & previews) lets Mullion fill the map in for you: when a host comes online
 (first contact or after being unreachable — an enrolled agent is picked up by the next
 heartbeat sweep) and on `POST /api/hosts/:id/detect-checkouts` ("Detect now"), each
 project with **exactly one** origin-matching clone there gets that path. It is off by
@@ -1732,7 +1732,7 @@ all rejected.
 
 The primary polls every registered remote host's `/health` route (the same
 unauthenticated liveness check `ping()`/**Test connection** already used) on a
-background timer — every 30 seconds. Settings → Hosts & SSH
+background timer — every 30 seconds. Settings → Hosts
 bridges shows a continuously-updated status dot: green (online), amber
 (degraded — up to 2 consecutive missed pings), or a
 hollow dim ring with a red text label (offline — 3 or more). This is live,
@@ -2404,9 +2404,9 @@ default** goes back to the value in the host's `.env` now).
   editable roots list removes only defence in depth against a buggy primary or a
   leaked credential for the file and git routes. Every change is logged on the
   agent, and the edit endpoint is rate-limited (5 per minute).
-- This machine's own roots are **Settings → Projects & discovery**, not this
-  dialog. A host whose Mullion predates this feature shows "too old to change
-  its roots from here — upgrade it".
+- Every host's folders, this machine's included, are on its page under
+  **Settings → Hosts**. A host whose Mullion predates this feature shows "too
+  old to change its folders from here — upgrade it".
 
 ## Agent updates
 
@@ -2538,7 +2538,7 @@ can go through the button.
 
 If a session on an agent host needs to authenticate with a key that lives on
 your laptop (1Password, `ssh-agent`, ...), pair the SSH agent bridge once
-from the primary's Settings → Hosts → Advanced → SSH agent bridges — that
+from the primary's Settings → Hosts → a host → SSH agent bridges (all hosts) — that
 single pairing serves every enrolled agent host, with no per-host tunnel or
 laptop-side change needed when you enroll another one later. See
 [`ssh-agent.md`](ssh-agent.md) for setup, the manual per-host `ssh -R`

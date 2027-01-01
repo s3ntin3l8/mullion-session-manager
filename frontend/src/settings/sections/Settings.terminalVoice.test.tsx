@@ -40,7 +40,7 @@ describe("Settings -> Terminal -> Voice dictation", () => {
     await screen.findByText("Voice dictation");
     expect(screen.getByText("Enable dictation")).toBeInTheDocument();
     expect(screen.getByText("Dictation hotkey")).toBeInTheDocument();
-    expect(dropdownValue(screen.getByRole("combobox"))).toBe("");
+    expect(dropdownValue(screen.getByRole("combobox", { name: "Dictation language" }))).toBe("");
   });
 
   it.each([
@@ -202,7 +202,7 @@ describe("Settings -> Terminal -> Voice dictation", () => {
     render(<Settings onClose={vi.fn()} initialSection="input" />);
 
     await screen.findByText("Dictation language");
-    pickDropdownOption(screen.getByRole("combobox"), "de-DE");
+    pickDropdownOption(screen.getByRole("combobox", { name: "Dictation language" }), "de-DE");
 
     expect(useDashboardStore.getState().settings.terminal.voice.lang).toBe("de-DE");
     __flushPendingSettingsPatchForTests();

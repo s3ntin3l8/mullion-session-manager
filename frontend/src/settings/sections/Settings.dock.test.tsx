@@ -34,6 +34,10 @@ describe("Settings -> Dock", () => {
           new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
         );
       }
+      // The page's other two groups ask for these.
+      if (url === "/api/projects/duplicates" || url === "/api/server-info") {
+        return new Promise<Response>(() => {});
+      }
       unexpectedCalls.push(`${method} ${url}`);
       return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
     });

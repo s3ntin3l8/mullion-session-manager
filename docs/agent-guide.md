@@ -329,7 +329,7 @@ Set the dock up with `mullion dock config get` / `set` (MCP `get_dock_config` /
 edits the project's `.crs/dock.json` on your host, the file the dock reads. If
 you work in a separate git worktree that file is not inside your worktree, so it
 will not show up in your worktree's diff. It is validated exactly like
-Settings → Dock and refuses to overwrite an unparseable file.
+Settings → Projects & previews and refuses to overwrite an unparseable file.
 
 To read or write a file in your own project through Mullion rather than your
 shell, use `mullion file read <path>`, `mullion file write <path>` (content on
@@ -657,7 +657,7 @@ suggestions: apply them and push, even though the head moved. Small targeted
 fixes do not change the verdict, and re-reviewing them only breeds the next
 round of nits, so the cycle never ends. The relay enforces this — a request
 on a pull request the bot's newest decisive review approved is refused with a
-409 (`reviewRelay.reReviewAfterApproval`, Settings → Review relay; set it to
+409 (`reviewRelay.reReviewAfterApproval`, Settings → GitHub & reviews; set it to
 `allow` to re-review every head). Pass `--force` (MCP: `force`) only when your
 change grew beyond the suggestions, or a human asked for another review.
 

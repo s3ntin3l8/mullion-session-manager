@@ -702,6 +702,7 @@ describe("Settings -> Sessions -> Max child sessions per parent", () => {
 
     await user.clear(input as HTMLInputElement);
     await user.type(input as HTMLInputElement, "10");
+    await user.tab();
 
     expect(useDashboardStore.getState().settings.sessions.maxChildSessionsPerParent).toBe(10);
   });
@@ -718,6 +719,7 @@ describe("Settings -> Sessions -> Max child sessions per parent", () => {
 
     await user.clear(input);
     await user.type(input, "0");
+    await user.tab();
 
     expect(useDashboardStore.getState().settings.sessions.fanOutQuotaWarnPercent).toBe(0);
   });
@@ -733,6 +735,7 @@ describe("Settings -> Sessions -> Max child sessions per parent", () => {
 
     await user.clear(input);
     await user.type(input, "12");
+    await user.tab();
 
     __flushPendingSettingsPatchForTests();
     expect(fetchMock).toHaveBeenCalledWith(

@@ -2,14 +2,15 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HostConfigModal } from "./HostConfigModal.js";
-import { api } from "./api/index.js";
-import type { Host, HostConfig } from "./api/index.js";
-import type { HostSettingsState } from "../../src/shared/types.js";
-import { makeHost, makeLocalHost } from "./test/fixtures.js";
-import type * as ApiModule from "./api/index.js";
+import { HostPage } from "./HostPage.js";
+import { api } from "../../api/index.js";
+import type { Host, HostConfig } from "../../api/index.js";
+import type { HostSettingsState } from "../../../../src/shared/types.js";
+import { dropdownLabel, pickDropdownOption } from "../../test/dropdown.js";
+import { makeHost, makeLocalHost } from "../../test/fixtures.js";
+import type * as ApiModule from "../../api/index.js";
 
-vi.mock("./api/index.js", async (importOriginal) => {
+vi.mock("../../api/index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
   return {
     ...actual,
@@ -38,18 +39,27 @@ const saved = (over: Partial<HostSettingsState> = {}) => ({
 
 const onSave = vi.fn();
 const onTest = vi.fn();
-const onClose = vi.fn();
 const onOpenAgents = vi.fn();
-const Dialog = (host: Partial<Host>) => (
-  <HostConfigModal
-    host={makeHost(host)}
-    status={{ dot: "on", label: "online", color: "" }}
-    onSave={onSave}
-    onTest={onTest}
-    onOpenAgents={onOpenAgents}
-    onClose={onClose}
-  />
-);
+const Page = (over: Partial<Host>) => {
+  const host = makeHost(over);
+  return (
+    <HostPage
+      host={host}
+      hosts={[host]}
+      now={0}
+      status={{ dot: "on", label: "online", color: "" }}
+      busy={false}
+      updating={false}
+      run={() => {}}
+      onUpdate={() => {}}
+      onTest={onTest}
+      onRepair={() => {}}
+      onDelete={() => {}}
+      onSave={onSave}
+      onOpenAgents={onOpenAgents}
+    />
+  );
+};
 
 beforeEach(() => {
   vi.mocked(api.getHostConfig).mockReset();
@@ -62,12 +72,12 @@ beforeEach(() => {
 // whenever its tunnel is down), and a response from a host build that
 // predates this field entirely (must read as "unknown", not as either of
 // the other two — see HostConfig's own comment on why `undefined` !== `null`).
-describe("HostConfigModal — sshAuthSock diagnostics", () => {
+describe("HostPage — sshAuthSock diagnostics", () => {
   it("renders 'not configured' when sshAuthSock is null", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig({ sshAuthSock: null }));
-    render(<Dialog id="mgmt-id" name="mgmt" />);
+    render(<Page id="mgmt-id" name="mgmt" />);
 
-    expect(await screen.findByText("not configured")).toBeInTheDocument();
+    expect(await screen.findAllByText("not configured")).toHaveLength(2);
   });
 
   it("renders the path and 'not present' when the socket is configured but dangling", async () => {
@@ -79,13 +89,13 @@ describe("HostConfigModal — sshAuthSock diagnostics", () => {
         },
       }),
     );
-    render(<Dialog id="mgmt-id" name="mgmt" />);
+    render(<Page id="mgmt-id" name="mgmt" />);
 
     expect(
-      await screen.findByText(
+      await screen.findAllByText(
         "/home/bjoern/.local/state/mullion-ssh-agent/agent.sock (not present — no tunnel up?)",
       ),
-    ).toBeInTheDocument();
+    ).toHaveLength(2);
   });
 
   it("renders the path and 'present' when the socket is live", async () => {
@@ -97,20 +107,22 @@ describe("HostConfigModal — sshAuthSock diagnostics", () => {
         },
       }),
     );
-    render(<Dialog id="mgmt-id" name="mgmt" />);
+    render(<Page id="mgmt-id" name="mgmt" />);
 
     expect(
-      await screen.findByText("/home/bjoern/.local/state/mullion-ssh-agent/agent.sock (present)"),
-    ).toBeInTheDocument();
+      await screen.findAllByText(
+        "/home/bjoern/.local/state/mullion-ssh-agent/agent.sock (present)",
+      ),
+    ).toHaveLength(2);
   });
 
   it("renders 'unknown' when the responding host predates this field (sshAuthSock absent, not null)", async () => {
     const staleConfig = makeConfig();
     delete (staleConfig as Partial<HostConfig>).sshAuthSock;
     vi.mocked(api.getHostConfig).mockResolvedValue(staleConfig);
-    render(<Dialog id="mgmt-id" name="mgmt" />);
+    render(<Page id="mgmt-id" name="mgmt" />);
 
-    expect(await screen.findByText("unknown (agent predates this field)")).toBeInTheDocument();
+    expect(await screen.findAllByText("unknown (agent predates this field)")).toHaveLength(2);
   });
 });
 
@@ -120,58 +132,56 @@ describe("HostConfigModal — sshAuthSock diagnostics", () => {
 // `{path, present}` with no `source` key at all (covered by the "live"
 // test above, which renders unchanged with no trailing label) — these
 // tests cover the three tagged cases plus that no-`source` passthrough.
-describe("HostConfigModal — sshAuthSock source label", () => {
+describe("HostPage — sshAuthSock source label", () => {
   const path = "/home/bjoern/.local/state/mullion-ssh-agent/agent.sock";
 
   it("labels a configured (MULLION_SSH_AUTH_SOCK) source", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       makeConfig({ sshAuthSock: { path, present: true, source: "configured" } }),
     );
-    render(<Dialog id="mgmt-id" name="mgmt" />);
+    render(<Page id="mgmt-id" name="mgmt" />);
 
     expect(
-      await screen.findByText(`${path} (present) — configured via MULLION_SSH_AUTH_SOCK`),
-    ).toBeInTheDocument();
+      await screen.findAllByText(`${path} (present) — configured via MULLION_SSH_AUTH_SOCK`),
+    ).toHaveLength(2);
   });
 
   it("labels an ambient source", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       makeConfig({ sshAuthSock: { path, present: true, source: "ambient" } }),
     );
-    render(<Dialog id="mgmt-id" name="mgmt" />);
+    render(<Page id="mgmt-id" name="mgmt" />);
 
     expect(
-      await screen.findByText(
+      await screen.findAllByText(
         `${path} (present) — ambient (inherited on that host, not managed by Mullion)`,
       ),
-    ).toBeInTheDocument();
+    ).toHaveLength(2);
   });
 
   it("labels a bridge-backed source", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       makeConfig({ sshAuthSock: { path, present: true, source: "bridge" } }),
     );
-    render(<Dialog id="mgmt-id" name="mgmt" />);
+    render(<Page id="mgmt-id" name="mgmt" />);
 
-    expect(
-      await screen.findByText(`${path} (present) — SSH agent bridge (Settings > Hosts)`),
-    ).toBeInTheDocument();
+    expect(await screen.findAllByText(`${path} (present) — SSH agent bridge`)).toHaveLength(2);
   });
 
   it("renders no trailing label when source is absent (agent predates PR7a's source tag)", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(
       makeConfig({ sshAuthSock: { path, present: true } }),
     );
-    render(<Dialog id="mgmt-id" name="mgmt" />);
+    render(<Page id="mgmt-id" name="mgmt" />);
 
-    expect(await screen.findByText(`${path} (present)`)).toBeInTheDocument();
+    expect(await screen.findAllByText(`${path} (present)`)).toHaveLength(2);
   });
 });
 
 // Issue #1951 follow-up — editing a REMOTE host's project roots. The agent
 // decides (it validates, and its operator may pin the roots); the dialog only
 // offers editing when the host says it can be edited.
-describe("HostConfigModal — editable projects roots", () => {
+describe("HostPage — editable projects roots", () => {
   const editable = (over: Partial<HostConfig> = {}) =>
     makeConfig({
       projectsRoots: ["/Users/x/mullion-projects"],
@@ -180,28 +190,27 @@ describe("HostConfigModal — editable projects roots", () => {
       projectsRootsLocked: false,
       ...over,
     });
-  const renderRemote = (hostId = "mac-1") => render(<Dialog id={hostId} name="macbook" />);
+  const renderRemote = (hostId = "mac-1") => render(<Page id={hostId} name="macbook" />);
 
-  it("offers Edit roots on a remote host that reports it is not pinned", async () => {
+  it("offers to edit the folders on a remote host that reports it is not pinned", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(editable());
     renderRemote();
-    expect(await screen.findByRole("button", { name: "Edit roots" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Edit folders" })).toBeInTheDocument();
     expect(screen.getByText(/From the host's own PROJECTS_ROOTS/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reset to default" })).toBeNull();
   });
 
-  it("offers no editing for this machine (its roots are Settings → Projects & discovery's)", async () => {
+  it("offers this machine's folders the same way", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(editable());
     renderRemote("local");
-    await screen.findByText("/Users/x/mullion-projects");
-    expect(screen.queryByRole("button", { name: "Edit roots" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Edit folders" })).toBeInTheDocument();
   });
 
   it("says why it cannot be edited when the host's operator pinned the roots", async () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(editable({ projectsRootsLocked: true }));
     renderRemote();
     expect(await screen.findByText(/PROJECTS_ROOTS_LOCKED/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit roots" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit folders" })).toBeNull();
   });
 
   it("offers to clear a saved override that the pin is ignoring", async () => {
@@ -216,17 +225,15 @@ describe("HostConfigModal — editable projects roots", () => {
       return saved();
     });
     renderRemote();
-    expect(await screen.findByText(/being ignored while the host is pinned/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit roots" })).toBeNull();
+    expect(await screen.findByText(/is ignored while it is locked/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit folders" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Reset to default" }));
     await waitFor(() =>
       expect(api.setHostSettings).toHaveBeenCalledWith("mac-1", {
         projectsRoots: ["/Users/x/mullion-projects"],
       }),
     );
-    await waitFor(() =>
-      expect(screen.queryByText(/being ignored while the host is pinned/)).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByText(/is ignored while it is locked/)).toBeNull());
   });
 
   it.each([
@@ -234,9 +241,9 @@ describe("HostConfigModal — editable projects roots", () => {
     ["cannot be sent its settings", false, { needsUpdate: true }],
   ])("says to upgrade a host whose Mullion %s", async (_name, projectsRootsLocked, over) => {
     vi.mocked(api.getHostConfig).mockResolvedValue(editable({ projectsRootsLocked }));
-    render(<Dialog id="mac-1" name="macbook" hostSettings={saved(over)} />);
-    expect(await screen.findByText(/too old to change its roots/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit roots" })).toBeNull();
+    render(<Page id="mac-1" name="macbook" hostSettings={saved(over)} />);
+    expect(await screen.findByText(/too old to change its folders/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit folders" })).toBeNull();
   });
 
   it("saves an edited list, trimmed, and shows the host's fresh config", async () => {
@@ -252,21 +259,21 @@ describe("HostConfigModal — editable projects roots", () => {
       return saved();
     });
     renderRemote();
-    await user.click(await screen.findByRole("button", { name: "Edit roots" }));
+    await user.click(await screen.findByRole("button", { name: "Edit folders" }));
     const first = screen.getByRole("textbox", { name: "Root 1" });
     await user.clear(first);
     await user.type(first, "  /Users/x/a  ");
     await user.click(screen.getByRole("button", { name: /Add a root directory/ }));
     await user.type(screen.getByRole("textbox", { name: "Root 2" }), "/Users/x/b");
-    await user.click(screen.getByRole("button", { name: "Save roots" }));
+    await user.click(screen.getByRole("button", { name: "Save folders" }));
 
     await waitFor(() =>
       expect(api.setHostSettings).toHaveBeenCalledWith("mac-1", {
         projectsRoots: ["/Users/x/a", "/Users/x/b"],
       }),
     );
-    expect(await screen.findByText("/Users/x/a, /Users/x/b")).toBeInTheDocument();
-    expect(screen.getByText(/Set from this dialog/)).toBeInTheDocument();
+    expect(await screen.findByText(/\/Users\/x\/a \+1/)).toBeInTheDocument();
+    expect(screen.getByText(/Set from here/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reset to default" })).toBeInTheDocument();
   });
 
@@ -274,9 +281,9 @@ describe("HostConfigModal — editable projects roots", () => {
     const user = userEvent.setup();
     vi.mocked(api.getHostConfig).mockResolvedValue(editable());
     renderRemote();
-    await user.click(await screen.findByRole("button", { name: "Edit roots" }));
+    await user.click(await screen.findByRole("button", { name: "Edit folders" }));
     await user.click(screen.getByRole("button", { name: "Remove root 1" }));
-    await user.click(screen.getByRole("button", { name: "Save roots" }));
+    await user.click(screen.getByRole("button", { name: "Save folders" }));
     expect(await screen.findByText(/Add at least one directory/)).toBeInTheDocument();
     expect(api.setHostSettings).not.toHaveBeenCalled();
   });
@@ -288,11 +295,11 @@ describe("HostConfigModal — editable projects roots", () => {
       saved({ refused: { projectsRoots: '"/nope" does not exist on this host' } }),
     );
     renderRemote();
-    await user.click(await screen.findByRole("button", { name: "Edit roots" }));
+    await user.click(await screen.findByRole("button", { name: "Edit folders" }));
     const first = screen.getByRole("textbox", { name: "Root 1" });
     await user.clear(first);
     await user.type(first, "/nope");
-    await user.click(screen.getByRole("button", { name: "Save roots" }));
+    await user.click(screen.getByRole("button", { name: "Save folders" }));
     expect(await screen.findByText(/does not exist on this host/)).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Root 1" })).toHaveValue("/nope");
   });
@@ -301,11 +308,11 @@ describe("HostConfigModal — editable projects roots", () => {
     const user = userEvent.setup();
     vi.mocked(api.getHostConfig).mockResolvedValue(editable());
     renderRemote();
-    await user.click(await screen.findByRole("button", { name: "Edit roots" }));
+    await user.click(await screen.findByRole("button", { name: "Edit folders" }));
     await user.type(screen.getByRole("textbox", { name: "Root 1" }), "/junk");
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("textbox", { name: "Root 1" })).toBeNull();
-    expect(screen.getByText("/Users/x/mullion-projects")).toBeInTheDocument();
+    expect(screen.getByRole("listitem")).toHaveTextContent("/Users/x/mullion-projects");
     expect(api.setHostSettings).not.toHaveBeenCalled();
   });
 
@@ -332,7 +339,7 @@ describe("HostConfigModal — editable projects roots", () => {
   });
 });
 
-describe("HostConfigModal — settings that save as they are made", () => {
+describe("HostPage — settings that save as they are made", () => {
   const capacity = (platform: string, over: object = {}): Partial<Host> => ({
     id: "h1",
     name: "box",
@@ -348,18 +355,16 @@ describe("HostConfigModal — settings that save as they are made", () => {
     },
   });
   const show = (host: Partial<Host> = {}) =>
-    render(<Dialog {...capacity("linux")} maxConcurrentTasks={2} {...host} />);
+    render(<Page {...capacity("linux")} maxConcurrentTasks={2} {...host} />);
   const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 
   beforeEach(() => {
     onSave.mockReset().mockResolvedValue(undefined);
-    onClose.mockReset();
     vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig());
   });
 
   it("shows stored values, defaults as placeholders, and the resulting cores", () => {
     show();
-    expect(screen.getByRole("dialog")).toHaveAccessibleName("box settings");
     expect(field("Name")).toHaveValue("box");
     expect(field("Max task workers")).toHaveValue(2);
     expect(field("Guaranteed CPU").placeholder).toBe("70");
@@ -406,25 +411,12 @@ describe("HostConfigModal — settings that save as they are made", () => {
     expect(onSave).not.toHaveBeenCalled();
   });
 
-  it("drops a draft on the first Escape and closes on the second, saving nothing", async () => {
+  it("drops a draft on Escape, saving nothing", async () => {
     const user = userEvent.setup();
     show();
     await user.type(field("Name"), "-hal{Escape}");
     expect(field("Name")).toHaveValue("box");
-    expect(onClose).not.toHaveBeenCalled();
-    await user.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalledTimes(1);
     expect(onSave).not.toHaveBeenCalled();
-  });
-
-  it("stays open on a refused entry", async () => {
-    const user = userEvent.setup();
-    show();
-    await user.clear(field("Max task workers"));
-    await user.type(field("Max task workers"), "0");
-    await user.click(screen.getByRole("button", { name: "Close" }));
-    expect(onClose).not.toHaveBeenCalled();
-    expect(field("Max task workers")).toHaveFocus();
   });
 
   it("sends a running save once, and what was typed meanwhile after it", async () => {
@@ -475,7 +467,6 @@ describe("HostConfigModal — settings that save as they are made", () => {
 
   it("offers this machine its limits only: no name, role or connection test", () => {
     show({ id: "local", name: "local" });
-    expect(screen.getByRole("dialog")).toHaveAccessibleName("This machine settings");
     expect(field("Max task workers")).toBeInTheDocument();
     expect(screen.queryByLabelText("Name")).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Role" })).toBeNull();
@@ -494,12 +485,47 @@ describe("HostConfigModal — settings that save as they are made", () => {
   });
 });
 
-describe("HostConfigModal — what the host reported", () => {
+describe("HostPage — features on this host", () => {
+  const show = (over: Partial<HostSettingsState> = {}) => {
+    vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig());
+    render(<Page id="h1" hostSettings={saved(over)} />);
+  };
+
+  it("saves the browser switch and the emulator graphics mode for that host", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.setHostSettings).mockResolvedValue(saved({ browserEnabled: true }));
+    // A stored mode this build does not offer is still shown.
+    show({ browserEnabled: false, emulatorGpu: "vendor" });
+    await user.click(screen.getByRole("button", { name: "Browser panes" }));
+    const mode = screen.getByRole("combobox", { name: "Android emulator graphics" });
+    expect(dropdownLabel(mode)).toBe("vendor");
+    pickDropdownOption(mode, "host");
+    expect(vi.mocked(api.setHostSettings).mock.calls).toEqual([
+      ["h1", { browserEnabled: true }],
+      ["h1", { emulatorGpu: "host" }],
+    ]);
+  });
+
+  it("says when a value waits for the host, needs a restart, or was refused", () => {
+    show({ pending: true, restartNeeded: true, refused: { emulatorGpu: "no such mode" } });
+    expect(screen.getByText(/gets the change when it connects/)).toBeInTheDocument();
+    expect(screen.getByText(/Restart required/)).toBeInTheDocument();
+    expect(screen.getByText("Refused: no such mode")).toBeInTheDocument();
+  });
+
+  it("offers nothing to change on a host that needs a Mullion update first", () => {
+    show({ needsUpdate: true });
+    expect(screen.getByText(/needs a Mullion update/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Browser panes" })).toBeDisabled();
+  });
+});
+
+describe("HostPage — what the host reported", () => {
   beforeEach(() => vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig()));
 
   it("lists capabilities, protocol and the session environment", () => {
     render(
-      <Dialog
+      <Page
         id="h1"
         // A newer agent may report an id this build has no label for.
         capabilities={["xcode", "future-cap"] as unknown as Host["capabilities"]}
@@ -528,21 +554,15 @@ describe("HostConfigModal — what the host reported", () => {
   });
 
   it("reads missing reports as unknown, not as none", () => {
-    render(<Dialog id="h1" capabilities={null} sessionEnv={null} />);
-    expect(screen.getAllByText("unknown")).toHaveLength(2);
+    render(<Page id="h1" capabilities={null} sessionEnv={null} />);
+    // Capabilities, and the version in both places, before the config answers.
+    expect(screen.getAllByText("unknown")).toHaveLength(3);
     expect(screen.getByText("not reported")).toBeInTheDocument();
   });
 
-  it("links to the Agents page, unless a refused entry would be lost", async () => {
-    render(<Dialog id="h1" />);
-    const link = screen.getByRole("button", { name: "Settings → Agents", hidden: true });
-    fireEvent.click(link);
-    expect(onOpenAgents).toHaveBeenCalledTimes(1);
-
-    const name = screen.getByLabelText("Name");
-    fireEvent.change(name, { target: { value: "" } });
-    fireEvent.blur(name);
-    fireEvent.click(link);
+  it("links to the Agents page", () => {
+    render(<Page id="h1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Settings → Agents" }));
     expect(onOpenAgents).toHaveBeenCalledTimes(1);
   });
 });

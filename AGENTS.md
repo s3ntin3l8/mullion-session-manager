@@ -9,7 +9,7 @@ import. It has two halves with different owners:
   the workflow conventions this Mullion install generates (branching,
   reviews, merging, cleanup), plus a pointer to this repo's skill and
   reviewer agent. The next setup apply replaces it wholesale — change the
-  rules in Settings → Agent context & skills, not here.
+  rules in Settings → Context & tools, not here.
 - **Everything outside it** is about this repo itself: its layout, commands
   and invariants. Workflow rules do not belong there.
 
