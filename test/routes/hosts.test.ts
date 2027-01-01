@@ -900,12 +900,20 @@ describe("hosts route (issue #26)", () => {
 
     it("reports lookup-failed, with no retry time, for any other GitHub failure", async () => {
       githubResponses.push(jsonResponse(500, {}));
-      expect(await statusOfBehindAgent("lookup-failed-agent")).toMatchObject({
+      const { app, id } = await hostWithAgent("lookup-failed-agent", behindAgent());
+      const warn = vi.spyOn(app.log, "warn");
+      expect(await updateOf(app, id)).toMatchObject({
         updatable: false,
         unavailableCode: "lookup-failed",
         unavailableReason: expect.any(String),
         unavailableRetryAt: null,
       });
+      // The cached failure is read again, but logged once.
+      await updateOf(app, id);
+      const logged = warn.mock.calls.filter((call) =>
+        call.includes("release lookup unavailable" as never),
+      );
+      expect(logged).toHaveLength(1);
     });
 
     // The #647 "old agent build" signal — a 404 specifically from

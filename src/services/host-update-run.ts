@@ -103,10 +103,29 @@ function knownRelease(app: FastifyInstance): Lookup | undefined {
   return entry.known;
 }
 
+const following = new Set<string>();
+
+/** Follows an update this server did not start, or forgot in a restart: only the
+ * status is read until it ends, then the whole entry (for the new version). */
+function followHostUpdate(app: FastifyInstance, hostId: string): void {
+  if (following.has(hostId)) return;
+  following.add(hostId);
+  void Promise.resolve()
+    .then(() => getRemoteHostClient(app, hostId).config.updateStatus())
+    .then((updateStatus) => {
+      app.hostAgentTracker?.patch(hostId, { updateStatus });
+      if (IN_FLIGHT_PHASES.has(updateStatus.phase)) return;
+      return refreshRemoteHostAgents(app, hostId);
+    })
+    .catch(() => {}) // Restarting: asked again on the next list read.
+    .finally(() => following.delete(hostId));
+}
+
 /** Why a behind host cannot be updated from its row, if that is known. */
 function unavailable(
   app: FastifyInstance,
   hostId: string,
+  noUpdateRoute: boolean,
 ): Pick<
   HostUpdateStatus,
   "updatable" | "unavailableCode" | "unavailableReason" | "unavailableRetryAt"
@@ -117,8 +136,7 @@ function unavailable(
     unavailableRetryAt: number | null = null,
   ) => ({ updatable: false, unavailableCode, unavailableReason, unavailableRetryAt });
   // An agent with no update route, or (like every gate, #2596) an unread protocol.
-  const noRoute = app.hostAgentTracker?.get(hostId)?.updateStatus === null;
-  if (noRoute || !hostSupports(app, hostId, "updates")) {
+  if (noUpdateRoute || !hostSupports(app, hostId, "updates")) {
     return no(
       "agent-too-old",
       "This agent's build predates auto-update — update it by hand once (see deploy/README.md), after which every future update can go through this button.",
@@ -171,10 +189,7 @@ export function hostUpdateState(
     if (live.phase === "updating") status = agentStatuses.get(live);
   } else if (!upToDate) {
     status = entry?.updateStatus ?? undefined;
-    // An update this server did not start (or forgot in a restart): follow it.
-    if (status && IN_FLIGHT_PHASES.has(status.phase)) {
-      void refreshRemoteHostAgents(app, hostId).catch(() => {});
-    }
+    if (status && IN_FLIGHT_PHASES.has(status.phase)) followHostUpdate(app, hostId);
   }
 
   return {
@@ -183,7 +198,7 @@ export function hostUpdateState(
     upToDate,
     ...(upToDate || running
       ? { updatable: false, unavailableCode: null, unavailableReason: null }
-      : unavailable(app, hostId)),
+      : unavailable(app, hostId, entry?.updateStatus === null)),
     status: status ?? { phase: "idle" },
     run,
   };
