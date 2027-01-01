@@ -29,7 +29,6 @@ export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
 import { sanitizeModelSettings, withWholeModelTiers } from "../shared/model-tiers.js";
-import { convertModelSettings } from "./legacy-model-settings.js";
 import { KNOWN_AGENTS } from "./agent-detect.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
@@ -93,14 +92,6 @@ function sanitizeFileOverlapIgnore(value: unknown, defaults: string[]): string[]
 function sanitizeProviders(value: unknown[]): string[] {
   const known = value.filter((v): v is string => KNOWN_AGENTS.some((agent) => agent === v));
   return known.length > 0 ? [...new Set(known)] : DEFAULT_SETTINGS.taskMaster.providers;
-}
-
-/** A stored `defaultAgent` (before #4952) becomes the only provider. */
-function withLegacyProvider(raw: unknown): unknown {
-  if (!isPlainObject(raw) || !isPlainObject(raw.taskMaster)) return raw;
-  const { providers, defaultAgent } = raw.taskMaster;
-  if (providers !== undefined || typeof defaultAgent !== "string") return raw;
-  return { ...raw, taskMaster: { ...raw.taskMaster, providers: [defaultAgent] } };
 }
 
 /** Every setting with an entry in SETTING_RULES, checked against it. */
@@ -309,30 +300,12 @@ function withRawMcpServers(merged: AppSettings, raw: unknown): AppSettings {
 
 /** Deep-merges a possibly-partial/older stored blob over the current defaults. */
 export function mergeSettings(stored: unknown): AppSettings {
-  const raw = withLegacyProvider(
-    isPlainObject(stored) && !isPlainObject(stored.models)
-      ? { ...stored, models: convertModelSettings(stored) }
-      : stored,
-  );
-  const merged = sanitizeSettings(
+  return sanitizeSettings(
     withWholeModelTiers(
-      withRawMcpServers(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, raw), raw), raw),
-      raw,
+      withRawMcpServers(withRawProviderMap(deepMerge(DEFAULT_SETTINGS, stored), stored), stored),
+      stored,
     ),
   );
-  // Relay settings saved before `provider` existed were Hermes-only: keep
-  // them working instead of silently switching the reviewer off.
-  const legacy = (stored as { reviewRelay?: { provider?: unknown; apiUrl?: unknown } } | null)
-    ?.reviewRelay;
-  if (
-    legacy &&
-    legacy.provider === undefined &&
-    typeof legacy.apiUrl === "string" &&
-    legacy.apiUrl.trim()
-  ) {
-    merged.reviewRelay.provider = "hermes";
-  }
-  return merged;
 }
 
 // Singleton row id — see db/schema.ts's `settings` table doc comment.
