@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SETTINGS, mergeSettings } from "../../src/services/settings.js";
+import { SETTING_RULES } from "../../src/shared/settings-rules.js";
 
 // [setting, min, max, result for each of: min - 1, min, min + 0.5, max - 0.5,
 // max, max + 1, 0, -1, -2]
@@ -67,7 +68,7 @@ const NUMBERS: [string, number, number, number[]][] = [
   ["runway.headroomPercent", 0, 50, [0, 0, 0.5, 49.5, 50, 50, 0, 0, 0]],
 ];
 
-// [setting, accepted values]; anything else gives the default.
+// [setting, accepted values], the default first; anything else gives it.
 const CHOICES: [string, string[]][] = [
   ["layoutMode", ["auto", "phone", "tablet", "desktop"]],
   ["browser.enabled", ["inherit", "on", "off"]],
@@ -112,6 +113,31 @@ const STRINGS: [string, string][] = [
   ["reviewRelay.reviewerBotLogin", "zz[bot]"],
 ];
 
+// The booleans that default to true; every other one defaults to false. The
+// notification matrix has tests of its own.
+const ON_BY_DEFAULT = [
+  "terminal.cursorBlink",
+  "terminal.copyOnSelect",
+  "terminal.clipboardWrite",
+  "terminal.reconnect.enabled",
+  "terminal.keyCapture.ctrlR",
+  "terminal.keyCapture.ctrlL",
+  "terminal.voice.enabled",
+  "terminal.voice.hotkeyEnabled",
+  "balancePanesOnDrop",
+  "notifications.channels.browser",
+  "dock.dockerServices",
+  "sessions.confirmBeforeKill",
+  "sessions.injectAgentGuide",
+  "sessions.injectProjectBriefing",
+  "sessions.injectMullionBundle",
+  "sessions.notifyParentOnChildFinish",
+  "sessions.confirmDestructiveMcpTools",
+  "taskMaster.leanLaunch",
+  "taskMaster.avoidFileOverlap",
+  "taskMaster.reviewDuringCi",
+];
+
 const at = (object: unknown, path: string): unknown =>
   path.split(".").reduce((node, key) => (node as Record<string, unknown>)[key], object);
 const stored = (path: string, value: unknown): unknown =>
@@ -129,12 +155,10 @@ const ofType = (type: string) =>
   leaves(DEFAULT_SETTINGS).filter(([, value]) => typeof value === type);
 
 describe("plain settings with an unusable stored value", () => {
-  it("has a row for every number setting", () => {
-    expect(NUMBERS.map(([path]) => path).sort()).toEqual(
-      ofType("number")
-        .map(([path]) => path)
-        .sort(),
-    );
+  it("has a row for every number setting and every rule", () => {
+    const rows = [...NUMBERS, ...CHOICES, ...STRINGS].map(([path]) => path);
+    const required = [...ofType("number").map(([path]) => path), ...Object.keys(SETTING_RULES)];
+    expect(required.filter((path) => !rows.includes(path))).toEqual([]);
   });
 
   it.each(NUMBERS)("%s, %d to %d", (path, min, max, results) => {
@@ -147,6 +171,7 @@ describe("plain settings with an unusable stored value", () => {
   });
 
   it.each(CHOICES)("%s takes only its own values", (path, values) => {
+    expect(at(DEFAULT_SETTINGS, path)).toBe(values[0]);
     expect(values.map((value) => stored(path, value))).toEqual(values);
     for (const wrong of [undefined, null, "bogus", 1]) {
       expect(stored(path, wrong)).toBe(at(DEFAULT_SETTINGS, path));
@@ -164,6 +189,9 @@ describe("plain settings with an unusable stored value", () => {
   it.each(ofType("boolean").filter(([path]) => path !== "taskMaster.providerFallback"))(
     "%s takes only a boolean",
     (path, fallback) => {
+      if (!path.startsWith("notifications.notificationMatrix.")) {
+        expect(fallback).toBe(ON_BY_DEFAULT.includes(path));
+      }
       expect([true, false].map((value) => stored(path, value))).toEqual([true, false]);
       for (const wrong of [undefined, null, "yes", 1]) expect(stored(path, wrong)).toBe(fallback);
     },
