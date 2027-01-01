@@ -49,6 +49,7 @@ import {
   GITHUB_PROVIDER,
   GITHUB_REVIEWER_PROVIDER,
 } from "../../src/services/github-integration.js";
+import { resolveSessionGithubAuth } from "../../src/services/session-github-auth.js";
 import {
   FAKE_APP_PRIVATE_KEY,
   fetchMock,
@@ -456,6 +457,44 @@ describe("github-integration service", () => {
   // routes/integrations.ts, which reads both identities' ids via this
   // cheap, local-only accessor rather than the network-calling
   // getGitHubAppStatus.
+  describe("a worker's session token (#4970)", () => {
+    it("gets the App's token without CI access, not the user's, when CI read is not granted", async () => {
+      const actual = await vi.importActual<typeof GithubAppModule>(
+        "../../src/services/github-app.js",
+      );
+      mockGetInstallationToken.mockImplementation(actual.getInstallationToken);
+      fetchMock.mockResolvedValue(jsonResponse(200, { login: "octocat" }));
+      const app = await suiteApp();
+      await setPat(app, "ghp_user");
+      setGitHubApp(app, "4970", REAL_APP_PRIVATE_KEY);
+      const asked: string[][] = [];
+      fetchMock.mockImplementation(async (url: unknown, init?: { body?: string }) => {
+        if (!String(url).includes("access_tokens")) {
+          return jsonResponse(200, [{ id: 9, account: { login: "acme" } }]);
+        }
+        const names = Object.keys(JSON.parse(init!.body!).permissions);
+        asked.push(names);
+        return names.includes("checks")
+          ? jsonResponse(422, {})
+          : jsonResponse(201, { token: "ghs_no_ci", expires_at: "2099-01-01T00:00:00Z" });
+      });
+
+      const auth = await resolveSessionGithubAuth(app, {
+        role: "worker",
+        repo: { owner: "acme", repo: "widgets" },
+      });
+
+      expect(auth).toMatchObject({ mode: "task", token: "ghs_no_ci" });
+      // Renewable like any App token.
+      expect(auth.expiresAt).toBe(Date.parse("2099-01-01T00:00:00Z"));
+      expect(asked).toEqual([
+        ["issues", "contents", "pull_requests", "metadata", "actions", "checks", "statuses"],
+        ["issues", "contents", "pull_requests", "metadata"],
+      ]);
+      actual.clearInstallationTokenCacheForTests();
+    });
+  });
+
   describe("getConfiguredAppId (#737)", () => {
     it("returns null when nothing is configured for that provider", async () => {
       const app = await suiteApp();

@@ -358,11 +358,20 @@ export const WORKFLOW_WRITE_PERMISSIONS = {
 // (follow-up issues) but contents/pull_requests only read: the credential
 // helper hands this token to any `git` in the session, so it must not be able
 // to push around the task push block (GIT_CONFIG_TASK_PUSH_BLOCK_ENV).
-export const SESSION_WORK_PERMISSIONS = {
+const SESSION_WORK_BASE_PERMISSIONS = {
   issues: "write",
   contents: "read",
   pull_requests: "read",
   metadata: "read",
+} as const;
+// #4970 — plus reading CI. An installation that has not granted these 422s the
+// mint; getInstallationToken then mints the base set ("session-work-no-ci"), so
+// the worker never falls to the user's own token over them.
+export const SESSION_WORK_PERMISSIONS = {
+  ...SESSION_WORK_BASE_PERMISSIONS,
+  actions: "read",
+  checks: "read",
+  statuses: "read",
 } as const;
 // #2246 — a REVIEWER session's token: read-only, minted from the reviewer App
 // first and the main App second (`resolveSessionReadToken`).
@@ -384,6 +393,7 @@ export type InstallationTokenScope =
   | "checks-read"
   | "workflows"
   | "session-work"
+  | "session-work-no-ci"
   | "session-read";
 
 function permissionsForScope(scope: InstallationTokenScope): Record<string, string> {
@@ -408,6 +418,8 @@ function permissionsForScope(scope: InstallationTokenScope): Record<string, stri
       return WORKFLOW_WRITE_PERMISSIONS;
     case "session-work":
       return SESSION_WORK_PERMISSIONS;
+    case "session-work-no-ci":
+      return SESSION_WORK_BASE_PERMISSIONS;
     case "session-read":
       return SESSION_READ_PERMISSIONS;
   }
@@ -735,7 +747,14 @@ export async function getInstallationToken(
   if (installationId === null) return { token: null, installationsChecked };
 
   try {
-    const minted = await mintInstallationToken(appJwt, installationId, owner, repo, scope);
+    const mint = (s: InstallationTokenScope) =>
+      mintInstallationToken(appJwt, installationId, owner, repo, s);
+    // Cached under `scope` either way, so the next renewal asks for CI again.
+    const minted = await mint(scope).catch((err: unknown) => {
+      const refused = err instanceof GitHubAppError && err.status === 422;
+      if (scope !== "session-work" || !refused) throw err;
+      return mint("session-work-no-ci");
+    });
     pruneExpiredTokens();
     tokenCache.set(key, { ok: true, token: minted.token, expiresAt: minted.expiresAt });
     registerGitHubTokenIdentity(minted.token, `app:${key}`);

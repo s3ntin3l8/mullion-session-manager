@@ -550,7 +550,15 @@ describe("github-app (#489)", () => {
       ],
       [
         "session-work",
-        { issues: "write", contents: "read", pull_requests: "read", metadata: "read" },
+        {
+          issues: "write",
+          contents: "read",
+          pull_requests: "read",
+          metadata: "read",
+          actions: "read",
+          checks: "read",
+          statuses: "read",
+        },
       ],
       ["write", { issues: "write", pull_requests: "write", contents: "write" }],
     ] as const)("requests exactly the permission set of scope '%s'", async (scope, expected) => {
@@ -589,7 +597,9 @@ describe("github-app (#489)", () => {
         SESSION_READ_PERMISSIONS,
       ]);
       // The worker can write issues but never contents; the reviewer writes nothing.
-      expect(SESSION_WORK_PERMISSIONS).toMatchObject({ issues: "write", contents: "read" });
+      expect(
+        Object.entries(SESSION_WORK_PERMISSIONS).filter(([, level]) => level !== "read"),
+      ).toEqual([["issues", "write"]]);
       expect(Object.values(SESSION_READ_PERMISSIONS)).not.toContain("write");
 
       const expiry = Date.parse("2099-01-01T01:00:00Z");
