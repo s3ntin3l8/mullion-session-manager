@@ -11,6 +11,7 @@ import { MANAGED_CLIS } from "../../../../src/shared/agent-clis.js";
 import { AGENT_OPTIONS } from "../agentOptions.js";
 import { agentState } from "../cliStatus.js";
 import { ListPage } from "../ListPage.js";
+import { useCliJobs } from "../useCliJobs.js";
 import type { ListPageProps } from "../ListPage.js";
 import { AgentPage } from "./AgentPage.js";
 import type { Checks } from "./AgentPage.js";
@@ -79,8 +80,9 @@ function Defaults({ shell }: { shell: boolean }) {
   );
 }
 
-export function AgentsSection(page: ListPageProps) {
+export function AgentsSection({ onClose, ...page }: ListPageProps & { onClose: () => void }) {
   const { settings, hosts, theme, refreshHosts } = useDashboardStore();
+  const cliJobs = useCliJobs(hosts.map((h) => h.id));
   const [skipFlags, setSkipFlags] = useState<Record<string, string>>({});
   const [checks, setChecks] = useState<Checks>({});
   const [checkingAll, setCheckingAll] = useState(false);
@@ -107,6 +109,7 @@ export function AgentsSection(page: ListPageProps) {
     try {
       await api.refreshHostAgents(id);
       await refreshHosts();
+      await cliJobs.load(id);
       setChecks((now) => ({ ...now, [id]: undefined }));
     } catch (err) {
       setChecks((now) => ({ ...now, [id]: { error: message(err) } }));
@@ -130,6 +133,16 @@ export function AgentsSection(page: ListPageProps) {
       ...Array.from({ length: CHECKS_AT_ONCE }, worker),
     ]);
     setCheckingAll(false);
+  };
+
+  // The terminal is behind Settings, so Settings closes for it.
+  const signIn = async (hostId: string, bin: string) => {
+    const started = await cliJobs.attempt(hostId, bin, () => api.signInCli(hostId, bin));
+    if (!started) return;
+    const store = useDashboardStore.getState();
+    await store.refreshSessions().catch(() => {});
+    onClose();
+    store.requestOpenSession(started.sessionId);
   };
 
   const entries = MANAGED_CLIS.map(({ bin: id, label: title }) => {
@@ -183,6 +196,8 @@ export function AgentsSection(page: ListPageProps) {
             skipFlag={skipFlags[id]}
             checks={checks}
             onCheck={(hostId) => void check(hostId)}
+            cliJobs={cliJobs}
+            onSignIn={(hostId) => void signIn(hostId, id)}
           />
         )
       }

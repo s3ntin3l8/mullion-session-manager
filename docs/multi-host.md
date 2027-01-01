@@ -631,6 +631,15 @@ forgets them, though a command already running on a host may still finish. A new
 session of a CLI that is being changed on its host waits for the job, also when
 it fails; open sessions are not stopped.
 
+**Buttons, sign-in and automatic updates** (Settings → Agents). Sign in opens a
+terminal session on that host with the CLI's own sign-in command and checks the
+host again when it ends; it needs a project on that host, since a session belongs
+to one. "Update automatically" is set per host and CLI, off by default. It runs
+only for a release at least 24 hours old, while no session of that CLI is in a
+turn on that host, and under the same refusals as the button. It never installs a
+missing CLI, and tries a release twice; the count is in memory, so a restart of
+the primary allows two more tries.
+
 A CLI whose open sessions may not survive an update is refused (409) while one is
 open on that host. This was tested on Linux in an isolated home with a fake model
 server, without signing in (January 2027):

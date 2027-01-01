@@ -26,6 +26,11 @@ const withClis = (host, clis) => ({
 
 export async function stubLauncherCli(context, { patchGet, patchHosts, remoteHostId }) {
   const local = [agent("claude"), agent("codex")];
+  // A demo installs nothing; the notice offers Install as a real host would.
+  await context.route(
+    (url) => url.pathname === "/api/hosts/local/agents/jobs",
+    (route) => route.fulfill({ json: { mcode: { job: null, blocked: null } } }),
+  );
   await patchHosts(context, (hosts) =>
     hosts.map((host) => {
       if (host.isLocal) return withClis(host, local);

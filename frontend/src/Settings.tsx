@@ -120,6 +120,7 @@ export function Settings({
           {section === "sessions" && <SessionsSection />}
           {section === "agents" && (
             <AgentsSection
+              onClose={onClose}
               layout={phone ? "stack" : band === "rails-halves" ? "menu" : "columns"}
               open={page}
               onOpen={setPage}

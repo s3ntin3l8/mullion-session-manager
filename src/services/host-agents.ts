@@ -404,6 +404,13 @@ export function forceReadHostClis(app: FastifyInstance, hostId: string): Promise
   return read(hostId);
 }
 
+/** Detects a host's CLIs and sign-in state again and records them. */
+export async function refreshHostClis(app: FastifyInstance, hostId: string): Promise<void> {
+  if (hostId !== LOCAL_HOST_ID) return forceReadHostClis(app, hostId);
+  const clis = await getCachedAgents(true);
+  app.hostAgentTracker?.recordClis(hostId, clis);
+}
+
 // Per app: tests (and nothing else) build many Fastify instances in one process.
 const localRefreshing = new WeakSet<FastifyInstance>();
 
