@@ -184,7 +184,7 @@ export function onHostCredentialsChanged(app: FastifyInstance, id: string): void
 // A host with no machine credential cannot connect (getRemoteHostClient has no
 // channel for it, which would surface as a 500). Per-host routes that reach
 // the agent answer 409 instead.
-function pendingHostReply(app: FastifyInstance, id: string, reply: FastifyReply) {
+export function pendingHostReply(app: FastifyInstance, id: string, reply: FastifyReply) {
   const row = getHostRow(app, id);
   if (!row) return reply.notFound();
   // Issue #3619 — a host is reached only over its outbound channel, which only

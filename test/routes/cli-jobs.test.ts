@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { hosts } from "../../src/db/schema.js";
-import { registerCliChangeRoute } from "../../src/routes/cli-jobs.js";
+import { registerCliChangeRoute } from "../../src/routes/internal-cli-change.js";
 import { registerHookToken } from "../../src/services/hook-token-registry.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
 import { MANAGED_CLIS } from "../../src/shared/agent-clis.js";
@@ -140,6 +140,8 @@ describe("installing and updating a CLI on a host", () => {
     expect((await change(app, "claude", "update", gone)).statusCode).toBe(503);
     expect((await change(app, "claude", "update", "nope")).statusCode).toBe(404);
     expect((await GET(app, "/api/hosts/nope/agents/jobs")).statusCode).toBe(404);
+    app.db.update(hosts).set({ machineCredentialEnc: null }).where(eq(hosts.id, gone)).run();
+    expect((await change(app, "claude", "update", gone)).statusCode).toBe(409);
     expect(runCliCommand).not.toHaveBeenCalled();
   });
 

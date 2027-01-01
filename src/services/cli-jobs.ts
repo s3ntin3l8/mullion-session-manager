@@ -27,7 +27,7 @@ interface State {
   tails: Map<string, Promise<void>>;
 }
 
-// Keyed by the server: every encapsulated plugin scope has its own instance.
+// Keyed by the server, which every encapsulated plugin scope of one app shares.
 const states = new WeakMap<FastifyInstance["server"], State>();
 
 function stateOf(app: FastifyInstance): State {
@@ -154,7 +154,7 @@ export function startCliJob(
       finish(changeFailure(cli, action, change, latestCliVersions(app)[cli.bin]));
     } catch (err) {
       app.log.warn({ err, hostId, cli: cli.bin, action }, "changing an agent CLI failed");
-      finish(errorReason(hostId, err).replaceAll(hostId, hostName()));
+      finish(errorReason(hostId, err).replace(hostId, () => hostName()));
     }
   };
   const ended = (tails.get(hostId) ?? Promise.resolve()).then(

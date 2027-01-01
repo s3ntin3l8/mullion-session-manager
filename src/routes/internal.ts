@@ -38,7 +38,7 @@ import { registerBrowserRoutes } from "./internal-browser.js";
 import { registerAvdRoutes } from "./internal-avds.js";
 import { registerDeviceRoutes } from "./internal-devices.js";
 export { buildAgentConfig } from "./internal-config.js";
-import { registerCliChangeRoute } from "./cli-jobs.js";
+import { registerCliChangeRoute } from "./internal-cli-change.js";
 import { registerConfigRoutes } from "./internal-config.js";
 import { registerGitRoutes } from "./internal-git.js";
 import { registerProjectFilesRoutes } from "./internal-project-files.js";

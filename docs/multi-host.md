@@ -620,7 +620,8 @@ are (neither has a command that tells). The account is never read out.
 `done`, or `failed` with a `reason`) and `blocked`, why the CLI can't be changed
 now. A request names a CLI and nothing else: the command comes from the table in
 `src/shared/agent-clis.ts` on the host that runs it, in its login shell, never
-with sudo, for at most 10 minutes. Asking again joins the open job; jobs on one
+with sudo, for at most 10 minutes. Asking again joins the open job, also when that one is
+the other action; jobs on one
 host run one after another, different hosts at the same time. A job is done only
 when the CLI is then found with a newer version, or already has the newest one.
 An agent without the `agent-change` operation is refused with "update this host"

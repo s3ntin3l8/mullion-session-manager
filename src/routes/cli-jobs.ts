@@ -1,34 +1,10 @@
 import type { FastifyInstance } from "fastify";
-import { MANAGED_CLIS, managedCli } from "../shared/agent-clis.js";
-import type { CliAction } from "../shared/types.js";
-import { changeCli } from "../services/cli-change.js";
+import { managedCli } from "../shared/agent-clis.js";
 import { cliJobStatuses, startCliJob } from "../services/cli-jobs.js";
 import { gateOperation } from "../services/host-agents.js";
 import { LOCAL_HOST_ID, getHostRow } from "../services/host-registry.js";
-import { AGENTS_REFRESH_RATE_LIMIT } from "./internal-rate-limits.js";
-
-interface ChangeParams {
-  cli: string;
-  action: CliAction;
-}
-
-// The two ids are all a caller chooses. A request body is never read.
-const CHANGE_PARAMS = {
-  cli: { type: "string", enum: MANAGED_CLIS.map((cli) => cli.bin) },
-  action: { type: "string", enum: ["install", "update"] },
-};
-
-/** Issue #4994 — the agent's half, behind the internal API's credential. */
-export function registerCliChangeRoute(app: FastifyInstance): void {
-  app.post<{ Params: ChangeParams }>(
-    "/internal/agents/:cli/:action",
-    {
-      ...AGENTS_REFRESH_RATE_LIMIT,
-      schema: { params: { type: "object", properties: CHANGE_PARAMS } },
-    },
-    async (request) => changeCli(managedCli(request.params.cli)!, request.params.action),
-  );
-}
+import { pendingHostReply } from "./hosts.js";
+import { CHANGE_PARAMS, type ChangeParams } from "./internal-cli-change.js";
 
 export async function cliJobsRoute(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>("/api/hosts/:id/agents/jobs", async (request, reply) => {
@@ -58,6 +34,8 @@ export async function cliJobsRoute(app: FastifyInstance) {
       const host = getHostRow(app, id);
       if (!host) return reply.notFound();
       if (id !== LOCAL_HOST_ID) {
+        const pending = pendingHostReply(app, id, reply);
+        if (pending) return pending;
         const gate = await gateOperation(app, id, "agent-change");
         if (!gate.ok) {
           const message = gate.message.replace(id, () => host.name);
