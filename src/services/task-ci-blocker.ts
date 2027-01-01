@@ -237,7 +237,7 @@ async function resumeOne(
       // Lift the park: the next-step sweep sends the conflict to the task's own worker.
       app.db
         .update(tasks)
-        .set(CLEARED_NEEDS_HUMAN)
+        .set({ ...CLEARED_NEEDS_HUMAN, autoReturnCapAnnouncedAt: null })
         .where(and(eq(tasks.id, task.id), eq(tasks.needsHumanReason, "ci-unfixable")))
         .run();
     }

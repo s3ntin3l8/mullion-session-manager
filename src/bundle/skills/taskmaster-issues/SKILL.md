@@ -288,8 +288,9 @@ claude`") is deliberately not picked up, only a line matching exactly
 
 Matching rules, all eight:
 
-- **The key is always case-insensitive. For `Agent:`/`ReviewAgent:`/the
-  `Model:` family, the value is not.** `Agent: Claude` matches the line,
+- **The key is always case-insensitive. For `Agent:`/`ReviewAgent:` and an
+  exact `Model:` name, the value is not** (a tier, `max`/`high`/`medium`/`low`,
+  is accepted in any case). `Agent: Claude` matches the line,
   then fails the (lowercase) allow-list of known agents and falls through
   to the next tier with a warning — a bad value never blocks pickup, it
   just doesn't do what you expected. `Manual:` is the one exception: its

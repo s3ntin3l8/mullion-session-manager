@@ -448,15 +448,6 @@ describe("github-integration service", () => {
     });
   });
 
-  // #737 — the reviewer App's own resolver. Deliberately NOT modeled after
-  // every resolveGitHubToken case above: the one behavior that actually
-  // needs its own coverage is "no PAT fallback, ever" — everything else
-  // (mint success/failure/not-installed/decrypt-failure) is the same
-  // getInstallationToken plumbing resolveGitHubToken already exercises.
-  // Hermes review, PR #826: added to back the symmetric same-appId guard in
-  // routes/integrations.ts, which reads both identities' ids via this
-  // cheap, local-only accessor rather than the network-calling
-  // getGitHubAppStatus.
   describe("a worker's session token (#4970)", () => {
     it("gets the App's token without CI access, not the user's, when CI read is not granted", async () => {
       const actual = await vi.importActual<typeof GithubAppModule>(
@@ -495,6 +486,15 @@ describe("github-integration service", () => {
     });
   });
 
+  // #737 — the reviewer App's own resolver. Deliberately NOT modeled after
+  // every resolveGitHubToken case above: the one behavior that actually
+  // needs its own coverage is "no PAT fallback, ever" — everything else
+  // (mint success/failure/not-installed/decrypt-failure) is the same
+  // getInstallationToken plumbing resolveGitHubToken already exercises.
+  // Hermes review, PR #826: added to back the symmetric same-appId guard in
+  // routes/integrations.ts, which reads both identities' ids via this
+  // cheap, local-only accessor rather than the network-calling
+  // getGitHubAppStatus.
   describe("getConfiguredAppId (#737)", () => {
     it("returns null when nothing is configured for that provider", async () => {
       const app = await suiteApp();

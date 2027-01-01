@@ -98,8 +98,11 @@ export function ModelsSection() {
   };
 
   const catalogNote = (cli: Cli): string | null => {
-    // Claude Code's list is static, and an empty Codex one has a fallback.
-    if (cli.id === "claude-code" || cli.id === "codex") return null;
+    if (cli.id === "claude-code") {
+      return "A full id such as claude-haiku-5-5 in Low also sets the small model; an alias does not.";
+    }
+    // An empty Codex list has a fallback.
+    if (cli.id === "codex") return null;
     const { status, models } = catalogs[cli.id];
     if (cli.id === "opencode") {
       // An error is a genuine HTTP/network failure, NOT "opencode isn't

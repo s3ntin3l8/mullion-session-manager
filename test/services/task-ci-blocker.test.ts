@@ -253,6 +253,7 @@ describe("resuming a task parked on a root-cause issue", () => {
     expect(await getTask(app, taskId)).toMatchObject({
       status: "reviewing",
       needsHumanReason: null,
+      autoReturnCapAnnouncedAt: null,
       ciBlockerIssue: null,
     });
   });

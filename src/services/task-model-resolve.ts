@@ -14,7 +14,6 @@ import {
   validateCliModel,
   validateOpenCodeModel,
 } from "./hook-adapters/shared.js";
-import { stripFencedCode } from "./issue-body-directives.js";
 import type { UsageRoundReason } from "../shared/api-types/tasks.js";
 
 // Requires at least one "/" with non-whitespace content on both sides of
@@ -80,7 +79,7 @@ export function resolveModel(
 
 /** A task's own choice, then its issue's `Model:` line. */
 export function workerChoices(own: string | null | undefined, body: string | null): ModelChoice[] {
-  return [["task's model", own], modelLineChoice(body === null ? null : stripFencedCode(body))];
+  return [["task's model", own], modelLineChoice(body)];
 }
 
 /**

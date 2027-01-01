@@ -85,6 +85,8 @@ export function convertModelSettings(stored: unknown): ModelSettings {
       else dropped(`${label}'s ${reason} round model ${model}`);
     }
     if (delegate) {
+      // The step is install-wide: one CLI's offered Delegate turns it on for every
+      // CLI, including one whose Low cell came from its Small model or the default.
       if (wasOffered(id, implementer, delegate)) {
         cells.low = delegate;
         steps.subagent = "low";

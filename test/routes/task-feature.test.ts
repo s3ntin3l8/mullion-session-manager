@@ -163,7 +163,7 @@ describe("feature build routes (#4620)", () => {
   it.each([
     ["a child in a turn", () => mockBusy.mockResolvedValue(true), "child session"],
     ["a dirty worktree", () => mockStatus.mockResolvedValue(git(false)), "uncommitted"],
-    ["nothing committed", () => mockCommits.mockResolvedValue({ state: "none" }), ""],
+    ["nothing committed", () => mockCommits.mockResolvedValue({ state: "none" }), "no commits"],
   ])("refuses done with %s", async (_name, arrange, message) => {
     const task = newTask();
     arrange();

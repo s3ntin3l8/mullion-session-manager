@@ -14,7 +14,6 @@ import { resolveGitHubToken } from "./github-integration.js";
 import { githubRequest } from "./github-request.js";
 import { resolveRepoRef } from "./host-git.js";
 import { isIssueUrl } from "./task-feature-hold.js";
-import { stripFencedCode } from "./issue-body-directives.js";
 import { buildFeaturePrompt, type FeaturePromptOptions } from "./task-feature-prompt.js";
 import { listTaskParts, type PlannedPart } from "./task-parts.js";
 import { explicitModelError, modelCliOf } from "./task-model-resolve.js";
@@ -75,7 +74,7 @@ async function readSubIssueModels(
   const models = new Map<number, string>();
   for (const issue of subIssues) {
     const { local, trusted } = sourceOf(issue, repo, trustedLogins);
-    const line = modelLineChoice(stripFencedCode(issue.body ?? ""))[1];
+    const line = modelLineChoice(issue.body)[1];
     if (local && trusted && line) models.set(issue.number, line);
   }
   return models;
