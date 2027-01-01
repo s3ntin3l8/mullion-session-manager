@@ -101,7 +101,10 @@ export async function sessionsInTurn(
   try {
     live = await resolveBackend(app, hostId).liveStatus(ids, idleMs, undefined, { fresh });
   } catch (err) {
-    app.log.debug({ err, hostId }, "could not ask a host whether its sessions are in a turn");
+    app.log[fresh ? "warn" : "debug"](
+      { err, hostId },
+      "could not ask a host whether its sessions are in a turn",
+    );
   }
   for (const row of rows) {
     const info = live[String(row.id)];
