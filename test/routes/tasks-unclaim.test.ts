@@ -13,6 +13,7 @@ import { eq } from "drizzle-orm";
 import { projects, tasks } from "../../src/db/schema.js";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
+import { limitClaims } from "../helpers/stored-settings.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
@@ -28,7 +29,7 @@ describe("unclaim (issue #4217)", () => {
   // No worker slot unless a test asks for one, so a queued task stays queued.
   async function setup() {
     const app = await buildTestApp();
-    app.config.MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
     const projectId = await createTaskProject(app, createGitRepo(), "unclaim-p");
     let issue = 100;
     // Auto-claim off, so only the mark queues a task.
@@ -85,7 +86,7 @@ describe("unclaim (issue #4217)", () => {
     const { app, add } = await setup();
     const midDispatch = await add({ status: "in_progress" });
     const running = await add({ status: "ready", queuedAt: new Date() });
-    app.config.MULLION_TASK_MAX_CONCURRENT = 5;
+    await limitClaims(5);
     expect((await dispatchClaimedTask(app, running.id)).ok).toBe(true);
     for (const id of [midDispatch.id, running.id]) {
       const res = await unclaim(app, id);
@@ -109,7 +110,7 @@ describe("unclaim (issue #4217)", () => {
   it("when dispatch reserves first, unclaim answers 409 and the task keeps its worker", async () => {
     const { app, add } = await setup();
     const task = await add({ status: "ready", queuedAt: new Date() });
-    app.config.MULLION_TASK_MAX_CONCURRENT = 5;
+    await limitClaims(5);
     const dispatch = dispatchClaimedTask(app, task.id);
     await vi.waitFor(() => expect(row(app, task.id).status).toBe("in_progress"), { interval: 1 });
     const res = await unclaim(app, task.id);
@@ -121,7 +122,7 @@ describe("unclaim (issue #4217)", () => {
   it("when unclaim wins against a dispatch under way, nothing is spawned", async () => {
     const { app, add } = await setup();
     const task = await add({ status: "ready", queuedAt: new Date() });
-    app.config.MULLION_TASK_MAX_CONCURRENT = 5;
+    await limitClaims(5);
     // Suspended at its first await, before it reserves the task.
     const dispatch = dispatchClaimedTask(app, task.id);
     expect(unclaimTask(app, task.id)).toEqual({ ok: true });

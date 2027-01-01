@@ -4,11 +4,7 @@
 // panel must come back after a reload the way it was left (#3006).
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useDashboardStore } from "./index.js";
-import {
-  FALLBACK_TASK_MASTER_ENV,
-  RIGHT_SIDEBAR_MAX_WIDTH,
-  RIGHT_SIDEBAR_MIN_WIDTH,
-} from "./constants.js";
+import { RIGHT_SIDEBAR_MAX_WIDTH, RIGHT_SIDEBAR_MIN_WIDTH } from "./constants.js";
 
 beforeEach(() => {
   localStorage.clear();
@@ -455,11 +451,10 @@ describe("git deep-link requests", () => {
 
 // #2461 — the Tasks view has no rail button while Task Master is off.
 describe("opening the Tasks view with Task Master off", () => {
-  const known = { settingsLoaded: true, taskMasterEnv: FALLBACK_TASK_MASTER_ENV };
+  const known = { settingsLoaded: true };
   afterEach(() =>
     useDashboardStore.setState({
       settingsLoaded: false,
-      taskMasterEnv: null,
       taskMasterEnabled: false,
     }),
   );
@@ -481,7 +476,6 @@ describe("opening the Tasks view with Task Master off", () => {
     expect(useDashboardStore.getState().rightSidebarView).toBe("tasks");
     useDashboardStore.setState({
       settingsLoaded: false,
-      taskMasterEnv: null,
       taskMasterEnabled: false,
       rightSidebarView: "git",
     });

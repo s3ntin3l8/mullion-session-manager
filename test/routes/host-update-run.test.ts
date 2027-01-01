@@ -12,6 +12,7 @@ import { hostUpdateTimings } from "../../src/services/host-update-run.js";
 import { getRemoteHostClient } from "../../src/services/remote-host-client.js";
 import type { HostUpdateRun, HostUpdateStatus } from "../../src/shared/api-types/hosts.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 type Host = { id: string; update?: HostUpdateStatus };
@@ -305,7 +306,7 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
   ])("refuses %s during the hold with a 409", async (_name, url) => {
     const { app, hostId, project, addSession, close } = await setup();
     try {
-      app.config.MULLION_TASK_MASTER_ENABLED = true;
+      await storeTaskMaster(app, { enabled: "on" });
       const sessionId = addSession("worker");
       const task = app.db
         .insert(tasks)

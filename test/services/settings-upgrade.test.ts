@@ -8,6 +8,7 @@ import { closeDb } from "../../src/db/client.js";
 import { settings as settingsTable } from "../../src/db/schema.js";
 import { upgradeStoredSettings } from "../../src/services/settings-upgrade.js";
 import { DEFAULT_SETTINGS, SETTINGS_ROW_ID } from "../../src/services/settings.js";
+import { resolveTaskMasterConfig } from "../../src/services/task-config.js";
 
 // Issue #5002 — settings in an old shape are converted and stored once, at start-up.
 const tmpDb = path.join(os.tmpdir(), `settings-upgrade-test-${process.pid}.db`);
@@ -37,7 +38,7 @@ describe("upgradeStoredSettings", () => {
   const converted = async (stored: object) => {
     app.db.delete(settingsTable).run();
     write(JSON.stringify(stored));
-    upgradeStoredSettings(app.db, app.log);
+    upgradeStoredSettings(app.db, app.log, app.config);
     return (await get()).models;
   };
 
@@ -133,7 +134,8 @@ describe("upgradeStoredSettings", () => {
     const stored = rows();
     const data = JSON.parse(stored[0].data);
     expect(data).not.toHaveProperty("claudeCode");
-    expect(data.taskMaster).toEqual({ providers: ["codex"], maxConcurrent: 3 });
+    expect(data.taskMaster).toMatchObject({ providers: ["codex"], maxConcurrent: 3 });
+    expect(data.taskMaster).not.toHaveProperty("defaultAgent");
 
     await app.close();
     app = await buildApp();
@@ -148,19 +150,130 @@ describe("upgradeStoredSettings", () => {
     }
   });
 
-  it("creates no row on an install without one", () => {
-    upgradeStoredSettings(app.db, app.log);
-    expect(rows()).toEqual([]);
-  });
-
   it("leaves a row it cannot read untouched and logs that without its content", () => {
     const error = vi.spyOn(app.log, "error");
     write('{"claudeCode": secret-value');
     const stored = rows();
-    upgradeStoredSettings(app.db, app.log);
+    upgradeStoredSettings(app.db, app.log, app.config);
     expect(rows()).toEqual(stored);
     expect(error).toHaveBeenCalledOnce();
     expect(String(error.mock.calls[0])).not.toContain("secret-value");
     error.mockRestore();
+  });
+});
+
+// Issue #4986 — the variables that were also settings are copied once.
+describe("the one-time copy of the environment", () => {
+  const SET = {
+    LOG_LEVEL: "debug",
+    MULLION_PUBLIC_URL: "https://Dash.example.com/",
+    MULLION_TASK_MASTER_ENABLED: true,
+    MULLION_TASK_SKIP_PERMISSIONS: true,
+    MULLION_TASK_MAX_CONCURRENT: 4,
+    MULLION_TASK_BUDGET_MINUTES: 0,
+    MULLION_TASK_PROGRESS_COMMENT_MINUTES: 30,
+    MULLION_TASK_RATE_LIMIT_GRACE_MINUTES: 7,
+    MULLION_TASK_RATE_LIMIT_MAX_PARK_HOURS: 12,
+    MULLION_TASK_TRUSTED_LOGINS: "octocat, Bot ,OCTOCAT",
+  };
+  const COPIED = {
+    enabled: true,
+    skipPermissions: true,
+    maxConcurrent: 4,
+    budgetMinutes: 0,
+    progressCommentMinutes: 30,
+    rateLimitGraceMinutes: 7,
+    rateLimitMaxParkHours: 12,
+  };
+  const start = (env: object = {}) =>
+    upgradeStoredSettings(app.db, app.log, { ...app.config, ...env });
+  const config = () => resolveTaskMasterConfig(app);
+
+  it.each([
+    ["no stored settings", null],
+    [
+      "every setting on the server default",
+      {
+        server: { logLevel: "inherit" },
+        hosts: { publicUrl: "" },
+        taskMaster: {
+          ...{ enabled: "inherit", skipPermissions: "inherit", maxConcurrent: -1 },
+          ...{ budgetMinutes: -1, progressCommentMinutes: -1, rateLimitGraceMinutes: -1 },
+          ...{ rateLimitMaxParkHours: -1, trustedLogins: [] },
+        },
+      },
+    ],
+  ])("copies every variable with %s, and ignores it from then on", async (_name, stored) => {
+    if (stored) write(JSON.stringify(stored));
+    start(SET);
+    const first = await get();
+    expect(config()).toMatchObject(COPIED);
+    expect(first.server.logLevel).toBe("debug");
+    expect(first.hosts.publicUrl).toBe("https://dash.example.com");
+    expect(first.taskMaster.trustedLogins).toEqual(["octocat", "Bot"]);
+
+    start();
+    expect(await get()).toEqual(first);
+  });
+
+  it("keeps what was set in the UI, and adds the variable's trusted logins", async () => {
+    const taskMaster = { enabled: "off", skipPermissions: "off", maxConcurrent: 3 };
+    const logins = { trustedLogins: ["Octocat", "ada"] };
+    write(
+      JSON.stringify({
+        server: { logLevel: "warn" },
+        hosts: { publicUrl: "https://ui.example.com" },
+        taskMaster: { ...taskMaster, ...logins, budgetMinutes: 60 },
+      }),
+    );
+    start(SET);
+    const saved = await get();
+    expect(saved.taskMaster).toMatchObject({ ...taskMaster, budgetMinutes: 60 });
+    expect(saved.taskMaster.trustedLogins).toEqual(["Octocat", "ada", "Bot"]);
+    expect(saved.server.logLevel).toBe("warn");
+    expect(saved.hosts.publicUrl).toBe("https://ui.example.com");
+  });
+
+  it("leaves Task Master and permission skipping off when nothing is set", async () => {
+    start();
+    expect(config()).toMatchObject({ enabled: false, skipPermissions: false, maxConcurrent: 2 });
+    expect(rows()[0].envImportedAt).toBeInstanceOf(Date);
+  });
+
+  it("stores the limit for a variable above it, and logs both values", () => {
+    const warn = vi.spyOn(app.log, "warn");
+    start({ MULLION_TASK_MAX_CONCURRENT: 50 });
+    expect(config().maxConcurrent).toBe(20);
+    expect(warn.mock.calls.map(String)).toEqual([
+      expect.stringMatching(/MULLION_TASK_MAX_CONCURRENT=50 .*stored 20/),
+    ]);
+    warn.mockRestore();
+  });
+
+  it.each([
+    ["the next start", async () => start(SET)],
+    [
+      "a PATCH that comes first",
+      async () => {
+        Object.assign(app.config, SET);
+        await app.inject({ method: "PATCH", url: "/api/settings", payload: { theme: "dark" } });
+      },
+    ],
+  ])("writes nothing when the write fails, and copies on %s", async (_name, retry) => {
+    const original = { ...app.config };
+    const old = { taskMaster: { enabled: "inherit", skipPermissions: "inherit" } };
+    write(JSON.stringify(old));
+    const before = rows();
+    // Fails inside the statement, after SQLite has begun to change the row.
+    app.db.$client.exec(`CREATE TRIGGER broken AFTER UPDATE ON settings
+      BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+    start(SET);
+    app.db.$client.exec("DROP TRIGGER broken");
+    expect(rows()).toEqual(before);
+    expect(config()).toMatchObject({ enabled: false, skipPermissions: false });
+
+    await retry();
+    Object.assign(app.config, original);
+    expect(config()).toMatchObject(COPIED);
   });
 });

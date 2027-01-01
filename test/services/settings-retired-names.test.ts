@@ -40,8 +40,8 @@ describe("retired setting names", () => {
     Object.assign(process.env, OLD_ENV);
     const first = await buildTestApp();
     first.db
-      .insert(settingsTable)
-      .values({ id: 1, data: JSON.stringify(OLD_BLOB) })
+      .update(settingsTable)
+      .set({ data: JSON.stringify(OLD_BLOB) })
       .run();
     await first.close();
 

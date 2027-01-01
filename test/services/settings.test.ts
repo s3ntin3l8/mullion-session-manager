@@ -151,29 +151,14 @@ describe("sanitizeSettings", () => {
     expect(DEFAULT_SETTINGS.sessions.eventRetentionPerSession).toBe(0);
   });
 
-  // Task Master Settings UI follow-up — settings.taskMaster's four
-  // overridable fields each use a same-typed sentinel (-1 / "inherit") to
-  // mean "no override, fall through to the env default" (see
-  // settings.ts's doc comment on the taskMaster field for the full
-  // rationale). sanitizeSettings must repair a NaN/non-numeric value back
-  // to the sentinel, must never let the sentinel collide with a legitimate
-  // real value, and — per Hermes review, PR #480 — must CLAMP a merely
-  // out-of-range-HIGH value to the nearest bound rather than discarding it
-  // to the sentinel (silently reverting to a completely different
-  // env-derived number is worse than honoring "I typed a big number" by
-  // capping it). Only a genuinely dangerous LOW value (0-or-below for
-  // maxConcurrent specifically — env.ts's own "0 caps 429s every claim
-  // forever" reasoning) still repairs to the sentinel instead of clamping.
   describe("taskMaster", () => {
     it("a {taskMaster:{maxConcurrent:5}} patch survives deepMerge end to end (the failure mode that would ship a silently-no-op Settings UI)", () => {
       const result = mergeSettings({ taskMaster: { maxConcurrent: 5 } });
       expect(result.taskMaster.maxConcurrent).toBe(5);
     });
 
-    // #741 — the two Task Master agent defaults are plain strings with no
-    // sentinel semantics (they have no env counterpart to inherit), so they
-    // must survive deepMerge end to end like any other string leaf.
-    it("defaultReviewAgent merges like any other string, with no sentinel involved", () => {
+    // #741
+    it("defaultReviewAgent merges like any other string", () => {
       const result = mergeSettings({
         taskMaster: { defaultReviewAgent: "agy" },
       });

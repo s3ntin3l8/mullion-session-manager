@@ -1,15 +1,6 @@
 import { useState } from "react";
-import { useDashboardStore, FALLBACK_TASK_MASTER_ENV } from "../../store/index.js";
-import { resolveTaskMaster } from "../../taskConfig.js";
-import {
-  Dropdown,
-  Eyebrow,
-  NumberField,
-  Row,
-  SecondaryButton,
-  Toggle,
-  TextInput,
-} from "../../ui/primitives.js";
+import { useDashboardStore } from "../../store/index.js";
+import { Dropdown, Eyebrow, NumberField, Row, Toggle, TextInput } from "../../ui/primitives.js";
 import {
   hermesReviewerAvailable,
   reviewAgentOptions,
@@ -20,18 +11,10 @@ import { TaskMasterSteps } from "./TaskMasterSteps.js";
 import { TaskMasterProjects } from "./TaskMasterProjects.js";
 import { clampSetting, settingRange } from "../../../../src/shared/settings-rules.js";
 
-// Task Master Settings UI follow-up — the first place settings.taskMaster
-// is surfaced at all (it previously only had a backend/API surface). Every
-// control here writes and displays the
-// *effective* (env-default-or-override) value — the -1/"inherit" sentinels
-// settings.ts's taskMaster field uses are never shown to the user, per the
-// plan's "sentinels are invisible in the UI" decision; Reset below is the
-// only thing that ever writes a sentinel back.
 export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }) {
-  const { settings, updateSettings, taskMasterEnv } = useDashboardStore();
+  const { settings, updateSettings } = useDashboardStore();
   const tm = settings.taskMaster;
-  const env = taskMasterEnv ?? FALLBACK_TASK_MASTER_ENV;
-  const resolved = resolveTaskMaster(tm, env);
+  const enabled = tm.enabled === "on";
 
   // Local drafts for the two 0-is-a-real-value fields (budget, throttle) —
   // see the comment above the "Per-task budget" row. `onChange` only updates
@@ -59,10 +42,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
     <>
       <Row
         label="Enable Task Master"
-        desc={`Picks up labeled GitHub issues, claims ready tasks automatically, and hands finished work to review. When off, the task board still works and tasks already running keep their budget and GitHub status. Server default: ${env.enabled ? "on" : "off"}.`}
+        desc="Picks up labeled GitHub issues, claims ready tasks automatically, and hands finished work to review. When off, the task board still works and tasks already running keep their budget and GitHub status."
       >
         <Toggle
-          on={resolved.enabled}
+          on={enabled}
           onChange={(v) => updateSettings({ taskMaster: { enabled: v ? "on" : "off" } })}
         />
       </Row>
@@ -73,12 +56,12 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
           " on a provider rate limit still resume after their reset, or on another provider" +
           " that can take them (unless their project has auto-claim off), and you can still" +
           " claim a task manually from the Tasks panel." +
-          (resolved.enabled ? "" : " Has no effect while Task Master is off.")
+          (enabled ? "" : " Has no effect while Task Master is off.")
         }
       >
         <Toggle
           on={tm.autoClaimPaused}
-          disabled={!resolved.enabled}
+          disabled={!enabled}
           onChange={(v) => updateSettings({ taskMaster: { autoClaimPaused: v } })}
         />
       </Row>
@@ -88,12 +71,12 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
           "Do not auto-claim a ready task whose issue names a file that a task in progress or in" +
           " review names or has changed. A small change does not hold a task, except in a migration" +
           " or a file the other task's issue names, or a deleted or binary file. A task you claim waits in the queue until the file is free." +
-          (resolved.enabled ? "" : " Nothing is held while Task Master is off.")
+          (enabled ? "" : " Nothing is held while Task Master is off.")
         }
       >
         <Toggle
           on={tm.avoidFileOverlap !== false}
-          disabled={!resolved.enabled}
+          disabled={!enabled}
           onChange={(v) => updateSettings({ taskMaster: { avoidFileOverlap: v } })}
         />
       </Row>
@@ -107,7 +90,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
           style={{ width: 260 }}
           spellCheck={false}
           aria-label="Files that may overlap"
-          disabled={!resolved.enabled || tm.avoidFileOverlap === false}
+          disabled={!enabled || tm.avoidFileOverlap === false}
           value={overlapIgnoreDraft ?? tm.fileOverlapIgnore.join("\n")}
           onChange={(e) => setOverlapIgnoreDraft(e.target.value)}
           onBlur={() => {
@@ -197,12 +180,12 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
           "When a task's PR branch was rebased or amended outside the worker, automatically" +
           " reset the clean worktree to the PR head if every local commit has a patch-equivalent" +
           " commit on the remote." +
-          (resolved.enabled ? "" : " Inactive while Task Master is off.")
+          (enabled ? "" : " Inactive while Task Master is off.")
         }
       >
         <Toggle
           on={tm.autoAdoptRebasedRemote === true}
-          disabled={!resolved.enabled}
+          disabled={!enabled}
           onChange={(v) => updateSettings({ taskMaster: { autoAdoptRebasedRemote: v } })}
         />
       </Row>
@@ -220,10 +203,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       </Row>
       <Row
         label="Max concurrent claims"
-        desc={`The most tasks that can run at the same time, across all hosts. Queued tasks wait until a slot frees up. To also limit a single host, set its Max task workers in Settings → Hosts. Server default: ${env.maxConcurrent}.`}
+        desc="The most tasks that can run at the same time, across all hosts. Queued tasks wait until a slot frees up. To also limit a single host, set its Max task workers in Settings → Hosts."
       >
         <NumberField
-          value={maxConcurrentDraft ?? resolved.maxConcurrent}
+          value={maxConcurrentDraft ?? tm.maxConcurrent}
           {...settingRange("taskMaster.maxConcurrent")}
           width={46}
           suffix="tasks"
@@ -232,14 +215,8 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
           }
           onCommit={(v) => {
             setMaxConcurrentDraft(null);
-            // Two-sided clamp on commit only (Hermes review, PR #480,
-            // second pass) — unlike budget/throttle, a repaired
-            // maxConcurrent lands on the -1 "inherit" sentinel server-side
-            // (`dangerousBelow` in settings-rules.ts), not a fixed default,
-            // so a displayed "0" would be doubly misleading. Clamping the
-            // lower bound here is safe: onCommit is a one-shot blur/Enter
-            // event, so there's no next keystroke for a snap-to-1 to
-            // corrupt the way there would be on every keystroke.
+            // Clamped on commit only: snapping a cleared field to 1 on each
+            // keystroke would corrupt what is typed next.
             updateSettings({
               taskMaster: { maxConcurrent: clampSetting("taskMaster.maxConcurrent", v) },
             });
@@ -251,10 +228,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
         desc="Queued tasks wait while this many are in review, counting running tasks in their first round. Tasks waiting for your approval don't count. Fix rounds and retries are never held."
       >
         <NumberField
-          value={inReviewDraft ?? resolved.maxInReview}
+          value={inReviewDraft ?? tm.maxInReview}
           {...settingRange("taskMaster.maxInReview")}
           width={46}
-          suffix={(inReviewDraft ?? resolved.maxInReview) === 0 ? "no limit" : "tasks"}
+          suffix={(inReviewDraft ?? tm.maxInReview) === 0 ? "no limit" : "tasks"}
           onChange={setInReviewDraft}
           onCommit={(v) => {
             setInReviewDraft(null);
@@ -277,10 +254,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       */}
       <Row
         label="Per-task budget"
-        desc={`How long a task may run before it's stopped and marked failed. 0 means no limit. Server default: ${env.budgetMinutes} min.`}
+        desc="How long a task may run before it's stopped and marked failed. 0 means no limit."
       >
         <NumberField
-          value={budgetDraft ?? resolved.budgetMinutes}
+          value={budgetDraft ?? tm.budgetMinutes}
           {...settingRange("taskMaster.budgetMinutes")}
           width={54}
           suffix="minutes"
@@ -298,10 +275,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
         desc="The time limit of a feature build, in place of the per-task budget. Time spent waiting for you or for a rate limit is not counted. 0 means no limit."
       >
         <NumberField
-          value={featureBudgetDraft ?? resolved.featureBudgetHours}
+          value={featureBudgetDraft ?? tm.featureBudgetHours}
           {...settingRange("taskMaster.featureBudgetHours")}
           width={46}
-          suffix={(featureBudgetDraft ?? resolved.featureBudgetHours) === 0 ? "no limit" : "hours"}
+          suffix={(featureBudgetDraft ?? tm.featureBudgetHours) === 0 ? "no limit" : "hours"}
           onChange={setFeatureBudgetDraft}
           onCommit={(v) => {
             setFeatureBudgetDraft(null);
@@ -316,7 +293,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
         desc="Ask for human attention if a worker has not started a turn. 0 disables this check."
       >
         <NumberField
-          value={startDraft ?? resolved.workerStartTimeoutMinutes}
+          value={startDraft ?? tm.workerStartTimeoutMinutes}
           {...settingRange("taskMaster.workerStartTimeoutMinutes")}
           width={54}
           suffix="minutes"
@@ -333,10 +310,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       </Row>
       <Row
         label="Progress-comment throttle"
-        desc={`Minimum time between progress comments on the same GitHub issue. 0 posts every update. Server default: ${env.progressCommentMinutes} min.`}
+        desc="Minimum time between progress comments on the same GitHub issue. 0 posts every update."
       >
         <NumberField
-          value={throttleDraft ?? resolved.progressCommentMinutes}
+          value={throttleDraft ?? tm.progressCommentMinutes}
           {...settingRange("taskMaster.progressCommentMinutes")}
           width={46}
           suffix="minutes"
@@ -353,10 +330,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       </Row>
       <Row
         label="Rate-limit grace period"
-        desc={`When an agent stops because it hit its provider's rate limit, wait this long for it to resume before marking the task failed. 0 fails it immediately. Review agents are also limited to 30 minutes. Server default: ${env.rateLimitGraceMinutes} min.`}
+        desc="When an agent stops because it hit its provider's rate limit, wait this long for it to resume before marking the task failed. 0 fails it immediately. Review agents are also limited to 30 minutes."
       >
         <NumberField
-          value={graceDraft ?? resolved.rateLimitGraceMinutes}
+          value={graceDraft ?? tm.rateLimitGraceMinutes}
           {...settingRange("taskMaster.rateLimitGraceMinutes")}
           width={46}
           suffix="minutes"
@@ -373,10 +350,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       </Row>
       <Row
         label="Longest rate-limit park"
-        desc={`When a rate-limited agent's quota resets within this many hours, the task waits and resumes by itself. A later reset, when no other provider can take the task, fails it with the quota and reset time on the card; Retry it once the quota is back. 0 never waits. Server default: ${env.rateLimitMaxParkHours ?? 24} h.`}
+        desc="When a rate-limited agent's quota resets within this many hours, the task waits and resumes by itself. A later reset, when no other provider can take the task, fails it with the quota and reset time on the card; Retry it once the quota is back. 0 never waits."
       >
         <NumberField
-          value={maxParkDraft ?? resolved.rateLimitMaxParkHours}
+          value={maxParkDraft ?? tm.rateLimitMaxParkHours}
           {...settingRange("taskMaster.rateLimitMaxParkHours")}
           width={46}
           suffix="hours"
@@ -397,7 +374,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       >
         <Toggle
           on={tm.reviewDuringCi}
-          disabled={!resolved.enabled}
+          disabled={!enabled}
           onChange={(v) => updateSettings({ taskMaster: { reviewDuringCi: v } })}
         />
       </Row>
@@ -406,7 +383,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
         desc="How long the review agent waits for CI results on the pull request before it starts, so the review sees real pass/fail results. 0 starts the review immediately. With “Review while CI runs” on, it still bounds the wait when GitHub cannot yet say whether the pull request can merge, or the lookup fails."
       >
         <NumberField
-          value={ciWaitDraft ?? resolved.reviewCiWaitMinutes}
+          value={ciWaitDraft ?? tm.reviewCiWaitMinutes}
           {...settingRange("taskMaster.reviewCiWaitMinutes")}
           width={54}
           suffix="minutes"
@@ -427,7 +404,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       >
         <Toggle
           on={tm.autoApproveFollowUps}
-          disabled={!resolved.enabled}
+          disabled={!enabled}
           onChange={(v) => updateSettings({ taskMaster: { autoApproveFollowUps: v } })}
         />
       </Row>
@@ -437,7 +414,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       >
         <Toggle
           on={tm.signCommits}
-          disabled={!resolved.enabled}
+          disabled={!enabled}
           onChange={(v) => updateSettings({ taskMaster: { signCommits: v } })}
         />
       </Row>
@@ -447,7 +424,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       >
         <Toggle
           on={tm.reviewProviderAutoRetry}
-          disabled={!resolved.enabled}
+          disabled={!enabled}
           onChange={(v) => updateSettings({ taskMaster: { reviewProviderAutoRetry: v } })}
         />
       </Row>
@@ -456,10 +433,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
         desc="How many times a task may be sent back to its worker automatically — a review that requested changes, a red CI check, or an unresolved PR comment. An approved review's suggestions are collected for a later sweep and never start a round. 0 means unlimited; a project can set its own."
       >
         <NumberField
-          value={roundsDraft ?? resolved.maxAutoReturnRounds}
+          value={roundsDraft ?? tm.maxAutoReturnRounds}
           {...settingRange("taskMaster.maxAutoReturnRounds")}
           width={54}
-          suffix={(roundsDraft ?? resolved.maxAutoReturnRounds) === 0 ? "unlimited" : "rounds"}
+          suffix={(roundsDraft ?? tm.maxAutoReturnRounds) === 0 ? "unlimited" : "rounds"}
           onChange={setRoundsDraft}
           onCommit={(v) => {
             setRoundsDraft(null);
@@ -473,10 +450,10 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
       </Row>
       <Row
         label="Skip permissions on unattended spawns"
-        desc={`Start unattended task and review sessions with the agent's skip-permissions mode, so they don't stall at a permission prompt. This lets agents run any tool without asking — enable it only if you trust the tasks. Server default: ${env.skipPermissions ? "on" : "off"}.`}
+        desc="Start unattended task and review sessions with the agent's skip-permissions mode, so they don't stall at a permission prompt. This lets agents run any tool without asking — enable it only if you trust the tasks."
       >
         <Toggle
-          on={resolved.skipPermissions}
+          on={tm.skipPermissions === "on"}
           onChange={(v) => updateSettings({ taskMaster: { skipPermissions: v ? "on" : "off" } })}
         />
       </Row>
@@ -570,50 +547,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
         />
       </Row>
       <TaskMasterSteps onOpenAgents={onOpenAgents} />
-      <Row
-        label="Reset to server defaults"
-        desc="Return Enable, Max concurrent claims, Per-task budget, Progress-comment throttle, Rate-limit grace period, and Skip permissions to the server's defaults. Pause auto-claim, Review while CI runs and Review-agent CI wait are left as they are."
-      >
-        <SecondaryButton
-          onClick={() => {
-            setMaxConcurrentDraft(null);
-            setBudgetDraft(null);
-            setThrottleDraft(null);
-            setGraceDraft(null);
-            setMaxParkDraft(null);
-            updateSettings({
-              taskMaster: {
-                enabled: "inherit",
-                maxConcurrent: -1,
-                budgetMinutes: -1,
-                progressCommentMinutes: -1,
-                rateLimitGraceMinutes: -1,
-                rateLimitMaxParkHours: -1,
-                skipPermissions: "inherit",
-              },
-            });
-          }}
-        >
-          Reset
-        </SecondaryButton>
-      </Row>
-
       <TaskMasterProjects />
-
-      <Eyebrow
-        title="Server settings"
-        desc="Set by the server administrator. Changing them requires a restart."
-      />
-      <div className="settings-info-table">
-        <div className="settings-info-row zebra">
-          <span className="settings-info-key">GitHub issue label</span>
-          <span className="settings-info-value">{env.issueLabel}</span>
-        </div>
-        <div className="settings-info-row">
-          <span className="settings-info-key">Poll interval</span>
-          <span className="settings-info-value">{env.pollIntervalSeconds}s</span>
-        </div>
-      </div>
 
       <Eyebrow
         title="Agent selection"

@@ -2,7 +2,6 @@ import { useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Task } from "../api/index.js";
 import type { TaskWorkingPart } from "../../../src/shared/api-types/tasks.js";
-import type { ResolvedTaskMasterConfig } from "../../../src/shared/types.js";
 import { PART_STATE_TEXT } from "../featureBuild.js";
 import { HostStatusLabel } from "../HostStatusLabel.js";
 import { useOpenTask } from "../hooks/useOpenTask.js";
@@ -13,7 +12,7 @@ import { StatsIcon } from "../ui/icons.js";
 import { FilterPopover } from "./FilterPopover.js";
 import { computeTaskSlots, countTaskSlots } from "./taskSlots.js";
 import { useSlotsConfig } from "./useSlotsConfig.js";
-import type { HostSlots, MeterValue } from "./taskSlots.js";
+import type { HostSlots, MeterValue, SlotConfig } from "./taskSlots.js";
 
 const HOST_REFRESH_MS = 15_000;
 const CPU_LOAD_TITLE =
@@ -58,7 +57,7 @@ function SlotsButton({
   onOpenStats,
   onOpenHostSettings,
 }: {
-  config: ResolvedTaskMasterConfig;
+  config: SlotConfig;
   onPickHost?: (hostId: string) => void;
   onOpenStats?: () => void;
   onOpenHostSettings?: () => void;
@@ -119,7 +118,7 @@ export function TaskSlotsPanel({
   onOpenHostSettings,
   close,
 }: {
-  config: ResolvedTaskMasterConfig;
+  config: SlotConfig;
   onPickHost?: (hostId: string) => void;
   onOpenStats?: () => void;
   onOpenHostSettings?: () => void;

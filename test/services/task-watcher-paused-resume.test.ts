@@ -9,6 +9,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
+import { resetSettings, storeTaskMaster } from "../helpers/stored-settings.js";
 
 // The real sweep, with the start itself stubbed: no worktree, no PTY.
 const { start } = vi.hoisted(() => ({
@@ -38,10 +39,8 @@ vi.mock("../../src/services/github-integration.js", async (importOriginal) => {
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks, projects, settings } = await import("../../src/db/schema.js");
+const { tasks, projects } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
-const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
-  await import("../../src/services/settings.js");
 const { RATE_LIMIT_PARK_REASON } = await import("../../src/shared/constants.js");
 const { eq } = await import("drizzle-orm");
 
@@ -70,25 +69,19 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
     delete process.env.MULLION_TASK_POLL_INTERVAL;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup?.();
     cleanup = null;
     vi.useRealTimers();
     app.db.delete(tasks).run();
     app.db.delete(projects).run();
-    app.db.delete(settings).run();
+    await resetSettings(app);
   });
 
   // The sweep runs under fake timers, so everything is written straight to
   // the DB rather than through app.inject().
-  function setup(): number {
-    const next = sanitizeSettings(
-      deepMerge(getStoredSettings(app.db), { taskMaster: { autoClaimPaused: true } }),
-    );
-    app.db
-      .insert(settings)
-      .values({ id: SETTINGS_ROW_ID, data: JSON.stringify(next) })
-      .run();
+  async function setup(autoClaimPaused = true): Promise<number> {
+    await storeTaskMaster(app, { autoClaimPaused });
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "task-watcher-paused-"));
     const [project] = app.db
       .insert(projects)
@@ -129,7 +122,7 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
   const HOUR = 3_600_000;
 
   it("resumes a parked task whose reset has passed on its kept branch", async () => {
-    const id = insertParked(setup(), -HOUR);
+    const id = insertParked(await setup(), -HOUR);
 
     await runOneSweep();
 
@@ -141,7 +134,7 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
   });
 
   it("leaves a parked task whose reset is in the future", async () => {
-    const projectId = setup();
+    const projectId = await setup();
     const waiting = insertParked(projectId, HOUR);
     const due = insertParked(projectId, -HOUR);
 
@@ -152,7 +145,7 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
   });
 
   it("claims nothing else, even a task sorting ahead of the parked one", async () => {
-    const projectId = setup();
+    const projectId = await setup();
     const past = new Date(Date.now() - HOUR);
     const others = [
       insertTask(projectId, { boardOrder: 0 }),
@@ -178,7 +171,7 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
   });
 
   it("leaves the parked task when there is no free slot", async () => {
-    const projectId = setup();
+    const projectId = await setup();
     insertTask(projectId, { status: "in_progress" });
     const queued = insertTask(projectId, { status: "in_progress" });
     const parked = insertParked(projectId, -HOUR);
@@ -195,7 +188,7 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
   });
 
   it("starts only marked and continued tasks while paused, and a switched-off project's once marked", async () => {
-    const paused = setup();
+    const paused = await setup();
     const unmarked = insertTask(paused, { boardOrder: 0 });
     const marked = insertTask(paused, { queuedAt: new Date() });
     const continued = insertTask(paused, { resumeQueued: true, branchName: "mullion/task-kept" });
@@ -211,8 +204,7 @@ describe("paused auto-claim and rate-limit parks (#4184)", () => {
   });
 
   it("gives the one free slot to continued work, then a Do next task, then auto-claim", async () => {
-    const projectId = setup();
-    app.db.delete(settings).run();
+    const projectId = await setup(false);
     insertTask(projectId, { status: "in_progress" });
     const auto = insertTask(projectId, { boardOrder: 0 });
     const next = insertTask(projectId, { doNextAt: new Date(1_000) });

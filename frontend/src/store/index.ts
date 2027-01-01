@@ -61,7 +61,6 @@ export {
   LIVE_REFRESH_INTERVAL_MS,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_MAX_WIDTH,
-  FALLBACK_TASK_MASTER_ENV,
   FALLBACK_RUNTIME_ENV,
 } from "./constants.js";
 export { eventKey } from "./helpers.js";

@@ -8,6 +8,7 @@ import type * as ChildProcess from "node:child_process";
 import { eq } from "drizzle-orm";
 import { gitEnv } from "../../src/services/git-env.js";
 import { deriveTaskBranchName } from "../../src/services/git-worktree.js";
+import { limitClaims } from "../helpers/stored-settings.js";
 
 // Same fakes as task-claim-retry-reused.test.ts: no real systemd/pty, real git.
 vi.mock("node-pty", () => ({
@@ -127,8 +128,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
 
   it("queues a retry at the concurrency cap instead of refusing it, then starts it once a slot is free", async () => {
     const { app, cwd, id, load } = await setup(91);
-    const cap = app.config as { MULLION_TASK_MAX_CONCURRENT: number };
-    cap.MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
 
     // A leftover park from the failed spell must not hold the retry back.
     app.db
@@ -157,7 +157,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
     expect(load()).toMatchObject({ status: "ready", resumeQueued: true });
 
     // A slot frees up: the branch is resumed and the budget clock starts now.
-    cap.MULLION_TASK_MAX_CONCURRENT = 1000;
+    await limitClaims(1000);
     expect((await dispatchQueuedRetry(app, id)).ok).toBe(true);
     const row = load();
     expect(row).toMatchObject({ status: "in_progress", resumeQueued: false });
@@ -171,7 +171,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
 
   it("the sweep starts a queued retry on its own when a slot is free", async () => {
     const { app, cwd, id, load } = await setup(92);
-    (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 1000;
+    await limitClaims(1000);
 
     await enqueueRetry(app, id);
     await vi.waitFor(
@@ -188,7 +188,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
 
   it("keeps a queued retry and a fresh claim apart", async () => {
     const { app, cwd, id, projectId, load } = await setup(93);
-    (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
 
     await enqueueRetry(app, id);
     expect(await dispatchClaimedTask(app, id)).toMatchObject({ ok: false, reason: "not-queued" });
@@ -210,7 +210,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
 
   it("resets a branchless task to ready, and refuses one that is not failed", async () => {
     const { app, cwd, id, load } = await setup(95);
-    (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
 
     // #3807 — a branchless reset never reaches dispatchQueuedRetry, so the
     // abandoned spell's head must be cleared here. Leaving it makes a fresh
@@ -242,7 +242,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
 
   it("resumes the preserved branch of a cancelled task", async () => {
     const { app, cwd, id, load } = await setup(96);
-    (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
     app.db
       .update(tasks)
       .set({ status: "cancelled", failureReason: "GitHub issue was closed" })
@@ -256,8 +256,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
 
   it("clears a stale needsHumanReason and ciHoldNote when dispatchQueuedRetry claims the row", async () => {
     const { app, cwd, id, load } = await setup(96);
-    const cap = app.config as { MULLION_TASK_MAX_CONCURRENT: number };
-    cap.MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
 
     expect((await enqueueRetry(app, id)).ok).toBe(true);
     app.db
@@ -269,7 +268,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
       .where(eq(tasks.id, id))
       .run();
 
-    cap.MULLION_TASK_MAX_CONCURRENT = 1000;
+    await limitClaims(1000);
     expect((await dispatchQueuedRetry(app, id)).ok).toBe(true);
     expect(load()).toMatchObject({
       status: "in_progress",
@@ -283,7 +282,7 @@ describe("a retry is queued, then started by the dispatch sweep", () => {
 
   it("snapshots the resumed worktree head as the round start, not the previous spell's", async () => {
     const { app, cwd, id, load } = await setup(97);
-    (app.config as { MULLION_TASK_MAX_CONCURRENT: number }).MULLION_TASK_MAX_CONCURRENT = 1000;
+    await limitClaims(1000);
 
     // The failed spell committed past the head the last review covered and
     // past the previous round's start. Inheriting either column would make

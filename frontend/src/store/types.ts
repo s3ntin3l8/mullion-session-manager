@@ -444,11 +444,8 @@ export interface TasksSlice {
   // Approve/Reject render as enabled in the UI.
   tasks: Task[];
   taskMasterEnabled: boolean;
-  // Deploy-time MULLION_TASK_* values (Settings UI follow-up) — cached in
-  // state (not just a module closure var) so Settings' Task Master section
-  // can read it reactively for its "Environment default: N" hints. `null`
-  // until the first refreshTasks() call's server-info fetch lands (see
-  // slices/tasks.ts's own taskMasterEnvLoaded/FALLBACK_TASK_MASTER_ENV).
+  // The deploy-time MULLION_TASK_LABEL; `null` until the first refreshTasks()
+  // call's server-info fetch lands.
   taskMasterEnv: ServerInfo["taskMasterEnv"] | null;
   // Same "distinguish not-yet-loaded from genuinely empty" reasoning as
   // sessionsLoaded, for UnifiedBoard.tsx's task board specifically:

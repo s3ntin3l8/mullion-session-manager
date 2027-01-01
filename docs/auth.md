@@ -198,8 +198,7 @@ gateway that routes by host name (a loopback install used from the same
 machine, or `HOST=0.0.0.0` on a LAN): any web page the operator visits may then
 reach it. Set `MULLION_ALLOWED_HOSTS` (comma-separated host names) to refuse
 `/api/` and `/ws/` requests for any other name with a 403. IP literals,
-`localhost` and the public URL's host (Settings → Hosts, else
-`MULLION_PUBLIC_URL`) are always allowed. List every other name in use,
+`localhost` and the public URL's host (the Dashboard URL in Settings → Hosts) are always allowed. List every other name in use,
 including those that agents, bridge helpers and webhooks connect to.
 `X-Forwarded-Host` is not consulted. The setting is off by default and ignored
 when in-process auth is enabled.

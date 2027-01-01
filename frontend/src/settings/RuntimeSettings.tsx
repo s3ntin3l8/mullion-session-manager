@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { useDashboardStore, FALLBACK_RUNTIME_ENV } from "../store/index.js";
-import { LOG_LEVELS, type LogLevel } from "../api/index.js";
+import type { LogLevel } from "../api/index.js";
 import { Dropdown, NumberField, Row } from "../ui/primitives.js";
 import { useServerInfo } from "./useServerInfo.js";
 import { choiceOptions, clampSetting, settingRange } from "../../../src/shared/settings-rules.js";
 
-// Settings that override a server env default at runtime (the backend's
-// services/runtime-config.ts). Each stores "inherit" or empty for "use the
-// server default".
+// Small settings shown in the Hosts, Browser, Devices and Server sections. The
+// browser switch and the emulator GPU override a server env default (the
+// backend's services/runtime-config.ts): "inherit" or empty is that default.
 
 export function HostStaleAfterSetting() {
   const { settings, updateSettings } = useDashboardStore();
@@ -120,19 +120,15 @@ const LOG_LEVEL_LABELS: Record<LogLevel, string> = {
 
 export function LogLevelSetting() {
   const { settings, updateSettings } = useDashboardStore();
-  const env = useServerInfo()?.runtimeEnv ?? FALLBACK_RUNTIME_ENV;
   return (
     <Row
       label="Log level"
       desc="How much detail the server writes to its log. Takes effect immediately."
     >
-      <Dropdown<"inherit" | LogLevel>
+      <Dropdown<LogLevel>
         value={settings.server.logLevel}
         onChange={(v) => updateSettings({ server: { logLevel: v } })}
-        options={[
-          { value: "inherit", label: `Server default (${LOG_LEVEL_LABELS[env.logLevel]})` },
-          ...LOG_LEVELS.map((level) => ({ value: level, label: LOG_LEVEL_LABELS[level] })),
-        ]}
+        options={choiceOptions("server.logLevel", LOG_LEVEL_LABELS)}
       />
     </Row>
   );

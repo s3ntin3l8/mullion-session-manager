@@ -4,7 +4,6 @@ import { DEFAULT_SETTINGS, type AppSettings } from "../../src/services/settings.
 import {
   resolveBrowserEnabled,
   resolveDeviceEmulatorLaunch,
-  resolveLogLevel,
   runtimeEnvDefaults,
 } from "../../src/services/runtime-config.js";
 
@@ -12,7 +11,6 @@ const app = {
   config: {
     BROWSER_ENABLED: false,
     DEVICE_EMULATOR_GPU: "swiftshader_indirect",
-    LOG_LEVEL: "info",
   },
 } as unknown as FastifyInstance;
 
@@ -25,13 +23,7 @@ describe("runtime-config", () => {
     expect(runtimeEnvDefaults(app)).toEqual({
       browserEnabled: false,
       deviceEmulatorGpu: "swiftshader_indirect",
-      logLevel: "info",
     });
-  });
-
-  it("takes the env log level unless a setting overrides it", () => {
-    expect(resolveLogLevel(DEFAULT_SETTINGS, app)).toBe("info");
-    expect(resolveLogLevel(withOverrides({ server: { logLevel: "debug" } }), app)).toBe("debug");
   });
 
   it.each([

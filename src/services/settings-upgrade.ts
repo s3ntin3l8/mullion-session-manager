@@ -3,7 +3,7 @@
 
 import { eq } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
-import type { FastifyBaseLogger } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { getDb } from "../db/client.js";
 import { settings as settingsTable } from "../db/schema.js";
 import { AGENT_CLIS, modelSettingsKey, type AgentCliId } from "../shared/agent-clis.js";
@@ -17,8 +17,10 @@ import {
   type ModelSettings,
   type ModelTier,
 } from "../shared/model-tiers.js";
+import { parseBareOrigin } from "../shared/pairing-link.js";
+import { checkSettingValue } from "../shared/settings-rules.js";
 import { claudeTaskModelAlias } from "./hook-adapters/delegation.js";
-import { SETTINGS_ROW_ID } from "./settings.js";
+import { SETTINGS_ROW_ID } from "./settings-types.js";
 
 const object = (value: unknown): Record<string, unknown> => (isPlainObject(value) ? value : {});
 
@@ -127,8 +129,10 @@ function convertModelSettings(stored: unknown, dropped: (what: string) => void):
 }
 
 /** The blob with every old shape converted and the keys only they used removed. */
-function upgradeSettings(stored: unknown, dropped: (what: string) => void): unknown {
-  if (!isPlainObject(stored)) return stored;
+function upgradeSettings(
+  stored: Record<string, unknown>,
+  dropped: (what: string) => void,
+): Record<string, unknown> {
   const next: Record<string, unknown> = { ...stored };
   // Settings from before the tiers and steps (#4948).
   if (!isPlainObject(next.models)) next.models = convertModelSettings(stored, dropped);
@@ -151,10 +155,66 @@ function upgradeSettings(stored: unknown, dropped: (what: string) => void): unkn
   return next;
 }
 
-/** Converts the stored row in one statement; on any failure it stays as it was. */
+// The settings that were also environment variables until #4986.
+const ENV_SETTINGS = [
+  ["server.logLevel", "LOG_LEVEL"],
+  ["taskMaster.enabled", "MULLION_TASK_MASTER_ENABLED"],
+  ["taskMaster.skipPermissions", "MULLION_TASK_SKIP_PERMISSIONS"],
+  ["taskMaster.maxConcurrent", "MULLION_TASK_MAX_CONCURRENT"],
+  ["taskMaster.budgetMinutes", "MULLION_TASK_BUDGET_MINUTES"],
+  ["taskMaster.progressCommentMinutes", "MULLION_TASK_PROGRESS_COMMENT_MINUTES"],
+  ["taskMaster.rateLimitGraceMinutes", "MULLION_TASK_RATE_LIMIT_GRACE_MINUTES"],
+  ["taskMaster.rateLimitMaxParkHours", "MULLION_TASK_RATE_LIMIT_MAX_PARK_HOURS"],
+] as const;
+
+type ImportedEnv = Pick<
+  FastifyInstance["config"],
+  (typeof ENV_SETTINGS)[number][1] | "MULLION_PUBLIC_URL" | "MULLION_TASK_TRUSTED_LOGINS"
+>;
+
+/** Fills each setting that says "use the server default" (absent, "inherit", -1
+ * or unusable) with its variable. An unset variable has the env schema's default. */
+function importEnv(
+  settings: Record<string, unknown>,
+  env: ImportedEnv,
+  warn: (message: string) => void,
+): void {
+  const server = { ...object(settings.server) };
+  const taskMaster = { ...object(settings.taskMaster) };
+  const hosts = { ...object(settings.hosts) };
+  for (const [path, variable] of ENV_SETTINGS) {
+    const [group, key] = path.split(".") as [string, string];
+    const target = group === "server" ? server : taskMaster;
+    target[key] = checkSettingValue(path, target[key], undefined);
+    if (target[key] !== undefined) continue;
+    const raw = env[variable];
+    const value = typeof raw === "boolean" ? (raw ? "on" : "off") : raw;
+    target[key] = checkSettingValue(path, value, undefined);
+    if (target[key] !== value) {
+      warn(`${variable}=${value} is above the limit of ${path}; stored ${target[key]}`);
+    }
+  }
+  const { publicUrl } = hosts;
+  hosts.publicUrl =
+    (typeof publicUrl === "string" && parseBareOrigin(publicUrl)) ||
+    (parseBareOrigin(env.MULLION_PUBLIC_URL) ?? "");
+  // Both lists counted, so both are kept.
+  const logins = new Map<string, string>();
+  const saved: unknown[] = Array.isArray(taskMaster.trustedLogins) ? taskMaster.trustedLogins : [];
+  for (const entry of [...saved, ...env.MULLION_TASK_TRUSTED_LOGINS.split(",")]) {
+    const login = typeof entry === "string" ? entry.trim() : "";
+    if (login && !logins.has(login.toLowerCase())) logins.set(login.toLowerCase(), login);
+  }
+  taskMaster.trustedLogins = [...logins.values()];
+  Object.assign(settings, { server, taskMaster, hosts });
+}
+
+/** Converts the stored row and, once per install, copies the environment into it,
+ * in one statement; on any failure it stays as it was. */
 export function upgradeStoredSettings(
   db: ReturnType<typeof getDb>,
   log: Pick<FastifyBaseLogger, "warn" | "error">,
+  env: ImportedEnv,
 ): void {
   try {
     const [row] = db
@@ -162,16 +222,23 @@ export function upgradeStoredSettings(
       .from(settingsTable)
       .where(eq(settingsTable.id, SETTINGS_ROW_ID))
       .all();
-    if (!row) return;
-    const stored: unknown = JSON.parse(row.data);
-    const drops: string[] = [];
-    const next = upgradeSettings(stored, (what) => drops.push(what));
-    if (isDeepStrictEqual(next, stored)) return;
-    db.update(settingsTable)
-      .set({ data: JSON.stringify(next), updatedAt: new Date() })
-      .where(eq(settingsTable.id, SETTINGS_ROW_ID))
+    const stored = object(row ? JSON.parse(row.data) : {});
+    const warnings: string[] = [];
+    const next = upgradeSettings(stored, (what) =>
+      warnings.push(`converting to model tiers dropped ${what}`),
+    );
+    if (!row?.envImportedAt) importEnv(next, env, (message) => warnings.push(message));
+    else if (isDeepStrictEqual(next, stored)) return;
+    const values = {
+      data: JSON.stringify(next),
+      envImportedAt: row?.envImportedAt ?? new Date(),
+      updatedAt: new Date(),
+    };
+    db.insert(settingsTable)
+      .values({ id: SETTINGS_ROW_ID, ...values })
+      .onConflictDoUpdate({ target: settingsTable.id, set: values })
       .run();
-    for (const what of drops) log.warn(`[settings] converting to model tiers dropped ${what}`);
+    for (const message of warnings) log.warn(`[settings] ${message}`);
   } catch (err) {
     // The error's message can quote the stored JSON, so only its name is logged.
     log.error(

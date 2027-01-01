@@ -192,8 +192,6 @@ async function runSync(
       break;
     }
     case "in_progress": {
-      // Settings-backed override of MULLION_TASK_PROGRESS_COMMENT_MINUTES
-      // (Task Master Settings UI follow-up) — see task-config.ts's doc comment.
       const throttleMs = resolveTaskMasterConfig(app).progressCommentMinutes * 60_000;
       const last = lastProgressCommentAt.get(task.id);
       if (throttleMs > 0 && last !== undefined && Date.now() - last < throttleMs) return false;

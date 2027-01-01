@@ -2,11 +2,10 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useDashboardStore, clearTaskMasterEnvCacheForTests } from "./store/index.js";
 import { api } from "./api/index.js";
-import { makeServerInfo, makeTaskMasterEnv } from "./test/fixtures.js";
+import { makeServerInfo } from "./test/fixtures.js";
 
 const SERVER_INFO = makeServerInfo({
   taskMasterEnabled: true,
-  taskMasterEnv: makeTaskMasterEnv({ enabled: true }),
   features: { browser: false, devices: false, deviceDiscovery: true },
 });
 

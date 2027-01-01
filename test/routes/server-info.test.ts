@@ -5,6 +5,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 
 // Pure config read-out — no PtyManager/DB content involved beyond the
 // standard per-test-file isolated DB, matching test/setup.ts's convention.
@@ -42,20 +43,10 @@ describe("server-info route", () => {
       previewBaseHost: "",
       previewAuthRequired: false,
       taskMasterEnabled: false,
-      taskMasterEnv: {
-        enabled: false,
-        maxConcurrent: expect.any(Number),
-        budgetMinutes: expect.any(Number),
-        progressCommentMinutes: expect.any(Number),
-        rateLimitGraceMinutes: expect.any(Number),
-        rateLimitMaxParkHours: expect.any(Number),
-        issueLabel: expect.any(String),
-        pollIntervalSeconds: expect.any(Number),
-      },
+      taskMasterEnv: { issueLabel: expect.any(String) },
       runtimeEnv: {
         browserEnabled: false,
         deviceEmulatorGpu: expect.any(String),
-        logLevel: expect.any(String),
       },
       running: {
         browserEnabled: false,
@@ -127,60 +118,14 @@ describe("server-info route", () => {
     delete process.env.MULLION_SESSION_SECRET;
   });
 
-  it("reports taskMasterEnabled true when MULLION_TASK_MASTER_ENABLED is set", async () => {
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-    const app = await buildApp();
-
-    const res = await app.inject({ method: "GET", url: "/api/server-info" });
-    expect(res.json().taskMasterEnabled).toBe(true);
-
-    await app.close();
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
-  });
-
-  // Settings UI follow-up — taskMasterEnabled now reports the *resolved*
-  // value: a settings override must win over the env default in both
-  // directions (env true, settings off; and, in the sibling test below,
-  // env false, settings on), while taskMasterEnv keeps reporting the raw
-  // env value unchanged either way.
-  it("resolves taskMasterEnabled from settings when it overrides an env default of true", async () => {
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
-    const app = await buildApp();
-
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { taskMaster: { enabled: "off" } },
-    });
-
-    const res = await app.inject({ method: "GET", url: "/api/server-info" });
-    const body = res.json();
-    expect(body.taskMasterEnabled).toBe(false);
-    expect(body.taskMasterEnv.enabled).toBe(true);
-
-    await app.close();
-    delete process.env.DATABASE_URL;
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
-  });
-
-  it("resolves taskMasterEnabled from settings when it overrides an env default of false", async () => {
+  it("reports taskMasterEnabled from the settings", async () => {
     process.env.DATABASE_URL = `file:${tmpDb}`;
     const app = await buildApp();
-
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { taskMaster: { enabled: "on" } },
-    });
-
-    const res = await app.inject({ method: "GET", url: "/api/server-info" });
-    const body = res.json();
-    expect(body.taskMasterEnabled).toBe(true);
-    expect(body.taskMasterEnv.enabled).toBe(false);
-
+    for (const enabled of ["on", "off"]) {
+      await storeTaskMaster(app, { enabled });
+      const res = await app.inject({ method: "GET", url: "/api/server-info" });
+      expect(res.json().taskMasterEnabled).toBe(enabled === "on");
+    }
     await app.close();
     delete process.env.DATABASE_URL;
   });
@@ -211,24 +156,5 @@ describe("server-info route", () => {
     delete process.env.MULLION_DEMO;
     delete process.env.MULLION_DEMO_VERSION;
     delete process.env.DATABASE_URL;
-  });
-
-  it("reports the normalized MULLION_PUBLIC_URL as publicUrl, null when unset", async () => {
-    process.env.DATABASE_URL = `file:${tmpDb}`;
-    const unset = await buildApp();
-    expect(
-      (await unset.inject({ method: "GET", url: "/api/server-info" })).json().publicUrl,
-    ).toBeNull();
-    await unset.close();
-
-    process.env.MULLION_PUBLIC_URL = "https://mullion.example.com";
-    try {
-      const set = await buildApp();
-      const res = await set.inject({ method: "GET", url: "/api/server-info" });
-      expect(res.json().publicUrl).toBe("https://mullion.example.com");
-      await set.close();
-    } finally {
-      delete process.env.MULLION_PUBLIC_URL;
-    }
   });
 });

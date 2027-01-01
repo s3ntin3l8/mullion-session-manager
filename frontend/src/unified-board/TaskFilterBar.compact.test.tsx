@@ -7,13 +7,7 @@ import { render, screen, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Project, Task } from "../api/index.js";
-import {
-  makeAppSettings,
-  makeProject,
-  makeTask,
-  makeTaskMaster,
-  makeTaskMasterEnv,
-} from "../test/fixtures.js";
+import { makeAppSettings, makeProject, makeTask, makeTaskMaster } from "../test/fixtures.js";
 import { expectNameHasVisibleText } from "../test/a11y.js";
 import { boardStoreStubs } from "../test/boardStoreStubs.js";
 import { STORAGE_KEYS } from "../lib/persistedState.js";
@@ -32,9 +26,8 @@ function storeState() {
     kanbanOrder: {},
     hideEndedSessions: false,
     refreshTasks: vi.fn(async () => {}),
-    taskMasterEnv: makeTaskMasterEnv({ maxConcurrent: 9 }),
     settings: {
-      ...makeAppSettings({ taskMaster: makeTaskMaster() }),
+      ...makeAppSettings({ taskMaster: makeTaskMaster({ maxConcurrent: 9 }) }),
       sessions: { confirmBeforeKill: false },
     },
     theme: "dark",

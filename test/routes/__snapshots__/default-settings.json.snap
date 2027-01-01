@@ -92,7 +92,7 @@
     "emulatorGpu": null
   },
   "server": {
-    "logLevel": "inherit"
+    "logLevel": "info"
   },
   "models": {
     "tiers": {
@@ -284,14 +284,14 @@
       "visual/scenes.json",
       "visual/covers.json"
     ],
-    "enabled": "inherit",
-    "maxConcurrent": -1,
-    "budgetMinutes": -1,
+    "enabled": "off",
+    "maxConcurrent": 2,
+    "budgetMinutes": 120,
     "workerStartTimeoutMinutes": 10,
-    "progressCommentMinutes": -1,
-    "rateLimitGraceMinutes": -1,
-    "rateLimitMaxParkHours": -1,
-    "skipPermissions": "inherit",
+    "progressCommentMinutes": 15,
+    "rateLimitGraceMinutes": 5,
+    "rateLimitMaxParkHours": 24,
+    "skipPermissions": "off",
     "trustedLogins": [],
     "reviewCiWaitMinutes": 15,
     "reviewDuringCi": true,

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp } from "../helpers/app.js";
 import { makeConnectionState } from "../helpers/control-socket.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 import { dispatch } from "../../src/plugins/control-socket.js";
 import { projects, tasks } from "../../src/db/schema.js";
 import { insertTask } from "../../src/services/task-store.js";
@@ -160,12 +161,9 @@ describe("tasks.list and tasks.get control-socket ops (#3165)", () => {
 
 describe("tasks.retry/start/close/archive/unarchive control-socket ops (#3173)", () => {
   let app: FastifyInstance | null = null;
-  const origTaskMaster = process.env.MULLION_TASK_MASTER_ENABLED;
 
   afterEach(async () => {
     mockSyncTaskTransition.mockClear();
-    if (origTaskMaster === undefined) delete process.env.MULLION_TASK_MASTER_ENABLED;
-    else process.env.MULLION_TASK_MASTER_ENABLED = origTaskMaster;
     await app?.close();
     app = null;
   });
@@ -180,8 +178,8 @@ describe("tasks.retry/start/close/archive/unarchive control-socket ops (#3173)",
   }
 
   it("tasks.retry moves a branchless failed task to ready and clears failureReason", async () => {
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
     app = await buildTestApp();
+    await storeTaskMaster(app, { enabled: "on" });
     await app.ready();
     const projectId = createProject("proj-retry-ready");
     const task = insertTask(app, {
@@ -213,8 +211,8 @@ describe("tasks.retry/start/close/archive/unarchive control-socket ops (#3173)",
   });
 
   it("tasks.retry queues a failed task with branchName in Ready", async () => {
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
     app = await buildTestApp();
+    await storeTaskMaster(app, { enabled: "on" });
     await app.ready();
     const projectId = createProject("proj-retry-sync");
     const task = insertTask(app, {
@@ -242,8 +240,8 @@ describe("tasks.retry/start/close/archive/unarchive control-socket ops (#3173)",
   });
 
   it("tasks.retry refuses a non-failed transition with 409 and carries the route message", async () => {
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
     app = await buildTestApp();
+    await storeTaskMaster(app, { enabled: "on" });
     await app.ready();
     const projectId = createProject("proj-retry-refuse");
     const task = insertTask(app, {
@@ -266,8 +264,8 @@ describe("tasks.retry/start/close/archive/unarchive control-socket ops (#3173)",
   });
 
   it("tasks.start claims a ready task and refuses a non-ready task", async () => {
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
     app = await buildTestApp();
+    await storeTaskMaster(app, { enabled: "on" });
     await app.ready();
     const projectId = createProject("proj-start");
     const readyTask = insertTask(app, {

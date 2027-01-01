@@ -10,7 +10,7 @@ type AddressKey = keyof HostAddresses;
 
 const SOURCE_LABEL = {
   setting: "this setting",
-  environment: "MULLION_PUBLIC_URL",
+  publicUrl: "Dashboard URL",
   request: "this request",
 } as const;
 
@@ -23,7 +23,7 @@ const FIELDS: { key: AddressKey; label: string; desc: string }[] = [
   {
     key: "agentUrl",
     label: "Agent pairing address",
-    desc: "Where new pairing links tell a host to connect; SSH bridge codes use it only when set here. Paired hosts keep theirs.",
+    desc: "Where new pairing links tell a host to connect, if not the dashboard URL; SSH bridge codes use it only when set here. Paired hosts keep theirs.",
   },
 ];
 

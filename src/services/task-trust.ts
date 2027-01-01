@@ -5,16 +5,12 @@ import { CODE_SCANNING_AUTHOR } from "./trusted-author.js";
 
 export { isTrustedAuthor, isTrustedPrAuthor, type PrAuthor } from "./trusted-author.js";
 
-/** Union of MULLION_TASK_TRUSTED_LOGINS (env, comma-separated) and
- * settings.taskMaster.trustedLogins, lowercased — GitHub logins are
+/** settings.taskMaster.trustedLogins, lowercased — GitHub logins are
  * case-insensitive. Resolved fresh per call, like resolveTaskMasterConfig,
  * so a settings change applies on the next sweep/spawn without a restart. */
 export function resolveTrustedLogins(app: FastifyInstance): Set<string> {
-  const fromEnv = app.config.MULLION_TASK_TRUSTED_LOGINS.split(",");
-  const fromSettings = getStoredSettings(app.db).taskMaster.trustedLogins;
-  return new Set(
-    [...fromEnv, ...fromSettings].map((l) => l.trim().toLowerCase()).filter((l) => l !== ""),
-  );
+  const { trustedLogins } = getStoredSettings(app.db).taskMaster;
+  return new Set(trustedLogins.map((l) => l.trim().toLowerCase()).filter((l) => l !== ""));
 }
 
 /**

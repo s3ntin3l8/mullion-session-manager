@@ -5,19 +5,14 @@ import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import { useDashboardStore } from "../../store/index.js";
 import { __flushPendingSettingsPatchForTests } from "../../store/slices/ui.js";
-import { DEFAULT_SETTINGS, type ServerInfo } from "../../api/index.js";
-import { makeAppSettings, makeTaskMaster, makeTaskMasterEnv } from "../../test/fixtures.js";
+import { DEFAULT_SETTINGS } from "../../api/index.js";
+import { makeAppSettings, makeTaskMaster } from "../../test/fixtures.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { dropdownValue, pickDropdownOption } from "../../test/dropdown.js";
 
 // Task Master Settings UI follow-up — mirrors Settings.sessions.test.tsx's
 // fake-in-memory-backend pattern: a fake server over global fetch, not a
 // mocked store, so the real updateSettings()/PATCH wiring is exercised.
-// The section always shows/writes EFFECTIVE values, never the -1/"inherit"
-// sentinels stored settings.taskMaster actually carries — every assertion
-// here checks the resolved (env-default-or-override) value.
-
-const TEST_ENV = makeTaskMasterEnv();
 
 describe("Settings -> Task Master", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -35,7 +30,6 @@ describe("Settings -> Task Master", () => {
     useDashboardStore.setState({
       settings: DEFAULT_SETTINGS,
       settingsLoaded: true,
-      taskMasterEnv: TEST_ENV,
     });
   });
 
@@ -43,7 +37,7 @@ describe("Settings -> Task Master", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders every field at its environment default when settings carry only inherit sentinels", async () => {
+  it("renders every field at its stored value, with no server defaults and no reset", async () => {
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
 
     const enableRow = await screen.findByText("Enable Task Master");
@@ -65,8 +59,8 @@ describe("Settings -> Task Master", () => {
     const throttleInput = throttleRow.closest(".settings-row")?.querySelector("input[type=number]");
     expect(throttleInput).toHaveValue(15);
 
-    expect(screen.getByText("mullion-task")).toBeInTheDocument();
-    expect(screen.getByText("60s")).toBeInTheDocument();
+    expect(screen.queryByText(/server default/i)).toBeNull();
+    expect(screen.queryByText("Server settings")).toBeNull();
   });
 
   it("edits the Feature build budget and PATCHes the hours once committed", async () => {
@@ -154,7 +148,7 @@ describe("Settings -> Task Master", () => {
     );
   });
 
-  it("edits Max concurrent claims and PATCHes the concrete override, not the sentinel, once the field is committed", async () => {
+  it("edits Max concurrent claims and PATCHes the value once the field is committed", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
 
@@ -276,13 +270,12 @@ describe("Settings -> Task Master", () => {
     expect(useDashboardStore.getState().settings.taskMaster.pacing.maxLoadPerCore).toBe(1);
   });
 
-  it("edits the rate-limit grace period and shows its server default", async () => {
+  it("edits the rate-limit grace period", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
 
     const label = await screen.findByText("Rate-limit grace period");
     const row = label.closest(".settings-row") as HTMLElement;
-    expect(row).toHaveTextContent("Server default: 5 min.");
     const input = row.querySelector("input[type=number]") as HTMLInputElement;
     expect(input).toHaveValue(5);
 
@@ -314,9 +307,7 @@ describe("Settings -> Task Master", () => {
     await user.type(input, "25");
     await user.tab();
 
-    // Clamped to 20 (the field's own max), not left at 25 to silently
-    // resolve to the -1 sentinel -> env default server-side (independent
-    // review, PR #480).
+    // Clamped to 20, the field's own max.
     expect(useDashboardStore.getState().settings.taskMaster.maxConcurrent).toBe(20);
     // Flush the debounced PATCH before this test ends — otherwise its
     // pending patch leaks into (and corrupts the asserted body of) the
@@ -340,9 +331,8 @@ describe("Settings -> Task Master", () => {
     await user.clear(input);
     await user.tab();
 
-    // 0 has no meaning for this field, and a raw 0 would repair to the -1
-    // "inherit" sentinel server-side rather than a fixed default — clamp
-    // it up to the field's own min on commit instead.
+    // 0 has no meaning for this field, so it is clamped up to the
+    // field's own min on commit.
     expect(useDashboardStore.getState().settings.taskMaster.maxConcurrent).toBe(1);
     __flushPendingSettingsPatchForTests();
     expect(fetchMock).toHaveBeenCalledWith(
@@ -354,7 +344,7 @@ describe("Settings -> Task Master", () => {
     );
   });
 
-  it("edits Per-task budget down to 0 (unlimited) and PATCHes 0, not the -1 sentinel, once the field is committed", async () => {
+  it("edits Per-task budget down to 0 (unlimited) and PATCHes 0 once the field is committed", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
 
@@ -444,7 +434,7 @@ describe("Settings -> Task Master", () => {
     // fix for the Hermes review, PR #480 clear-then-pause race.
     await user.clear(input);
     expect(input).toHaveValue(0);
-    // Stored setting is still the untouched inherit sentinel, not a
+    // Stored setting is still the untouched default, not a
     // persisted 0 — only the on-screen draft dipped to 0.
     expect(useDashboardStore.getState().settings.taskMaster.budgetMinutes).toBe(
       DEFAULT_SETTINGS.taskMaster.budgetMinutes,
@@ -534,67 +524,6 @@ describe("Settings -> Task Master", () => {
     expect(await screen.findByLabelText("Files that may overlap")).toBeDisabled();
   });
 
-  it("Reset writes every sentinel back in one patch, from an install with every field overridden", async () => {
-    const user = userEvent.setup();
-    useDashboardStore.setState({
-      settings: makeAppSettings({
-        taskMaster: makeTaskMaster({
-          autoClaimPaused: true,
-          enabled: "on",
-          maxConcurrent: 5,
-          budgetMinutes: 30,
-          workerStartTimeoutMinutes: 10,
-          progressCommentMinutes: 5,
-          rateLimitGraceMinutes: 5,
-          rateLimitMaxParkHours: 24,
-          skipPermissions: "on",
-          trustedLogins: [],
-          reviewCiWaitMinutes: 30,
-          maxAutoReturnRounds: 10,
-          providers: ["codex"],
-          defaultReviewAgent: "agy",
-        }),
-      }),
-    });
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const resetRow = await screen.findByText("Reset to server defaults");
-    const resetButton = resetRow.closest(".settings-row")?.querySelector("button") as HTMLElement;
-    await user.click(resetButton);
-
-    const tm = useDashboardStore.getState().settings.taskMaster;
-    expect(tm.enabled).toBe("inherit");
-    expect(tm.maxConcurrent).toBe(-1);
-    expect(tm.budgetMinutes).toBe(-1);
-    expect(tm.progressCommentMinutes).toBe(-1);
-    expect(tm.rateLimitGraceMinutes).toBe(-1);
-    expect(tm.skipPermissions).toBe("inherit");
-    // autoClaimPaused and reviewCiWaitMinutes have no sentinel/inherit
-    // concept (settings.ts's own doc comment) — Reset must not silently
-    // clear either.
-    expect(tm.autoClaimPaused).toBe(true);
-    expect(tm.reviewCiWaitMinutes).toBe(30);
-
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({
-          taskMaster: {
-            enabled: "inherit",
-            maxConcurrent: -1,
-            budgetMinutes: -1,
-            progressCommentMinutes: -1,
-            rateLimitGraceMinutes: -1,
-            rateLimitMaxParkHours: -1,
-            skipPermissions: "inherit",
-          },
-        }),
-      }),
-    );
-  });
-
   it("surfaces Task Master's own install-wide agent defaults as the lowest resolution tier", async () => {
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
     expect(await screen.findByText(/then the defaults above/i)).toBeInTheDocument();
@@ -670,32 +599,6 @@ describe("Settings -> Task Master", () => {
     expect(dropdownValue(reviewSelect)).toBe("none");
     pickDropdownOption(reviewSelect, "agy");
     expect(useDashboardStore.getState().settings.taskMaster.defaultReviewAgent).toBe("agy");
-  });
-
-  it("falls back to a sane default before taskMasterEnv has ever loaded", async () => {
-    useDashboardStore.setState({ taskMasterEnv: null });
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const maxRow = await screen.findByText("Max concurrent claims");
-    const maxInput = maxRow.closest(".settings-row")?.querySelector("input[type=number]");
-    // Same fallback table store.ts uses before the first server-info fetch
-    // resolves — see FALLBACK_TASK_MASTER_ENV.
-    expect(maxInput).toHaveValue(2);
-  });
-
-  it("falls back to 24 h for Longest rate-limit park when a legacy server-info omits rateLimitMaxParkHours", async () => {
-    const legacyEnv = { ...makeTaskMasterEnv() } as Partial<ServerInfo["taskMasterEnv"]>;
-    delete legacyEnv.rateLimitMaxParkHours;
-    useDashboardStore.setState({
-      taskMasterEnv: legacyEnv as ServerInfo["taskMasterEnv"],
-    });
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const label = await screen.findByText("Longest rate-limit park");
-    const row = label.closest(".settings-row") as HTMLElement;
-    expect(row).toHaveTextContent("Server default: 24 h.");
-    const input = row.querySelector("input[type=number]") as HTMLInputElement;
-    expect(input).toHaveValue(24);
   });
 
   it("writes the three nit sweep settings", async () => {

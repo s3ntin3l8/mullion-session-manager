@@ -375,9 +375,8 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   `host-heartbeat`, `github-pr-poller`, `webhook-reconciler`, `task-watcher`,
   `git-fetcher` — these are the always-on primary-side pollers/reconcilers
   for multi-host, GitHub, Task Master, and webhook registration; see those
-  subsystems' own docs for what each does. `runtime-settings` applies
-  Settings → Server's log-level override once the DB is available (and on
-  every later Settings change). `agent-bridge` decorates `app.connectedBridges`
+  subsystems' own docs for what each does. The `db` plugin also upgrades
+  the stored settings and applies their log level. `agent-bridge` decorates `app.connectedBridges`
   (the live SSH-agent bridge connection map `routes/agent-bridge.ts` and
   `ssh-agent-fanout.ts` both read) and `bridge-cleanup` periodically sweeps
   expired pairing codes off the `bridges` table — both primary-only, part of

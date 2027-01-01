@@ -20,7 +20,7 @@ Read this when a diff adds or changes a per-project column, a setting, a default
 
 ## 3. Bounds and env fallbacks are independent copies
 
-**Invariant.** The defaults and merge rules have one home, `src/shared/settings-defaults.ts` (no Node imports; never copy them). Setting bounds and allowed values live once, in `src/shared/settings-rules.ts`, which `sanitizeSettings` and the screens read (no `min`/`max` literal for a setting under `frontend/src/settings/`); they must still agree with `src/plugins/env.ts`. `FALLBACK_TASK_MASTER_ENV` and `FALLBACK_RUNTIME_ENV` in `frontend/src/store/constants.ts` must equal the `env.ts` defaults. Nothing but review enforces any of this.
+**Invariant.** The defaults and merge rules have one home, `src/shared/settings-defaults.ts` (no Node imports; never copy them). Setting bounds and allowed values live once, in `src/shared/settings-rules.ts`, which `sanitizeSettings` and the screens read (no `min`/`max` literal for a setting under `frontend/src/settings/`); they must still agree with `src/plugins/env.ts`. `FALLBACK_RUNTIME_ENV` in `frontend/src/store/constants.ts` must equal the `env.ts` defaults. The ten settings in `src/services/settings-upgrade.ts` (`importEnv`) are copied from their variable once per install, so no other code may read those variables. Nothing but review enforces any of this.
 
 **Breaks.** The UI shows one limit while the server applies another, or the pre-load fallback flashes values that then jump.
 

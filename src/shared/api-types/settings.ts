@@ -47,29 +47,11 @@ export type ReviewPhase =
   | "head-diverged"
   | "push-failed";
 
-export interface ResolvedTaskMasterConfig {
-  enabled: boolean;
-  autoClaimPaused: boolean;
-  autoAdoptRebasedRemote: boolean;
-  maxConcurrent: number;
-  budgetMinutes: number;
-  workerStartTimeoutMinutes: number;
-  progressCommentMinutes: number;
-  rateLimitGraceMinutes: number;
-  rateLimitMaxParkHours: number;
-  skipPermissions: boolean;
-  reviewCiWaitMinutes: number;
-  /** Start the review without waiting for unfinished CI. See settings.ts. */
-  reviewDuringCi: boolean;
-  /** Re-request a review once after the provider's rate limit resets. */
-  reviewProviderAutoRetry: boolean;
-  /** Install-wide round cap; 0 = unlimited. See settings.ts. */
-  maxAutoReturnRounds: number;
-  // #4239 — fresh tasks wait while this many are in review or running their
-  // first worker round. 0 = no limit.
-  maxInReview: number;
-  featureBudgetHours: number;
-}
+/** `settings.taskMaster` with its two switches as booleans. */
+export type ResolvedTaskMasterConfig = Omit<
+  AppSettings["taskMaster"],
+  "enabled" | "skipPermissions"
+> & { enabled: boolean; skipPermissions: boolean };
 
 /** What `tasks.workflowChange` holds while a push waits on the operator. */
 export interface WorkflowChange {
@@ -511,28 +493,6 @@ export interface AppSettings {
     // deepMerge can patch it field by field.
     gitIdentity: { name: string; email: string };
   };
-  // Phase 6 Task Master (6.2/#215) — the runtime kill-switch the roadmap's
-  // Security & trust row asks for, distinct from MULLION_TASK_MASTER_ENABLED
-  // (an env var that needs a process restart to flip). Checked fresh by the
-  // auto-claim pass every sweep, so pausing takes effect immediately.
-  // Rate-limit-parked tasks still resume after their reset (#4184).
-  //
-  // Follow-up (Settings UI for the safety envelope): enabled/maxConcurrent/
-  // budgetMinutes/progressCommentMinutes let the dashboard override the
-  // matching MULLION_TASK_* env vars at runtime, without a restart. Each of
-  // the four uses a same-typed sentinel to mean "no override, use the env
-  // default" — see resolveTaskMasterConfig (src/services/task-config.ts) for
-  // the one place that understands them. Sentinels exist because deepMerge
-  // (below) drops any patch leaf whose type differs from its DEFAULT_SETTINGS
-  // counterpart, so a `number | null` field would be permanently unsettable
-  // once set to null; and because PATCH /api/settings always persists the
-  // *full* merged blob, so "is this key present in the stored JSON" can never
-  // distinguish "user set it" from "still defaulted." `-1` for the numbers,
-  // `"inherit"` for enabled (a boolean can't carry three states). Never
-  // exposed to the user — the Settings UI always shows/writes an effective
-  // value and offers a single "reset to environment defaults" action that
-  // writes the sentinels back.
-  //
   // MULLION_TASK_LABEL and MULLION_TASK_POLL_INTERVAL are deliberately NOT
   // included here — see the plan's "Cut from scope" section. The label is
   // effectively deploy identity (changing it mid-flight orphans already-
@@ -543,9 +503,9 @@ export interface AppSettings {
   hosts: {
     // Days since last successful contact before offering cleanup; 0 disables it.
     staleAfterDays: number;
-    // Where people open the dashboard; "" = MULLION_PUBLIC_URL.
+    // Where people open the dashboard; "" = not set.
     publicUrl: string;
-    // What pairing links tell hosts to connect to; "" = MULLION_PUBLIC_URL,
+    // What pairing links tell hosts to connect to; "" = publicUrl,
     // else the request's own address.
     agentUrl: string;
   };
@@ -699,8 +659,8 @@ export interface AppSettings {
     emulatorGpu: string | null;
   };
   server: {
-    // LOG_LEVEL. Applied live to the root logger.
-    logLevel: "inherit" | LogLevel;
+    // Applied live to the root logger.
+    logLevel: LogLevel;
   };
   // Which model each step of work runs on: a tier per step and a model per CLI
   // and tier (model-tiers.ts). `tiers` is replaced whole by a PATCH.
@@ -747,16 +707,15 @@ export interface AppSettings {
     // empty = every file counts.
     fileOverlapIgnore: string[];
     // GitHub logins trusted in addition to OWNER/MEMBER/COLLABORATOR
-    // authors (task-trust.ts). Unioned with MULLION_TASK_TRUSTED_LOGINS,
-    // not sentinel-overridden.
+    // authors (task-trust.ts).
     trustedLogins: string[];
-    enabled: "inherit" | "on" | "off";
+    enabled: "on" | "off";
     maxConcurrent: number;
     budgetMinutes: number;
     workerStartTimeoutMinutes: number;
     progressCommentMinutes: number;
     rateLimitGraceMinutes: number;
-    // #3234 — longest park for a provider reset; -1 inherits the env default.
+    // #3234 — longest park for a provider reset; 0 never parks.
     rateLimitMaxParkHours: number;
     // #741/#4952 — the CLIs a worker may run on, in order. The first is the
     // lowest tier of resolveAgentCommand's precedence, independent of
@@ -776,11 +735,8 @@ export interface AppSettings {
     // pty-manager.ts for the per-agent mapping. Distinct from
     // `launchers.skipPermissionsAgents` above, which only drives the
     // frontend's CommandPalette manual-launch UI and never reaches the
-    // claim/retry/review spawns. Same "inherit"-sentinel shape as `enabled`
-    // above — a boolean can't carry three states, and this needs the same
-    // "no override, use the env default" reading MULLION_TASK_SKIP_PERMISSIONS
-    // provides.
-    skipPermissions: "inherit" | "on" | "off";
+    // claim/retry/review spawns.
+    skipPermissions: "on" | "off";
     // #738 follow-up — how long the review-agent spawn (task-reconciler.ts's
     // processPendingReviewSpawns) waits for CI to reach a terminal state on
     // the task's PR head before spawning anyway. Also waits on `null` (no
@@ -790,11 +746,8 @@ export interface AppSettings {
     // happens within moments of the push that created the head commit,
     // before GitHub has necessarily registered the Actions run or even
     // become fully consistent on the PR, so any of those is indistinguishable
-    // from "this repo has no CI at all" without waiting. Plain number, NOT one of
-    // the "inherit"-sentinel fields above: those exist only for fields with
-    // an env-var counterpart (MULLION_TASK_*), and this one has none — a
-    // repo with Actions disabled or no workflows needs `0` (spawn
-    // immediately, never wait) to be reachable without env-var surgery.
+    // from "this repo has no CI at all" without waiting. `0` spawns
+    // immediately, for a repo with Actions disabled or no workflows.
     reviewCiWaitMinutes: number;
     // #4161 — start the review while the head's CI is still running or has
     // not registered, instead of waiting `reviewCiWaitMinutes`. On by default:
@@ -809,8 +762,7 @@ export interface AppSettings {
     // (a changes-requested review, a red CI check, an unresolved PR
     // review comment).
     // 0 = unlimited. A project's own `maxAutoReturnRounds` overrides it; an
-    // unset project inherits this. Plain number, no "inherit" sentinel and no
-    // env counterpart, for the same reason as reviewCiWaitMinutes above.
+    // unset project inherits this.
     maxAutoReturnRounds: number;
     // #4239 — fresh tasks wait while this many are in review or running their
     // first worker round. 0 = no limit.
@@ -824,6 +776,6 @@ export interface AppSettings {
 
 /** GET /api/settings/addresses — the addresses in effect and where each comes from. */
 export interface HostAddresses {
-  publicUrl: { value: string | null; source: "setting" | "environment" | null };
-  agentUrl: { value: string; source: "setting" | "environment" | "request" };
+  publicUrl: { value: string | null; source: "setting" | null };
+  agentUrl: { value: string; source: "setting" | "publicUrl" | "request" };
 }

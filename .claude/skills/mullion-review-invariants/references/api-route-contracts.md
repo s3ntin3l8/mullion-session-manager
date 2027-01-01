@@ -36,8 +36,8 @@ Read this when a diff touches batch GET routes, the PR list, PATCH handlers on p
 
 ## 5. Destructive endpoints gated on debounced settings intersect request and stored sets
 
-**Invariant.** When an irreversible action is gated by a setting the client saves on a debounce, the route must intersect the ids in the request with a fresh `getStoredSettings` read, so neither a lagging store nor a stale tab can widen the set. The cache-directory emptying in `src/routes/system-resources.ts` filters the stored `diskCleanup.cacheDirs` by the requested ids. On the UI side, `frontend/src/settings/ServerDefaultNumberRow.tsx` keeps draft state (null means untouched) so a blur without typing does not save the displayed server default as an override.
+**Invariant.** When an irreversible action is gated by a setting the client saves on a debounce, the route must intersect the ids in the request with a fresh `getStoredSettings` read, so neither a lagging store nor a stale tab can widen the set. The cache-directory emptying in `src/routes/system-resources.ts` filters the stored `diskCleanup.cacheDirs` by the requested ids.
 
-**Breaks.** A just-unticked cache directory, or one ticked in a stale tab, is deleted anyway. A blur silently turns a server default into a saved override.
+**Breaks.** A just-unticked cache directory, or one ticked in a stale tab, is deleted anyway.
 
-**Check.** The handler must consult both the request ids and the stored set. For number rows, confirm `onCommit` returns early when the draft is null.
+**Check.** The handler must consult both the request ids and the stored set.

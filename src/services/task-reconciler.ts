@@ -333,9 +333,7 @@ async function processWorkerTasks(app: FastifyInstance): Promise<void> {
     .all();
   if (rows.length > 0) {
     const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
-    // Settings-backed override of MULLION_TASK_BUDGET_MINUTES (Task Master
-    // Settings UI follow-up) — see task-config.ts's doc comment. Resolved
-    // once per pass and reused below for maybeSpawnReviewAgent's own gate.
+    // Resolved once per pass and reused below for maybeSpawnReviewAgent's own gate.
     const resolvedTaskMaster = resolveTaskMasterConfig(app);
 
     // Grouped by the host that RUNS the session — the worker's own host,

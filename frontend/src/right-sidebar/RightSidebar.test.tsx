@@ -20,7 +20,6 @@ import { makeTask, makePr } from "../test/fixtures.js";
 import { EMPTY_FOLD_HALVES } from "../lib/foldHalves.js";
 import type { FoldHalvesState } from "../lib/foldHalves.js";
 import { pickDropdownOption } from "../test/dropdown.js";
-import { FALLBACK_TASK_MASTER_ENV } from "../store/constants.js";
 
 const PROJECT = { id: 1, name: "demo", cwd: "/x/demo", hostId: "local" } as Project;
 
@@ -1108,16 +1107,15 @@ describe("RightSidebar on the phone", () => {
 });
 
 // #2461 — a stored Tasks view with Task Master off has no rail button to
-// highlight: once that is KNOWN (settings and server-info loaded), the list
+// highlight: once that is KNOWN (the settings have loaded), the list
 // falls back to the default view; a task's own detail stays.
 describe("RightSidebar Tasks view with Task Master off", () => {
-  const known = { settingsLoaded: true, taskMasterEnv: FALLBACK_TASK_MASTER_ENV };
+  const known = { settingsLoaded: true };
   afterEach(() =>
     useDashboardStore.setState({
       selectedTaskId: null,
       taskMasterEnabled: false,
       settingsLoaded: false,
-      taskMasterEnv: null,
     }),
   );
 
@@ -1142,7 +1140,6 @@ describe("RightSidebar Tasks view with Task Master off", () => {
   it("keeps the stored view before Task Master's state has loaded (a cold start)", () => {
     useDashboardStore.setState({
       settingsLoaded: false,
-      taskMasterEnv: null,
       rightSidebarView: "tasks",
       rightSidebarOpen: true,
       taskMasterEnabled: false,

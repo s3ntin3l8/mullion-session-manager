@@ -393,15 +393,13 @@
     "frontend/src/settings/sections/TaskMasterProviders.tsx",
     "frontend/src/settings/sections/TaskMasterSteps.tsx",
     "frontend/src/settings/sections/TaskMasterProjects.tsx",
-    "frontend/src/settings/agentOptions.ts",
-    "frontend/src/taskConfig.ts"
+    "frontend/src/settings/agentOptions.ts"
   ],
   "settings-task-master-projects": [
     "frontend/src/ProjectPrioritySelect.tsx",
     "frontend/src/settings/sections/TaskMasterSection.tsx",
     "frontend/src/settings/sections/TaskMasterProjects.tsx",
-    "frontend/src/settings/agentOptions.ts",
-    "frontend/src/taskConfig.ts"
+    "frontend/src/settings/agentOptions.ts"
   ],
   "settings-mcp-servers": ["frontend/src/settings/sections/McpServersSection.tsx"],
   "settings-devices-ios-form": [

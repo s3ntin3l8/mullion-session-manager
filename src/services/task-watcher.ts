@@ -1395,10 +1395,7 @@ export function startTaskWatcher(app: FastifyInstance): () => void {
     if (running) return;
     running = true;
     try {
-      // Settings UI follow-up — Task Master's enabled state is now
-      // runtime-toggleable (env default, overridable via
-      // settings.taskMaster.enabled; see task-config.ts). Checked first,
-      // before pollableProjectRows() and before any per-project token
+      // Checked before pollableProjectRows() and before any per-project token
       // resolution (#489 remaining scope — token resolution moved inside
       // syncProjectTasks, per project), so a disabled install does exactly
       // one settings SELECT per tick and nothing else — no GitHub calls,

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
+import { resetSettings } from "../helpers/stored-settings.js";
 
 const github = vi.hoisted(() => ({
   request: vi.fn(),
@@ -40,7 +41,7 @@ vi.mock("../../src/services/github-integration.js", async (importOriginal) => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks, taskParts, projects, settings } = await import("../../src/db/schema.js");
+const { tasks, taskParts, projects } = await import("../../src/db/schema.js");
 const { upsertIssueTask } = await import("../../src/services/task-watcher.js");
 const { claimTask } = await import("../../src/services/task-claim.js");
 const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
@@ -59,7 +60,6 @@ describe("feature mode (#4619)", () => {
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
-    process.env.MULLION_TASK_MAX_CONCURRENT = "5";
     process.env.MULLION_TASK_POLL_INTERVAL = "1";
     app = await buildApp();
   });
@@ -70,7 +70,6 @@ describe("feature mode (#4619)", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.MULLION_TASK_MASTER_ENABLED;
-    delete process.env.MULLION_TASK_MAX_CONCURRENT;
     delete process.env.MULLION_TASK_POLL_INTERVAL;
   });
 
@@ -99,10 +98,10 @@ describe("feature mode (#4619)", () => {
     github.addLabels.mockResolvedValue(undefined);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     app.db.delete(tasks).run();
     app.db.delete(projects).run();
-    app.db.delete(settings).run();
+    await resetSettings(app);
   });
 
   function add(issueNumber: number, values: Partial<typeof tasks.$inferInsert> = {}) {

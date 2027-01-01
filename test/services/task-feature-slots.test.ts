@@ -53,7 +53,7 @@ const { countSlots, SLOT_OFFER_MS } = await import("../../src/services/task-slot
 const { refreshFeatureSlots } = await import("../../src/services/task-slot-refresh.js");
 const { settleFeatureSlots } = await import("../../src/services/task-child-slots.js");
 const { hasBusyChildren } = await import("../../src/services/task-feature-worker.js");
-const { tasks, projects, hosts, sessions, sessionUsage, taskParts, sessionMessages } =
+const { tasks, projects, hosts, sessions, sessionUsage, settings, taskParts, sessionMessages } =
   await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const hostGitModule = await import("../../src/services/host-git.js");
@@ -96,6 +96,7 @@ describe("worker slots of a feature build (#4629)", () => {
     getDb().delete(tasks).run();
     getDb().delete(sessions).run();
     getDb().delete(projects).run();
+    getDb().delete(settings).run();
     getDb().delete(hosts).where(ne(hosts.id, "local")).run();
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
     await app.close();

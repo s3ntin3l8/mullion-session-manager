@@ -497,12 +497,12 @@ describe("parkRateLimitedTask (#2940)", () => {
       olderExpiredReset?: boolean;
     }) {
       const ctx = await setup("unused");
-      // The cap tests above leave a cap of 0 in the shared database: inherit
+      // The cap tests above leave a cap of 0 in the shared database: store
       // the default (24h) again.
       await ctx.app.inject({
         method: "PATCH",
         url: "/api/settings",
-        payload: { taskMaster: { rateLimitMaxParkHours: -1 } },
+        payload: { taskMaster: { rateLimitMaxParkHours: 24 } },
       });
       vi.spyOn(ctx.app.pty, "codexTranscriptPathSessions").mockReturnValue([]);
       ctx.app.db.update(tasks).set({ worktreePath: null }).where(eq(tasks.id, ctx.task.id)).run();

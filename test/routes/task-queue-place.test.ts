@@ -19,6 +19,7 @@ import { readOpenQueueTasks, sortByPlace } from "../../src/services/task-claim-o
 import { queueOrder } from "../../src/shared/task-queue-order.js";
 import { DELETE, GET, POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
+import { limitClaims } from "../helpers/stored-settings.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
@@ -42,7 +43,7 @@ describe("queue position and Do next routes", () => {
   async function setup() {
     resetDispatchBackoffForTests();
     const app = await buildTestApp();
-    app.config.MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
     const projectId = await createTaskProject(app, createGitRepo(), "queue");
     let n = 0;
     const add = (values: Partial<typeof tasks.$inferInsert> = {}) => {
@@ -161,7 +162,7 @@ describe("queue position and Do next routes", () => {
       doNextAt: new Date(),
     });
 
-    app.config.MULLION_TASK_MAX_CONCURRENT = 1;
+    await limitClaims(1);
     await dispatchQueuedTasks(app);
 
     expect(row(app, task.id)).toMatchObject({ status: "ready" });
@@ -185,7 +186,7 @@ describe("queue position and Do next routes", () => {
       blockedBy: JSON.stringify([{ owner: "o", repo: "r", number: 1, title: "t", htmlUrl: null }]),
     });
 
-    app.config.MULLION_TASK_MAX_CONCURRENT = 1;
+    await limitClaims(1);
     await dispatchQueuedTasks(app);
     expect(row(app, blocker.id).status).toBe("in_progress");
     expect(row(app, marked.id).status).toBe("ready");

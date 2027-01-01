@@ -50,7 +50,7 @@ const { closeDb, getDb } = await import("../../src/db/client.js");
 const { dispatchQueuedTasks, resetDispatchBackoffForTests, resetDispatchStateForTests } =
   await import("../../src/services/task-dispatch.js");
 const { recordTaskTransition } = await import("../../src/services/task-state.js");
-const { tasks, projects, hosts } = await import("../../src/db/schema.js");
+const { tasks, projects, hosts, settings } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const hostGitModule = await import("../../src/services/host-git.js");
@@ -81,6 +81,7 @@ describe("per-host task worker cap (#4016)", () => {
     resetDispatchStateForTests();
     getDb().delete(tasks).run();
     getDb().delete(projects).run();
+    getDb().delete(settings).run();
     delete process.env.MULLION_TASK_MAX_CONCURRENT;
   });
 
