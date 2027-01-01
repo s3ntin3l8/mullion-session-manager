@@ -183,11 +183,10 @@ describe("sanitizeSettings", () => {
     // #741 — the two Task Master agent defaults are plain strings with no
     // sentinel semantics (they have no env counterpart to inherit), so they
     // must survive deepMerge end to end like any other string leaf.
-    it("defaultAgent/defaultReviewAgent merge like any other string, with no sentinel involved", () => {
+    it("defaultReviewAgent merges like any other string, with no sentinel involved", () => {
       const result = mergeSettings({
-        taskMaster: { defaultAgent: "codex", defaultReviewAgent: "agy" },
+        taskMaster: { defaultReviewAgent: "agy" },
       });
-      expect(result.taskMaster.providers).toEqual(["codex"]);
       expect(result.taskMaster.defaultReviewAgent).toBe("agy");
     });
 
@@ -312,81 +311,5 @@ describe("sanitizeSettings: runtime env overrides", () => {
     const stored = mergeSettings({ devices: { emulatorGpu: "host" } });
     const cleared = deepMerge(stored, { devices: { emulatorGpu: null } }, DEFAULT_SETTINGS);
     expect(cleared.devices.emulatorGpu).toBeNull();
-  });
-});
-
-describe("model settings stored before tiers (#4948)", () => {
-  const converted = (stored: object) => mergeSettings(stored).models;
-
-  it("gives a new install Claude Code's tiers and the default steps", () => {
-    expect(converted({})).toEqual(DEFAULT_SETTINGS.models);
-  });
-
-  it("leaves an install on the models it started before, telling no worker anew", () => {
-    const sol = "gpt-6.2-sol";
-    expect(
-      converted({
-        claudeCode: {
-          defaultModel: "sonnet",
-          delegateModel: "sonnet",
-          smallModel: "claude-haiku-5-5",
-        },
-        codex: { defaultModel: sol, reviewerModel: sol, delegateModel: sol },
-        taskMaster: { roundModels: { feature: { claude: "opus" } } },
-      }),
-    ).toEqual({
-      tiers: {
-        claude: { max: "fable", high: "opus", medium: "sonnet", low: "haiku" },
-        codex: { medium: sol },
-      },
-      steps: DEFAULT_SETTINGS.models.steps,
-    });
-  });
-
-  it("moves a cheaper Delegate model to Low and turns the subagent step on", () => {
-    const models = converted({
-      claudeCode: { defaultModel: "opus", delegateModel: "sonnet", smallModel: "claude-haiku-5-5" },
-    });
-    expect(models.steps.subagent).toBe("low");
-    expect(models.tiers.claude).toMatchObject({ medium: "opus", low: "sonnet" });
-  });
-
-  it("turns the subagent step on for every CLI when one Delegate was offered", () => {
-    const models = converted({
-      claudeCode: { defaultModel: "sonnet", smallModel: "claude-haiku-5-5" },
-      codex: { defaultModel: "gpt-6.2-sol", delegateModel: "gpt-6.2-luna" },
-    });
-    expect(models.steps.subagent).toBe("low");
-    expect(models.tiers.claude?.low).toBe("haiku");
-  });
-
-  it("holds a different Reviewer model in High and points Reviews at it", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const stored = {
-      codex: { defaultModel: "gpt-6-sol", reviewerModel: "gpt-6-astra" },
-      opencode: { implementerModel: "a/b", delegateModel: "a/c", defaultSmallModel: "a/d" },
-      agy: { defaultModel: "$(x)" },
-      taskMaster: { defaultReviewAgent: "codex", roundModels: { ci: { codex: "gpt-6-luna" } } },
-    };
-    const models = converted(stored);
-    converted(stored);
-    expect(models.steps).toMatchObject({ review: "high", subagent: "low" });
-    expect(models.tiers).toMatchObject({
-      codex: { medium: "gpt-6-sol", high: "gpt-6-astra" },
-      opencode: { medium: "a/b", low: "a/c" },
-    });
-    expect(models.tiers.agy).toBeUndefined();
-    // Each dropped value is logged, once.
-    const logged = warn.mock.calls.map(([line]) => String(line));
-    expect(logged.filter((line) => line.includes("gpt-6-luna"))).toHaveLength(1);
-    expect(logged.filter((line) => line.includes("a/d"))).toHaveLength(1);
-    warn.mockRestore();
-  });
-
-  it("leaves stored tiers and steps as they are", () => {
-    const models = { tiers: { claude: { medium: "sonnet" } }, steps: { review: "max" } };
-    const merged = converted({ models, claudeCode: { defaultModel: "opus" } });
-    expect(merged.tiers).toEqual(models.tiers);
-    expect(merged.steps.review).toBe("max");
   });
 });

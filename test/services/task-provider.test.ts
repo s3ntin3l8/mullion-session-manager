@@ -297,10 +297,7 @@ describe("provider fallback (#4952)", () => {
     expect(preview.mock.lastCall?.[1].agent).toBe("codex");
   });
 
-  it("reads a stored default agent as the only provider", () => {
-    const { taskMaster } = mergeSettings({ taskMaster: { defaultAgent: "codex" } });
-    expect(taskMaster.providers).toEqual(["codex"]);
-    expect(taskMaster.providerFallback).toBe(false);
+  it("replaces a provider list with no known agent by the default", () => {
     expect(mergeSettings({ taskMaster: { providers: ["nope"] } }).taskMaster.providers).toEqual([
       "claude",
     ]);

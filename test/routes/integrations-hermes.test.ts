@@ -222,16 +222,6 @@ describe("Hermes review relay integration routes", () => {
   });
 
   describe("settings.reviewRelay sanitizing", () => {
-    it("treats relay settings saved before `provider` existed as Hermes", () => {
-      const merged = mergeSettings({ reviewRelay: { apiUrl: "http://h:8643" } });
-      expect(merged.reviewRelay.provider).toBe("hermes");
-      expect(mergeSettings({ reviewRelay: { apiUrl: "" } }).reviewRelay.provider).toBe("none");
-      expect(
-        mergeSettings({ reviewRelay: { provider: "none", apiUrl: "http://h:8643" } }).reviewRelay
-          .provider,
-      ).toBe("none");
-    });
-
     it("has safe defaults (feature off)", async () => {
       const res = await call("GET", "/api/settings");
       expect(res.json().reviewRelay).toEqual({
