@@ -3222,17 +3222,12 @@ the task's branch to fix the conflict instead of just backing off:
 
 - Recreates the worktree with `resumeTaskWorktree` (the same primitive Retry
   uses) at a deterministic path, **force-removing whatever's already there
-  first** — this is not just cleanup of a stale prior attempt: on the
-  `reviewing`-path call site, the task's worktree is very much still
-  present (approve hasn't run yet), and possibly still holds an **active
-  review session**. Before touching the worktree, `attemptAutoRebase`
-  terminates any still-`active` session it knows about at that point — the
-  rebase worker's own prior attempt (if `rebaseStartedAt` is stale) AND, for
-  the first attempt on a `reviewing` task, the review session
-  (`task.reviewSessionId`) itself — clearing `reviewSessionId` in the DB
-  too if the worktree can't be recreated afterward. Force-removing a
-  worktree with a live process still attached to it would yank the
-  directory out from under a running agent, not just leak one.
+  first**. Before touching the worktree, `attemptAutoRebase` terminates a
+  still-`active` session of its own prior attempt (if `rebaseStartedAt` is
+  stale): force-removing a worktree with a live process still attached to it
+  would yank the directory out from under a running agent, not just leak one.
+  The code still has handling for a `reviewing` task (it also terminates and
+  clears `task.reviewSessionId`); that is legacy, since no caller passes one.
 - A removal that git does not finish is completed by hand, and a folder that is
   still in use makes the attempt wait without counting it: see "A removal that
   stops halfway" above (#4643).
@@ -3349,7 +3344,8 @@ the task's branch to fix the conflict instead of just backing off:
   same as `mergeOnApprove` without `autoApprove`.
 - **A rebase waits for other work in the worktree.** `attemptAutoRebase` does
   not spawn while another worker round could push into the same worktree: the
-  task is neither `reviewing` nor `done` (a worker round is in flight), a
+  task is neither `reviewing` nor `done` (a worker round is in flight; the
+  `reviewing` cases here and below are legacy, as no caller passes such a task), a
   carried-approval worker is still running (`approvalCarriedAt` set on a
   `reviewing` task and its worker's `workFinishedAt` still null), or a review post is pending
   (`tasks.reviewPostPending`, which may still change the verdict). It returns

@@ -315,6 +315,9 @@ describe("parts of a feature build (#4621)", () => {
     expect((await store([{ ...part, model: "-x" }])).error).toContain("not a model of your CLI");
     gh.subIssues = null;
     expect((await store([part])).error).toContain("Store the plan again");
+    await store([{ key: "api", title: "api", model: "claude-opus-4-5" }]);
+    expect(app.db.select().from(taskParts).get()!.model).toBe("claude-opus-4-5");
+    app.db.delete(taskParts).run();
     // A CLI without a model selection takes a tier only.
     app.db.update(sessions).set({ command: "pi" }).where(eq(sessions.id, orchestrator)).run();
     const named = { key: "api", title: "api", model: "claude-opus-4-5" };

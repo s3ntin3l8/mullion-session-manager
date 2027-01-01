@@ -1040,6 +1040,15 @@ describe("model settings stored before tiers (#4948)", () => {
     expect(models.tiers.claude).toMatchObject({ medium: "opus", low: "sonnet" });
   });
 
+  it("turns the subagent step on for every CLI when one Delegate was offered", () => {
+    const models = converted({
+      claudeCode: { defaultModel: "sonnet", smallModel: "claude-haiku-5-5" },
+      codex: { defaultModel: "gpt-6.2-sol", delegateModel: "gpt-6.2-luna" },
+    });
+    expect(models.steps.subagent).toBe("low");
+    expect(models.tiers.claude?.low).toBe("haiku");
+  });
+
   it("holds a different Reviewer model in High and points Reviews at it", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const stored = {

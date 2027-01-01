@@ -3,6 +3,7 @@
 
 import { AGENT_CLIS, type AgentCliId } from "./agent-clis.js";
 import { isPlainObject } from "./is-plain-object.js";
+import { stripFencedCode } from "../services/issue-body-directives.js";
 
 export const MODEL_TIERS = ["max", "high", "medium", "low"] as const;
 export type ModelTier = (typeof MODEL_TIERS)[number];
@@ -178,9 +179,9 @@ export function modelLabel(
   return `${TIER_LABELS[tier]} · ${model}`;
 }
 
-/** The issue body's `Model:` line. It counts for the worker only. */
-export function modelLineChoice(body: string | null): ModelChoice {
-  const value = body === null ? null : /^\s*Model:\s*(\S+)\s*$/im.exec(body)?.[1];
+/** The issue body's `Model:` line outside code fences. It counts for the worker only. */
+export function modelLineChoice(body: string | null | undefined): ModelChoice {
+  const value = !body ? null : /^\s*Model:\s*(\S+)\s*$/im.exec(stripFencedCode(body))?.[1];
   return ["issue body's Model: line", value];
 }
 
