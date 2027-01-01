@@ -5,6 +5,7 @@
 // A new setting goes here (and into AppSettings) with no schema migration: the
 // stored blob is re-merged over DEFAULT_SETTINGS on every read, so a key an
 // older blob is missing always resolves.
+// A number or a fixed choice also gets its limits in settings-rules.ts.
 
 import { DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS } from "./constants.js";
 import { isPlainObject } from "./is-plain-object.js";

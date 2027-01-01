@@ -1,5 +1,6 @@
 import { useDashboardStore } from "../../store/index.js";
 import { GroupHeading, Row, Segmented, Toggle } from "../../ui/primitives.js";
+import { choiceOptions } from "../../../../src/shared/settings-rules.js";
 
 export function AppearanceSection() {
   const { settings, updateSettings } = useDashboardStore();
@@ -41,12 +42,12 @@ export function AppearanceSection() {
         <Segmented
           value={settings.layoutMode}
           onChange={(v) => updateSettings({ layoutMode: v })}
-          options={[
-            { value: "auto", label: "Auto" },
-            { value: "phone", label: "Phone" },
-            { value: "tablet", label: "Tablet" },
-            { value: "desktop", label: "Desktop" },
-          ]}
+          options={choiceOptions("layoutMode", {
+            auto: "Auto",
+            phone: "Phone",
+            tablet: "Tablet",
+            desktop: "Desktop",
+          })}
         />
       </Row>
       <Row

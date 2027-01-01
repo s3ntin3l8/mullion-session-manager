@@ -9,6 +9,7 @@ import {
   Toggle,
 } from "../../ui/primitives.js";
 import { SwatchGrid, TerminalPreview } from "../TerminalPreview.js";
+import { settingRange } from "../../../../src/shared/settings-rules.js";
 
 const FONT_FAMILY_OPTIONS = [
   { value: "Geist Mono", label: "Geist Mono" },
@@ -32,8 +33,7 @@ export function TerminalSection() {
       </Row>
       <Row label="Font size" desc="Text size in terminal panes.">
         <Slider
-          min={10}
-          max={20}
+          {...settingRange("terminal.fontSize")}
           value={t.fontSize}
           format={(v) => `${v}px`}
           onChange={(v) => updateSettings({ terminal: { fontSize: v } })}
@@ -41,8 +41,7 @@ export function TerminalSection() {
       </Row>
       <Row label="Pane padding" desc="Space between the pane edge and the terminal text.">
         <Slider
-          min={0}
-          max={16}
+          {...settingRange("terminal.padding")}
           value={t.padding}
           format={(v) => `${v}px`}
           onChange={(v) => updateSettings({ terminal: { padding: v } })}
@@ -89,8 +88,7 @@ export function TerminalSection() {
       <Row label="Scrollback" desc="Lines of history kept per pane.">
         <NumberField
           value={t.scrollback}
-          min={100}
-          max={100000}
+          {...settingRange("terminal.scrollback")}
           suffix="lines"
           onChange={(v) => updateSettings({ terminal: { scrollback: v } })}
         />
@@ -99,8 +97,7 @@ export function TerminalSection() {
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <NumberField
             value={t.reconnect.maxAttempts}
-            min={1}
-            max={20}
+            {...settingRange("terminal.reconnect.maxAttempts")}
             width={42}
             suffix="max"
             onChange={(v) => updateSettings({ terminal: { reconnect: { maxAttempts: v } } })}

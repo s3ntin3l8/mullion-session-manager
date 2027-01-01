@@ -363,7 +363,7 @@ describe("event-history service", () => {
       expect(querySessionEvents(app.db, { sessionId: session.id }).events).toHaveLength(2);
     });
 
-    // Hermes review, PR #563 (round 3) — safeNumber (settings.ts) validates
+    // Hermes review, PR #563 (round 3) — the settings check validates
     // range/finiteness but not integer-ness, and the frontend NumberField
     // can send a bare `Number(input)` through unclamped, so a fractional
     // maxPerSession (e.g. 1.5, from typing directly into the field) can
