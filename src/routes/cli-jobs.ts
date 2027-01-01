@@ -15,7 +15,7 @@ export async function cliJobsRoute(app: FastifyInstance) {
     if (!getHostRow(app, id)) return reply.notFound();
     const autoState = autoUpdateStates(app, id);
     return Object.fromEntries(
-      Object.entries(cliJobStatuses(app, id)).map(([bin, status]) => [
+      Object.entries(await cliJobStatuses(app, id)).map(([bin, status]) => [
         bin,
         { ...status, ...autoState(bin) },
       ]),
@@ -87,7 +87,7 @@ export async function cliJobsRoute(app: FastifyInstance) {
           return reply.code(gate.code === "unreachable" ? 503 : 501).send({ ...gate, message });
         }
       }
-      const started = startCliJob(app, id, cli, action);
+      const started = await startCliJob(app, id, cli, action);
       if ("blocked" in started) return reply.conflict(started.blocked);
       return reply.code(202).send(started.job);
     },

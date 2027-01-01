@@ -10,6 +10,7 @@ import { registerCliChangeRoute } from "../../src/routes/internal-cli-change.js"
 import { refreshHostClis } from "../../src/services/host-agents.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
 import { registerHookToken } from "../../src/services/hook-token-registry.js";
+import type * as SessionBackendModule from "../../src/services/session-backend.js";
 import type { CliJobStatus, DetectedAgent } from "../../src/shared/types.js";
 import { detectedClis } from "../helpers/detected-clis.js";
 import { GET, POST } from "../helpers/inject.js";
@@ -38,38 +39,52 @@ vi.mock("../../src/services/agent-detect.js", async (orig) => ({
   getCachedAgents: () => detect(),
 }));
 let live: Record<string, unknown> | null = null;
-vi.mock("../../src/services/session-live-info.js", async (orig) => ({
-  ...(await orig<Record<string, unknown>>()),
-  readSessionLiveInfo: async () => ({ info: live, hostReachable: true }),
-}));
+/** What the next reads for a decision answer instead, one each. */
+let reads: Record<string, unknown>[] = [];
+const liveStatus = async (ids: string[], _idleMs: number, _projects: unknown, opts?: object) => {
+  const decides = (opts as { fresh?: boolean } | undefined)?.fresh;
+  const info = decides && reads.length > 0 ? reads.shift() : live;
+  return Object.fromEntries(ids.map((id) => [id, info]));
+};
+vi.mock("../../src/services/session-backend.js", async (orig) => {
+  const real = await orig<typeof SessionBackendModule>();
+  return {
+    ...real,
+    resolveBackend: (...args: Parameters<typeof real.resolveBackend>) =>
+      Object.assign(Object.create(real.resolveBackend(...args)), { liveStatus: liveStatus }),
+  };
+});
 
 const HOUR = 60 * 60 * 1000;
 
-const release = (app: App, hoursAgo: number) => {
+const release = (app: App, hoursAgo: number, bin = "claude") => {
   const row = { version: "2.1.1", releasedAt: new Date(Date.now() - hoursAgo * HOUR) };
   app.db
     .insert(cliReleases)
-    .values({ bin: "claude", ...row })
+    .values({ bin, ...row })
     .onConflictDoUpdate({ target: cliReleases.bin, set: row })
     .run();
 };
-const auto = (app: App, on: boolean, headers = {}, host = "local") =>
+const auto = (app: App, on: boolean, headers = {}, host = "local", bin = "claude") =>
   app.inject({
     method: "PUT",
-    url: `/api/hosts/${host}/agents/claude/auto-update`,
+    url: `/api/hosts/${host}/agents/${bin}/auto-update`,
     payload: { on },
     headers,
   });
-const status = async (app: App) =>
-  (await GET(app, "/api/hosts/local/agents/jobs")).json().claude as CliJobStatus;
-const ended = (app: App) =>
-  vi.waitFor(async () => expect((await status(app)).job?.finishedAt).toEqual(expect.any(String)));
+const status = async (app: App, bin = "claude") =>
+  (await GET(app, "/api/hosts/local/agents/jobs")).json()[bin] as CliJobStatus;
+const ended = (app: App, bin = "claude") =>
+  vi.waitFor(async () =>
+    expect((await status(app, bin)).job?.finishedAt).toEqual(expect.any(String)),
+  );
 
 describe("automatic CLI updates and sign-in", () => {
   useHostsRouteApps();
   beforeEach(() => {
     installed = detectedClis(["claude", "codex"], { claude: "2.1.0", codex: "0.1.0" });
     live = null;
+    reads = [];
     detect.mockClear();
     runCliCommand.mockReset().mockResolvedValue("The command ended with code 1");
     // The vendors' version lists are never asked.
@@ -103,13 +118,14 @@ describe("automatic CLI updates and sign-in", () => {
     await cliAutomationTick(app);
     release(app, 25);
     await insertSessionRow(app, { projectId, command: "claude", status: "active" });
-    for (const busy of [null, { alive: true, activity: "working" }]) {
+    const silentTurn = { alive: true, activity: "idle", turnMayBeOpen: true };
+    for (const busy of [null, { alive: true, activity: "working" }, silentTurn]) {
       live = busy;
       await cliAutomationTick(app);
     }
     expect(runCliCommand).not.toHaveBeenCalled();
 
-    live = { alive: true, activity: "idle", subagentCount: 0 };
+    live = { alive: true, activity: "idle", subagentCount: 0, turnMayBeOpen: false };
     await cliAutomationTick(app);
     await ended(app);
     expect(runCliCommand.mock.calls).toEqual([["claude update"]]);
@@ -129,6 +145,28 @@ describe("automatic CLI updates and sign-in", () => {
     release(app, 25);
     await cliAutomationTick(app);
     expect(runCliCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it("spends no try on an update that a new turn stops", async () => {
+    const app = await ready();
+    release(app, 25, "codex");
+    await auto(app, true, {}, "local", "codex");
+    const projectId = await createProject(app);
+    await insertSessionRow(app, { projectId, command: "codex", status: "active" });
+    const idle = { alive: true, activity: "idle", turnMayBeOpen: false };
+    for (let i = 0; i < 3; i++) {
+      // Idle when the tick looks and when the job is made; in a turn after that.
+      live = { ...idle, turnMayBeOpen: true };
+      reads = [idle, idle];
+      await cliAutomationTick(app);
+      await ended(app, "codex");
+      expect((await status(app, "codex")).job?.reason).toMatch(/^Codex is working in 1 session/);
+    }
+    expect(runCliCommand).not.toHaveBeenCalled();
+    live = idle;
+    await cliAutomationTick(app);
+    await vi.waitFor(() => expect(runCliCommand.mock.calls).toEqual([["codex update"]]));
+    await ended(app, "codex");
   });
 
   it("does not queue behind another change on the host", async () => {

@@ -600,6 +600,13 @@ export function opencodeStandaloneTransform(command: string): string {
   return `${m[1]} --standalone${command.slice(m[1].length)}`;
 }
 
+/** Whether a session launched with this command may run on the user's shared
+ * background server instead of a private one. */
+export function opencodeUsesSharedServer(command: string): boolean {
+  const launched = opencodeStandaloneTransform(command);
+  return !/\s--standalone(?:\s|$)/.test(launched) || /\s--server(?:\s|=)/.test(launched);
+}
+
 export const openCodeAdapter: HookAgentAdapter = {
   name: "opencode",
   // A plain anchored program-token match. The one argv edit this adapter

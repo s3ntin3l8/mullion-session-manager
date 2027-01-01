@@ -268,6 +268,9 @@ export interface SessionInfo {
    * non-"done" `progress`, `tool_done`). Absent from an agent host that
    * predates it. */
   turnResumedAt?: number | null;
+  /** A hook showed a turn begin and nothing showed it end, also while the agent
+   * prints nothing, and across a restart. Absent from an older agent host. */
+  turnMayBeOpen?: boolean;
   /** The last turn end that meant the work is done; see AttentionTracker.workFinishedAt. */
   workFinishedAt: number | null;
   /**

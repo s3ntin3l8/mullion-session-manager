@@ -64,6 +64,7 @@ export type StoredStateFields = Pick<
   | "questionAt"
   | "lastTurnEndedAt"
   | "turnResumedAt"
+  | "turnMayBeOpen"
   | "workFinishedAt"
   | "lastAssistantMessage"
   | "currentTodo"
@@ -295,6 +296,8 @@ export function applyStoredState(
   if (s.questionAt !== undefined) set.questionAt(s.questionAt);
   if (s.lastTurnEndedAt !== undefined) attention.lastTurnEndedAt = s.lastTurnEndedAt;
   if (s.turnResumedAt !== undefined) attention.turnResumedAt = s.turnResumedAt;
+  // An older file does not say: open, unless it holds the turn's end.
+  attention.turnMayBeOpen = s.turnMayBeOpen ?? (!!s.turnResumedAt && !s.lastTurnEndedAt);
   // Issue #1735 — the "the work is done" signal, restored with the "a turn
   // ended" one: the reconciler's worker->review gate reads it, and a
   // restored session must reach the same conclusion it would have reached

@@ -5,7 +5,7 @@ import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { signInSessionCommand, type AgentCli } from "../shared/agent-clis.js";
-import { cliJobStatuses } from "./cli-jobs.js";
+import { isCliChanging } from "./cli-jobs.js";
 import { refreshHostClis } from "./host-agents.js";
 import { parseHostCwds } from "./host-cwds.js";
 import { projectCwdOnHost } from "./placement.js";
@@ -32,8 +32,7 @@ const isActive = (app: FastifyInstance, sessionId: number) =>
     ?.status === "active";
 
 async function start(app: FastifyInstance, hostId: string, cli: AgentCli): Promise<SignIn> {
-  const state = cliJobStatuses(app, hostId)[cli.bin]?.job?.state;
-  if (state === "queued" || state === "running") {
+  if (isCliChanging(app, hostId, cli.bin)) {
     return { refused: `${cli.label} is being changed on this host` };
   }
   // A terminal session belongs to a project, so one on this host is borrowed.

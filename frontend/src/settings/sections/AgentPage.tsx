@@ -16,9 +16,10 @@ import { ErrorText } from "../../ui/ErrorText.js";
 import { KebabMenu } from "../../ui/KebabMenu.js";
 import type { KebabMenuItem } from "../../ui/KebabMenu.js";
 import { Eyebrow, Row, SecondaryButton, Toggle } from "../../ui/primitives.js";
-import { hostLabel, mainAction } from "../cliStatus.js";
+import { hostLabel, mainAction, reachable, updateOffer } from "../cliStatus.js";
 import type { HostLine } from "../cliStatus.js";
 import { ModelSelect } from "../ModelPicker.js";
+import { useCopy } from "../useCopy.js";
 import type { useCliJobs } from "../useCliJobs.js";
 
 /** Per host: a check in flight, or why the last one failed. */
@@ -34,7 +35,10 @@ export function AgentPage({
   onCheck,
   cliJobs,
   onSignIn,
+  phone,
 }: {
+  /** List and page show one at a time, so a row has no room for its path. */
+  phone: boolean;
   bin: string;
   lines: readonly HostLine[];
   skipFlag: string | undefined;
@@ -51,8 +55,8 @@ export function AgentPage({
   const { jobs, errors, start, attempt } = cliJobs;
   const updatable = lines.filter((line) => {
     const status = jobs[line.host.id]?.[bin];
-    const action = mainAction(line, status?.job);
-    return action.kind === "update" && !action.busy && !status?.blocked;
+    const offer = updateOffer(line, status?.job);
+    return offer && !offer.busy && !status?.blocked;
   });
   return (
     <>
@@ -76,6 +80,7 @@ export function AgentPage({
             <AgentHostRow
               key={id}
               bin={bin}
+              phone={phone}
               {...line}
               check={checks[id]}
               onCheck={() => onCheck(id)}
@@ -114,6 +119,7 @@ export function AgentPage({
 
 function AgentHostRow({
   bin,
+  phone,
   host,
   status,
   check,
@@ -125,6 +131,7 @@ function AgentHostRow({
   onAutoUpdate,
 }: HostLine & {
   bin: string;
+  phone: boolean;
   check: Checks[string];
   onCheck: () => void;
   jobStatus: CliJobStatus | undefined;
@@ -139,12 +146,23 @@ function AgentHostRow({
   const name = hostLabel(host);
   const job = jobStatus?.job;
   const action = mainAction({ host, status }, job);
+  const offer = updateOffer({ host, status }, job);
   const changes = action.kind === "install" || action.kind === "update";
-  const blocked = changes && !action.busy ? jobStatus?.blocked : null;
-  const reachable =
-    host.health !== "offline" && !host.approvalPending && !host.machineIdentityRevoked;
+  const blocked = (changes && !action.busy) || (offer && !offer.busy) ? jobStatus?.blocked : null;
+  const { copied, copy } = useCopy();
   const checkOff = check?.busy || host.approvalPending;
   const menu: KebabMenuItem[] = [
+    ...(offer && action.kind === "sign-in"
+      ? [
+          {
+            key: "update",
+            label: offer.busy ? "Updating…" : "Update",
+            onClick: () => onStart("update"),
+            disabled: offer.busy || !!blocked,
+            desc: blocked ?? undefined,
+          },
+        ]
+      : []),
     {
       key: "auto",
       label: "Update automatically",
@@ -156,7 +174,7 @@ function AgentHostRow({
     ...(action.kind === "check"
       ? []
       : [{ key: "check", label: "Check again", onClick: onCheck, disabled: checkOff }]),
-    ...(action.kind !== "sign-in" && reachable && entry?.available
+    ...(action.kind !== "sign-in" && reachable(host) && entry?.available
       ? [
           {
             key: "sign-in",
@@ -165,6 +183,9 @@ function AgentHostRow({
             opensOverlay: true,
           },
         ]
+      : []),
+    ...(phone && path
+      ? [{ key: "path", label: "Copy path", desc: path, onClick: () => copy(path) }]
       : []),
   ];
   return (
@@ -182,22 +203,29 @@ function AgentHostRow({
         )}
         {host.approvalPending && <small>Approve this host in Settings → Hosts to check it.</small>}
         <small>
-          {path && <code>{path}</code>}
-          {path && " · "}
+          {!phone && path && (
+            <>
+              <code>{path}</code>
+              {" · "}
+            </>
+          )}
           {host.agentsCheckedAt
             ? `checked ${formatRelativeAge(Date.parse(host.agentsCheckedAt))}`
             : "never checked"}
           {jobStatus?.autoUpdate && " · updates automatically"}
+          {copied && " · path copied"}
         </small>
         {job?.state === "queued" && <small>Waiting for another change on this host</small>}
-        {job?.state === "failed" && status.kind !== "up-to-date" && (
+        {/* The button says Sign in, so the running update is said here. */}
+        {job?.state === "running" && action.kind === "sign-in" && <small>Updating…</small>}
+        {job?.state === "failed" && !status.current && (
           <ErrorText>
             {job.action === "install" ? "Install" : "Update"} failed: {job.reason}
           </ErrorText>
         )}
         {jobStatus?.gaveUp && <small>Tried twice automatically. Update it here.</small>}
         {blocked && <small className="warn">{blocked}</small>}
-        {jobStatus?.keepsSessions && action.kind === "update" && (
+        {jobStatus?.keepsSessions && (action.kind === "update" || offer) && (
           <small>Open sessions keep their version until you restart them.</small>
         )}
         {error && <ErrorText>{error}</ErrorText>}
@@ -213,7 +241,7 @@ function AgentHostRow({
           onClick={() =>
             action.kind === "sign-in" ? onSignIn() : onStart(action.kind as CliAction)
           }
-          disabled={action.busy || !!blocked}
+          disabled={action.busy || (changes && !!blocked)}
           ariaLabel={`${action.label} ${label} on ${name}`}
         >
           {action.label}

@@ -617,6 +617,7 @@ export class SessionRuntime {
       questionAt: this.questionAt,
       lastTurnEndedAt: this.attention.lastTurnEndedAt,
       turnResumedAt: this.attention.turnResumedAt,
+      turnMayBeOpen: this.attention.turnMayBeOpen,
       workFinishedAt: this.attention.workFinishedAt,
       // Persisted, so the next turn end is judged by the right author.
       turnPromptSource: this.attention.turnPromptSource,
