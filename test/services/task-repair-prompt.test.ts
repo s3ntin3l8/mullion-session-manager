@@ -22,7 +22,6 @@ const BASE = {
 const POINTS = {
   conflict: {
     baseRef: "main",
-    reason: "Automatic rebase is off for this project.",
     conflicts: { paths: ["a.sql.go"], generated: ["a.sql.go"] },
   },
   ci: {
@@ -67,7 +66,6 @@ describe("buildRepairPrompt", () => {
       "## Merge conflict",
       [
         "conflicts with main",
-        "Automatic rebase is off for this project.",
         "rebase mullion/task-42 onto `origin/main`",
         "never `git merge`",
         "If signing fails on `git rebase --continue`",

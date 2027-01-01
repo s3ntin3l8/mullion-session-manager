@@ -95,6 +95,8 @@ afterEach(async () => {
 
 const fixture = rebaseFixture({ repo: m.repo, token: m.token, getPr: m.getPr, resume: m.resume });
 
+const CLEAN = { mergeable: true, mergeableState: "clean" };
+
 /** A parked task whose attempt's window expired, with its worker session exited. */
 async function parked(name: string, values: Record<string, unknown> = {}) {
   const { app, task } = await fixture.rebaseTask(name, { ranMs: 60_000 });
@@ -112,6 +114,8 @@ async function parked(name: string, values: Record<string, unknown> = {}) {
     rebaseSpawnBaseSha: "sha-base",
     ...values,
   });
+  // Mergeable: a conflict would send the task back to its worker first.
+  fixture.mockPr("sha-head", CLEAN);
   // autoApprove off: the tick then makes no other GitHub calls for this task.
   await app.inject({
     method: "PATCH",
@@ -143,7 +147,7 @@ describe("a finished auto-rebase past its window", () => {
 
   it("is not pushed when the PR head moved, and logs why once", async () => {
     const { app } = await parked("p-late-moved");
-    fixture.mockPr("sha-human");
+    fixture.mockPr("sha-human", CLEAN);
     const info = vi.spyOn(app.log, "info");
     await reconcileTasks(app);
     await reconcileTasks(app);

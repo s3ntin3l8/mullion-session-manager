@@ -14,6 +14,7 @@ const ready: NextStepFacts = {
   lastPrCommentAt: null,
   firstBlockingAt: null,
   roundsUsed: 0,
+  conflictSpent: false,
   roundsLimit: 10,
 };
 const blocked: Partial<NextStepFacts> = { ci: "failed", firstBlockingAt: 59 * MIN };
@@ -43,6 +44,14 @@ describe("decideNextStep", () => {
       "open-points",
     ],
     ["a conflict, review running", { ...running, conflict: true }, "wait", "collecting"],
+    ["a spent conflict", { conflict: true, conflictSpent: true }, "human", "conflict-unresolved"],
+    ["a conflict at the round limit", { conflict: true, roundsUsed: 10 }, "repair", "open-points"],
+    [
+      "a spent conflict beside a red check",
+      { ...blocked, conflict: true, conflictSpent: true },
+      "repair",
+      "open-points",
+    ],
     ["red beside running", { ...blocked, ciRunning: true }, "wait", "collecting"],
   ])("rule %s", (_rule, facts, step, reason) => {
     expect(decideNextStep({ ...ready, ...facts })).toMatchObject({ step, reason });

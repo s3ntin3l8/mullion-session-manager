@@ -69,6 +69,8 @@ describe("a feature build's conflict with the default branch (#4621)", () => {
       ...over,
     };
     const { id } = app.db.insert(tasks).values(values).returning().get();
+    // An approved one is reopened on the first tick and returned on the next.
+    await reconcileTasks(app);
     await reconcileTasks(app);
     return h.getTask(app, id);
   }
@@ -79,6 +81,11 @@ describe("a feature build's conflict with the default branch (#4621)", () => {
     ["once reviewed, in a project that auto-approves", true, reviewed],
     ["once approved", true, { ...reviewed, status: "done", mergeRequestedAt: new Date() }],
     ["once approved, merged by hand", false, { ...reviewed, status: "done" }],
+    [
+      "once approved and held at the merge",
+      true,
+      { ...reviewed, status: "done", needsHumanReason: "blocked-threads" },
+    ],
   ])("returns it to the orchestrator %s", async (_when, autoApprove, over) => {
     const row = await setup({ mergeable: false, mergeableState: "dirty" }, autoApprove, over);
 
@@ -88,6 +95,7 @@ describe("a feature build's conflict with the default branch (#4621)", () => {
       rebaseStartedAt: null,
       rebaseAttempts: 0,
       mergeRequestedAt: null,
+      approvalCarriedAt: null,
     });
     expect(m.mockReseedTaskIfSessionExited).toHaveBeenCalledTimes(1);
     const prompt = m.mockReseedTaskIfSessionExited.mock.calls[0]![3] as string;
@@ -99,7 +107,11 @@ describe("a feature build's conflict with the default branch (#4621)", () => {
 
   it.each<[string, object, Partial<TaskInsert>]>([
     ["is mergeable", {}, reviewed],
-    ["waits for a person", { mergeableState: "dirty" }, { ...reviewed, needsHumanReason: "cap" }],
+    [
+      "waits for a person",
+      { mergeableState: "dirty" },
+      { ...reviewed, needsHumanReason: "no-progress" },
+    ],
   ])("leaves one alone that %s", async (_what, pr, over) => {
     expect((await setup(pr, false, over)).status).toBe("reviewing");
     expect(m.mockReseedTaskIfSessionExited).not.toHaveBeenCalled();

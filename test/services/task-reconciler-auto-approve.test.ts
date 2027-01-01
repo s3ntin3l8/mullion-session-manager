@@ -11,7 +11,6 @@ import {
   reconcilerMocks,
   setupReconcilerTestLifecycle,
   getTask,
-  mockSessionInfo,
   openApp,
   setTask,
   createAutoApproveCandidate,
@@ -40,7 +39,6 @@ const {
   mockFetchRunsForHead,
   mockFetchCheckRunsForHead,
   mockResolveChecksReadToken,
-  mockResumeTaskWorktree,
 } = reconcilerMocks;
 
 type CandidateOverrides = Parameters<typeof createAutoApproveCandidate>[1];
@@ -140,35 +138,6 @@ describe("reconcileTasks — auto-approve sweep", () => {
     // behind for a "clean" verdict. Individual tests override just the
     // field(s) they're testing.
     beforeEach(() => resetCiApprovalGateLogsForTests());
-
-    /**
-     * A conflicted (dirty) candidate whose worktree resumes (or not, with
-     * `resumed: null`), review-session terminate stubbed (or failing).
-     */
-    async function dirtyCandidate(
-      overrides: CandidateOverrides,
-      { terminateError, resumed = true }: { terminateError?: Error; resumed?: boolean } = {},
-    ) {
-      const app = await openApp();
-      const terminate = vi.spyOn(app.pty, "terminate");
-      if (terminateError) terminate.mockRejectedValueOnce(terminateError);
-      else terminate.mockResolvedValue(undefined);
-      const created = await createAutoApproveCandidate(app, {
-        branchName: "mullion/task-x",
-        agentCommand: "claude",
-        ...overrides,
-      });
-      mockGetPullRequestByNumber.mockResolvedValue(
-        mockPr({ mergeable: false, mergeableState: "dirty" }),
-      );
-      mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-      mockResumeTaskWorktree.mockResolvedValue(
-        resumed
-          ? { path: "/tmp/.mullion-worktrees/mullion-task-x", branch: "mullion/task-x" }
-          : null,
-      );
-      return { app, ...created };
-    }
 
     describe("a reviewing task whose PR ended (#2103)", () => {
       // #2140 — a closed-without-merge PR ends the task only on an observation
@@ -570,230 +539,6 @@ describe("reconcileTasks — auto-approve sweep", () => {
       expect((await expectHeld(app, taskId)).mergeError).toBeNull();
     });
 
-    it("attempts auto-rebase when reviewing task has merge conflicts and autoApprove is enabled", async () => {
-      const { app, taskId, reviewSessionId } = await dirtyCandidate({});
-
-      const row = await tick(app, taskId);
-
-      expect(mockResumeTaskWorktree).toHaveBeenCalledWith("/tmp", "mullion/task-x");
-      expect(row.rebaseAttempts).toBe(1);
-      expect(row.rebaseStartedAt).not.toBeNull();
-      expect(row.sessionId).not.toBeNull();
-      expect(row.mergeError).toContain("in progress");
-
-      const { sessions } = await import("../../src/db/schema.js");
-      const [reviewSessionRow] = app.db
-        .select()
-        .from(sessions)
-        .where(eq(sessions.id, reviewSessionId))
-        .all();
-      expect(reviewSessionRow.status).toBe("killed");
-      expect(row.reviewSessionId).toBeNull();
-    });
-
-    // #2369 — the auto-approve gate must see an external reviewer's run as an
-    // ingested review (or it never reaches the conflict branch at all) the
-    // rebase must clear the whole run handle so the next round dispatches fresh.
-    it("auto-rebases a reviewing task whose approved review is an external run, and clears the run (#2369)", async () => {
-      const { app, taskId } = await dirtyCandidate({
-        reviewSessionId: null,
-        reviewFindingsIngestedSessionId: null,
-        reviewRunId: "run_approved",
-        reviewRunDispatchedAt: new Date(Date.now() - 60 * 60_000),
-        reviewRunHeadSha: "sha-1",
-        reviewRunIngestedId: "run_approved",
-      });
-
-      mockStopHermesRun.mockClear();
-      const row = await tick(app, taskId);
-
-      expect(mockStopHermesRun).toHaveBeenCalledWith(expect.anything(), "run_approved");
-      expect(row.rebaseAttempts).toBe(1);
-      expect(row.rebaseStartedAt).not.toBeNull();
-      expect(row.reviewRunId).toBeNull();
-      expect(row.reviewRunDispatchedAt).toBeNull();
-      expect(row.reviewRunHeadSha).toBeNull();
-      expect(row.reviewRunIngestedId).toBeNull();
-    });
-
-    it("does not spawn reviewer while auto-rebase is in flight, then spawns reviewer once conflict is resolved", async () => {
-      const { app, taskId } = await dirtyCandidate({
-        reviewAgent: "claude",
-      });
-
-      // First tick: auto-rebase worker is spawned, reviewSessionId is null rebaseStartedAt is set.
-      let row = await tick(app, taskId);
-      expect(row.rebaseStartedAt).not.toBeNull();
-      expect(row.reviewSessionId).toBeNull();
-
-      // Second tick with conflict still present: processPendingReviewSpawns must NOT spawn a reviewer.
-      row = await tick(app, taskId);
-      expect(row.reviewSessionId).toBeNull();
-
-      // Third tick: GitHub returns mergeable:null (unknown — recomputing after push).
-      // rebaseStartedAt must NOT be cleared: null is not yet confirmed clean.
-      mockGetPullRequestByNumber.mockResolvedValue(
-        mockPr({ mergeable: null, mergeableState: "unknown" }),
-      );
-      row = await tick(app, taskId);
-      expect(row.rebaseStartedAt).not.toBeNull();
-      expect(row.reviewSessionId).toBeNull();
-
-      // Fourth tick: PR is now confirmed cleanly mergeable (mergeable === true).
-      // attemptAutoApprove clears mergeError and resets the backoff, but
-      // deliberately leaves rebaseStartedAt set: GitHub can report
-      // mergeable: true before the rebase worker's own session has actually
-      // finished touching the worktree, so clearing it here would let
-      // processPendingReviewSpawns spawn a second agent into the same
-      // worktree while the worker might still be running. reviewSessionId
-      // must stay null — no reviewer spawns on this tick.
-      mockGetPullRequestByNumber.mockResolvedValue(
-        mockPr({ mergeable: true, mergeableState: "clean" }),
-      );
-      row = await tick(app, taskId);
-      expect(row.rebaseStartedAt).not.toBeNull();
-      expect(row.mergeError).toBeNull();
-      expect(row.reviewSessionId).toBeNull();
-
-      // Fifth tick: rebaseStartedAt has aged past REBASE_ATTEMPT_STALE_MS —
-      // the same time-based staleness check every other in-flight-rebase
-      // gate in this file trusts — so processPendingReviewSpawns now treats
-      // the attempt as no longer in flight and spawns the fresh reviewer.
-      await setTask(app, taskId, { rebaseStartedAt: new Date(Date.now() - 31 * 60_000) });
-      row = await tick(app, taskId);
-      expect(row.reviewSessionId).not.toBeNull();
-    }, 60_000); // five reconcile passes (~2-4s each on a busy host): timed out at the 20s default on PR #3446's CI
-
-    describe("ending the auto-rebase review hold-back early", () => {
-      // Drives tick one (dirty PR → rebase worker spawned, rebaseStartedAt
-      // set), then flips the PR to cleanly mergeable, and makes the session
-      // report `info` (if given).
-      async function rebasedTask(info?: () => Partial<Record<string, unknown>>) {
-        const { app, taskId } = await dirtyCandidate({ reviewAgent: "claude" });
-        const row = await tick(app, taskId);
-        expect(row.rebaseStartedAt).not.toBeNull();
-        mockGetPullRequestByNumber.mockResolvedValue(
-          mockPr({ mergeable: true, mergeableState: "clean" }),
-        );
-        if (info) mockSessionInfo(app, info);
-        return { app, taskId };
-      }
-
-      const finishedNow = () => ({
-        lastTurnEndedAt: Date.now() + 1000,
-        workFinishedAt: Date.now() + 1000,
-      });
-
-      /** One tick after which the hold-back is still in place and no reviewer spawned. */
-      async function expectStillHeld(app: TestApp, taskId: number) {
-        const row = await tick(app, taskId);
-        expect(row.rebaseStartedAt).not.toBeNull();
-        expect(row.reviewSessionId).toBeNull();
-      }
-
-      it("clears rebaseStartedAt and spawns the reviewer once the rebase worker's work finished", async () => {
-        const { app, taskId } = await rebasedTask(finishedNow);
-
-        expect((await tick(app, taskId)).rebaseStartedAt).toBeNull();
-        expect((await tick(app, taskId)).reviewSessionId).not.toBeNull();
-      });
-
-      it("keeps rebaseStartedAt when workFinishedAt predates the rebase", async () => {
-        const { app, taskId } = await rebasedTask(() => ({
-          lastTurnEndedAt: Date.now(),
-          workFinishedAt: Date.now() - 60_000,
-        }));
-
-        await reconcileTasks(app);
-        await expectStillHeld(app, taskId);
-      });
-
-      it("keeps rebaseStartedAt while the PR is still dirty", async () => {
-        const { app, taskId } = await rebasedTask(finishedNow);
-        mockGetPullRequestByNumber.mockResolvedValue(
-          mockPr({ mergeable: false, mergeableState: "dirty" }),
-        );
-
-        await expectStillHeld(app, taskId);
-      });
-
-      it("keeps rebaseStartedAt and does not throw when liveStatus rejects", async () => {
-        const { app, taskId } = await rebasedTask();
-        const sessionBackendModule = await import("../../src/services/session-backend.js");
-        const realResolveBackend = sessionBackendModule.resolveBackend;
-        const warnSpy = vi.spyOn(app.log, "warn");
-        vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((appArg, hId) => {
-          const real = realResolveBackend(appArg, hId);
-          return new Proxy(real, {
-            get(target, prop, receiver) {
-              if (prop === "liveStatus")
-                return async () => Promise.reject(new Error("unreachable"));
-              return Reflect.get(target, prop, receiver);
-            },
-          });
-        });
-
-        await expect(reconcileTasks(app)).resolves.not.toThrow();
-        const row = await getTask(app, taskId);
-        expect(row.rebaseStartedAt).not.toBeNull();
-        expect(warnSpy).toHaveBeenCalledWith(
-          expect.objectContaining({ taskId }),
-          "task reconcile: host unreachable, keeping the auto-rebase review hold-back",
-        );
-        vi.restoreAllMocks();
-      });
-
-      it("keeps rebaseStartedAt while the derived status is not finished", async () => {
-        const { app, taskId } = await rebasedTask(() => ({
-          ...finishedNow(),
-          outstandingBackgroundTasks: ["bg-1"],
-        }));
-
-        await expectStillHeld(app, taskId);
-      });
-
-      it("falls back to the 30-minute window when no finish signal exists", async () => {
-        const { app, taskId } = await rebasedTask(() => ({
-          lastTurnEndedAt: null,
-          workFinishedAt: null,
-        }));
-
-        await expectStillHeld(app, taskId);
-        await setTask(app, taskId, { rebaseStartedAt: new Date(Date.now() - 31 * 60_000) });
-        expect((await tick(app, taskId)).reviewSessionId).not.toBeNull();
-      });
-    });
-
-    it("aborts auto-rebase when terminating the active review session fails", async () => {
-      const { app, taskId, reviewSessionId } = await dirtyCandidate(
-        {},
-        { terminateError: new Error("pty kill failed") },
-      );
-      const warnSpy = vi.spyOn(app.log, "warn");
-
-      const row = await tick(app, taskId);
-
-      expect(row.rebaseAttempts).toBe(0);
-      expect(row.rebaseStartedAt).toBeNull();
-      expect(row.mergeError).toContain(
-        "active review session appears stuck and could not be stopped",
-      );
-      expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ taskId, reviewSessionId }),
-        "task auto-rebase: active review session appears stuck and could not be stopped, leaving it for a later tick",
-      );
-    });
-
-    it("clears reviewSessionId when resumeTaskWorktree fails during auto-rebase of a reviewing task", async () => {
-      const { app, taskId } = await dirtyCandidate({}, { resumed: false });
-
-      const row = await tick(app, taskId);
-
-      expect(row.reviewSessionId).toBeNull();
-      expect(row.mergeError).toContain("could not recreate the worktree");
-    });
-
     describe("retry backoff is per review round", () => {
       it("keeps backing off across repeated CI-pending attempts within one round", async () => {
         const { app, taskId } = await candidate({}, {}, inProgressRun());
@@ -846,30 +591,19 @@ describe("reconcileTasks — auto-approve sweep", () => {
       });
     });
 
-    const conflicted = { branchName: "mullion/task-x", agentCommand: "claude" };
-    const dirtyPr = { mergeable: false, mergeableState: "dirty" };
-
-    it("records mergeError when reviewing task has merge conflicts and rebaseAttempts has reached maximum", async () => {
-      const { app, taskId } = await candidate({ ...conflicted, rebaseAttempts: 2 }, dirtyPr);
-
-      const row = await tick(app, taskId);
-
-      expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-      expect(row.rebaseAttempts).toBe(2);
-      expect(row.mergeError).toContain("needs manual resolution");
-    });
-
-    it("does not auto-rebase a reviewing task while its review is still in progress", async () => {
+    it("starts no round while a rebase worker is still in the worktree", async () => {
       const { app, taskId } = await candidate(
-        { ...conflicted, reviewFindingsIngestedSessionId: null },
-        dirtyPr,
+        { branchName: "mullion/task-x", agentCommand: "claude" },
+        { mergeable: false, mergeableState: "dirty" },
       );
+      await setTask(app, taskId, { rebaseStartedAt: new Date() });
 
       const row = await tick(app, taskId);
 
-      expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
       expect(row.status).toBe("reviewing");
-      expect(row.rebaseStartedAt).toBeNull();
+      expect(row.autoApproveHold).toBe("merge-conflict");
+      expect(row.lastAutoReturnReason).toBeNull();
+      expect(row.rebaseStartedAt).not.toBeNull();
     });
   });
 });

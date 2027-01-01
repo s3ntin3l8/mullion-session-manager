@@ -132,7 +132,6 @@ export async function resolveRoundStartHeadSha(
  * A failed re-seed writes `pendingReviewReturn` in that same rollback (#4488).
  * Before the next attempt is due or after attempts have stopped, the call
  * returns `{ ok: false, skipped: true }` without a transition or host request.
- * A conflict return preserves any existing record without adding a failure.
  *
  * This closes the INDEFINITE version of that exposure (a re-seed that fails
  * outright and returns), but on its own did not close the WINDOW between
@@ -208,9 +207,8 @@ export async function autoReturnTask(
     expectedReview?: { reviewSessionId: number | null; reviewRunId: string | null };
   },
 ): Promise<{ ok: boolean; skipped?: boolean }> {
-  // A "conflict" return (a PR that cannot merge, handed back before its review
-  // was dispatched) spends nothing: no review ran, so no fix-up round was used.
-  // It carries no approval — the head the worker pushes was never reviewed.
+  // A "conflict" return (a conflict and nothing else) spends nothing: no
+  // fix-up round was used.
   const readRow = () => app.db.select().from(tasks).where(eq(tasks.id, task.id)).get() ?? task;
   // #4488 — an earlier attempt failed and the next is not due (or none will
   // be): nothing is written and the host is not asked for anything.
@@ -239,8 +237,8 @@ export async function autoReturnTask(
     project,
     `task auto-return (${opts.reason})`,
   );
-  // #4643 — a conflict return parks on a failed re-seed, so a folder still in
-  // use is left for a later tick before anything is written.
+  // #4643 — a folder still in use is left for a later tick before anything is
+  // written: it is not a failed start.
   if (opts.reason === "conflict" && worktree.outcome === "unknown" && worktree.inUse) {
     return { ok: false, skipped: true };
   }

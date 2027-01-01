@@ -89,8 +89,7 @@ approve are never held.
 - If the task ahead was merged, the branch is rebased onto the freshly fetched
   default branch before the push. A rebase that cannot run is skipped and the
   branch is pushed as it is. A conflicting one is pushed too: the PR then gets
-  no review and goes to the existing conflict handling (auto-rebase or back to
-  the worker).
+  no review and goes back to its worker in a repair round.
 - A rebased branch that has a PR keeps its card line until the push lands, and
   a failed push is retried on the draft-PR backoff: its head has diverged from
   the PR's, which no other sweep pushes.
@@ -515,10 +514,10 @@ happens on GitHub, `routes/task-parts.ts` the session operations.
 - **A feature branch is never rebased**, which would flatten the merged parts.
   `attemptAutoRebase` declines a feature task, the hold behind another task
   releases without its rebase, and a branch that is only behind is updated with
-  GitHub's merge. On a conflict, `processFeatureConflicts`
-  (`task-feature-conflict.ts`), or the review dispatch before a first review,
-  returns the task to the orchestrator with a prompt to merge the default branch
-  in. An approved task goes back to `reviewing` first and needs a new approval.
+  GitHub's merge. On a conflict, the repair round sends the task to the
+  orchestrator with a prompt to merge the default branch in. An approved task
+  goes back to `reviewing` first (`processFeatureConflicts`,
+  `task-feature-conflict.ts`) and needs a new approval.
 
 **The orchestrator's prompt and the end of a build (#4622).** A first round or
 retry of a feature build gets `buildFeatureWorkerPrompt`
@@ -1214,36 +1213,33 @@ reviewing` transition itself — `task-reconciler.ts`'s
   `mergeableState`. GitHub runs no `pull_request` workflows on a PR it cannot
   merge, so a `dirty` PR has no CI to wait for and a review of its stale head
   is wasted; this holds past the CI deadline too. Both dispatch passes (the
-  session spawn and `processHermesDispatch`) then call `holdConflictingReview`
-  instead of spawning: while the project auto-rebases (`autoApprove`) and
-  `rebaseAttempts < MAX_REBASE_ATTEMPTS` it calls `attemptAutoRebase`, which
-  owns the attempt counter. The dispatch queries already skip a task whose
-  rebase worker is in flight (`rebaseStartedAt` within
-  `REBASE_ATTEMPT_STALE_MS`) or in rapid-exit backoff, so a running rebase is
-  never stranded or doubled. Once the attempts are spent, the rebase declines
-  (it cannot run: no worktree, no seed-capable agent, a failed spawn) or the
-  project does not auto-rebase, `returnConflictingPrToWorker` sends the task back to its
-  worker through `autoReturnTask` with `reason: "conflict"` and a prompt
-  (`buildRepairPrompt`, conflict point) to rebase onto `origin/<base>`, resolve the conflicts
-  and finish its turn (Mullion pushes as for any auto-return). That return spends
-  no `autoReturnRounds` round, carries no approval and does not touch
-  `inconclusiveReviewRearmCount`. It has no cap of its own, so it happens at most
-  once in a row: if `lastAutoReturnReason` is already `conflict`, that return made
-  no progress (below) and the PR still conflicts, the task is parked for a human (`needsHumanReason: "rebase-exhausted"`,
-  or the review-loop reason it already carried, which is preserved).
-  The same park happens, once and without a retry on later ticks, when
-  `attemptAutoRebase` returns `blocked` (a session that had to stop first could
-  not be stopped), when the task has no worktree or agent command to send back
-  to, when the worker's agent cannot take a seed prompt, or when the return
-  itself fails (the reseed could not spawn). A park is recognised by the
-  ` (Mullion will not retry automatically)` suffix on `mergeError` together
-  with a non-null `needsHumanReason`, not by the reason alone: a human reject or
-  a re-arm clears the reason, which lifts the park even though `mergeError` is
-  left alone.
+  session spawn and `processHermesDispatch`) start nothing for it. The conflict
+  is a point of the repair round (`processAutoApprovals`, whatever
+  `autoApprove` says): `startRepairRound` sends the task back to its own worker
+  with every open point in one prompt, the conflict first.
+  - No rebase worker is started for a `reviewing` task. One started while the
+    task was `done` keeps the visit waiting until `rebaseStartedAt` is cleared
+    or older than `REBASE_ATTEMPT_STALE_MS`.
+  - A round whose only point is the conflict has the reason `conflict`: it
+    spends no `autoReturnRounds` round, ignores the round limit and does not
+    touch `inconclusiveReviewRearmCount`. With another point it is one normal
+    round.
+  - Such a round has its own bound (`isConflictSpent`). If the last round was a
+    conflict round that did not get the branch onto a newer base (below), or
+    `rebaseOutrunCount` has reached `MAX_REBASE_OUTRUNS`, the decision is
+    `human` / `conflict-unresolved`: `parkConflict` records `needs manual
+resolution` with `needsHumanReason: "rebase-exhausted"` (or keeps the
+    review-loop reason the task already carried).
+  - A current approval is carried over the conflict, alone or with a red check,
+    never over review findings or PR comments, and never for a feature build.
+  - A task whose worker cannot take the round (no worktree or agent command, no
+    seed prompt) gets `review-return-failed`. A round that fails to start is
+    spaced and capped like any other return.
+
   A `null`/`unknown` mergeability (GitHub still computing) waits a tick like an
   unfinished CI run, bounded by the same `reviewCiWaitMinutes` deadline, then
-  dispatches as before. Once the PR reads mergeable again, the `Conflicts with`
-  note the rebase flow left in `mergeError` is cleared.
+  dispatches as before. Once the PR reads mergeable again, a `Conflicts with`
+  note left in `mergeError` is cleared before the dispatch.
 
   **A worktree off the task's branch (#4523).** The hold below compares the
   _branch_ with the PR head, so a commit made on a detached HEAD is invisible to
@@ -1671,7 +1667,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
 - **A return whose restart failed is spaced, counted and capped** (`#4327`,
   `#4488`). When `reseedTaskIfSessionExited` fails (a terminate or spawn error),
   `autoReturnTask`'s rollback — the write that restores `reviewing` — also stores
-  `tasks.pendingReviewReturn`, for **every** reason but `conflict` (below): the reason,
+  `tasks.pendingReviewReturn`, for every reason: the reason,
   the ingested review's session or run id, the first
   failure's time, the failure counts and the next attempt's time. `autoReturnTask`
   reads it before anything else: until the attempt is due, or once the attempts
@@ -1692,11 +1688,8 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   retry metadata and discard any stored prompt on read. A row written
   before `#4488` has no `reason` and reads as `review`.
 
-  The conflict gate parks a failed conflict return as `rebase-exhausted`.
-  The failure leaves no record of its own and preserves another trigger's count.
-  Parking clears another trigger's waiting record if it is still retrying.
-  A conflict return skipped because of another record's delay, stop or
-  hold leaves the task for a later tick.
+  Parking an unresolved conflict clears another trigger's waiting record if it
+  is still retrying.
 
   A successful return clears the record, as does leaving `reviewing`.
   Approve, Reject (Send back), Give up, Re-review, Retry and every
@@ -3219,18 +3212,12 @@ Turning that on has consequences worth knowing before you do it:
 
 `dirty` is different from the rest of that table: a
 real conflict with the base branch never resolves on its own. `attemptAutoRebase`
-(task-reconciler.ts) has **three call sites**, not one: the merge sweep's
-`dirty` row above (a `done` task, already approved, whose worktree
-`approveTask` already removed at approve time), and — separately —
-[Auto-approve](#auto-approve)'s own gate below, for a still-`reviewing` task
-whose PR is already `dirty`/unmergeable before it has ever been approved,
-and the review dispatch gate (`holdConflictingReview`, #3339), which attempts it
-before a review is spawned for a `dirty` PR and, once `attemptAutoRebase`
-declines (cap spent, or it cannot run: no worktree, no seed-capable agent, a
-failed spawn) or `autoApprove` is off, auto-returns the task to its worker with
-the `conflict` reason (no review round spent). All share the exact same function and the exact same opt-in: with
-`projects.autoApprove` on (the same "nobody is watching" opt-in `#755`'s
-red-CI-return and `#757`'s PR-comment-ingest use), it spawns a worker into
+(`task-auto-rebase.ts`) acts on `done` tasks only: the merge sweep's `dirty`
+row above (already approved, its worktree removed by `approveTask` at approve
+time) and `task-promote.ts`. A `reviewing` task's
+conflict is a point of its repair round (see review dispatch gating, #3339).
+With `projects.autoApprove` on (the same "nobody is watching" opt-in `#755`'s
+red-CI-return and `#757`'s PR-comment-ingest use), the sweep spawns a worker into
 the task's branch to fix the conflict instead of just backing off:
 
 - Recreates the worktree with `resumeTaskWorktree` (the same primitive Retry
@@ -3284,7 +3271,7 @@ the task's branch to fix the conflict instead of just backing off:
   the agent route; an agent that cannot say proposes nothing). A failed fetch or a
   failed branch lookup proposes nothing either: the gate reads the cached ref as before. A conflicting rebase is the
   `rebase-needed` outcome (nothing pushed, no approval hold; a project with
-  `autoApprove` also hands off to `attemptAutoRebase`). A branch behind only by
+  `autoApprove` also hands off to `attemptAutoRebase`, for a `done` task only). A branch behind only by
   other files is never rebased.
 - **Merging an approved workflow change when the base changed the same file.**
   A squash merge then writes a new version of the workflow file, which needs
@@ -3345,35 +3332,21 @@ the task's branch to fix the conflict instead of just backing off:
   base kept moving ahead of the rebases. A return that pushed nothing, whose
   head has no newer base, or where anything is unreadable changes neither limit;
   one whose commits are not on the PR yet is judged on a later tick. The sweep
-  runs before the reviewing-task pass in the reconcile tick, and the conflict
-  gate asks again for a round
-  handed off in that same tick. A remote host answers on
+  runs before the next-step sweep in the reconcile tick. A remote host answers on
   `/internal/git-base-ref?since=`; an older agent reads as no progress.
 - The task's status never changes as a _direct_ result of this function —
-  a `done` task stays `done` throughout its own call site; a `reviewing`
-  task stays `reviewing` throughout its own (the rebase worker's eventual
-  commits still have to clear the ordinary `in_progress → reviewing` gate
-  if the task ever gets re-seeded back through the normal pipeline — in
-  practice a rebase worker is told to push directly and keep running, the
-  same "stay running" contract every other re-seed uses). This is a sibling
+  a `done` task stays `done`. This is a sibling
   to the merge sweep's own retry loop, not an `autoReturnTask` round:
   `tasks.rebaseAttempts` is a separate, dedicated counter (default cap: **2**,
-  no per-project override yet, shared across all three call sites), and
+  no per-project override yet, shared across both call sites), and
   `tasks.rebaseStartedAt` tracks whether an attempt is still in its window
   (30 minutes) so consecutive sweep ticks don't spawn a second worker into
   the same worktree — deliberately NOT session-exit detection, since a Task
   Master worker is told to keep the session running after it finishes.
-  The fresh reviewer of a `reviewing` task waits out that window too, but the
-  wait ends earlier: once the PR is mergeable again and the rebase worker's
-  `workFinishedAt` (#1735) is newer than `rebaseStartedAt` with a derived
-  `finished` status (or a stuck shell tail), the reviewing sweep clears
-  `rebaseStartedAt`. No signal (host unreachable, no `workFinishedAt`) keeps
-  the 30-minute fallback.
 - If `resumeTaskWorktree` can't recreate the worktree (branch deleted or
   checked out elsewhere), or the attempt cap is spent, the sweep falls back to
   today's plain `dirty` backoff — surfaced in `tasks.mergeError` for a human,
-  same as `mergeOnApprove` without `autoApprove`. The review dispatch gate
-  instead sends the task back to its worker (the function returns `declined`).
+  same as `mergeOnApprove` without `autoApprove`.
 - **A rebase waits for other work in the worktree.** `attemptAutoRebase` does
   not spawn while another worker round could push into the same worktree: the
   task is neither `reviewing` nor `done` (a worker round is in flight), a
@@ -3500,12 +3473,8 @@ the task's branch to fix the conflict instead of just backing off:
   read of an unknown fact is undetermined: the attempt marker is kept and a
   later tick reads again, so a flaky GET never costs that refund. The fact is
   cleared when a new attempt is spawned and wherever `rebaseAttempts` is
-  reset. On a `reviewing` task the auto-rebase hold-back (`rebaseStartedAt`)
-  is kept too when the read is undetermined, since every later judge is gated
-  on it (`settleRapidRebaseExit` returns `"undetermined"` and the caller skips
-  `clearRebaseHoldIfWorkerFinished`). It is judged on the merge sweep (a
-  `done` task, including a tick whose PR read fails or comes back conflicting)
-  and the auto-approve tick (a `reviewing` task).
+  reset. It is judged on the merge sweep (a
+  `done` task, including a tick whose PR read fails or comes back conflicting).
 
 **A red non-required check that first ran after approve.** A task's PR stays
 draft until approve, so a check that skips draft PRs (a visual or screenshot
@@ -3782,9 +3751,7 @@ once **all** of the following hold:
    findings is a supported completion and is not this flag — auto-return
    already refuses to act on `exited` on its own, and marking it unfinished
    would stop auto-approve for every agent that ends its process at the end
-   of the turn. The check is the last one before `approveTask`, after the
-   dirty/rebase branch, so a conflicted PR is still auto-rebased and only
-   the merge is held.
+   of the turn. The check is the last one before `approveTask`.
 4. CI on the PR head reads an explicit `success` — via the same
    PR-plus-Actions-runs lookup the review-agent spawn already uses to wait
    for CI (`fetchCurrentCiStatus`, factored out of `resolveReviewCi`).
@@ -3889,16 +3856,9 @@ once **all** of the following hold:
    then step 4 (`ciAllowsAutoApproval`: `status === "success"` with
    every latest check passing, or the lost-run exception above), and only
    then the unfinished-review hold (`#3348`, `lastReviewUnfinished`) as the
-   last check before `approveTask`. That hold does not sit above the
-   dirty/rebase branch: a conflicted PR whose approving review was a
-   turn-capped Hermes run is still auto-rebased, and only the merge is held.
-   If the PR is `dirty` or `mergeable === false` once
-   steps 2/3 pass, `project.autoApprove` + an unspent `rebaseAttempts`
-   budget triggers [Auto-rebase](#auto-rebase-758) right there — on the
-   still-`reviewing` task, before it has ever been approved — instead of
-   recording a merge error and waiting; only once the rebase paths are
-   exhausted (attempts spent, or the worktree can't be recreated) does this
-   record `mergeError` and hold.
+   last check before `approveTask`.
+   A `dirty` PR or `mergeable === false` never reaches these gates: the conflict
+   is a point of the repair round (see review dispatch gating, #3339).
 
 Anything else — no review agent configured on the project (so no verdict is
 ever ingested), `changes-requested`, `inconclusive`, an unfinished Hermes
@@ -4147,7 +4107,7 @@ and first line, and `autoReturnCapAnnouncedAt`. No PR comment is posted and no
 `autoApprove` is needed. With another red check or failed workflow beside it,
 the worker is returned for that one only (a `ci-still-red` park on such a head
 names both). A code-scanning check never reopens a `done` task for a
-post-approve CI fix either. A conflicted head is still auto-rebased. The hold
+post-approve CI fix either. A conflicted head still goes back in a repair round. The hold
 replaces an approved task's round-cap stamp (the board hides that text behind
 the approval), and a cancelled check beside the alerts is still re-run
 (`holdCancelledCi`). Any other red non-Actions check takes the ordinary path:
@@ -4245,8 +4205,8 @@ webhook (which does not wait for the poll, and does not depend on the `blocked_b
 edge having been added) look at every `reviewing` task parked `ci-unfixable` with
 a `ciBlockerIssue`. An issue closed as `completed` resumes it: when the PR head is
 still the parked one, `updatePullRequestBranch` is called with that head as the
-expected SHA. A conflict or any other refusal falls back to `attemptAutoRebase`
-(#758), under its own `autoApprove` opt-in and attempt cap; a head that moved
+expected SHA. A conflict (409/422) lifts the park, and the next-step sweep sends
+the task back to its worker in a repair round (#3339); a head that moved
 between the read and the call just waits for the next tick. The new head re-arms
 the task through `reannounceCappedTasksAfterHumanPush`, CI re-runs, and a check
 that is still red follows the normal red-CI loop with no special case. An issue

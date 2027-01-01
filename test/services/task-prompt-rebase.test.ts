@@ -58,10 +58,10 @@ describe("rebase conflict prompts", () => {
     },
   };
 
-  const conflictPrompt = (reason: string) =>
+  const conflictPrompt = () =>
     buildRepairPrompt({
       ...base,
-      points: { conflict: { baseRef: base.baseRef, reason, conflicts: base.conflicts } },
+      points: { conflict: { baseRef: base.baseRef, conflicts: base.conflicts } },
     });
 
   it("names a conflicted generated file and the regenerate instruction", () => {
@@ -73,7 +73,7 @@ describe("rebase conflict prompts", () => {
   });
 
   it("hints at duplicate migration prefixes and forbids merging the base in", () => {
-    for (const out of [buildRebasePrompt(base), conflictPrompt("it conflicts")]) {
+    for (const out of [buildRebasePrompt(base), conflictPrompt()]) {
       expect(out).toContain("duplicate numeric prefixes in migration directories");
       expect(out).toContain("git ls-tree");
       expect(out).toContain("Never merge the base branch");
@@ -81,14 +81,14 @@ describe("rebase conflict prompts", () => {
   });
 
   it("tells a rebase round what to do when `--continue` cannot sign (#4378)", () => {
-    for (const out of [buildRebasePrompt(base), conflictPrompt("it conflicts")]) {
+    for (const out of [buildRebasePrompt(base), conflictPrompt()]) {
       expect(out).toContain("If signing fails on `git rebase --continue`");
       expect(out).toContain("git rebase --abort");
     }
   });
 
   it("asks the merge-conflict worker to rebase, not merge", () => {
-    const out = conflictPrompt("it conflicts");
+    const out = conflictPrompt();
     expect(out).toContain("rebase mullion/task-42 onto `origin/main`");
     expect(out).not.toMatch(/merge `origin\/main` into/);
   });
@@ -100,11 +100,11 @@ describe("rebase conflict prompts", () => {
   });
 
   it("replays onto the remote task branch first and names the real base in the ls-tree hint", () => {
-    for (const out of [buildRebasePrompt(base), conflictPrompt("it conflicts")]) {
+    for (const out of [buildRebasePrompt(base), conflictPrompt()]) {
       expect(out).toContain("git fetch origin");
       expect(out).toContain("origin/mullion/task-42");
       expect(out).toContain("git ls-tree --name-only origin/main <migrations dir>/");
     }
-    expect(conflictPrompt("x")).toContain("that rule is about branch identity");
+    expect(conflictPrompt()).toContain("that rule is about branch identity");
   });
 });

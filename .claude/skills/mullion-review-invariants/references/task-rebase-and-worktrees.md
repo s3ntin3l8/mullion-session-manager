@@ -12,10 +12,9 @@ with no `reviewSessionId` and no `reviewRunId`, and it must exclude a task whose
 rebase attempt is in flight (`rebaseStartedAt` younger than
 `REBASE_ATTEMPT_STALE_MS`). Any path that nulls `reviewSessionId` or
 `reviewSpawnClaimedAt`, or gives the task a new worker `sessionId`, while it
-stays `reviewing`, re-arms that pass. `rebaseStartedAt` is not cleared the moment
-`mergeable` turns true: `clearRebaseHoldIfWorkerFinished` clears it once the
-worker signals done, or it ages out. The stale window is an abandon timeout, not
-proof the session exited.
+stays `reviewing`, re-arms that pass. `attemptAutoApprove` waits while `rebaseStartedAt` is inside its window and
+starts no repair round. The stale window is an abandon timeout, not proof the
+session exited.
 
 **Breaks.** Two agent PTYs write one git tree: corrupt index, clobbered commits,
 duplicate pushes.
@@ -47,14 +46,13 @@ entry path must also hit the terminate.
 
 **Invariant.** `mergeable: null` (or state `unknown`) means GitHub is still
 computing: wait and retry, neither clean nor dirty. `attemptAutoApprove`
-requires `mergeable === true` before approving or dropping rebase markers. The
-conflict (rebase) arm runs only after `hasIngestedCurrentReview` and an
-approving verdict, so a conflict cannot hijack a live reviewer.
+requires `mergeable === true` before approving. A conflict is a point of the
+repair round; `decideNextStep` waits for a running review before it starts one.
 `classifyMergeReadiness` maps unknown to `computing`, and `unstable` is never
 merged.
 
 **Breaks.** An `!== false` or truthiness test approves or merges an unverified
-PR just after a push, or clears a rebase hold while the rebase worker still runs.
+PR just after a push.
 
 **Check.** `git grep -nE "mergeable (!==|===|==) " -- src`; any `!== false` or
 bare truthiness in task logic is the red flag.

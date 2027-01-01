@@ -19,6 +19,7 @@ import type { fetchCurrentCiStatus } from "./task-review-gate.js";
 import { hasIngestedCurrentReview, hasReviewHandle } from "./task-review-handle.js";
 import { isTaskBusy } from "./task-slow-work.js";
 import { isParkedWithoutCommit } from "./task-unchanged-round.js";
+import { MAX_REBASE_OUTRUNS } from "./worker-rapid-exit.js";
 
 type CurrentCiStatus = NonNullable<Awaited<ReturnType<typeof fetchCurrentCiStatus>>>;
 
@@ -170,6 +171,15 @@ export function isCiParkOver(
   return task.needsHumanReason === "code-scanning-alerts" ? !alerts : isHeadGreen(current);
 }
 
+/** The last round was for the conflict and did not get the branch onto a newer
+ * base (task-conflict-return.ts), or the base has outrun it too often. */
+export function isConflictSpent(task: typeof tasks.$inferSelect): boolean {
+  return (
+    (task.lastAutoReturnReason === "conflict" && task.conflictReturnProgress !== true) ||
+    task.rebaseOutrunCount >= MAX_REBASE_OUTRUNS
+  );
+}
+
 function operatorHold(
   task: typeof tasks.$inferSelect,
   current: CurrentCiStatus | null,
@@ -179,9 +189,7 @@ function operatorHold(
   if (reason === null) return null;
   if (isParkedWithoutCommit(task)) return reason;
   // With nothing left to send, the failed return is history.
-  if (reason === "review-return-failed") {
-    return points.some((p) => p.source !== "conflict") ? reason : null;
-  }
+  if (reason === "review-return-failed") return points.length > 0 ? reason : null;
   if (!SELF_CLEARING_HOLDS.has(reason)) return reason;
   // Code scanning is a fact of its own (`alerts`), not an operator hold.
   if (!CI_PARKS.has(reason) || reason === "code-scanning-alerts") return null;
@@ -262,6 +270,7 @@ export function nextStepFacts(
     operatorHold: operatorHold(task, current, points),
     lastPrCommentAt: batch?.newestCommentAt.getTime() ?? null,
     firstBlockingAt: seen?.at ?? null,
+    conflictSpent: isConflictSpent(task),
     roundsUsed: task.autoReturnRounds,
     roundsLimit: resolveMaxAutoReturnRounds(project, installRoundsCap),
   };

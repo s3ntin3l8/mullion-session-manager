@@ -11,7 +11,7 @@ import { addIssueBlockedBy, getIssueClosure, type IssueClosure } from "./github-
 import { getPullRequestByNumber, updatePullRequestBranch } from "./github-write.js";
 import { resolveRepoRef } from "./host-git.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
-import { attemptAutoRebase } from "./task-auto-rebase.js";
+import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 
 // A `ci-unfixable` park can name the issue that tracks the root cause
 // (`Tracked in #N` in the worker's declaration). The reconciler confirms it,
@@ -108,8 +108,8 @@ function isConflictRefusal(err: unknown): boolean {
  * Resumes every `reviewing` task parked `ci-unfixable` on an issue that has
  * closed as COMPLETED ("not planned" and duplicates leave it parked: nothing was
  * fixed). The branch is updated onto the base (`updatePullRequestBranch`, guarded
- * by the parked head); on a conflict (409/422) the existing auto-rebase takes
- * over, under its own opt-in and cap. Any other failure waits for the next tick:
+ * by the parked head); on a conflict (409/422) the park is lifted and the task's
+ * repair round takes it. Any other failure waits for the next tick:
  * a transient one retries, a write-scope refusal is logged once per head. The new head re-arms the task through
  * `reannounceCappedTasksAfterHumanPush`, CI re-runs, and a still-red check follows
  * the ordinary red-CI loop, with no special case. Called every reconcile tick and,
@@ -162,7 +162,7 @@ export async function resumeCiBlockedTasks(
         }
         const issue = closures.get(key);
         if (!issue || issue.state !== "closed" || issue.stateReason !== "completed") return;
-        await runTaskWork(app, task.id, () => resumeOne(app, task, project, repoRef));
+        await runTaskWork(app, task.id, () => resumeOne(app, task, repoRef));
       });
     }
   } catch (err) {
@@ -187,7 +187,6 @@ async function readClosure(
 async function resumeOne(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
-  project: typeof projects.$inferSelect,
   repoRef: GitHubRepoRef,
 ): Promise<void> {
   const parkedHead = task.lastReviewedHeadSha;
@@ -209,9 +208,9 @@ async function resumeOne(
     } catch (err) {
       // The PR moved between the read and the call: the next tick sees the new head.
       if (isHeadMismatch(err)) return;
-      // Only a genuine refusal (a conflict) is the auto-rebase's job. A PUT is not
+      // Only a genuine refusal (a conflict) is a repair round's job. A PUT is not
       // retried by the fetch layer, so a rate limit, 5xx or network error would
-      // otherwise spawn a rebase worker on a PR with no conflict: leave it for the
+      // otherwise lift the park on a PR with no conflict: leave it for the
       // next tick.
       if (err instanceof GitHubWriteScopeError) {
         // The token cannot write here (403/404): retrying never helps, so say so once.
@@ -233,9 +232,14 @@ async function resumeOne(
       }
       app.log.info(
         { err, taskId: task.id, prNumber: pr.number },
-        "task reconcile: GitHub would not update the branch — handing it to the auto-rebase",
+        "task reconcile: GitHub would not update the branch — leaving the conflict to a repair round",
       );
-      await attemptAutoRebase(app, task, project, pr.baseRef);
+      // Lift the park: the next-step sweep sends the conflict to the task's own worker.
+      app.db
+        .update(tasks)
+        .set(CLEARED_NEEDS_HUMAN)
+        .where(and(eq(tasks.id, task.id), eq(tasks.needsHumanReason, "ci-unfixable")))
+        .run();
     }
   } catch (err) {
     app.log.warn({ err, taskId: task.id }, "task reconcile: could not resume a ci-unfixable task");

@@ -10,7 +10,7 @@ import { projects, tasks } from "../db/schema.js";
 import { isAheadHeld } from "./task-ahead-hold.js";
 import { holdForUnpushedHead, setBounded } from "./task-unpushed-hold.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
-import { clearConflictHold, holdConflictingReview, resolveReviewCi } from "./task-review-gate.js";
+import { clearConflictHold, resolveReviewCi } from "./task-review-gate.js";
 import {
   dispatchTaskReview,
   parseTerminalReply,
@@ -32,7 +32,6 @@ import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
 import { classifyProviderLimit, providerRetryDue } from "./review-provider-limit.js";
 import { resolveMaxAutoReturnRounds } from "./task-auto-return-rounds.js";
 import { settleReviewerRelease } from "./task-review-session-hold.js";
-import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 import { ingestReviewOutcome } from "./task-reconciler-review-ingest.js";
 import { REVIEW_SPAWN_CLAIM_STALE_MS, reviewerChoiceUnchanged } from "./task-reviewer-choice.js";
@@ -205,17 +204,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
           resolvedTaskMaster.reviewDuringCi,
         );
         if (ci === "wait") return;
-        if (ci !== undefined && "conflict" in ci) {
-          await holdConflictingReview(
-            app,
-            task,
-            project,
-            ci.conflict.baseRef,
-            resolvedTaskMaster,
-            autoReturnTask,
-          );
-          return;
-        }
+        if (ci !== undefined && "conflict" in ci) return;
         clearConflictHold(app, task);
 
         // Same claim slot and stale rule as the session spawn.

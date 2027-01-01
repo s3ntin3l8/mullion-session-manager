@@ -7,13 +7,9 @@ import { isAheadHeld } from "./task-ahead-hold.js";
 import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { projects, sessions, tasks } from "../db/schema.js";
-import type { SessionInfo } from "./pty-manager.js";
-import { resolveSessionHostId, isTaskHostHeld, onTaskHost } from "./session-live-info.js";
+import { projects, tasks } from "../db/schema.js";
+import { isTaskHostHeld, onTaskHost } from "./session-live-info.js";
 import { clearDirtyWorktreeHold, noteAutoApproveWorktree } from "./task-dirty-worktree.js";
-import { resolveBackend } from "./session-backend.js";
-import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
-import { isShellTailHandoff } from "./task-turn-signals.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { createThrottledWarn } from "./throttled-warn.js";
@@ -27,23 +23,20 @@ import { resolveReviewer } from "./task-agent-resolve.js";
 import { holdsForReviewPost } from "./task-review-post.js";
 import { endIfRebaseEmptied } from "./task-review-end.js";
 import { isApprovingVerdict } from "./task-prompt.js";
-import { holdCiForHuman, startRepairRound, type CurrentPr } from "./task-repair-round.js";
+import {
+  holdCiForHuman,
+  parkConflict,
+  startRepairRound,
+  type CurrentPr,
+} from "./task-repair-round.js";
 import { collectedNitsNote, recordCollectedNits } from "./task-collected-nits.js";
 import { readNewPrComments, type PrCommentRead } from "./task-pr-comments.js";
 import { shouldReadCheckRuns } from "./task-ci-failures.js";
 import { approveTask } from "./task-approve.js";
-import { CLEARED_MERGE_ERROR, CLEARED_NEEDS_HUMAN, recordMergeError } from "./task-merge-human.js";
+import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
-import {
-  MAX_REBASE_ATTEMPTS,
-  rebaseExhaustedMessage,
-  REBASE_ATTEMPT_STALE_MS,
-  attemptAutoRebase,
-  rebaseWorkerFinished,
-  settleRapidRebaseExit,
-} from "./task-auto-rebase.js";
+import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { hasUnpushedLateCommits } from "./task-late-commits.js";
-import { isInterruptedRebaseUnjudged } from "./task-rebase-outage.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { holdForCodeScanning, liftCiPark } from "./task-ci-return-hold.js";
@@ -87,8 +80,7 @@ import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 //      `not-checked`. `lastReviewUnfinished` is set only for that run. A
 //      session review that exits after writing findings is a supported
 //      completion and is not this flag. The hold is the last check before
-//      approveTask — after the dirty/rebase branch — so a conflicted PR is
-//      still auto-rebased and only the merge is held.
+//      approveTask.
 //   4. CI on the PR head reads an explicit "success" AND the latest run of
 //      every check name on the head satisfies GitHub's merge gate
 //      (`ciAllowsAutoApproval`). The aggregate alone is not enough: it
@@ -171,59 +163,6 @@ function collectNits(
     })
     .where(eq(tasks.id, task.id))
     .run();
-}
-
-/**
- * Ends the auto-rebase review hold-back (clears `rebaseStartedAt`) once the
- * rebase worker (`task.sessionId`) has finished its work, so the next
- * processPendingReviewSpawns sweep spawns the reviewer instead of idling out
- * REBASE_ATTEMPT_STALE_MS. Any missing signal — unreachable host, no live
- * info, no `workFinishedAt`, a session still working — leaves the stamp
- * alone, so the time-based window stays the fallback. Never throws.
- */
-async function clearRebaseHoldIfWorkerFinished(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-): Promise<void> {
-  if (task.rebaseStartedAt === null || task.sessionId === null) return;
-  const [session] = app.db.select().from(sessions).where(eq(sessions.id, task.sessionId)).all();
-  if (session === undefined) return;
-  const hostId = resolveSessionHostId(app, session);
-  const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
-  let info: SessionInfo | null | undefined;
-  try {
-    const liveMap = await resolveBackend(app, hostId).liveStatus(
-      [String(session.id)],
-      idleThresholdMs,
-    );
-    info = liveMap[String(session.id)];
-  } catch (err) {
-    app.log.warn(
-      { hostId, err, taskId: task.id },
-      "task reconcile: host unreachable, keeping the auto-rebase review hold-back",
-    );
-    return;
-  }
-  if (!info || !rebaseWorkerFinished(info, task)) return;
-  const derived = deriveSessionStatus({
-    dbStatus: session.status,
-    info: defaultDeriveStatusInfo(info),
-  });
-  const settled =
-    derived.status === "finished" ||
-    isShellTailHandoff(derived.status, info, { claimedAt: task.rebaseStartedAt }, Date.now());
-  if (!settled) return;
-  app.db
-    .update(tasks)
-    .set({ rebaseStartedAt: null, rebaseInterruptedBy: null })
-    .where(eq(tasks.id, task.id))
-    .run();
-  task.rebaseStartedAt = null;
-  task.rebaseInterruptedBy = null;
-  app.log.info(
-    { taskId: task.id, sessionId: session.id },
-    "task reconcile: rebase worker finished — ending the auto-rebase review hold-back",
-  );
 }
 
 /**
@@ -321,12 +260,27 @@ async function attemptAutoApprove(
     liftCiPark(app, task);
   }
 
-  // A conflict on its own keeps the rebase path below, and the dispatch gate's
-  // before the review.
-  if (decision.sources.some((s) => s.source !== "conflict")) {
-    const hold = facts.ci === "failed" ? "ci-failing" : "pr-comments";
+  // A rebase worker started while the task was `done` is still in the worktree.
+  if (
+    task.rebaseStartedAt !== null &&
+    Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
+  ) {
+    await held("merge-conflict");
+    return "pure-wait";
+  }
+
+  if (decision.sources.length > 0) {
+    const hold =
+      facts.ci === "failed"
+        ? "ci-failing"
+        : decision.sources.some((s) => s.source !== "conflict")
+          ? "pr-comments"
+          : "merge-conflict";
     if (decision.step === "repair" || decision.reason === "round-limit") {
       await startRepairRound(app, task, project, decision, { current, comments, config });
+    }
+    if (decision.reason === "conflict-unresolved" && current) {
+      parkConflict(app, task, current.baseRef);
     }
     await held(hold);
     return decision.step === "wait" ? "pure-wait" : undefined;
@@ -350,95 +304,25 @@ async function attemptAutoApprove(
   if (!current) return task.prNumber === null ? undefined : held("github-unavailable");
 
   const redCi = project.autoApprove ? await holdCiForHuman(app, task, project, current) : null;
-  // A CI park goes on to the gates: a conflicted head is still rebased.
+  // A CI park goes on to the gates.
   if (decision.reason === "operator" && !CI_PARKS.has(task.needsHumanReason!)) return;
   if (comments.kind === "truncated" && project.autoApprove && task.mergeError === null) {
     holdForUnreadComments(app, task);
-  }
-
-  // If a previous auto-rebase attempt resolved the conflict (PR is now cleanly
-  // mergeable), clear mergeError and reset the auto-approve backoff so the
-  // task gets an immediate attempt without being throttled by the
-  // dirty-period backoff.
-  //
-  // Deliberately does NOT clear rebaseStartedAt the instant mergeable flips
-  // true. GitHub can compute mergeable: true before the rebase worker's own
-  // session actually finishes — it may still be running post-push
-  // verification in the same worktree a freshly-spawned reviewer would target
-  // (processPendingReviewSpawns gates its spawn on rebaseStartedAt being
-  // null/stale, exactly to keep a reviewer out of that worktree while a
-  // rebase attempt might still be in flight). Clearing it then would race two
-  // agent PTYs into one worktree — the hazard rebaseStartedAt exists to
-  // prevent. Session status alone can't substitute for this check either (see
-  // REBASE_ATTEMPT_STALE_MS's own doc comment: a Task Master worker stays
-  // "active" long after finishing).
-  //
-  // What CAN end the wait early is the worker's own `workFinishedAt` stamp
-  // (#1735) — "the agent's work is done", unlike "a turn ended" — newer than
-  // rebaseStartedAt, with the derived status settled at `finished` (or a
-  // stuck shell tail). See clearRebaseHoldIfWorkerFinished. Without that
-  // signal rebaseStartedAt ages out via REBASE_ATTEMPT_STALE_MS, the
-  // time-based fallback every other "is an attempt still in flight" check in
-  // this file trusts; approveTask clears it for good once the task is
-  // approved.
-  if (
-    task.rebaseStartedAt !== null &&
-    current.mergeable === true &&
-    current.mergeableState !== "dirty"
-  ) {
-    app.db.update(tasks).set(CLEARED_MERGE_ERROR).where(eq(tasks.id, task.id)).run();
-    task.mergeError = null;
-    // Reset the backoff so the auto-approve attempt on the next tick is not
-    // throttled by the attempts accumulated during the dirty/rebase period.
-    resetAutoApproveBackoff(task.id);
-    // Judge the finished attempt while this post-push read is clean: main may
-    // outrun the head before a later (dirty) tick could see it.
-    const verdict = project.autoApprove
-      ? await settleRapidRebaseExit(app, task, project, { outrunOnly: true })
-      : "settled";
-    // An undetermined read keeps the hold-back (rebaseStartedAt) too: every
-    // later judge is gated on it, so ending it now would lose the refund.
-    if (verdict !== "undetermined") await clearRebaseHoldIfWorkerFinished(app, task);
   }
 
   if (!hasIngestedCurrentReview(task)) {
     return isAwaitingReview(app, task, project, current) ? "pure-wait" : undefined;
   }
   if (!isApprovingVerdict(task.lastReviewVerdict)) return;
-  // Without `autoApprove`, approving is a person's step, and so is a conflict
-  // that comes up while the task waits for it.
+  // Without `autoApprove`, approving is a person's step.
   if (!project.autoApprove) return;
 
-  if (current.mergeable === false || current.mergeableState === "dirty") {
-    // Judge a finished attempt first: a rapid exit is refunded, which can
-    // take the task back under the cap.
-    await settleRapidRebaseExit(app, task, project);
-    // Before the rebase: whatever it resets also clears this.
-    await held("merge-conflict");
-    if (task.rebaseAttempts < MAX_REBASE_ATTEMPTS || isInterruptedRebaseUnjudged(task)) {
-      await attemptAutoRebase(app, task, project, current.baseRef, { alreadySettled: true });
-      return;
-    }
-    recordMergeError(
-      app,
-      task.id,
-      task.rebaseAttempts >= MAX_REBASE_ATTEMPTS
-        ? rebaseExhaustedMessage(task, current.baseRef)
-        : `Conflicts with ${current.baseRef} — needs manual resolution`,
-      task.rebaseAttempts >= MAX_REBASE_ATTEMPTS ? "rebase-exhausted" : undefined,
-    );
-    return;
-  }
-
-  // #4619 — a person approves a feature build. A conflict of its
-  // own goes back to the orchestrator (task-feature-conflict.ts).
+  // #4619 — a person approves a feature build.
   if (task.featureMode) return;
 
   // #1334 — `mergeable === null` ("unknown", GitHub still computing after a
-  // push) is neither confirmed-clean nor confirmed-dirty. The clearing block
-  // above already requires `=== true` before trusting a resolved conflict as
-  // gone; this gate mirrors that strictness rather than falling through on
-  // merely `!== false`, so an unconfirmed state can't get auto-approved.
+  // push) is neither confirmed-clean nor confirmed-dirty: only `true` passes,
+  // so an unconfirmed state can't get auto-approved.
   // Same posture as the merge sweep's own "computing" case: wait and retry
   // on a later tick, no error recorded — this is a common, transient window,
   // not a stuck task.
@@ -458,10 +342,8 @@ async function attemptAutoApprove(
     return ci.pending ? "pure-wait" : undefined;
   }
 
-  // #3348 — every other gate passed, including a conflicted PR's auto-rebase
-  // above. A turn-capped Hermes verdict can still read as approving; it must
-  // not merge. Sitting here, and not before the rebase branch, is deliberate:
-  // the hold stops the merge, not the rebase.
+  // #3348 — every other gate passed. A turn-capped Hermes verdict can still
+  // read as approving; it must not merge.
   if (task.lastReviewUnfinished) {
     app.log.info(
       { taskId: task.id },
