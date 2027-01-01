@@ -14,6 +14,7 @@ import {
   TextInput,
 } from "../../ui/primitives.js";
 import { ErrorText } from "../../ui/ErrorText.js";
+import { settingRange } from "../../../../src/shared/settings-rules.js";
 
 // Runway quota (issue #29): Runway is a SEPARATE AI-usage tracker that
 // Mullion polls to learn how much quota each provider has left, so Mullion
@@ -71,8 +72,7 @@ function PollField({ value, onCommit }: { value: number; onCommit: (v: number) =
       value={draft}
       onChange={setDraft}
       onCommit={onCommit}
-      min={5}
-      max={3600}
+      {...settingRange("runway.pollSeconds")}
       suffix="seconds"
     />
   );
@@ -85,8 +85,7 @@ function HeadroomField({ value, onCommit }: { value: number; onCommit: (v: numbe
       value={draft}
       onChange={setDraft}
       onCommit={onCommit}
-      min={0}
-      max={50}
+      {...settingRange("runway.headroomPercent")}
       suffix="%"
     />
   );

@@ -42,7 +42,7 @@ export interface EventQueryResult {
 }
 
 // Defense-in-depth clamp, same "don't trust the caller's own number"
-// reasoning as sanitizeSettings' safeNumber (services/settings.ts) — a
+// reasoning as the settings range check (shared/settings-rules.ts) — a
 // querystring/control-socket `limit` reaches a SQL LIMIT directly otherwise.
 export const DEFAULT_QUERY_LIMIT = 100;
 const MAX_QUERY_LIMIT = 500;
@@ -220,7 +220,7 @@ export function sweepOldSessionEvents(db: ReturnType<typeof getDb>, retentionDay
  * `maxPerSession` of them.
  *
  * Hermes review, PR #563 (round 3) — `Math.trunc` below, not just
- * `<= 0`: `safeNumber` (settings.ts) validates range/finiteness but not
+ * `<= 0`: the settings check validates range/finiteness but not
  * integer-ness, and the NumberField backing this setting sends a bare
  * `Number(input)` (ui/primitives.tsx) with nothing stopping a
  * fractional value like `1.5` from persisting. A fractional `OFFSET` is a
@@ -232,7 +232,7 @@ export function sweepOldSessionEvents(db: ReturnType<typeof getDb>, retentionDay
  * Hermes review, PR #563 (round 4) — `Number.isFinite` first: `Math.trunc
  * (NaN)` is `NaN`, and `NaN <= 0` is `false` (neither comparison direction
  * is ever true for `NaN`), so a `NaN`/`Infinity` input would otherwise slip
- * past the guard above and reach `OFFSET` anyway. `safeNumber` rejects
+ * past the guard above and reach `OFFSET` anyway. The settings check rejects
  * non-finite values today, but this function claims to defend an
  * unvalidated caller, so it should actually do that. */
 export function sweepSessionEventCap(db: ReturnType<typeof getDb>, maxPerSession: number): number {

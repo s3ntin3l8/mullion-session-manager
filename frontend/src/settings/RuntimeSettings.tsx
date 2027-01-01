@@ -4,6 +4,7 @@ import { LOG_LEVELS, type LogLevel } from "../api/index.js";
 import { Dropdown, GroupHeading, NumberField, Row } from "../ui/primitives.js";
 import { ServerDefaultNumberRow } from "./ServerDefaultNumberRow.js";
 import { useServerInfo } from "./useServerInfo.js";
+import { choiceOptions, clampSetting, settingRange } from "../../../src/shared/settings-rules.js";
 
 // Settings that override a server env default at runtime (the backend's
 // services/runtime-config.ts). Each stores -1 / "inherit" for "use the
@@ -24,8 +25,7 @@ export function GitHubPollingSettings() {
         desc="Repositories with open pull requests or running CI."
         value={g.pollActiveSeconds}
         serverDefault={env.githubPollActiveSeconds}
-        min={5}
-        max={3600}
+        setting="github.pollActiveSeconds"
         suffix="seconds"
         onChange={(v) => updateSettings({ github: { pollActiveSeconds: v } })}
       />
@@ -34,8 +34,7 @@ export function GitHubPollingSettings() {
         desc="Repositories with nothing in progress."
         value={g.pollQuietSeconds}
         serverDefault={env.githubPollQuietSeconds}
-        min={5}
-        max={3600}
+        setting="github.pollQuietSeconds"
         suffix="seconds"
         onChange={(v) => updateSettings({ github: { pollQuietSeconds: v } })}
       />
@@ -44,8 +43,7 @@ export function GitHubPollingSettings() {
         desc="Repositories with nothing in progress that have sent a webhook."
         value={g.pollQuietWebhookSeconds}
         serverDefault={env.githubPollQuietWebhookSeconds}
-        min={5}
-        max={3600}
+        setting="github.pollQuietWebhookSeconds"
         suffix="seconds"
         onChange={(v) => updateSettings({ github: { pollQuietWebhookSeconds: v } })}
       />
@@ -54,8 +52,7 @@ export function GitHubPollingSettings() {
         desc="Check active repositories less often when no webhook has arrived for this long."
         value={g.pollStaleThresholdSeconds}
         serverDefault={env.githubPollStaleThresholdSeconds}
-        min={30}
-        max={86400}
+        setting="github.pollStaleThresholdSeconds"
         width={62}
         suffix="seconds"
         onChange={(v) => updateSettings({ github: { pollStaleThresholdSeconds: v } })}
@@ -73,8 +70,7 @@ export function HostHeartbeatSetting() {
       desc="How often remote hosts are checked for online status. 0 turns checks off."
       value={settings.hosts.heartbeatSeconds}
       serverDefault={env.hostHeartbeatSeconds}
-      min={0}
-      max={3600}
+      setting="hosts.heartbeatSeconds"
       suffix="seconds"
       onChange={(v) => updateSettings({ hosts: { heartbeatSeconds: v } })}
     />
@@ -91,14 +87,13 @@ export function HostStaleAfterSetting() {
     >
       <NumberField
         value={draft ?? settings.hosts.staleAfterDays}
-        min={0}
-        max={36500}
+        {...settingRange("hosts.staleAfterDays")}
         suffix="days"
         onChange={setDraft}
         onCommit={(value) => {
           setDraft(null);
           updateSettings({
-            hosts: { staleAfterDays: Math.min(36500, Math.max(0, Math.trunc(value))) },
+            hosts: { staleAfterDays: clampSetting("hosts.staleAfterDays", Math.trunc(value)) },
           });
         }}
       />
@@ -130,8 +125,7 @@ export function BrowserPoolSizeSetting() {
         desc="Most browsers running at once, one per project. Each one uses memory even when idle. Takes effect after a server restart."
         value={saved}
         serverDefault={env.browserMaxInstances}
-        min={1}
-        max={32}
+        setting="browser.maxInstances"
         suffix="browsers"
         width={62}
         onChange={(v) => updateSettings({ browser: { maxInstances: v } })}
@@ -157,14 +151,11 @@ export function BrowserEnabledSetting() {
         <Dropdown<"inherit" | "on" | "off">
           value={saved}
           onChange={(v) => updateSettings({ browser: { enabled: v } })}
-          options={[
-            {
-              value: "inherit",
-              label: `Server default (${env.browserEnabled ? "On" : "Off"})`,
-            },
-            { value: "on", label: "On" },
-            { value: "off", label: "Off" },
-          ]}
+          options={choiceOptions("browser.enabled", {
+            inherit: `Server default (${env.browserEnabled ? "On" : "Off"})`,
+            on: "On",
+            off: "Off",
+          })}
         />
       </Row>
       {pending && <RestartRequiredHint />}
@@ -188,14 +179,11 @@ export function DeviceDiscoverySetting() {
         <Dropdown<"inherit" | "on" | "off">
           value={saved}
           onChange={(v) => updateSettings({ devices: { discoveryEnabled: v } })}
-          options={[
-            {
-              value: "inherit",
-              label: `Server default (${env.deviceDiscoveryEnabled ? "On" : "Off"})`,
-            },
-            { value: "on", label: "On" },
-            { value: "off", label: "Off" },
-          ]}
+          options={choiceOptions("devices.discoveryEnabled", {
+            inherit: `Server default (${env.deviceDiscoveryEnabled ? "On" : "Off"})`,
+            on: "On",
+            off: "Off",
+          })}
         />
       </Row>
       {pending && <RestartRequiredHint />}
@@ -224,14 +212,11 @@ export function EmulatorWindowSetting() {
         ariaLabel="Emulator window"
         value={saved}
         onChange={(v) => updateSettings({ devices: { emulatorHeadless: v } })}
-        options={[
-          {
-            value: "inherit",
-            label: `Server default (${env.deviceEmulatorHeadless ? "Headless" : "Show window"})`,
-          },
-          { value: "on", label: "Headless" },
-          { value: "off", label: "Show window" },
-        ]}
+        options={choiceOptions("devices.emulatorHeadless", {
+          inherit: `Server default (${env.deviceEmulatorHeadless ? "Headless" : "Show window"})`,
+          on: "Headless",
+          off: "Show window",
+        })}
       />
     </Row>
   );
@@ -278,8 +263,7 @@ export function BrowserFramerateSetting() {
         desc="Frames per second for the browser pane. Higher is smoother but uses more bandwidth. Applies to newly opened panes for projects on this machine."
         value={settings.browser.framerate}
         serverDefault={env.browserFramerate}
-        min={1}
-        max={30}
+        setting="browser.framerate"
         suffix="fps"
         onChange={(v) => updateSettings({ browser: { framerate: v } })}
       />

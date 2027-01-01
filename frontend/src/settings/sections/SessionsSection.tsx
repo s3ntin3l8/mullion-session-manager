@@ -3,7 +3,7 @@ import { useDashboardStore } from "../../store/index.js";
 import { resolveAgentLogo } from "../../cliLogos.js";
 import { GroupHeading, NumberField, Row, Toggle } from "../../ui/primitives.js";
 import { GitIdentityFields } from "../../ui/GitIdentityFields.js";
-import { clampNumberFieldOnCommit } from "../clamp.js";
+import { clampSetting, settingRange } from "../../../../src/shared/settings-rules.js";
 
 export function SessionsSection() {
   const {
@@ -31,7 +31,7 @@ export function SessionsSection() {
   // that dangerous at cap=1. Same onChange-draft/onCommit-PATCH split
   // TaskMasterSection's budget/throttle fields already use for their own
   // "0 is a real value, don't persist mid-edit" reason (Hermes review, PR
-  // #480) — same clampNumberFieldOnCommit helper too.
+  // #480) — same clampSetting helper too.
   const [eventRetentionDaysDraft, setEventRetentionDaysDraft] = useState<number | null>(null);
   const [eventRetentionPerSessionDraft, setEventRetentionPerSessionDraft] = useState<number | null>(
     null,
@@ -184,8 +184,7 @@ export function SessionsSection() {
       >
         <NumberField
           value={s.maxChildSessionsPerParent}
-          min={1}
-          max={50}
+          {...settingRange("sessions.maxChildSessionsPerParent")}
           width={46}
           suffix="children"
           onChange={(v) => updateSettings({ sessions: { maxChildSessionsPerParent: v } })}
@@ -197,8 +196,7 @@ export function SessionsSection() {
       >
         <NumberField
           value={s.fanOutQuotaWarnPercent}
-          min={0}
-          max={100}
+          {...settingRange("sessions.fanOutQuotaWarnPercent")}
           width={46}
           suffix="%"
           onChange={(v) => updateSettings({ sessions: { fanOutQuotaWarnPercent: v } })}
@@ -214,8 +212,7 @@ export function SessionsSection() {
       >
         <NumberField
           value={s.reconcileIntervalSeconds}
-          min={5}
-          max={3600}
+          {...settingRange("sessions.reconcileIntervalSeconds")}
           width={46}
           suffix="seconds"
           onChange={(v) => updateSettings({ sessions: { reconcileIntervalSeconds: v } })}
@@ -227,8 +224,7 @@ export function SessionsSection() {
       >
         <NumberField
           value={s.staleErrorSeconds}
-          min={30}
-          max={86400}
+          {...settingRange("sessions.staleErrorSeconds")}
           width={46}
           suffix="seconds"
           onChange={(v) => updateSettings({ sessions: { staleErrorSeconds: v } })}
@@ -240,8 +236,7 @@ export function SessionsSection() {
       >
         <NumberField
           value={s.staleBusySeconds}
-          min={30}
-          max={86400}
+          {...settingRange("sessions.staleBusySeconds")}
           width={46}
           suffix="seconds"
           onChange={(v) => updateSettings({ sessions: { staleBusySeconds: v } })}
@@ -262,15 +257,14 @@ export function SessionsSection() {
       >
         <NumberField
           value={eventRetentionDaysDraft ?? s.eventRetentionDays}
-          min={0}
-          max={3650}
+          {...settingRange("sessions.eventRetentionDays")}
           width={46}
           suffix="days"
           onChange={setEventRetentionDaysDraft}
           onCommit={(v) => {
             setEventRetentionDaysDraft(null);
             updateSettings({
-              sessions: { eventRetentionDays: clampNumberFieldOnCommit(v, 0, 3650) },
+              sessions: { eventRetentionDays: clampSetting("sessions.eventRetentionDays", v) },
             });
           }}
         />
@@ -281,15 +275,16 @@ export function SessionsSection() {
       >
         <NumberField
           value={eventRetentionPerSessionDraft ?? s.eventRetentionPerSession}
-          min={0}
-          max={100_000}
+          {...settingRange("sessions.eventRetentionPerSession")}
           width={70}
           suffix="events"
           onChange={setEventRetentionPerSessionDraft}
           onCommit={(v) => {
             setEventRetentionPerSessionDraft(null);
             updateSettings({
-              sessions: { eventRetentionPerSession: clampNumberFieldOnCommit(v, 0, 100_000) },
+              sessions: {
+                eventRetentionPerSession: clampSetting("sessions.eventRetentionPerSession", v),
+              },
             });
           }}
         />

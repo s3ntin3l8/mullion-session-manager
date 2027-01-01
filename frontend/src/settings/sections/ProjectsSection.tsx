@@ -14,6 +14,7 @@ import {
   Toggle,
   TextInput,
 } from "../../ui/primitives.js";
+import { settingRange } from "../../../../src/shared/settings-rules.js";
 
 export function ProjectsSection() {
   const { settings, updateSettings, projects, hosts, refreshProjects } = useDashboardStore();
@@ -283,8 +284,7 @@ export function ProjectsSection() {
       >
         <NumberField
           value={settings.sessions.gitAutoFetchIntervalSeconds}
-          min={0}
-          max={3600}
+          {...settingRange("sessions.gitAutoFetchIntervalSeconds")}
           width={46}
           suffix="seconds"
           onChange={(v) => updateSettings({ sessions: { gitAutoFetchIntervalSeconds: v } })}
