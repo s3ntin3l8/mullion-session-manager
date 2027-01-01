@@ -14,7 +14,7 @@ import { dropdownValue, pickDropdownOption } from "../../test/dropdown.js";
 // updateSettings straight off the store, same as every other section) with
 // initialSection="input", and asserts both the immediate optimistic
 // store write and the debounced PATCH body.
-describe("Settings -> Terminal -> Voice dictation", () => {
+describe("Settings -> Terminal & input -> Voice dictation", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {

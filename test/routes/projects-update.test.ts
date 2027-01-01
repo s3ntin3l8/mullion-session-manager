@@ -163,7 +163,7 @@ describe("projects route", () => {
 
       const refused = await patchProject(app, id, { defaultReviewAgent: "hermes" });
       expect(refused.statusCode).toBe(400);
-      expect(refused.json().message).toContain("Review relay");
+      expect(refused.json().message).toContain("GitHub & reviews");
 
       applySettingsPatch(app, {
         reviewRelay: { apiUrl: "http://hermes.test:8643", taskMasterReviewer: true },

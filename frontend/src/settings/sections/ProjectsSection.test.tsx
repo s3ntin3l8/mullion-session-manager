@@ -9,7 +9,7 @@ import type * as ApiModule from "../../api/index.js";
 import { makeHost, makeLocalHost } from "../../test/fixtures.js";
 
 // Issue #2090 — the opt-in "auto-detect checkouts on other hosts" setting and
-// its "Detect now" button, in Settings -> Projects & discovery.
+// its "Detect now" button, in Settings -> Projects & previews.
 
 vi.mock("../../api/index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();

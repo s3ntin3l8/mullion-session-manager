@@ -470,7 +470,7 @@ describe("Settings -> Sessions -> workflow-conventions wizard (pre-fill and revi
 
 // Issue #1979 — text saved before the server kept a snapshot of the wizard's
 // output is never auto-refreshed, so the section says so and offers a re-apply.
-describe("Settings -> Agent context -> conventions with no wizard snapshot", () => {
+describe("Settings -> Context & tools -> conventions with no wizard snapshot", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   let previewText: string;
 

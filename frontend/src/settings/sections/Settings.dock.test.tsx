@@ -9,7 +9,7 @@ import { DEFAULT_SETTINGS } from "../../api/index.js";
 // The sections are offered only once the settings are loaded (#4424).
 beforeEach(() => useDashboardStore.setState({ settingsLoaded: true }));
 
-describe("Settings -> Dock", () => {
+describe("Settings -> Projects & previews -> previews", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   let unexpectedCalls: string[];
 

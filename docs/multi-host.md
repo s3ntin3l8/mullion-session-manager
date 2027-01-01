@@ -1733,7 +1733,7 @@ all rejected.
 The primary polls every registered remote host's `/health` route (the same
 unauthenticated liveness check `ping()`/**Test connection** already used) on a
 background timer — every 30 seconds. Settings → Hosts
-bridges shows a continuously-updated status dot: green (online), amber
+shows a continuously-updated status dot: green (online), amber
 (degraded — up to 2 consecutive missed pings), or a
 hollow dim ring with a red text label (offline — 3 or more). This is live,
 in-memory state only, never written to the `hosts` table — an unreachable
@@ -2366,8 +2366,8 @@ An agent's **project roots** (`PROJECTS_ROOTS`) are the folders it scans for
 projects **and the containment barrier for its file and git routes**: a path
 outside them is refused (`… must be within this agent's PROJECTS_ROOTS`). They
 start as the agent's own `.env` value, and can be changed from the primary without
-logging in to the host: **Settings → Hosts → the host's Settings → Details → Projects
-roots → Edit roots** (add/remove directories, **Save roots**; **Reset to
+logging in to the host: **Settings → Hosts → the host → Project folder →
+Edit folders** (add/remove directories, **Save folders**; **Reset to
 default** goes back to the value in the host's `.env` now).
 
 - It takes effect on the **next request** — the agent re-reads its roots every

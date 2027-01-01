@@ -691,7 +691,11 @@ export function HostPage({
               state?.refused?.emulatorGpu ? (
                 <ErrorText>Refused: {state.refused.emulatorGpu}</ErrorText>
               ) : (
-                "How the emulator draws. Software rendering works everywhere; “host” uses the GPU and needs a display. Applies the next time an emulator starts."
+                <>
+                  {state?.emulatorGpu == null && "Not known yet. "}How the emulator draws. Software
+                  rendering works everywhere; “host” uses the GPU and needs a display. Applies the
+                  next time an emulator starts.
+                </>
               )
             }
           >
