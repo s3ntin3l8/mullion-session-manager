@@ -2504,43 +2504,33 @@
       }
     },
     {
-      "name": "settings-agents",
+      "name": "settings-agent",
       "path": "/",
       "tags": ["check", "audit"],
-      "viewports": ["desktop", "phone"],
+      "viewports": ["desktop", "tablet", "unfolded", "phone"],
       "steps": [
         { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
         {
           "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"Appearance\")"
         },
         { "click": ".settings-nav-item:has-text(\"Agents\")" },
-        { "waitFor": ".cli-row >> nth=0" }
+        { "click": "button[data-page=\"codex\"], .list-page-head .ui-dropdown-field" },
+        { "waitFor": ".list-page" }
       ],
       "settle": 500
     },
     {
-      "name": "settings-agents-expanded",
+      "name": "settings-agent-list",
       "path": "/",
       "tags": ["check", "audit"],
-      "viewports": ["desktop-tall", "phone-tall"],
+      "viewports": ["phone"],
       "steps": [
-        { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
-        {
-          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"Appearance\")"
-        },
+        { "click": ".phone-mode-more" },
+        { "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\"))" },
         { "click": ".settings-nav-item:has-text(\"Agents\")" },
-        { "waitFor": ".cli-row >> nth=0" },
-        { "click": "[data-testid=\"cli-row-codex\"] .cli-disclosure" },
-        { "click": "[data-testid=\"cli-row-mcode\"] .cli-disclosure" },
-        {
-          "click": "[data-testid=\"cli-host-codex-c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28\"] button:has-text(\"Check\")"
-        },
-        { "waitFor": "text=Check failed: Host travel-laptop is unreachable" }
+        { "waitFor": "button[data-page=\"codex\"] small.warn" }
       ],
-      "settle": 500,
-      "emphasis": {
-        "css": ".settings-modal:not(.settings-page) { height: 1320px !important; }"
-      }
+      "settle": 500
     },
     {
       "name": "settings-hosts",
@@ -2585,7 +2575,7 @@
           "click": "summary:has-text(\"Details: folders\")"
         },
         {
-          "click": "text=/^codex 0.170.0: Update available/"
+          "hover": "role=button[name=\"Settings → Agents\"]"
         }
       ],
       "settle": 500
@@ -2628,48 +2618,6 @@
         },
         {
           "waitFor": "text=/Update failed:/"
-        }
-      ],
-      "settle": 500
-    },
-    {
-      "name": "settings-models",
-      "path": "/",
-      "tags": ["check", "audit"],
-      "viewports": ["desktop"],
-      "steps": [
-        {
-          "click": "role=button[name=\"Settings\"]"
-        },
-        {
-          "click": ".settings-nav-item:has-text(\"Models\")"
-        }
-      ],
-      "settle": 500
-    },
-    {
-      "name": "settings-models-phone",
-      "path": "/",
-      "tags": ["check", "audit"],
-      "viewports": ["phone"],
-      "steps": [
-        {
-          "click": ".phone-mode-more"
-        },
-        {
-          "waitFor": ".phone-more-row"
-        },
-        {
-          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\"))"
-        },
-        {
-          "click": ".settings-host .settings-nav-item:has-text(\"Models\")"
-        },
-        {
-          "waitFor": ".settings-tiers-row.is-picked"
-        },
-        {
-          "wait": 600
         }
       ],
       "settle": 500
@@ -3016,6 +2964,12 @@
     "phone-tall": {
       "width": 390,
       "height": 2100,
+      "scale": 2,
+      "mobile": true
+    },
+    "unfolded": {
+      "width": 740,
+      "height": 900,
       "scale": 2,
       "mobile": true
     },

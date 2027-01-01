@@ -1,8 +1,8 @@
 import { AGENT_CLIS } from "../../../src/shared/agent-clis.js";
 
-// #741 — the agent pickers shared by LaunchersSection's "Default agent" and
+// #741 — the agent pickers shared by AgentsSection's "Default agent" and
 // TaskMasterSection's Task Master agent defaults. Extracted out of
-// LaunchersSection (where it was a module-local const) once a second
+// that section (where it was a module-local const) once a second
 // consumer appeared, so the two dropdowns can't drift apart. Values are bare
 // KNOWN_AGENTS names (agent-detect.ts), the same shape settings/
 // projects.defaultAgent store.

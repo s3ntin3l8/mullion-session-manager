@@ -109,6 +109,7 @@ export function useFocusTrap({
   active,
   containerRef,
   initialFocusRef,
+  keepFocusInside = false,
 }: {
   active: boolean;
   containerRef: RefObject<HTMLElement | null>;
@@ -116,6 +117,9 @@ export function useFocusTrap({
   // when the caller wants something more specific (e.g. CommandPalette's
   // search input, which already anchors typing/arrow-key navigation).
   initialFocusRef?: RefObject<HTMLElement | null>;
+  // For a frame that turns modal and back while it stays open (Settings, as a
+  // foldable opens): focus that is already inside it does not move.
+  keepFocusInside?: boolean;
 }) {
   const lastFocusedRef = useRef<HTMLElement | null>(null);
   // Set by a call-site action that closes the overlay by ALSO moving focus
@@ -130,6 +134,9 @@ export function useFocusTrap({
 
   useEffect(() => {
     if (!active) return;
+    const inside = () =>
+      keepFocusInside && containerRef.current?.contains(document.activeElement) === true;
+    if (inside()) return;
     lastFocusedRef.current = document.activeElement as HTMLElement | null;
     suppressRestoreRef.current = false;
     const toFocus =
@@ -137,7 +144,7 @@ export function useFocusTrap({
     toFocus?.focus();
     const container = containerRef.current;
     return () => {
-      if (suppressRestoreRef.current) return;
+      if (suppressRestoreRef.current || inside()) return;
       const target = lastFocusedRef.current;
       // Never back into the container itself (#3015): an overlay that plays
       // an exit is still mounted when its trap deactivates, and an element

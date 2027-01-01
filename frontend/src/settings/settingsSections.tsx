@@ -19,7 +19,6 @@ import {
   PlugIcon,
   ServerRackIcon,
   SkillIcon,
-  StarIcon,
   TerminalPromptIcon,
 } from "../ui/icons.js";
 
@@ -30,8 +29,7 @@ export type SettingsSection =
   | "input"
   | "notifications"
   | "sessions"
-  | "launchers"
-  | "models"
+  | "agents"
   | "agent-context"
   | "mcp-servers"
   | "tasks"
@@ -53,6 +51,8 @@ export type SettingsSection =
 const LEGACY_SECTION_ALIASES = {
   skills: "agent-context",
   integrations: "github",
+  launchers: "agents",
+  models: "agents",
 } as const satisfies Record<string, SettingsSection>;
 
 export type SettingsSectionLink = SettingsSection | keyof typeof LEGACY_SECTION_ALIASES;
@@ -117,18 +117,11 @@ export const SECTIONS: Array<{
     icon: (size) => <LayersIcon size={size} />,
   },
   {
-    id: "launchers",
+    id: "agents",
     group: "Sessions & agents",
     title: "Agents",
-    desc: "Detected CLIs and launcher defaults.",
+    desc: "Each agent's state per host, models and launch settings.",
     icon: (size) => <BoltIcon size={size} />,
-  },
-  {
-    id: "models",
-    group: "Sessions & agents",
-    title: "Models",
-    desc: "A model per tier and a tier per step.",
-    icon: (size) => <StarIcon size={size} />,
   },
   {
     id: "agent-context",
@@ -304,24 +297,20 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   { section: "sessions", text: "stale error busy timeout" },
   { section: "sessions", text: "event history persistence retention days cap rate limit" },
   {
-    section: "launchers",
+    section: "agents",
     text: "detected clis shells agents check all hosts version update refresh",
   },
-  { section: "launchers", text: "ai agents skip permissions status show hide" },
-  { section: "launchers", text: "default shell" },
-  { section: "launchers", text: "default agent" },
-  { section: "launchers", text: "global launchers manage actions" },
+  { section: "agents", text: "ai agents skip permissions status show hide" },
+  { section: "agents", text: "default shell" },
+  { section: "agents", text: "default agent" },
+  { section: "agents", text: "global launchers manage actions" },
   {
-    section: "models",
+    section: "agents",
     text: "default model tier max high medium low claude code opus sonnet haiku fable opusplan",
   },
-  { section: "models", text: "codex model gpt" },
-  { section: "models", text: "agy antigravity gemini model" },
-  { section: "models", text: "opencode models small background model" },
-  {
-    section: "models",
-    text: "task master feature build orchestrator reviewer repair ci fix rebase conflict pr comment round subagent delegate",
-  },
+  { section: "agents", text: "codex model gpt" },
+  { section: "agents", text: "agy antigravity gemini mcode minimax grok pi model" },
+  { section: "agents", text: "opencode models small background model" },
   { section: "agent-context", text: "inject agent guide session start context" },
   { section: "agent-context", text: "inject project briefing pinned note" },
   { section: "agent-context", text: "workflow conventions wizard branching merge review policy" },
@@ -335,6 +324,10 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
     text: "mcp servers model context protocol command url args env headers stdio http secret",
   },
   { section: "tasks", text: "task master enable autonomous claim board" },
+  {
+    section: "tasks",
+    text: "model tier per step feature build orchestrator reviewer repair ci fix rebase conflict pr comment round subagent delegate",
+  },
   { section: "tasks", text: "pause auto-claim kill switch" },
   { section: "tasks", text: "max concurrent claims cap in flight" },
   { section: "tasks", text: "projects auto-claim max tasks at once limit" },

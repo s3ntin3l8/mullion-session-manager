@@ -441,7 +441,7 @@ export interface HookAgentAdapter {
    * delegate part of its task to a cheaper subagent running `delegateModel` —
    * see hook-adapters/index.ts's getAdapterDelegationHint, the only
    * sanctioned reader of this field. `delegateModel` is what the
-   * subagent step names a model for this CLI (Settings → Models),
+   * subagent step names a model for this CLI (Settings → Agents),
    * already validated by the caller; the paragraph names it so the worker does
    * not have to guess what "cheaper" means.
    *

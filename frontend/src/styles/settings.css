@@ -247,69 +247,23 @@
   color: var(--dim);
 }
 
-/* Settings → Models: the introduction, then one row per CLI and one column per
-   tier. A narrow pane (and a phone) shows one CLI with its tiers stacked. */
-.settings-models-intro {
-  margin: 0;
-  padding-top: 14px;
-  font-size: 0.75rem;
-  color: var(--muted);
-  line-height: 1.45;
-}
-.settings-tiers-head,
-.settings-tiers-row {
-  display: grid;
-  grid-template-columns: minmax(0, 8rem) repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  align-items: start;
-}
-.settings-tiers-head,
-.settings-tiers-tier,
-.settings-tiers-cli span {
-  font-size: 0.6875rem;
-  color: var(--muted);
-}
-.settings-tiers-row {
-  padding: 10px 0;
-  border-top: 1px solid var(--border-soft);
-}
-.settings-tiers-cli {
-  display: flex;
-  flex-direction: column;
-  font-size: 0.75rem;
-  overflow-wrap: anywhere;
-}
-.settings-tiers-cell {
-  min-width: 0;
-}
 .model-select-note {
   font-size: 0.6875rem;
   color: var(--muted);
 }
-.settings-tiers-picker,
-.settings-tiers-tier,
+/* Settings → Task Master: a tier per step, a dropdown in a narrow pane. */
+.settings-steps {
+  container-type: inline-size;
+}
 .settings-step-narrow {
   display: none;
 }
 @container (max-width: 620px) {
-  .settings-tiers-head,
-  .settings-tiers-row,
   .settings-step-wide {
     display: none;
   }
-  .settings-tiers-picker .settings-segmented {
-    flex-wrap: wrap;
-  }
-  .settings-tiers-picker,
-  .settings-tiers-tier,
   .settings-step-narrow {
     display: block;
-  }
-  .settings-tiers-row.is-picked {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    border-top: none;
   }
 }
 .settings-form > .settings-segmented {

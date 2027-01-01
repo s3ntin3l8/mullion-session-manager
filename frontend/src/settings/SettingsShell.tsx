@@ -37,6 +37,11 @@ export interface SettingsShellProps<Id extends string> {
    * the whole screen at every size and stays modal. */
   modal?: boolean;
   backStack?: boolean;
+  /** Above the phone width too, the nav is behind Back while content shows. */
+  navAway?: boolean;
+  /** The section is a ListPage: it has its own header and scroll boxes, and its
+   * open page is one more level on the phone. */
+  listPage?: { open: { id: string; title: string } | null; onBack: () => void };
   /** Above the nav items (Settings' search box). */
   navTop?: ReactNode;
   /** Shown in place of the nav items when `sections` is empty. */
@@ -73,6 +78,8 @@ export function SettingsShell<Id extends string>({
   phone = false,
   modal = true,
   backStack = false,
+  navAway = false,
+  listPage,
   navTop,
   navEmpty,
   banner,
@@ -97,7 +104,9 @@ export function SettingsShell<Id extends string>({
     onClose();
     setBackKey((k) => k + 1);
   };
-  usePhoneBackStack(phone && !mobileNavOpen, () => setMobileNavOpen(true));
+  usePhoneBackStack((phone || navAway) && !mobileNavOpen, () => setMobileNavOpen(true));
+  const page = (phone && !mobileNavOpen && listPage?.open) || null;
+  usePhoneBackStack(page !== null, () => listPage?.onBack());
 
   const select = (id: Id) => {
     onSelect(id);
@@ -113,19 +122,29 @@ export function SettingsShell<Id extends string>({
   // the focus trap's. `.focus()` on the back button while it is
   // `display: none` (any width ≥700px) is a no-op, so this never steals focus
   // outside the phone breakpoint.
-  const isFirstRenderRef = useRef(true);
+  // The same between a list and its page on the phone. Only a move does this:
+  // folding or rotating changes which panes show, and must leave focus (and a
+  // field being typed in) alone.
+  const at = { nav: mobileNavOpen, section: active.id, page: listPage?.open?.id };
+  const lastAtRef = useRef(at);
   const backBtnRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (isFirstRenderRef.current) {
-      isFirstRenderRef.current = false;
-      return;
-    }
-    if (mobileNavOpen) {
-      modalRef.current?.querySelector<HTMLElement>(".settings-nav-item.active")?.focus();
-    } else {
+    const last = lastAtRef.current;
+    lastAtRef.current = at;
+    const focus = (selector: string) =>
+      modalRef.current?.querySelector<HTMLElement>(selector)?.focus();
+    if (at.nav) {
+      if (!last.nav) focus(".settings-nav-item.active");
+    } else if (
+      last.nav ||
+      (navAway && last.section !== at.section) ||
+      (phone && at.page && !last.page)
+    ) {
       backBtnRef.current?.focus();
+    } else if (phone && last.page && !at.page) {
+      focus(`[data-page="${last.page}"]`);
     }
-  }, [mobileNavOpen]);
+  });
 
   // Mounted only while open, so the trap is active for the whole lifetime.
   // Initial focus is the close button, not the first focusable: on a deep
@@ -138,6 +157,7 @@ export function SettingsShell<Id extends string>({
     active: modal,
     containerRef: modalRef,
     initialFocusRef: closeBtnRef,
+    keepFocusInside: true,
   });
   // Not modal: focus still moves in as the page opens (to its heading, there
   // being no close button), and back to what opened it as it closes, but only
@@ -146,7 +166,7 @@ export function SettingsShell<Id extends string>({
   // have taken it back to the opener.
   const titleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (modal) return;
+    if (modal || modalRef.current?.contains(document.activeElement)) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     titleRef.current?.focus();
     return () => {
@@ -160,7 +180,7 @@ export function SettingsShell<Id extends string>({
       <PhoneBackEntry key={backKey} active={phone || backStack} onBack={onBack} />
       <div
         ref={modalRef}
-        className={`settings-modal${modal ? "" : " settings-page"}`}
+        className={`settings-modal${modal ? "" : " settings-page"}${navAway ? " settings-nav-away" : ""}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={modal ? onTrapKeyDown : undefined}
         role={modal ? "dialog" : "region"}
@@ -173,17 +193,17 @@ export function SettingsShell<Id extends string>({
             <button
               ref={backBtnRef}
               className="settings-back-btn"
-              onClick={() => setMobileNavOpen(true)}
+              onClick={() => (page ? listPage?.onBack() : setMobileNavOpen(true))}
               // Where focus lands after picking a section, so it names the
               // section that opened.
-              aria-label={`Back to ${listLabel} — currently viewing ${active.title}`}
+              aria-label={`Back to ${page ? active.title : listLabel} — currently viewing ${(page ?? active).title}`}
             >
               <ChevronLeftIcon size={16} />
             </button>
           )}
           <h2 ref={titleRef} className="settings-modal-title" tabIndex={modal ? undefined : -1}>
             {/* Phone drill-down: name the section you're in. */}
-            {phone && !mobileNavOpen ? active.title : title}
+            {phone && !mobileNavOpen ? (page ?? active).title : title}
           </h2>
           {modal && (
             <button
@@ -224,14 +244,16 @@ export function SettingsShell<Id extends string>({
             </div>
           </div>
           <div className="settings-content">
-            <div className="settings-content-header">
-              <div className="settings-content-title" role="heading" aria-level={2}>
-                {active.title}
+            {!listPage && (
+              <div className="settings-content-header">
+                <div className="settings-content-title" role="heading" aria-level={2}>
+                  {active.title}
+                </div>
+                {active.desc && <div className="settings-content-desc">{active.desc}</div>}
               </div>
-              {active.desc && <div className="settings-content-desc">{active.desc}</div>}
-            </div>
+            )}
             <div
-              className={`cmux-scroll settings-content-body${bodyClassName ? ` ${bodyClassName}` : ""}`}
+              className={`cmux-scroll settings-content-body${listPage ? " list-page-body" : ""}${bodyClassName ? ` ${bodyClassName}` : ""}`}
             >
               {children}
             </div>

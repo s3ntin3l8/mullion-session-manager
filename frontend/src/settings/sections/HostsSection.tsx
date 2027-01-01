@@ -32,7 +32,7 @@ const HOST_UPDATE_IN_FLIGHT_PHASES = new Set([
   "restarting",
 ]);
 
-export function HostsSection() {
+export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () => void }) {
   const { hosts, refreshHosts, updateHost, deleteHost, pingHost } = useDashboardStore();
 
   const staleHosts = hosts.filter((host) => host.id !== LOCAL_HOST_ID && host.stale);
@@ -362,6 +362,7 @@ export function HostsSection() {
               });
             }}
             onTest={() => testConnection(settingsHost)}
+            onOpenAgents={onOpenAgents}
             onClose={() => setSettingsId(null)}
           />
         )}
