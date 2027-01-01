@@ -30,6 +30,45 @@ describe("Settings -> Devices (issue #1326)", () => {
   const backend = createDevicesBackend();
   backend.install();
 
+  const physicalRow = (over: Partial<Device> = {}): Device => ({
+    id: 1,
+    hostId: "local",
+    projectId: null,
+    name: "My Pixel",
+    platform: "android",
+    kind: "physical",
+    avdName: null,
+    serial: "192.168.1.23:37251",
+    status: "active",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    live: null,
+    ...over,
+  });
+
+  const streamingRows: Device[] = [
+    {
+      id: 1,
+      hostId: "local",
+      projectId: null,
+      name: "My Pixel",
+      platform: "android",
+      kind: "emulator",
+      avdName: "pixel_7",
+      serial: null,
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      live: {
+        id: "1",
+        kind: "emulator",
+        avdName: "pixel_7",
+        label: "My Pixel",
+        status: "streaming",
+        serial: "emulator-5554",
+        error: null,
+      },
+    },
+  ];
+
   it("says so when Android devices are turned off on this server", async () => {
     vi.spyOn(api, "getServerInfo").mockResolvedValue({
       ...SERVER_INFO_FIXTURE,
@@ -78,29 +117,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("lists a streaming device with its name, avd name, and status", async () => {
-    backend.devicesDb = [
-      {
-        id: 1,
-        hostId: "local",
-        projectId: null,
-        name: "My Pixel",
-        platform: "android",
-        kind: "emulator",
-        avdName: "pixel_7",
-        serial: null,
-        status: "active",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        live: {
-          id: "1",
-          kind: "emulator",
-          avdName: "pixel_7",
-          label: "My Pixel",
-          status: "streaming",
-          serial: "emulator-5554",
-          error: null,
-        },
-      },
-    ];
+    backend.devicesDb = streamingRows;
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
     const row = await screen.findByTestId("device-row-1");
@@ -147,29 +164,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("deleting a device removes its row from the list AND from the shared store", async () => {
-    backend.devicesDb = [
-      {
-        id: 1,
-        hostId: "local",
-        projectId: null,
-        name: "My Pixel",
-        platform: "android",
-        kind: "emulator",
-        avdName: "pixel_7",
-        serial: null,
-        status: "active",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        live: {
-          id: "1",
-          kind: "emulator",
-          avdName: "pixel_7",
-          label: "My Pixel",
-          status: "streaming",
-          serial: "emulator-5554",
-          error: null,
-        },
-      },
-    ];
+    backend.devicesDb = streamingRows;
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -243,21 +238,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // edit it — so Edit address must not be gated on `status === "active"`,
   // and the edit must persist without implicitly starting the device.
   it("Edit address is offered on a stopped physical row and persists without starting it", async () => {
-    backend.devicesDb = [
-      {
-        id: 1,
-        hostId: "local",
-        projectId: null,
-        name: "My Pixel",
-        platform: "android",
-        kind: "physical",
-        avdName: null,
-        serial: "192.168.1.23:37251",
-        status: "killed",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        live: null,
-      },
-    ];
+    backend.devicesDb = [physicalRow({ status: "killed" })];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -497,21 +478,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // physical device's address must update the SAME shared-store row (same
   // id/name), not delete-and-recreate it.
   it("editing a physical device's address updates the shared store's serial in place, keeping id/name unchanged", async () => {
-    backend.devicesDb = [
-      {
-        id: 1,
-        hostId: "local",
-        projectId: null,
-        name: "My Pixel",
-        platform: "android",
-        kind: "physical",
-        avdName: null,
-        serial: "192.168.1.23:37251",
-        status: "active",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        live: null,
-      },
-    ];
+    backend.devicesDb = [physicalRow()];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -544,21 +511,6 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   // Issue #1380 — mDNS rediscovery of a known phone on a rotated port.
-  const physicalRow = (over: Partial<Device> = {}): Device => ({
-    id: 1,
-    hostId: "local",
-    projectId: null,
-    name: "My Pixel",
-    platform: "android",
-    kind: "physical",
-    avdName: null,
-    serial: "192.168.1.23:37251",
-    status: "active",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    live: null,
-    ...over,
-  });
-
   it("offers an inline reconnect when a known phone is rediscovered on a new port, and PATCHes the row", async () => {
     backend.devicesDb = [physicalRow()];
     backend.discoveredDb = [

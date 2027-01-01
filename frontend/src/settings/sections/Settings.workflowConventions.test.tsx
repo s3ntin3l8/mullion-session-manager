@@ -13,37 +13,75 @@ import { jsonResponse } from "../../test/jsonResponse.js";
 // fetch, not a mocked store, so the real updateSettings()/PATCH wiring is
 // what's under test.
 
+const QUESTIONS = [
+  {
+    id: "branching",
+    question: "Direct commits, or always branch + PR?",
+    options: [
+      { id: "branch-pr", label: "Always branch + PR", fragment: "Always branch and open a PR." },
+      {
+        id: "direct-commit",
+        label: "Direct commits are fine",
+        fragment: "Direct commits are fine.",
+      },
+    ],
+  },
+  {
+    id: "worktrees",
+    question: "Dedicated worktree per branch, or the main checkout?",
+    options: [
+      { id: "worktree", label: "Dedicated worktree per branch", fragment: "Use a worktree." },
+      { id: "main-checkout", label: "Main checkout", fragment: "Use the main checkout." },
+    ],
+  },
+];
+
+let fetchMock: ReturnType<typeof vi.fn>;
+/** The wizard's questions; one, unless a test wants the second. */
+let questions: typeof QUESTIONS;
+/** What `POST …/preview` answers; a test can change it or make it fail. */
+let preview: () => Promise<Response>;
+const answers = (text: string) => () => Promise.resolve(jsonResponse(200, { text }));
+
+beforeEach(() => {
+  questions = QUESTIONS.slice(0, 1);
+  preview = answers("Always branch and open a PR.");
+  fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url === "/api/settings" && method === "PATCH") {
+      return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
+    }
+    if (url === "/api/workflow-conventions/questions" && method === "GET") {
+      return Promise.resolve(jsonResponse(200, { questions }));
+    }
+    if (url === "/api/workflow-conventions/preview" && method === "POST") return preview();
+    if (url === "/api/bundle-sync/status" && method === "GET") {
+      return Promise.resolve(jsonResponse(200, { enabled: true, clis: [] }));
+    }
+    return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const withConventions = (sessions: Partial<typeof DEFAULT_SETTINGS.sessions>) =>
+  useDashboardStore.setState({
+    settings: { ...DEFAULT_SETTINGS, sessions: { ...DEFAULT_SETTINGS.sessions, ...sessions } },
+  });
+
+async function openWizard() {
+  const user = userEvent.setup();
+  render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
+  await user.click(await screen.findByText("Generate with wizard"));
+  return user;
+}
+
 describe("Settings -> Sessions -> Workflow conventions textarea", () => {
-  let fetchMock: ReturnType<typeof vi.fn>;
-
-  beforeEach(() => {
-    fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/settings" && method === "PATCH") {
-        return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
-      }
-      if (url === "/api/bundle-sync/status" && method === "GET") {
-        return Promise.resolve(
-          jsonResponse(200, {
-            enabled: true,
-            bundleHash: "stub-hash",
-            manifestPath: "/home/user/.mullion/sync-manifest.json",
-            clis: [],
-          }),
-        );
-      }
-      return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("renders the current value and updates the store immediately on change", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
@@ -77,62 +115,8 @@ describe("Settings -> Sessions -> Workflow conventions textarea", () => {
 });
 
 describe("Settings -> Sessions -> workflow-conventions wizard", () => {
-  let fetchMock: ReturnType<typeof vi.fn>;
-
-  const QUESTIONS = [
-    {
-      id: "branching",
-      question: "Direct commits, or always branch + PR?",
-      options: [
-        { id: "branch-pr", label: "Always branch + PR", fragment: "Always branch and open a PR." },
-        {
-          id: "direct-commit",
-          label: "Direct commits are fine",
-          fragment: "Direct commits are fine.",
-        },
-      ],
-    },
-  ];
-
-  beforeEach(() => {
-    fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/settings" && method === "PATCH") {
-        return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
-      }
-      if (url === "/api/workflow-conventions/questions" && method === "GET") {
-        return Promise.resolve(jsonResponse(200, { questions: QUESTIONS }));
-      }
-      if (url === "/api/workflow-conventions/preview" && method === "POST") {
-        return Promise.resolve(jsonResponse(200, { text: "Always branch and open a PR." }));
-      }
-      if (url === "/api/bundle-sync/status" && method === "GET") {
-        return Promise.resolve(
-          jsonResponse(200, {
-            enabled: true,
-            bundleHash: "stub-hash",
-            manifestPath: "/home/user/.mullion/sync-manifest.json",
-            clis: [],
-          }),
-        );
-      }
-      return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
-    });
-    vi.stubGlobal("fetch", fetchMock);
-
-    useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("opens the wizard, walks through a question, previews, and applies the result to the textarea", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    const user = await openWizard();
 
     expect(await screen.findByText("Direct commits, or always branch + PR?")).toBeInTheDocument();
 
@@ -156,10 +140,7 @@ describe("Settings -> Sessions -> workflow-conventions wizard", () => {
   });
 
   it("cancelling the wizard (Escape) leaves the textarea untouched", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    await openWizard();
     await screen.findByText("Direct commits, or always branch + PR?");
 
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Generate workflow conventions" }), {
@@ -176,39 +157,12 @@ describe("Settings -> Sessions -> workflow-conventions wizard", () => {
   // leave `previewText` at null with nothing rendering `previewError` at
   // all, so clicking "Preview" after a failure silently did nothing.
   it("shows an error (not a silent no-op) when the preview request fails, and Retry recovers", async () => {
-    let previewCalls = 0;
-    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/settings" && method === "PATCH") {
-        return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
-      }
-      if (url === "/api/workflow-conventions/questions" && method === "GET") {
-        return Promise.resolve(jsonResponse(200, { questions: QUESTIONS }));
-      }
-      if (url === "/api/workflow-conventions/preview" && method === "POST") {
-        previewCalls += 1;
-        return previewCalls === 1
-          ? Promise.resolve(jsonResponse(500, { message: "boom" }))
-          : Promise.resolve(jsonResponse(200, { text: "Always branch and open a PR." }));
-      }
-      if (url === "/api/bundle-sync/status" && method === "GET") {
-        return Promise.resolve(
-          jsonResponse(200, {
-            enabled: true,
-            bundleHash: "stub-hash",
-            manifestPath: "/home/user/.mullion/sync-manifest.json",
-            clis: [],
-          }),
-        );
-      }
-      return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
-    });
+    preview = () => {
+      preview = answers("Always branch and open a PR.");
+      return Promise.resolve(jsonResponse(500, { message: "boom" }));
+    };
 
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    const user = await openWizard();
     await screen.findByText("Direct commits, or always branch + PR?");
     await user.click(screen.getByText("Always branch + PR"));
     await user.click(screen.getByText("Preview"));
@@ -231,85 +185,11 @@ describe("Settings -> Sessions -> workflow-conventions wizard", () => {
 // discarding hand-edits made to the text since. These tests cover the
 // pre-fill/review-step/hand-edit-warning behavior added to fix that.
 describe("Settings -> Sessions -> workflow-conventions wizard (pre-fill and review, issue #1203)", () => {
-  let fetchMock: ReturnType<typeof vi.fn>;
-
-  const QUESTIONS = [
-    {
-      id: "branching",
-      question: "Direct commits, or always branch + PR?",
-      options: [
-        { id: "branch-pr", label: "Always branch + PR", fragment: "Always branch and open a PR." },
-        {
-          id: "direct-commit",
-          label: "Direct commits are fine",
-          fragment: "Direct commits are fine.",
-        },
-      ],
-    },
-    {
-      id: "worktrees",
-      question: "Dedicated worktree per branch, or the main checkout?",
-      options: [
-        {
-          id: "worktree",
-          label: "Dedicated worktree per branch",
-          fragment: "Work in a dedicated worktree per branch.",
-        },
-        {
-          id: "main-checkout",
-          label: "Main checkout",
-          fragment: "Work directly in the main checkout.",
-        },
-      ],
-    },
-  ];
-
-  function stubFetch(opts: { previewText?: string; settingsOverride?: typeof DEFAULT_SETTINGS }) {
-    fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/settings" && method === "PATCH") {
-        return Promise.resolve(jsonResponse(200, opts.settingsOverride ?? DEFAULT_SETTINGS));
-      }
-      if (url === "/api/workflow-conventions/questions" && method === "GET") {
-        return Promise.resolve(jsonResponse(200, { questions: QUESTIONS }));
-      }
-      if (url === "/api/workflow-conventions/preview" && method === "POST") {
-        return Promise.resolve(
-          jsonResponse(200, {
-            text:
-              opts.previewText ??
-              "Always branch and open a PR.\n\nWork in a dedicated worktree per branch.",
-          }),
-        );
-      }
-      if (url === "/api/bundle-sync/status" && method === "GET") {
-        return Promise.resolve(
-          jsonResponse(200, {
-            enabled: true,
-            bundleHash: "stub-hash",
-            manifestPath: "/home/user/.mullion/sync-manifest.json",
-            clis: [],
-          }),
-        );
-      }
-      return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
-    });
-    vi.stubGlobal("fetch", fetchMock);
-  }
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
+  beforeEach(() => {
+    questions = QUESTIONS;
   });
-
   it("opens on the question flow, not the review step, when the wizard has never been run (every answer is the default '')", async () => {
-    stubFetch({});
-    useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
-
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    await openWizard();
 
     expect(await screen.findByText("Direct commits, or always branch + PR?")).toBeInTheDocument();
     expect(
@@ -323,35 +203,21 @@ describe("Settings -> Sessions -> workflow-conventions wizard (pre-fill and revi
   // disabled there specifically — the review-entered flow's own Back-to-
   // review behavior (tested separately below) must keep working.
   it("disables Back on the first question when the wizard has never been run — there is no review step to fall back to", async () => {
-    stubFetch({});
-    useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
-
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    await openWizard();
     await screen.findByText("Direct commits, or always branch + PR?");
 
     expect(screen.getByText("Back")).toBeDisabled();
   });
 
   it("opens on the review step, pre-filled, when the wizard has been run before", async () => {
-    const settingsWithAnswers = {
-      ...DEFAULT_SETTINGS,
-      sessions: {
-        ...DEFAULT_SETTINGS.sessions,
-        workflowConventionsText:
-          "Always branch and open a PR.\n\nWork in a dedicated worktree per branch.",
-        workflowConventionAnswers: { branching: "branch-pr", worktrees: "worktree" },
-      },
-    };
-    stubFetch({});
-    useDashboardStore.setState({ settings: settingsWithAnswers, settingsLoaded: true });
+    preview = answers("Always branch and open a PR.\n\nWork in a dedicated worktree per branch.");
+    withConventions({
+      workflowConventionsText:
+        "Always branch and open a PR.\n\nWork in a dedicated worktree per branch.",
+      workflowConventionAnswers: { branching: "branch-pr", worktrees: "worktree" },
+    });
 
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    await openWizard();
 
     // Review step, not the question flow.
     expect(
@@ -365,22 +231,13 @@ describe("Settings -> Sessions -> workflow-conventions wizard (pre-fill and revi
   });
 
   it("clicking a review row jumps straight to that question, with the prior answer still selected", async () => {
-    const settingsWithAnswers = {
-      ...DEFAULT_SETTINGS,
-      sessions: {
-        ...DEFAULT_SETTINGS.sessions,
-        workflowConventionsText:
-          "Always branch and open a PR.\n\nWork in a dedicated worktree per branch.",
-        workflowConventionAnswers: { branching: "branch-pr", worktrees: "worktree" },
-      },
-    };
-    stubFetch({});
-    useDashboardStore.setState({ settings: settingsWithAnswers, settingsLoaded: true });
+    withConventions({
+      workflowConventionsText:
+        "Always branch and open a PR.\n\nWork in a dedicated worktree per branch.",
+      workflowConventionAnswers: { branching: "branch-pr", worktrees: "worktree" },
+    });
 
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    const user = await openWizard();
     await screen.findByText("Your last answers. Click one to change it, or regenerate as-is.");
 
     // The review row's own answer LABEL, not the question text — clicking
@@ -395,21 +252,13 @@ describe("Settings -> Sessions -> workflow-conventions wizard (pre-fill and revi
   });
 
   it("regenerating from the review step (no changes) reaches the same preview/apply flow", async () => {
-    const settingsWithAnswers = {
-      ...DEFAULT_SETTINGS,
-      sessions: {
-        ...DEFAULT_SETTINGS.sessions,
-        workflowConventionsText: "stale text nobody wrote through the wizard",
-        workflowConventionAnswers: { branching: "branch-pr" },
-      },
-    };
-    stubFetch({ previewText: "Always branch and open a PR." });
-    useDashboardStore.setState({ settings: settingsWithAnswers, settingsLoaded: true });
+    withConventions({
+      workflowConventionsText: "stale text nobody wrote through the wizard",
+      workflowConventionAnswers: { branching: "branch-pr" },
+    });
+    preview = answers("Always branch and open a PR.");
 
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    const user = await openWizard();
     await screen.findByText("Your last answers. Click one to change it, or regenerate as-is.");
 
     await user.click(screen.getByText("Regenerate"));
@@ -432,36 +281,22 @@ describe("Settings -> Sessions -> workflow-conventions wizard (pre-fill and revi
   });
 
   it("shows the hand-edit warning when the stored text no longer matches what the stored answers would produce", async () => {
-    const settingsWithHandEdit = {
-      ...DEFAULT_SETTINGS,
-      sessions: {
-        ...DEFAULT_SETTINGS.sessions,
-        workflowConventionsText: "I edited this by hand after the wizard ran.",
-        workflowConventionAnswers: { branching: "branch-pr" },
-      },
-    };
+    withConventions({
+      workflowConventionsText: "I edited this by hand after the wizard ran.",
+      workflowConventionAnswers: { branching: "branch-pr" },
+    });
     // The wizard's own preview endpoint returns what `branching: branch-pr`
     // ACTUALLY produces — deliberately different from the hand-edited text
     // above, which is the whole point of this test.
-    stubFetch({ previewText: "Always branch and open a PR." });
-    useDashboardStore.setState({ settings: settingsWithHandEdit, settingsLoaded: true });
+    preview = answers("Always branch and open a PR.");
 
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    await openWizard();
 
     expect(await screen.findByText(/edited by hand since the wizard last ran/)).toBeInTheDocument();
   });
 
   it("does not warn when every stored answer is still the default '' (never run), even though the check runs the same code path", async () => {
-    stubFetch({});
-    useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
-
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
-
-    await user.click(await screen.findByText("Generate with wizard"));
+    await openWizard();
     await screen.findByText("Direct commits, or always branch + PR?");
 
     expect(screen.queryByText(/edited by hand/)).not.toBeInTheDocument();
@@ -471,41 +306,10 @@ describe("Settings -> Sessions -> workflow-conventions wizard (pre-fill and revi
 // Issue #1979 — text saved before the server kept a snapshot of the wizard's
 // output is never auto-refreshed, so the section says so and offers a re-apply.
 describe("Settings -> Context & tools -> conventions with no wizard snapshot", () => {
-  let fetchMock: ReturnType<typeof vi.fn>;
-  let previewText: string;
-
-  const withConventions = (sessions: Partial<typeof DEFAULT_SETTINGS.sessions>) =>
-    useDashboardStore.setState({
-      settings: { ...DEFAULT_SETTINGS, sessions: { ...DEFAULT_SETTINGS.sessions, ...sessions } },
-      settingsLoaded: true,
-    });
-
-  beforeEach(() => {
-    previewText = "Always branch and open a PR. Work in `.wt/<branch>`.";
-    fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = init?.method ?? "GET";
-      if (url === "/api/settings" && method === "PATCH") {
-        return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
-      }
-      if (url === "/api/workflow-conventions/preview" && method === "POST") {
-        return Promise.resolve(jsonResponse(200, { text: previewText }));
-      }
-      if (url === "/api/bundle-sync/status" && method === "GET") {
-        return Promise.resolve(
-          jsonResponse(200, { enabled: true, bundleHash: "h", manifestPath: "/m", clis: [] }),
-        );
-      }
-      return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
-    });
-    vi.stubGlobal("fetch", fetchMock);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
+  const previewText = "Always branch and open a PR. Work in `.wt/<branch>`.";
 
   it("shows the notice and re-applies the generated text with its answers in one PATCH", async () => {
+    preview = answers(previewText);
     const user = userEvent.setup();
     withConventions({
       workflowConventionsText: "Always branch and open a PR.",
@@ -538,6 +342,7 @@ describe("Settings -> Context & tools -> conventions with no wizard snapshot", (
   });
 
   it("stays hidden when a snapshot exists, the text already matches, or there are no answers", async () => {
+    preview = answers(previewText);
     withConventions({
       workflowConventionsText: "old text",
       workflowConventionAnswers: { branching: "branch-pr" },
@@ -605,20 +410,14 @@ describe("Settings -> Context & tools -> conventions with no wizard snapshot", (
     expect(screen.queryByText(/differs from what your saved wizard answers/)).toBeNull();
     second.unmount();
 
-    previewText = "New rules from a newer wizard.";
+    preview = answers("New rules from a newer wizard.");
     render(<Settings onClose={vi.fn()} initialSection="agent-context" />);
     expect(await screen.findByText(/differs from what your saved wizard answers/)).toBeVisible();
     localStorage.clear();
   });
 
   it("stays hidden when the preview request fails", async () => {
-    fetchMock.mockImplementation((input: RequestInfo | URL) =>
-      String(input) === "/api/workflow-conventions/preview"
-        ? Promise.reject(new Error("offline"))
-        : Promise.resolve(
-            jsonResponse(200, { enabled: true, bundleHash: "h", manifestPath: "/m", clis: [] }),
-          ),
-    );
+    preview = () => Promise.reject(new Error("offline"));
     withConventions({
       workflowConventionsText: "x",
       workflowConventionAnswers: { branching: "branch-pr" },

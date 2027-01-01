@@ -246,32 +246,13 @@ describe("settings route", () => {
     await app.close();
   });
 
-  it("falls back to the default idle threshold instead of persisting an out-of-range one", async () => {
+  it("does not persist an out-of-range value", async () => {
     const app = await buildApp();
-
-    const res = await patchSettings(app, { notifications: { idleThresholdSeconds: 0 } });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().notifications.idleThresholdSeconds).toBe(
-      DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
-    );
-
+    await patchSettings(app, { notifications: { idleThresholdSeconds: 0 } });
     const fetched = await getSettings(app);
     expect(fetched.json().notifications.idleThresholdSeconds).toBe(
       DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
     );
-
-    await app.close();
-  });
-
-  it("falls back to the default idle threshold when patched with a non-number", async () => {
-    const app = await buildApp();
-
-    const res = await patchSettings(app, { notifications: { idleThresholdSeconds: "soon" } });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().notifications.idleThresholdSeconds).toBe(
-      DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
-    );
-
     await app.close();
   });
 

@@ -36,6 +36,25 @@ const DISCONNECTED: GitHubIntegration = {
   reviewerApp: { ...NOT_CONFIGURED_APP },
 };
 
+const CONNECTED: Partial<GitHubIntegration> = {
+  connected: true,
+  tokenType: "pat",
+  login: "octocat",
+  scopes: ["repo"],
+  connectedAt: "2026-01-01T00:00:00.000Z",
+};
+
+function app(appId: string, over: Partial<GitHubIntegration["githubApp"]> = {}) {
+  return {
+    configured: true,
+    appId,
+    installationCount: 1,
+    keyFingerprint: `fingerprint-${appId}`,
+    keyRotatedAt: "2026-01-01T00:00:00.000Z",
+    ...over,
+  } as GitHubIntegration["githubApp"];
+}
+
 // The sections are offered only once the settings are loaded (#4424).
 beforeEach(() => useDashboardStore.setState({ settingsLoaded: true }));
 
@@ -65,19 +84,7 @@ describe("Settings -> Integrations", () => {
         if (token === "hanging-token") {
           return new Promise<Response>(() => {});
         }
-        integration = {
-          connected: true,
-          tokenType: "pat",
-          login: "octocat",
-          scopes: ["repo"],
-          connectedAt: "2026-01-01T00:00:00.000Z",
-          deviceFlowAvailable: false,
-          webhookEnabled: false,
-          webhookBaseUrl: "",
-          webhookRegisteredCount: 0,
-          githubApp: { ...NOT_CONFIGURED_APP },
-          reviewerApp: { ...NOT_CONFIGURED_APP },
-        };
+        integration = { ...DISCONNECTED, ...CONNECTED };
         return Promise.resolve(jsonResponse(200, integration));
       }
       if (url === "/api/integrations/github" && method === "DELETE") {
@@ -112,13 +119,7 @@ describe("Settings -> Integrations", () => {
         const keyFingerprint = `fingerprint-for-${appId}`;
         integration = {
           ...integration,
-          githubApp: {
-            configured: true,
-            appId,
-            installationCount: 2,
-            keyFingerprint,
-            keyRotatedAt: "2026-01-01T00:00:00.000Z",
-          },
+          githubApp: app(appId, { installationCount: 2, keyFingerprint }),
         };
         // #514 — no longer an empty 204: the route now verifies the
         // credential against GitHub first and reports the result.
@@ -144,13 +145,7 @@ describe("Settings -> Integrations", () => {
         const keyFingerprint = `fingerprint-for-${appId}`;
         integration = {
           ...integration,
-          reviewerApp: {
-            configured: true,
-            appId,
-            installationCount: 1,
-            keyFingerprint,
-            keyRotatedAt: "2026-01-01T00:00:00.000Z",
-          },
+          reviewerApp: app(appId, { keyFingerprint }),
         };
         return Promise.resolve(
           jsonResponse(200, { verified: true, appSlug: "test-reviewer-app", keyFingerprint }),
@@ -211,19 +206,7 @@ describe("Settings -> Integrations", () => {
   });
 
   it("disconnects an already-connected account", async () => {
-    integration = {
-      connected: true,
-      tokenType: "pat",
-      login: "octocat",
-      scopes: ["repo"],
-      connectedAt: "2026-01-01T00:00:00.000Z",
-      deviceFlowAvailable: false,
-      webhookEnabled: false,
-      webhookBaseUrl: "",
-      webhookRegisteredCount: 0,
-      githubApp: { ...NOT_CONFIGURED_APP },
-      reviewerApp: { ...NOT_CONFIGURED_APP },
-    };
+    integration = { ...DISCONNECTED, ...CONNECTED };
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="github" />);
 
@@ -301,11 +284,7 @@ describe("Settings -> Integrations", () => {
       integration = {
         ...integration,
         githubApp: {
-          configured: true,
-          appId: "555",
-          installationCount: 1,
-          keyFingerprint: "abcdefabcdefabcdef",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
+          ...app("555"),
           checksMarker: {
             state: "permission-not-granted",
             owner: "acme",
@@ -326,11 +305,7 @@ describe("Settings -> Integrations", () => {
       integration = {
         ...integration,
         githubApp: {
-          configured: true,
-          appId: "555",
-          installationCount: 1,
-          keyFingerprint: "abcdefabcdefabcdef",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
+          ...app("555"),
           mintOutcomes: [
             {
               scope: "dispatch",
@@ -378,13 +353,7 @@ describe("Settings -> Integrations", () => {
     it("shows no permissions list when every scope minted fine", async () => {
       integration = {
         ...integration,
-        githubApp: {
-          configured: true,
-          appId: "555",
-          installationCount: 1,
-          keyFingerprint: "abcdefabcdefabcdef",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        githubApp: app("555"),
       };
       render(<Settings onClose={vi.fn()} initialSection="github" />);
       await within(section()).findByText("App #555");
@@ -403,13 +372,7 @@ describe("Settings -> Integrations", () => {
     it("clears an already-configured App", async () => {
       integration = {
         ...DISCONNECTED,
-        githubApp: {
-          configured: true,
-          appId: "111",
-          installationCount: 1,
-          keyFingerprint: "fingerprint-111",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        githubApp: app("111"),
       };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="github" />);
@@ -430,13 +393,11 @@ describe("Settings -> Integrations", () => {
     it("shows an unavailable installation count without failing", async () => {
       integration = {
         ...DISCONNECTED,
-        githubApp: {
-          configured: true,
-          appId: "222",
+        githubApp: app("222", {
           installationCount: null,
           keyFingerprint: null,
           keyRotatedAt: null,
-        },
+        }),
       };
       render(<Settings onClose={vi.fn()} initialSection="github" />);
 
@@ -450,13 +411,7 @@ describe("Settings -> Integrations", () => {
     it("reaches the form via 'Rotate key' while already configured, and shows the fingerprint after rotating", async () => {
       integration = {
         ...DISCONNECTED,
-        githubApp: {
-          configured: true,
-          appId: "111",
-          installationCount: 1,
-          keyFingerprint: "old-fingerprint",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        githubApp: app("111"),
       };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="github" />);
@@ -487,13 +442,7 @@ describe("Settings -> Integrations", () => {
     it("cancels a rotation without calling the API", async () => {
       integration = {
         ...DISCONNECTED,
-        githubApp: {
-          configured: true,
-          appId: "111",
-          installationCount: 1,
-          keyFingerprint: "old-fingerprint",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        githubApp: app("111"),
       };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="github" />);
@@ -517,13 +466,7 @@ describe("Settings -> Integrations", () => {
     it("clearing while the rotate form is open closes it too, not just clearing the App", async () => {
       integration = {
         ...DISCONNECTED,
-        githubApp: {
-          configured: true,
-          appId: "111",
-          installationCount: 1,
-          keyFingerprint: "old-fingerprint",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        githubApp: app("111"),
       };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="github" />);
@@ -577,20 +520,8 @@ describe("Settings -> Integrations", () => {
     it("clears an already-configured reviewer App independently of the primary App", async () => {
       integration = {
         ...DISCONNECTED,
-        githubApp: {
-          configured: true,
-          appId: "111",
-          installationCount: 1,
-          keyFingerprint: "fingerprint-111",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
-        reviewerApp: {
-          configured: true,
-          appId: "222",
-          installationCount: 1,
-          keyFingerprint: "fingerprint-222",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        githubApp: app("111"),
+        reviewerApp: app("222"),
       };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="github" />);
@@ -616,13 +547,7 @@ describe("Settings -> Integrations", () => {
     it("surfaces the backend's rejection of reusing the primary App's id", async () => {
       integration = {
         ...DISCONNECTED,
-        githubApp: {
-          configured: true,
-          appId: "111",
-          installationCount: 1,
-          keyFingerprint: "fingerprint-111",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        githubApp: app("111"),
       };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="github" />);
@@ -649,26 +574,15 @@ describe("Settings -> Integrations", () => {
   // had to re-enter by hand.
   describe("irreversible actions are confirmed (audit findings 16 and 17)", () => {
     it("does not disconnect on a single click", async () => {
-      integration = {
-        connected: true,
-        tokenType: "pat",
-        login: "octocat",
-        scopes: ["repo"],
-        connectedAt: "2026-01-01T00:00:00.000Z",
-        deviceFlowAvailable: false,
-        webhookEnabled: false,
-        webhookBaseUrl: "",
-        webhookRegisteredCount: 0,
-        githubApp: { ...NOT_CONFIGURED_APP },
-        reviewerApp: { ...NOT_CONFIGURED_APP },
-      };
+      integration = { ...DISCONNECTED, ...CONNECTED };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="github" />);
       expect(await screen.findByText("octocat")).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: /^Disconnect/ }));
 
-      // The credential is still there.
+      // Armed only: the credential is still there.
+      expect(screen.getByRole("button", { name: /^Disconnect/ })).toHaveClass("armed");
       expect(screen.getByText("octocat")).toBeInTheDocument();
       expect(fetchMock).not.toHaveBeenCalledWith(
         "/api/integrations/github",
@@ -679,13 +593,7 @@ describe("Settings -> Integrations", () => {
     it("does not clear the GitHub App on a single click", async () => {
       integration = {
         ...DISCONNECTED,
-        githubApp: {
-          configured: true,
-          appId: "12345",
-          installationCount: 1,
-          keyFingerprint: "abc123",
-          keyRotatedAt: "2026-01-01T00:00:00.000Z",
-        },
+        githubApp: app("12345"),
       };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="github" />);
@@ -703,30 +611,6 @@ describe("Settings -> Integrations", () => {
         "/api/integrations/github/app",
         expect.objectContaining({ method: "DELETE" }),
       );
-    });
-
-    it("arms the disconnect button, showing that a second click is needed", async () => {
-      integration = {
-        connected: true,
-        tokenType: "pat",
-        login: "octocat",
-        scopes: ["repo"],
-        connectedAt: "2026-01-01T00:00:00.000Z",
-        deviceFlowAvailable: false,
-        webhookEnabled: false,
-        webhookBaseUrl: "",
-        webhookRegisteredCount: 0,
-        githubApp: { ...NOT_CONFIGURED_APP },
-        reviewerApp: { ...NOT_CONFIGURED_APP },
-      };
-      const user = userEvent.setup();
-      render(<Settings onClose={vi.fn()} initialSection="github" />);
-      await screen.findByText("octocat");
-
-      const button = screen.getByRole("button", { name: /^Disconnect/ });
-      expect(button).not.toHaveClass("armed");
-      await user.click(button);
-      expect(screen.getByRole("button", { name: /^Disconnect/ })).toHaveClass("armed");
     });
   });
 

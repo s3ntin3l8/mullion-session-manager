@@ -39,6 +39,29 @@ const IOS_SIMS_MAC: IosSimulator[] = [
   },
 ];
 
+const deviceHost = (
+  hostId: string,
+  name: string,
+  platforms: DeviceHostEntry["platforms"],
+  deviceKinds: DeviceHostEntry["deviceKinds"] = ["emulator"],
+): DeviceHostEntry => ({ hostId, name, status: "ok", deviceKinds, platforms });
+
+const iosDevice = (id: number, over: Partial<Device> = {}): Device => ({
+  id,
+  hostId: "local",
+  projectId: null,
+  name: null,
+  platform: "ios",
+  kind: "emulator",
+  avdName: null,
+  serial: null,
+  udid: "SIM-UDID-1",
+  status: "active",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  live: null,
+  ...over,
+});
+
 describe("Settings -> Devices iOS Simulator", () => {
   let devicesDb: Device[];
   let deviceHostsDb: DeviceHostEntry[];
@@ -167,15 +190,7 @@ describe("Settings -> Devices iOS Simulator", () => {
   });
 
   it("shows no iOS section when no host reports ios", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator", "physical"],
-        platforms: ["android"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("local", "Primary", ["android"], ["emulator", "physical"])];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
     await user.click(await screen.findByText("Create an emulator"));
@@ -187,27 +202,9 @@ describe("Settings -> Devices iOS Simulator", () => {
 
   it("offers iOS Simulator when an ios host exists, filters the host picker, and disables active simulators", async () => {
     deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator", "physical"],
-        platforms: ["android", "ios"],
-      },
-      {
-        hostId: "h-linux",
-        name: "Linux box",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["android"],
-      },
-      {
-        hostId: "h-mac",
-        name: "Mac mini",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["android", "ios"],
-      },
+      deviceHost("local", "Primary", ["android", "ios"], ["emulator", "physical"]),
+      deviceHost("h-linux", "Linux box", ["android"]),
+      deviceHost("h-mac", "Mac mini", ["android", "ios"]),
       {
         hostId: "h-down",
         name: "Down box",
@@ -220,22 +217,7 @@ describe("Settings -> Devices iOS Simulator", () => {
       local: IOS_SIMS_LOCAL,
       "h-mac": IOS_SIMS_MAC,
     };
-    devicesDb = [
-      {
-        id: 10,
-        hostId: "local",
-        projectId: null,
-        name: null,
-        platform: "ios",
-        kind: "emulator",
-        avdName: null,
-        serial: null,
-        udid: "SIM-UDID-1",
-        status: "active",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        live: null,
-      },
-    ];
+    devicesDb = [iosDevice(10)];
 
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
@@ -267,20 +249,8 @@ describe("Settings -> Devices iOS Simulator", () => {
 
   it("submits { platform: 'ios', udid } on primary (hostId omitted) and includes hostId for remote host", async () => {
     deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["android", "ios"],
-      },
-      {
-        hostId: "h-mac",
-        name: "Mac mini",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["android", "ios"],
-      },
+      deviceHost("local", "Primary", ["android", "ios"]),
+      deviceHost("h-mac", "Mac mini", ["android", "ios"]),
     ];
     simulatorsByHostDb = {
       local: IOS_SIMS_LOCAL,
@@ -317,15 +287,7 @@ describe("Settings -> Devices iOS Simulator", () => {
 
   // #3516: the Name placeholder is the name an empty field falls back to.
   it("shows the selected simulator's name as the Name placeholder and creates with it when left empty", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["ios"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("local", "Primary", ["ios"])];
     // Both booted, so the picker lists both without "show all".
     simulatorsByHostDb = { local: IOS_SIMS_LOCAL.map((sim) => ({ ...sim, state: "Booted" })) };
     const user = userEvent.setup();
@@ -348,15 +310,7 @@ describe("Settings -> Devices iOS Simulator", () => {
   });
 
   it("shows no Name placeholder when no simulator can be selected", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["ios"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("local", "Primary", ["ios"])];
     simulatorsByHostDb = { local: [] };
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
@@ -366,32 +320,9 @@ describe("Settings -> Devices iOS Simulator", () => {
   });
 
   it("shows no Name placeholder when every simulator is already added", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["ios"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("local", "Primary", ["ios"])];
     simulatorsByHostDb = { local: [IOS_SIMS_LOCAL[1]] };
-    devicesDb = [
-      {
-        id: 1,
-        hostId: "local",
-        projectId: null,
-        name: null,
-        platform: "ios",
-        kind: "emulator",
-        avdName: null,
-        serial: null,
-        udid: "SIM-UDID-2",
-        status: "active",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        live: null,
-      },
-    ];
+    devicesDb = [iosDevice(1, { udid: "SIM-UDID-2" })];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
     await user.click(await screen.findByText("Add a simulator"));
@@ -401,15 +332,7 @@ describe("Settings -> Devices iOS Simulator", () => {
   });
 
   it("shows the selected AVD's name as the Android Name placeholder", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["android"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("local", "Primary", ["android"])];
     avdsList = ["pixel_7", "pixel_9_pro"];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
@@ -423,15 +346,7 @@ describe("Settings -> Devices iOS Simulator", () => {
   });
 
   it("shows server 409 conflict message verbatim on submit", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["android", "ios"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("local", "Primary", ["android", "ios"])];
     simulatorsByHostDb = { local: IOS_SIMS_LOCAL };
     createError = {
       status: 409,
@@ -450,15 +365,7 @@ describe("Settings -> Devices iOS Simulator", () => {
   });
 
   it("shows an error message when /api/simulators fails for an unreachable host", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "h-mac",
-        name: "Mac mini",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["ios"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("h-mac", "Mac mini", ["ios"])];
     simulatorsErrorByHost = {
       "h-mac": { status: 503, message: "Host h-mac is unreachable while listing iOS simulators" },
     };
@@ -476,22 +383,7 @@ describe("Settings -> Devices iOS Simulator", () => {
 
   it("shows simulator name and runtime on iOS device rows instead of AVD/serial fields", async () => {
     simulatorsByHostDb = { local: IOS_SIMS_LOCAL };
-    devicesDb = [
-      {
-        id: 11,
-        hostId: "local",
-        projectId: null,
-        name: null,
-        platform: "ios",
-        kind: "emulator",
-        avdName: null,
-        serial: null,
-        udid: "SIM-UDID-1",
-        status: "active",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        live: null,
-      },
-    ];
+    devicesDb = [iosDevice(11)];
 
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
     const row = await screen.findByTestId("device-row-11");
@@ -499,15 +391,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     expect(within(row).getByText("iPhone 16 Pro")).toBeVisible();
   });
   it("creates a new simulator from the catalog, preselects it and registers it", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["android", "ios"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("local", "Primary", ["android", "ios"])];
     simulatorsByHostDb = { local: IOS_SIMS_LOCAL };
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
@@ -562,15 +446,7 @@ describe("Settings -> Devices iOS Simulator", () => {
   });
 
   it("shows the server's message when creating a simulator fails", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "h-mac",
-        name: "Mac mini",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["ios"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("h-mac", "Mac mini", ["ios"])];
     simulatorsByHostDb = { "h-mac": IOS_SIMS_MAC };
     simulatorCreateError = { status: 502, message: "Invalid runtime" };
     const user = userEvent.setup();
@@ -588,15 +464,7 @@ describe("Settings -> Devices iOS Simulator", () => {
   });
 
   it("explains a host that offers no device types", async () => {
-    deviceHostsDb = [
-      {
-        hostId: "local",
-        name: "Primary",
-        status: "ok",
-        deviceKinds: ["emulator"],
-        platforms: ["android", "ios"],
-      },
-    ];
+    deviceHostsDb = [deviceHost("local", "Primary", ["android", "ios"])];
     simulatorsByHostDb = { local: IOS_SIMS_LOCAL };
     emptyDeviceTypes = true;
     const user = userEvent.setup();
@@ -627,15 +495,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     it("picks up a platform a host starts reporting after the page opened", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        deviceHostsDb = [
-          {
-            hostId: "local",
-            name: "Primary",
-            status: "ok",
-            deviceKinds: ["emulator"],
-            platforms: ["android"],
-          },
-        ];
+        deviceHostsDb = [deviceHost("local", "Primary", ["android"])];
         render(<Settings onClose={vi.fn()} initialSection="devices" />);
         await screen.findByRole("region", { name: "Android" });
         expect(screen.queryByRole("region", { name: "iOS Simulator" })).toBeNull();
@@ -652,15 +512,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     it("keeps the iOS section, and an open add form, when a later host read fails or the Mac goes quiet", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       try {
-        deviceHostsDb = [
-          {
-            hostId: "local",
-            name: "Primary",
-            status: "ok",
-            deviceKinds: ["emulator"],
-            platforms: ["android", "ios"],
-          },
-        ];
+        deviceHostsDb = [deviceHost("local", "Primary", ["android", "ios"])];
         simulatorsByHostDb = { local: IOS_SIMS_LOCAL };
         const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
         render(<Settings onClose={vi.fn()} initialSection="devices" />);
@@ -696,15 +548,7 @@ describe("Settings -> Devices iOS Simulator", () => {
         expect(screen.queryByRole("region", { name: "iOS Simulator" })).toBeNull();
 
         hostsFail = false;
-        deviceHostsDb = [
-          {
-            hostId: "local",
-            name: "Primary",
-            status: "ok",
-            deviceKinds: ["emulator"],
-            platforms: ["android", "ios"],
-          },
-        ];
+        deviceHostsDb = [deviceHost("local", "Primary", ["android", "ios"])];
         await vi.advanceTimersByTimeAsync(HOSTS_REFRESH_TICKS * DEVICES_POLL_MS + 500);
         expect(await screen.findByRole("region", { name: "iOS Simulator" })).toBeInTheDocument();
       } finally {
@@ -713,15 +557,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     });
 
     it("shows the device-load error once, even with both sections on screen", async () => {
-      deviceHostsDb = [
-        {
-          hostId: "local",
-          name: "Primary",
-          status: "ok",
-          deviceKinds: ["emulator"],
-          platforms: ["android", "ios"],
-        },
-      ];
+      deviceHostsDb = [deviceHost("local", "Primary", ["android", "ios"])];
       devicesFail = true;
       render(<Settings onClose={vi.fn()} initialSection="devices" />);
       await screen.findByRole("region", { name: "iOS Simulator" });
@@ -729,15 +565,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     });
 
     it("offers no way to add a simulator when no host can run one, but keeps the rows", async () => {
-      deviceHostsDb = [
-        {
-          hostId: "local",
-          name: "Primary",
-          status: "ok",
-          deviceKinds: ["emulator"],
-          platforms: ["android"],
-        },
-      ];
+      deviceHostsDb = [deviceHost("local", "Primary", ["android"])];
       devicesDb = [dev({ id: 2, platform: "ios", udid: "SIM-UDID-2" })];
       render(<Settings onClose={vi.fn()} initialSection="devices" />);
       const ios = await screen.findByRole("region", { name: "iOS Simulator" });
@@ -747,15 +575,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     });
 
     it("keeps Create disabled, with the reason, when the default simulator name is not valid", async () => {
-      deviceHostsDb = [
-        {
-          hostId: "local",
-          name: "Primary",
-          status: "ok",
-          deviceKinds: ["emulator"],
-          platforms: ["android", "ios"],
-        },
-      ];
+      deviceHostsDb = [deviceHost("local", "Primary", ["android", "ios"])];
       simulatorsByHostDb = { local: IOS_SIMS_LOCAL };
       longDeviceTypeName = true;
       const user = userEvent.setup();
@@ -773,13 +593,7 @@ describe("Settings -> Devices iOS Simulator", () => {
 
     it("keeps each platform's devices, controls and SDK images in its own section", async () => {
       deviceHostsDb = [
-        {
-          hostId: "local",
-          name: "Primary",
-          status: "ok",
-          deviceKinds: ["emulator", "physical"],
-          platforms: ["android", "ios"],
-        },
+        deviceHost("local", "Primary", ["android", "ios"], ["emulator", "physical"]),
       ];
       simulatorsByHostDb = { local: IOS_SIMS_LOCAL };
       devicesDb = [
@@ -804,15 +618,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     });
 
     it("shows no Android section or SDK images on a host that only runs simulators", async () => {
-      deviceHostsDb = [
-        {
-          hostId: "local",
-          name: "Primary",
-          status: "ok",
-          deviceKinds: [],
-          platforms: ["ios"],
-        },
-      ];
+      deviceHostsDb = [deviceHost("local", "Primary", ["ios"], [])];
       simulatorsByHostDb = { local: IOS_SIMS_LOCAL };
       render(<Settings onClose={vi.fn()} initialSection="devices" />);
       expect(await screen.findByRole("region", { name: "iOS Simulator" })).toBeInTheDocument();
@@ -821,15 +627,7 @@ describe("Settings -> Devices iOS Simulator", () => {
     });
 
     it("says so when no simulator has been added yet", async () => {
-      deviceHostsDb = [
-        {
-          hostId: "local",
-          name: "Primary",
-          status: "ok",
-          deviceKinds: ["emulator"],
-          platforms: ["android", "ios"],
-        },
-      ];
+      deviceHostsDb = [deviceHost("local", "Primary", ["android", "ios"])];
       render(<Settings onClose={vi.fn()} initialSection="devices" />);
       const ios = await screen.findByRole("region", { name: "iOS Simulator" });
       expect(await within(ios).findByText(/No simulators added yet/)).toBeInTheDocument();

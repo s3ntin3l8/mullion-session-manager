@@ -121,6 +121,12 @@ describe("Settings -> Hosts", () => {
         if (body.role) host.role = body.role;
         return jsonResponse(200, host);
       },
+      "POST /api/hosts/:id/unbind": ({ params }) => {
+        const host = hostsDb.find((h) => h.id === params.id);
+        if (host?.channel)
+          host.channel = { ...host.channel, bound: false, status: "not connected" };
+        return jsonResponse(200, { ok: true });
+      },
       "POST /api/hosts/:id/ping": () => jsonResponse(200, { online: false }),
       "GET /api/hosts/:id/config": ({ params }) =>
         jsonResponse(200, {
@@ -162,17 +168,19 @@ describe("Settings -> Hosts", () => {
     vi.unstubAllGlobals();
   });
 
+  const capacity = (sampledAt: number) => ({
+    platform: "linux" as const,
+    logicalCores: 12,
+    loadAverage1m: 1.234,
+    memory: { totalBytes: 32 * 1024 ** 3, freeBytes: 8.2 * 1024 ** 3 },
+    sessions: { tracked: 2, alive: 1 },
+    sampledAt: new Date(sampledAt).toISOString(),
+  });
+
   // Issue #1726 / roadmap 8.12 — the capacity line: how busy each host is.
   it("shows how busy a host is — its platform, cores, load and free memory", async () => {
     hostsDb[0].platform = "linux";
-    hostsDb[0].capacity = {
-      platform: "linux",
-      logicalCores: 12,
-      loadAverage1m: 1.234,
-      memory: { totalBytes: 32 * 1024 ** 3, freeBytes: 8.2 * 1024 ** 3 },
-      sessions: { tracked: 2, alive: 1 },
-      sampledAt: new Date().toISOString(),
-    };
+    hostsDb[0].capacity = capacity(Date.now());
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
     const row = await screen.findByTestId("host-page-remote-1");
@@ -194,19 +202,34 @@ describe("Settings -> Hosts", () => {
 
   it("keeps the numbers but marks them as old when the reading aged out", async () => {
     hostsDb[0].health = "offline";
-    hostsDb[0].capacity = {
-      platform: "linux",
-      logicalCores: 12,
-      loadAverage1m: 1.234,
-      memory: { totalBytes: 32 * 1024 ** 3, freeBytes: 8.2 * 1024 ** 3 },
-      sessions: { tracked: 2, alive: 1 },
-      sampledAt: new Date(Date.now() - 5 * 60_000).toISOString(),
-    };
+    hostsDb[0].capacity = capacity(Date.now() - 5 * 60_000);
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
     const row = await screen.findByTestId("host-page-remote-1");
     expect(within(row).getByText(/load 1\.23/)).toBeInTheDocument();
     expect(within(row).getByText(/reading from 5 min ago/)).toBeInTheDocument();
+  });
+
+  it("warns about a channel that is bound but not connected, and unbinds it", async () => {
+    const warning = "bound to the outbound channel, not connected";
+    hostsDb[0].channel = {
+      bound: true,
+      connectedAt: null,
+      ready: false,
+      carriedOperations: [],
+      status: warning,
+    };
+    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+
+    const row = await screen.findByTestId("host-page-remote-1");
+    expect(await within(row).findByText(warning)).toBeInTheDocument();
+    await userEvent.click(within(row).getByRole("button", { name: "Unbind channel" }));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/hosts/remote-1/unbind",
+      expect.objectContaining({ method: "POST" }),
+    );
+    await waitFor(() => expect(within(row).queryByText(warning)).not.toBeInTheDocument());
   });
 
   // Issue #1725 / roadmap 8.11 — the drain switch. Parking is a flag, not
@@ -428,14 +451,7 @@ describe("Settings -> Hosts", () => {
   // Issue #647 / roadmap 7.8.
   describe("agent updates", () => {
     it("shows the version skew and lets the user trigger an update, reflecting the in-flight phase", async () => {
-      updateInfoDb["remote-1"] = {
-        hostVersion: "0.2.18",
-        primaryVersion: "0.2.20",
-        upToDate: false,
-        updatable: true,
-        unavailableReason: null,
-        status: { phase: "idle" },
-      };
+      updateInfoDb["remote-1"] = behind();
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
@@ -456,14 +472,8 @@ describe("Settings -> Hosts", () => {
     });
 
     it("shows 'update unavailable' with no button when the primary's own release has no asset yet", async () => {
-      updateInfoDb["remote-1"] = {
-        hostVersion: "0.2.18",
-        primaryVersion: "0.2.20",
-        upToDate: false,
-        updatable: false,
-        unavailableReason: "The primary's own release has no downloadable asset yet.",
-        status: { phase: "idle" },
-      };
+      const unavailableReason = "The primary's own release has no downloadable asset yet.";
+      updateInfoDb["remote-1"] = { ...behind(), updatable: false, unavailableReason };
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
       const row = await screen.findByTestId("host-page-remote-1");

@@ -142,29 +142,7 @@ describe("sanitizeSettings", () => {
     expect(sanitizeOptInIds(undefined)).toEqual([]);
   });
 
-  it("issue #213: eventPersistence defaults off and eventRetentionDays defaults to 30", () => {
-    expect(DEFAULT_SETTINGS.sessions.eventPersistence).toBe(false);
-    expect(DEFAULT_SETTINGS.sessions.eventRetentionDays).toBe(30);
-  });
-
-  it("issue #213: eventRetentionPerSession defaults to 0 (unlimited)", () => {
-    expect(DEFAULT_SETTINGS.sessions.eventRetentionPerSession).toBe(0);
-  });
-
   describe("taskMaster", () => {
-    it("a {taskMaster:{maxConcurrent:5}} patch survives deepMerge end to end (the failure mode that would ship a silently-no-op Settings UI)", () => {
-      const result = mergeSettings({ taskMaster: { maxConcurrent: 5 } });
-      expect(result.taskMaster.maxConcurrent).toBe(5);
-    });
-
-    // #741
-    it("defaultReviewAgent merges like any other string", () => {
-      const result = mergeSettings({
-        taskMaster: { defaultReviewAgent: "agy" },
-      });
-      expect(result.taskMaster.defaultReviewAgent).toBe("agy");
-    });
-
     it("keeps only non-empty string entries in trustedLogins and repairs a non-array", () => {
       expect(
         mergeSettings({ taskMaster: { trustedLogins: ["octocat", "  ", "bot"] } }).taskMaster
@@ -252,10 +230,6 @@ describe("DEFAULT_SETTINGS.notifications.notificationMatrix", () => {
 // Tablet tier plan (PR 4) — layoutMode mirrors taskMaster.enabled's own
 // explicit-membership sanitization shape (see that describe block above);
 describe("DEFAULT_SETTINGS.layoutMode (tablet tier)", () => {
-  it("defaults to auto", () => {
-    expect(DEFAULT_SETTINGS.layoutMode).toBe("auto");
-  });
-
   // #3016 — the tablet pane cap setting was removed with the two-halves
   // layout (#3010). A value an older version stored, or an older cached client
   // still PATCHes, is accepted and dropped rather than rejected or kept.

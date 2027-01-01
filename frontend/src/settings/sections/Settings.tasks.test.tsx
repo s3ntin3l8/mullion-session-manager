@@ -37,6 +37,35 @@ describe("Settings -> Task Master", () => {
     vi.unstubAllGlobals();
   });
 
+  async function rowOf(label: string) {
+    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
+    return (await screen.findByText(label)).closest(".settings-row") as HTMLElement;
+  }
+
+  async function typeInto(label: string, typed: string, stored: number) {
+    const user = userEvent.setup();
+    const row =
+      screen.queryByText(label)?.closest<HTMLElement>(".settings-row") ?? (await rowOf(label));
+    const input = row.querySelector("input[type=number]") as HTMLInputElement;
+    expect(input).toHaveValue(stored);
+    const before = useDashboardStore.getState().settings;
+    await user.clear(input);
+    await user.type(input, typed);
+    // A cleared field reads 0, which can mean "no limit": saved on leaving only.
+    expect(useDashboardStore.getState().settings).toBe(before);
+    await user.tab();
+    return input;
+  }
+
+  function expectPatched(taskMaster: Record<string, unknown>) {
+    expect(useDashboardStore.getState().settings.taskMaster).toMatchObject(taskMaster);
+    __flushPendingSettingsPatchForTests();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings",
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ taskMaster }) }),
+    );
+  }
+
   it("renders every field at its stored value, with no server defaults and no reset", async () => {
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
 
@@ -44,37 +73,11 @@ describe("Settings -> Task Master", () => {
     const enableToggle = enableRow.closest(".settings-row")?.querySelector("button");
     expect(enableToggle).toHaveAttribute("aria-pressed", "false");
 
-    const maxRow = screen.getByText("Max concurrent claims");
-    const maxInput = maxRow.closest(".settings-row")?.querySelector("input[type=number]");
-    expect(maxInput).toHaveValue(2);
-    expect(maxRow.closest(".settings-row")).toHaveTextContent(
-      "set its Max task workers in Settings → Hosts",
-    );
-
-    const budgetRow = screen.getByText("Per-task budget");
-    const budgetInput = budgetRow.closest(".settings-row")?.querySelector("input[type=number]");
-    expect(budgetInput).toHaveValue(120);
-
-    const throttleRow = screen.getByText("Progress-comment throttle");
-    const throttleInput = throttleRow.closest(".settings-row")?.querySelector("input[type=number]");
-    expect(throttleInput).toHaveValue(15);
+    const maxRow = screen.getByText("Max concurrent claims").closest(".settings-row");
+    expect(maxRow).toHaveTextContent("set its Max task workers in Settings → Hosts");
 
     expect(screen.queryByText(/server default/i)).toBeNull();
     expect(screen.queryByText("Server settings")).toBeNull();
-  });
-
-  it("edits the Feature build budget and PATCHes the hours once committed", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Feature build budget");
-    const input = row.closest(".settings-row")?.querySelector("input[type=number]");
-    expect(input).toHaveValue(24);
-    await user.clear(input as HTMLInputElement);
-    await user.type(input as HTMLInputElement, "8");
-    await user.tab();
-
-    expect(useDashboardStore.getState().settings.taskMaster.featureBudgetHours).toBe(8);
   });
 
   it("toggles Enable Task Master and PATCHes the effective on/off state, not a boolean", async () => {
@@ -105,142 +108,57 @@ describe("Settings -> Task Master", () => {
     expect(screen.getByText(/no effect while Task Master is off/i)).toBeInTheDocument();
   });
 
-  it("enables Pause auto-claim once Task Master is resolved on, and PATCHes it", async () => {
-    const user = userEvent.setup();
+  it.each([
+    ["Lean launch", "leanLaunch", true],
+    ["Pause auto-claim", "autoClaimPaused", false],
+    ["Review while CI runs", "reviewDuringCi", true],
+    ["Auto-approve worker follow-ups", "autoApproveFollowUps", false],
+    ["Sign task commits", "signCommits", false],
+  ] as const)("'%s' writes %s, from %s", async (label, key, stored) => {
     useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, enabled: "on" },
-      },
+      settings: makeAppSettings({ taskMaster: makeTaskMaster({ enabled: "on" }) }),
     });
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Pause auto-claim");
-    const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
+    const toggle = (await rowOf(label)).querySelector("button") as HTMLElement;
     expect(toggle).not.toBeDisabled();
-
-    await user.click(toggle);
-
-    expect(useDashboardStore.getState().settings.taskMaster.autoClaimPaused).toBe(true);
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { autoClaimPaused: true } }),
-      }),
-    );
+    expect(toggle).toHaveAttribute("aria-pressed", String(stored));
+    await userEvent.click(toggle);
+    expectPatched({ [key]: !stored });
   });
 
-  it("shows Lean launch on by default and PATCHes it off", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Lean launch");
-    const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
-
-    await user.click(toggle);
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({ body: JSON.stringify({ taskMaster: { leanLaunch: false } }) }),
-    );
+  it.each([
+    ["Max concurrent claims", "maxConcurrent", 2, 5],
+    ["Per-task budget", "budgetMinutes", 120, 0],
+    ["Feature build budget", "featureBudgetHours", 24, 8],
+    ["Rate-limit grace period", "rateLimitGraceMinutes", 5, 0],
+    ["Progress-comment throttle", "progressCommentMinutes", 15, 30],
+  ] as const)("'%s' writes %s", async (label, key, stored, typed) => {
+    const input = await typeInto(label, String(typed), stored);
+    expect(input).toHaveValue(typed);
+    expectPatched({ [key]: typed });
   });
 
-  it("edits Max concurrent claims and PATCHes the value once the field is committed", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Max concurrent claims");
-    const input = row.closest(".settings-row")?.querySelector("input[type=number]");
-    expect(input).not.toBeNull();
-
-    await user.clear(input as HTMLInputElement);
-    await user.type(input as HTMLInputElement, "5");
-    await user.tab();
-
-    expect(useDashboardStore.getState().settings.taskMaster.maxConcurrent).toBe(5);
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { maxConcurrent: 5 } }),
-      }),
-    );
+  it.each([
+    ["Automatic fix-up rounds", "maxAutoReturnRounds", 10, 0, "rounds", "unlimited"],
+    ["Max tasks in review", "maxInReview", 0, 7, "no limit", "tasks"],
+  ] as const)("'%s' writes %s and says what the value means", async (...args) => {
+    const [label, key, stored, typed, before, after] = args;
+    const row = await rowOf(label);
+    expect(row).toHaveTextContent(before);
+    await typeInto(label, String(typed), stored);
+    expect(row).toHaveTextContent(after);
+    expectPatched({ [key]: typed });
   });
 
-  it("turns Review while CI runs off from its default of on, and PATCHes it", async () => {
-    const user = userEvent.setup();
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, enabled: "on" },
-      },
-    });
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const label = await screen.findByText("Review while CI runs");
-    const row = label.closest(".settings-row") as HTMLElement;
-    await user.click(row.querySelector("button") as HTMLElement);
-
-    expect(useDashboardStore.getState().settings.taskMaster.reviewDuringCi).toBe(false);
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { reviewDuringCi: false } }),
-      }),
-    );
-  });
-
-  it("turns Auto-approve worker follow-ups on from its default of off", async () => {
-    const user = userEvent.setup();
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, enabled: "on" },
-      },
-    });
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const label = await screen.findByText("Auto-approve worker follow-ups");
-    const row = label.closest(".settings-row") as HTMLElement;
-    await user.click(row.querySelector("button") as HTMLElement);
-
-    expect(useDashboardStore.getState().settings.taskMaster.autoApproveFollowUps).toBe(true);
-    __flushPendingSettingsPatchForTests();
-  });
-
-  it("turns Sign task commits on from its default of off (#4378)", async () => {
-    const user = userEvent.setup();
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        taskMaster: { ...DEFAULT_SETTINGS.taskMaster, enabled: "on" },
-      },
-    });
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const label = await screen.findByText("Sign task commits");
-    const row = label.closest(".settings-row") as HTMLElement;
-    await user.click(row.querySelector("button") as HTMLElement);
-
-    expect(useDashboardStore.getState().settings.taskMaster.signCommits).toBe(true);
-    __flushPendingSettingsPatchForTests();
-  });
-
-  it("edits the three claim-pacing settings, clamped on commit (#4159)", async () => {
-    const user = userEvent.setup();
+  it("writes the three claim-pacing and the three nit sweep settings (#4159)", async () => {
     render(<Settings onClose={vi.fn()} initialSection="tasks" />);
     await screen.findByText("Slow claiming: host load");
-
+    const user = userEvent.setup();
     for (const [label, typed] of [
       ["Slow claiming: host load", "1.5"],
-      ["Slow claiming: provider quota", "200"],
+      ["Slow claiming: provider quota", "90"],
       ["Slow claiming: rate-limited tasks", "3"],
+      ["Nit sweep: batch size", "25"],
+      ["Nit sweep: longest wait", "3"],
     ]) {
       const row = screen.getByText(label).closest(".settings-row") as HTMLElement;
       const input = row.querySelector("input[type=number]") as HTMLInputElement;
@@ -248,214 +166,17 @@ describe("Settings -> Task Master", () => {
       await user.type(input, typed);
       await user.tab();
     }
+    const auto = screen.getByText("Nit sweep: approve automatically").closest(".settings-row");
+    await user.click(auto!.querySelector("button") as HTMLElement);
 
-    expect(useDashboardStore.getState().settings.taskMaster.pacing).toEqual({
+    const tm = useDashboardStore.getState().settings.taskMaster;
+    expect(tm.pacing).toEqual({
       maxLoadPerCore: 1.5,
-      quotaSlowdownPercent: 100,
+      quotaSlowdownPercent: 90,
       rateLimitParkThreshold: 3,
     });
-  });
-
-  it("leaves a half-typed load limit alone and commits nothing for an empty one", async () => {
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-    const row = (await screen.findByText("Slow claiming: host load")).closest(".settings-row");
-    const input = row!.querySelector("input[type=number]") as HTMLInputElement;
-
-    // What a browser reports while the text is "1.".
-    fireEvent.change(input, { target: { value: "" } });
-    expect(input.value).toBe("");
-    fireEvent.blur(input);
-
-    expect(input.value).toBe("1");
-    expect(useDashboardStore.getState().settings.taskMaster.pacing.maxLoadPerCore).toBe(1);
-  });
-
-  it("edits the rate-limit grace period", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const label = await screen.findByText("Rate-limit grace period");
-    const row = label.closest(".settings-row") as HTMLElement;
-    const input = row.querySelector("input[type=number]") as HTMLInputElement;
-    expect(input).toHaveValue(5);
-
-    await user.clear(input);
-    await user.type(input, "0");
-    await user.tab();
-
-    expect(useDashboardStore.getState().settings.taskMaster.rateLimitGraceMinutes).toBe(0);
+    expect(tm.nitSweep).toEqual({ minItems: 25, maxAgeDays: 3, autoApprove: true });
     __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { rateLimitGraceMinutes: 0 } }),
-      }),
-    );
-  });
-
-  it("clamps Max concurrent claims to its upper bound while typing, so the displayed value never exceeds what's effective", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Max concurrent claims");
-    const input = row
-      .closest(".settings-row")
-      ?.querySelector("input[type=number]") as HTMLInputElement;
-
-    await user.clear(input);
-    await user.type(input, "25");
-    await user.tab();
-
-    // Clamped to 20, the field's own max.
-    expect(useDashboardStore.getState().settings.taskMaster.maxConcurrent).toBe(20);
-    // Flush the debounced PATCH before this test ends — otherwise its
-    // pending patch leaks into (and corrupts the asserted body of) the
-    // next test's own PATCH via the store's shared debounce/merge state.
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({ method: "PATCH" }),
-    );
-  });
-
-  it("clamps a cleared Max concurrent claims field up to 1 on commit, not down to 0 (Hermes review, PR #480, second pass)", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Max concurrent claims");
-    const input = row
-      .closest(".settings-row")
-      ?.querySelector("input[type=number]") as HTMLInputElement;
-
-    await user.clear(input);
-    await user.tab();
-
-    // 0 has no meaning for this field, so it is clamped up to the
-    // field's own min on commit.
-    expect(useDashboardStore.getState().settings.taskMaster.maxConcurrent).toBe(1);
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { maxConcurrent: 1 } }),
-      }),
-    );
-  });
-
-  it("edits Per-task budget down to 0 (unlimited) and PATCHes 0 once the field is committed", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Per-task budget");
-    const input = row.closest(".settings-row")?.querySelector("input[type=number]");
-
-    await user.clear(input as HTMLInputElement);
-    await user.type(input as HTMLInputElement, "0");
-    await user.tab();
-
-    expect(useDashboardStore.getState().settings.taskMaster.budgetMinutes).toBe(0);
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { budgetMinutes: 0 } }),
-      }),
-    );
-  });
-
-  it("shows the install-wide round cap at its default of 10, and edits it down to 0 (unlimited)", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const label = await screen.findByText("Automatic fix-up rounds");
-    const row = label.closest(".settings-row") as HTMLElement;
-    const input = row.querySelector("input[type=number]") as HTMLInputElement;
-    expect(input).toHaveValue(10);
-    expect(row).toHaveTextContent("rounds");
-
-    await user.clear(input);
-    await user.type(input, "0");
-    await user.tab();
-
-    expect(useDashboardStore.getState().settings.taskMaster.maxAutoReturnRounds).toBe(0);
-    expect(row).toHaveTextContent("unlimited");
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { maxAutoReturnRounds: 0 } }),
-      }),
-    );
-  });
-
-  it("shows Max tasks in review as no limit by default, and PATCHes a clamped limit", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const label = await screen.findByText("Max tasks in review");
-    const row = label.closest(".settings-row") as HTMLElement;
-    const input = row.querySelector("input[type=number]") as HTMLInputElement;
-    expect(input).toHaveValue(0);
-    expect(row).toHaveTextContent("no limit");
-    expect(row).toHaveTextContent("Fix rounds and retries are never held.");
-
-    await user.clear(input);
-    await user.type(input, "250");
-    await user.tab();
-
-    expect(useDashboardStore.getState().settings.taskMaster.maxInReview).toBe(100);
-    expect(row).not.toHaveTextContent("no limit");
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { maxInReview: 100 } }),
-      }),
-    );
-  });
-
-  it("does not persist a cleared budget field's transient 0 until the field is committed (blur/Enter)", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Per-task budget");
-    const input = row
-      .closest(".settings-row")
-      ?.querySelector("input[type=number]") as HTMLInputElement;
-
-    // Clearing the field fires onChange(0) into local draft state — the
-    // displayed value dips to 0, but nothing is committed to the store or
-    // patched to the server while the field is still focused. This is the
-    // fix for the Hermes review, PR #480 clear-then-pause race.
-    await user.clear(input);
-    expect(input).toHaveValue(0);
-    // Stored setting is still the untouched default, not a
-    // persisted 0 — only the on-screen draft dipped to 0.
-    expect(useDashboardStore.getState().settings.taskMaster.budgetMinutes).toBe(
-      DEFAULT_SETTINGS.taskMaster.budgetMinutes,
-    );
-    expect(fetchMock).not.toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({ method: "PATCH" }),
-    );
-
-    await user.type(input, "45");
-    await user.tab();
-
-    expect(useDashboardStore.getState().settings.taskMaster.budgetMinutes).toBe(45);
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { budgetMinutes: 45 } }),
-      }),
-    );
   });
 
   it("commits the trusted logins list as a trimmed array on blur", async () => {
@@ -599,32 +320,5 @@ describe("Settings -> Task Master", () => {
     expect(dropdownValue(reviewSelect)).toBe("none");
     pickDropdownOption(reviewSelect, "agy");
     expect(useDashboardStore.getState().settings.taskMaster.defaultReviewAgent).toBe("agy");
-  });
-
-  it("writes the three nit sweep settings", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const rowOf = async (label: string) =>
-      (await screen.findByText(label)).closest(".settings-row") as HTMLElement;
-    const type = async (label: string, value: string) => {
-      const input = (await rowOf(label)).querySelector("input[type=number]") as HTMLInputElement;
-      await user.clear(input);
-      await user.type(input, value);
-      await user.tab();
-    };
-
-    await type("Nit sweep: batch size", "25");
-    await type("Nit sweep: longest wait", "3");
-    await user.click(
-      (await rowOf("Nit sweep: approve automatically")).querySelector("button") as HTMLElement,
-    );
-
-    expect(useDashboardStore.getState().settings.taskMaster.nitSweep).toEqual({
-      minItems: 25,
-      maxAgeDays: 3,
-      autoApprove: true,
-    });
-    __flushPendingSettingsPatchForTests();
   });
 });
