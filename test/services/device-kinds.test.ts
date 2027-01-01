@@ -195,7 +195,7 @@ describe("androidUnavailableReason", () => {
 describe("localDeviceSupport", () => {
   it("sends the Android and iOS reasons together when the panel is off", async () => {
     const support = await localDeviceSupport(
-      fakeApp({ devicePanelEnabled: false, deviceKinds: [], bootDeviceDiscoveryEnabled: false }),
+      fakeApp({ devicePanelEnabled: false, deviceKinds: [] }),
     );
     expect(support.unavailable).toEqual({
       ios: PANEL_OFF,
@@ -205,9 +205,7 @@ describe("localDeviceSupport", () => {
   });
 
   it("adds the emulator reason beside a working iOS", async () => {
-    const support = await localDeviceSupport(
-      fakeApp({ bootDeviceDiscoveryEnabled: false }, { DEVICE_EMULATOR_PATH: "" }),
-    );
+    const support = await localDeviceSupport(fakeApp({}, { DEVICE_EMULATOR_PATH: "" }));
     expect(support.platforms).toEqual(["android", "ios"]);
     expect(support.unavailable).toEqual({
       androidEmulator: ANDROID_EMULATOR_NOT_CONFIGURED_REASON,
@@ -215,7 +213,7 @@ describe("localDeviceSupport", () => {
   });
 
   it("omits unavailable when nothing is missing", async () => {
-    const support = await localDeviceSupport(fakeApp({ bootDeviceDiscoveryEnabled: false }));
+    const support = await localDeviceSupport(fakeApp({}));
     expect(support).not.toHaveProperty("unavailable");
   });
 });

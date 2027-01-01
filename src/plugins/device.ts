@@ -14,10 +14,7 @@ import { createPhysicalIosEngine } from "../services/ios-device.js";
 import { devices } from "../db/schema.js";
 import type { DeviceKind } from "../services/device-drivers/types.js";
 import { resolveSessionsDirs } from "./pty.js";
-import {
-  resolveDeviceDiscoveryEnabled,
-  resolveDeviceEmulatorLaunch,
-} from "../services/runtime-config.js";
+import { resolveDeviceEmulatorLaunch } from "../services/runtime-config.js";
 import { DEFAULT_SETTINGS, getStoredSettings } from "../services/settings.js";
 import {
   androidSdkNotFoundReason,
@@ -173,7 +170,7 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
     videoBitRate: app.config.DEVICE_VIDEO_BIT_RATE,
     emulatorGpu: app.config.DEVICE_EMULATOR_GPU,
     // Settings → Devices can override the env default. Read here, on every
-    // spawn, rather than once at boot: a window/GPU change should apply the
+    // spawn, rather than once at boot: a GPU change should apply the
     // next time an emulator starts. DeviceManager still never touches app.db
     // itself — this callback is the same seam as onPortAssigned.
     resolveEmulatorLaunch: () =>
@@ -224,23 +221,16 @@ export const devicePlugin = fp(async (app: FastifyInstance) => {
 
   // Companion to the manager: the mDNS scanner that surfaces nearby
   // Android phones in wireless-debugging mode (issue #1378). Gated on
-  // DEVICE_ENABLED AND DEVICE_DISCOVERY_ENABLED — a deployment that never
+  // DEVICE_ENABLED — a deployment that never
   // enabled the device panel (the default) gets neither the manager nor
   // the scanner, so no multicast socket binds and no 5353 queries are
   // emitted on a Mullion install that has no business listening for them.
-  // `DEVICE_DISCOVERY_ENABLED` is the boot-time default; a Settings override
-  // is read here (after dbPlugin) and applies after a restart.
-  const discoveryEnabled = resolveDeviceDiscoveryEnabled(
-    app.db ? getStoredSettings(app.db) : DEFAULT_SETTINGS,
-    app,
-  );
-  app.decorate("bootDeviceDiscoveryEnabled", discoveryEnabled);
   const discovery = new DeviceDiscoveryService({
     // Gated on the platform too: the mDNS scanner finds PHYSICAL phones, so it
     // runs wherever the panel does at all (macOS included, #1854); a platform
     // whose panel is off must not bind a multicast socket or emit 5353
     // queries. An iOS-only host (no adb, #3436) cannot add or pair a phone either.
-    enabled: app.config.DEVICE_ENABLED && discoveryEnabled && panelSupported && androidConfigured,
+    enabled: app.config.DEVICE_ENABLED && panelSupported && androidConfigured,
   });
   discovery.start();
   app.decorate("deviceDiscovery", discovery);
@@ -255,8 +245,6 @@ declare module "fastify" {
   interface FastifyInstance {
     device: DeviceManager;
     deviceDiscovery: DeviceDiscoveryService;
-    /** Discovery flag this process booted with (env default or Settings override). */
-    bootDeviceDiscoveryEnabled: boolean;
     /**
      * Whether the device panel is USABLE here — the operator's DEVICE_ENABLED
      * flag AND the platform's ability to run ANY device kind (issues #1720 and

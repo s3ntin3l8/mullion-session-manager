@@ -5,8 +5,6 @@ import type { Page, Frame } from "playwright";
 import { createHash } from "node:crypto";
 import type { BrowserTarget } from "./browser-manager.js";
 import { beginBrowserAttach, recordBindingOrRelease } from "./session-browsers.js";
-import { resolveBrowserFramerate } from "./runtime-config.js";
-import { getStoredSettings } from "./settings.js";
 import { isSafeNavigationUrl } from "./url-guard.js";
 
 export const BACKPRESSURE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
@@ -402,9 +400,13 @@ export interface AttachBrowserParams {
   target: BrowserTarget;
 }
 
+/** Frames per second of the browser pane's stream. Mutable only so a test can
+ * speed the frame loop up. */
+export const browserStream = { framerate: 10 };
+
 /** Attaches a browser WS socket to the target's browser: launches (or reuses)
  * the pooled Chromium instance, streams diffed JPEG frames at
- * BROWSER_FRAMERATE, and proxies input/navigation. Exported for tests. */
+ * browserStream.framerate, and proxies input/navigation. Exported for tests. */
 export async function attachSocketToBrowser(
   app: FastifyInstance,
   socket: WebSocket,
@@ -490,18 +492,13 @@ export async function attachSocketToBrowser(
     if (socket.readyState === socket.OPEN) socket.send(frame);
   }
 
-  // Agent hosts have no settings DB (see app.ts's agent branch) and stream
-  // at their own env default.
-  const framerate = app.hasDecorator("db")
-    ? resolveBrowserFramerate(getStoredSettings(app.db), app)
-    : Math.max(1, app.config.BROWSER_FRAMERATE);
   const frameTimer = setInterval(
     () => {
       captureAndSend().catch((err) => {
         app.log.warn({ err, sessionId, projectId }, "browser frame capture failed");
       });
     },
-    Math.round(1000 / framerate),
+    Math.round(1000 / browserStream.framerate),
   );
 
   const onNavigated = (frame: Frame) => {

@@ -279,7 +279,7 @@ chose it.
   auto-approved permission asks are answered and no longer listed at all.
 - **A decision can leave without an answer**, which § Where the code
   resists, 2 asked to pin: the stale-latch sweep (#320) clears a blocked latch
-  older than `staleErrorSeconds` (30 minutes by default, Settings) when the
+  older than 30 minutes (`STALE_ERROR_MS`) when the
   agent has made no output since, and the row leaves with it, as the session's
   own status degrades. That is the backstop for an ask whose resolving hook
   never fires, so the bell follows it rather than keeping a row the session no

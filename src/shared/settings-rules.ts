@@ -37,10 +37,6 @@ export const SETTING_RULES = {
   "notifications.idleThresholdSeconds": { min: 5, max: 120 },
   "diskCleanup.turboMaxAgeDays": { min: 0, max: 365, floor: true },
   "diskCleanup.worktreeArtifactIdleDays": { min: 1, max: 365 },
-  // Feeds setInterval, so 0 or a negative must never get through.
-  "sessions.reconcileIntervalSeconds": { min: 5, max: 3600 },
-  "sessions.staleErrorSeconds": { min: 30, max: 86400 },
-  "sessions.staleBusySeconds": { min: 30, max: 86400 },
   "sessions.gitAutoFetchIntervalSeconds": { min: 0, max: 3600 },
   // 0 keeps events for ever; both feed a SQL DELETE.
   "sessions.eventRetentionDays": { min: 0, max: 3650 },
@@ -49,18 +45,8 @@ export const SETTING_RULES = {
   // A security backstop with no "0 disables" reading.
   "sessions.maxChildSessionsPerParent": { min: 1, max: 50 },
   "sessions.fanOutQuotaWarnPercent": { min: 0, max: 100 },
-  // The floors keep a small value from hammering the GitHub API.
-  "github.pollActiveSeconds": { min: 5, max: 3600, clamp: true },
-  "github.pollQuietSeconds": { min: 5, max: 3600, clamp: true },
-  "github.pollQuietWebhookSeconds": { min: 5, max: 3600, clamp: true },
-  "github.pollStaleThresholdSeconds": { min: 30, max: 86400, clamp: true },
   "hosts.staleAfterDays": { min: 0, max: 36500, integer: true },
-  "hosts.heartbeatSeconds": { min: 0, max: 3600, clamp: true },
   "browser.enabled": ON_OFF,
-  "browser.framerate": { min: 1, max: 30, clamp: true },
-  "browser.maxInstances": { min: 1, max: 32, clamp: true },
-  "devices.discoveryEnabled": ON_OFF,
-  "devices.emulatorHeadless": ON_OFF,
   "server.logLevel": { values: ["inherit", ...LOG_LEVELS] },
   "taskMaster.pacing.maxLoadPerCore": { min: 0.1, max: 100 },
   "taskMaster.pacing.quotaSlowdownPercent": { min: 1, max: 100 },

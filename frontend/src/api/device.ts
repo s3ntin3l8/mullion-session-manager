@@ -49,7 +49,7 @@ export const devicesApi = {
     request<Device>("/api/devices", { method: "POST", body: JSON.stringify(body) }),
 
   // Issue #1378's mDNS snapshot of nearby phones in Wireless debugging mode.
-  // Always a list — empty (never an error) when DEVICE_DISCOVERY_ENABLED is
+  // Always a list — empty (never an error) when the device panel is
   // off or nothing is in range.
   // `hostId` (omitted = the primary) lists an agent host's phones instead; that
   // can answer 503 (unreachable) or 400 (unknown host / agent too old), which

@@ -29,11 +29,7 @@ import { DeviceCreateForm } from "./DeviceCreateForm.js";
 import { SdkSystemImages } from "./SdkSystemImages.js";
 import { findReconnectSuggestions } from "./deviceReconnect.js";
 import { emulatorsOn, useServerInfo } from "../useServerInfo.js";
-import {
-  DeviceDiscoverySetting,
-  EmulatorGpuSetting,
-  EmulatorWindowSetting,
-} from "../RuntimeSettings.js";
+import { EmulatorGpuSetting } from "../RuntimeSettings.js";
 
 // Settings -> Devices (issue #1326) — the full-lifecycle management surface
 // (create / edit address / start / stop / delete; pairing hands over to the
@@ -246,8 +242,6 @@ export function DevicesSection({
   const discoveryOn = Boolean(serverInfo?.features.devices && serverInfo.features.deviceDiscovery);
   // Emulators are hidden only when the server positively lists its kinds and
   // "emulator" is not among them (emulatorsOn, shared with the sidebar's ＋).
-  const deviceKinds = serverInfo?.features.deviceKinds;
-  const noAndroidKind = deviceKinds?.length === 0;
   const emulatorOn = emulatorsOn(serverInfo);
   const hasPhysical = devices.some(
     (d) => d.platform !== "ios" && d.kind === "physical" && d.status === "active",
@@ -593,11 +587,6 @@ export function DevicesSection({
           Android devices are turned off on this server. The server administrator can enable them.
         </div>
       )}
-      {/* An iOS-only host (no Android kind, #3436) has no discovery socket, so
-          the row would be inert. An older server omits deviceKinds: keep it. */}
-      {serverInfo && (serverInfo.features.deviceDiscovery || !noAndroidKind) && (
-        <DeviceDiscoverySetting />
-      )}
       {!loaded && <div className="settings-readonly-value">Loading…</div>}
       {loaded && loadError && devices.length === 0 && (
         <ErrorText style={{ marginTop: 10 }}>Couldn't load devices.</ErrorText>
@@ -609,7 +598,6 @@ export function DevicesSection({
             title="Android"
             desc="Emulators and phones whose screens you can open in a panel."
           />
-          {emulatorOn && <EmulatorWindowSetting />}
           {emulatorOn && <EmulatorGpuSetting />}
           {renderList("android", androidDevices)}
           <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>

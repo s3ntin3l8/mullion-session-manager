@@ -124,7 +124,7 @@ export interface RateLimitResetRead {
  * signal, does not hide an earlier stated reset. `reset` is null when there is
  * none, or it is already past.
  * Read from `session_events`, so it outlives the session's in-memory error
- * state (which `staleErrorSeconds` clears) — the auto-rebase hold depends on
+ * state (which `STALE_ERROR_MS` clears) — the auto-rebase hold depends on
  * that (task-auto-rebase.ts).
  */
 export function readRateLimitReset(

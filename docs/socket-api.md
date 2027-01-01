@@ -487,7 +487,7 @@ prompt is queued), `"off"` (the `autoResumeAfterRateLimit` setting is off) or
 setting is on but nothing is queued (no stated reset, a task session, a child
 on another host): resume the child yourself. `rate_limited` is shown while the
 error latch is live; check `rateLimitResetAt` with `list_child_sessions`. Once
-the latch is cleared (`staleErrorSeconds`, 30 min) the status reads `finished`
+the latch is cleared (after 30 min) the status reads `finished`
 or `idle`, without these fields.
 `afterSeq` is the stale-latch guard: a match only counts once the session has
 emitted an event with `seq` different from `afterSeq`, i.e. a newer one — pass
@@ -1239,7 +1239,7 @@ connectAddress?, name?}` (use `device.discovered` first to look up an
 - **`device.discovered`** — `body: {}`, or `{hostId}` for an agent host's snapshot (400 unknown/outdated host, 503 unreachable; `device.pair` / `device.pair-and-connect` take the same optional `hostId`). Returns the current mDNS snapshot of
   nearby phones in Wireless-debugging mode (`{id, name, host, pairingAddress?,
 connectAddress?, device?, model?, product?, discoveredAt}[]`). Empty array
-  when `DEVICE_DISCOVERY_ENABLED=false` or nothing is in range.
+  when the device panel is off or nothing is in range.
 
 **Why `device.*` is reachable at session scope at all**, unlike most
 control-socket ops: the device panel exists so an agent can screenshot, tap,

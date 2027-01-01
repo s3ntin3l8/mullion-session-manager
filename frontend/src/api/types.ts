@@ -1437,16 +1437,7 @@ export interface ServerInfo {
   // Env defaults for the settings below that override them at runtime
   // (src/services/runtime-config.ts), shown as "Server default: N".
   runtimeEnv: {
-    githubPollActiveSeconds: number;
-    githubPollQuietSeconds: number;
-    githubPollQuietWebhookSeconds: number;
-    githubPollStaleThresholdSeconds: number;
-    hostHeartbeatSeconds: number;
-    browserFramerate: number;
-    browserMaxInstances: number;
     browserEnabled: boolean;
-    deviceDiscoveryEnabled: boolean;
-    deviceEmulatorHeadless: boolean;
     deviceEmulatorGpu: string;
     logLevel: LogLevel;
   };
@@ -1454,8 +1445,6 @@ export interface ServerInfo {
   // value that differs takes effect after a restart.
   running: {
     browserEnabled: boolean;
-    browserMaxInstances: number;
-    deviceDiscoveryEnabled: boolean;
   };
   // Host-level feature gates, set by the server administrator.
   features: {

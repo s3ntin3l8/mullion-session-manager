@@ -322,28 +322,6 @@ export interface AppSettings {
     // stays focused on sessions a human is more likely to want to glance at
     // or attach to directly.
     showTaskSessions: boolean;
-    reconcileIntervalSeconds: number;
-    // Rich statuses — a session's `errorState` (api_error/tool_failure) is
-    // otherwise cleared only by the next progress/turn_start hook, a genuine
-    // keystroke (see write()'s doc comment in pty-manager.ts), a respawn, or
-    // the session dying (see session-status.ts's precedence comment). This
-    // is the narrow TTL backstop from that plan: swept alongside the
-    // existing exited-session reconciliation, on the same interval, so an
-    // error whose resolving hook never fires doesn't stick forever. Issue
-    // #320 extends this same TTL to the blocked latches (permissionState,
-    // planState, gateState, promoteState, elicitationState) — swept by the
-    // same timer via sweepStaleStates(). The busy latches (compactState,
-    // subagentCount, toolInFlight) use staleBusySeconds below instead: a long
-    // compaction, subagent or tool call is legitimate, ongoing work, not evidence
-    // something silently failed, so it needs a longer backstop than an
-    // unresolved error/permission prompt does.
-    staleErrorSeconds: number;
-    // Same backstop as staleErrorSeconds, but for compactState/subagentCount/
-    // toolInFlight (issue #320 follow-up) — kept separate and longer-default so a
-    // genuinely long compaction, subagent run or tool call isn't degraded out from
-    // under a still-busy session just because it ran past the much shorter
-    // error/permission TTL.
-    staleBusySeconds: number;
     // How often the background git-fetcher runs for autoFetch-enabled projects
     // (src/plugins/git-fetcher.ts). 0 disables auto-fetch entirely.
     gitAutoFetchIntervalSeconds: number;
@@ -562,20 +540,7 @@ export interface AppSettings {
   // rate-limit tradeoff nobody tunes from a browser, and making it live
   // would require timer-lifecycle churn (a reconfigure decorator) that isn't
   // worth it for the value.
-  // Runtime overrides for env-configured behaviour knobs. Same sentinel
-  // shape as taskMaster below: -1 / "inherit" means "use the env default"
-  // (resolved in services/runtime-config.ts), anything else wins over it.
-  github: {
-    // GITHUB_POLL_INTERVAL_ACTIVE / _QUIET / _QUIET_WEBHOOK /
-    // GITHUB_POLL_STALE_THRESHOLD.
-    pollActiveSeconds: number;
-    pollQuietSeconds: number;
-    pollQuietWebhookSeconds: number;
-    pollStaleThresholdSeconds: number;
-  };
   hosts: {
-    // HOST_HEARTBEAT_INTERVAL_SECONDS. 0 disables the heartbeat.
-    heartbeatSeconds: number;
     // Days since last successful contact before offering cleanup; 0 disables it.
     staleAfterDays: number;
     // Where people open the dashboard; "" = MULLION_PUBLIC_URL.
@@ -726,20 +691,8 @@ export interface AppSettings {
   browser: {
     // BROWSER_ENABLED. Read once at boot: a change needs a restart.
     enabled: "inherit" | "on" | "off";
-    // BROWSER_FRAMERATE. Applied to the next browser stream that opens.
-    framerate: number;
-    // BROWSER_MAX_INSTANCES. Read once at boot: a change needs a restart.
-    maxInstances: number;
   };
   devices: {
-    // DEVICE_DISCOVERY_ENABLED (mDNS phone discovery). Read once at boot: a
-    // change needs a restart.
-    discoveryEnabled: "inherit" | "on" | "off";
-    // DEVICE_EMULATOR_HEADLESS. "on" passes `-no-window` (today's default).
-    // Read on every emulator start, not at boot — a change applies to the
-    // next launch without a restart. Host-wide, not per device: the host
-    // either has a display for an emulator window or it does not.
-    emulatorHeadless: "inherit" | "on" | "off";
     // DEVICE_EMULATOR_GPU. `null` inherits the env default. A string is a
     // single token (`swiftshader_indirect`, `host`, …). Also read on every
     // emulator start. Not an enum: newer emulators add modes.

@@ -1491,7 +1491,7 @@ function mapAgyEventCore(kind, payload) {
         // `stop_failure`, which task-reconciler.ts's own comments document
         // as an invariant this violates ("A `stop_failure` never sets
         // `lastTurnEndedAt`"). Without that companion fix, this
-        // classification alone doesn't survive `staleErrorSeconds`'s TTL.
+        // classification alone doesn't survive `STALE_ERROR_MS`'s TTL.
         if (error.includes("RESOURCE_EXHAUSTED")) {
           stopFailure.errorType = "rate_limit";
         }

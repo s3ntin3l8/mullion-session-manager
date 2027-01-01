@@ -75,16 +75,7 @@ export const FALLBACK_TASK_MASTER_ENV: ServerInfo["taskMasterEnv"] = {
 // Same pre-load fallback for the runtime-overridable env knobs; must match
 // src/plugins/env.ts's defaults for the same reason as above.
 export const FALLBACK_RUNTIME_ENV: ServerInfo["runtimeEnv"] = {
-  githubPollActiveSeconds: 15,
-  githubPollQuietSeconds: 60,
-  githubPollQuietWebhookSeconds: 300,
-  githubPollStaleThresholdSeconds: 300,
-  hostHeartbeatSeconds: 30,
-  browserFramerate: 10,
-  browserMaxInstances: 4,
   browserEnabled: false,
-  deviceDiscoveryEnabled: true,
-  deviceEmulatorHeadless: true,
   deviceEmulatorGpu: "swiftshader_indirect",
   logLevel: "info",
 };

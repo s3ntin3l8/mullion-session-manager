@@ -4,6 +4,7 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
 import { afterAll, afterEach, beforeEach, vi } from "vitest";
+import { heartbeatTiming } from "../src/services/fixed-timing.js";
 import { resetLateFindingsCaches } from "../src/services/task-late-findings-cache.js";
 import { resetHostWarnThrottle } from "../src/services/host-warn-throttle.js";
 import { resetLegacyHostDeprecationNotices } from "../src/services/legacy-host-deprecation.js";
@@ -100,29 +101,20 @@ process.env.DATABASE_URL = `file:${tmpDb}`;
 process.env.SESSIONS_DIR = tmpSessionsDir;
 process.env.FRONTEND_DIST = tmpFrontendDist;
 process.env.BROWSER_DATA_DIR = tmpBrowserDataDir;
-// Off by default in tests (schema default is 30s = on) — issue #246's
-// heartbeat poller pings every remote host row in whichever app.db happens
-// to be open, using the real global `fetch`. A test that builds a primary
-// app, creates an "unreachable" host (a common fixture — see
-// test/routes/projects.test.ts's many `baseUrl: "http://127.0.0.1:1"`
-// hosts), and is slow to close it (or simply outlives 30s of wall-clock
-// suite time before doing so) would otherwise leave this timer ticking in
-// the background — and if any *later*, unrelated test in the same run
-// swaps globalThis.fetch for its own vi.fn() mock, that stray ping lands
-// there, incrementing its call count and breaking an
-// expect(fetchMock).not.toHaveBeenCalled()-style assertion with no
-// connection to what that test is actually about. A file that specifically
-// exercises this poller (test/plugins/host-heartbeat.test.ts,
-// test/routes/hosts.test.ts) already sets this explicitly for its own
-// scope, same as every other var here.
-process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0";
+// The heartbeat is off by default in tests — issue #246's poller pings every
+// remote host row in whichever app.db happens to be open, using the real global
+// `fetch`. A test that builds a primary app, creates an "unreachable" host and
+// is slow to close it would otherwise leave this timer ticking in the
+// background, and its stray ping lands in a later test's vi.fn() fetch mock. A
+// file that exercises the poller sets heartbeatTiming itself.
+heartbeatTiming.intervalSeconds = 0;
 // On by default in tests (schema default is false) — src/app.ts's boot
 // invariant (issue #603) refuses to start the primary role with no
 // in-process auth AND no MULLION_TRUST_GATEWAY acknowledgement. The vast
 // majority of this suite's ~75 buildApp() call sites build a plain app with
 // neither MULLION_AUTH_TOKEN nor this flag set, because they're testing
 // something else entirely — forcing this on here is the same "the harness
-// trusts itself" posture as HOST_HEARTBEAT_INTERVAL_SECONDS above, not an
+// trusts itself" posture as the heartbeat above, not an
 // attempt to test the invariant itself. test/plugins/auth.test.ts's own
 // "MULLION_TRUST_GATEWAY boot invariant" describe block explicitly deletes
 // this to exercise the real default.
@@ -146,7 +138,6 @@ const PRESERVED_VARS = new Set([
   "SESSIONS_DIR",
   "FRONTEND_DIST",
   "BROWSER_DATA_DIR",
-  "HOST_HEARTBEAT_INTERVAL_SECONDS",
   "MULLION_TRUST_GATEWAY",
 ]);
 for (const key of Object.keys(schema.properties)) {

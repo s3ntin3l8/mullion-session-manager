@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -246,18 +246,18 @@ describe("settings route", () => {
     await app.close();
   });
 
-  it("falls back to the default reconcile interval instead of persisting a busy-loop value", async () => {
+  it("falls back to the default idle threshold instead of persisting an out-of-range one", async () => {
     const app = await buildApp();
 
-    const res = await patchSettings(app, { sessions: { reconcileIntervalSeconds: 0 } });
+    const res = await patchSettings(app, { notifications: { idleThresholdSeconds: 0 } });
     expect(res.statusCode).toBe(200);
-    expect(res.json().sessions.reconcileIntervalSeconds).toBe(
-      DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds,
+    expect(res.json().notifications.idleThresholdSeconds).toBe(
+      DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
     );
 
     const fetched = await getSettings(app);
-    expect(fetched.json().sessions.reconcileIntervalSeconds).toBe(
-      DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds,
+    expect(fetched.json().notifications.idleThresholdSeconds).toBe(
+      DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
     );
 
     await app.close();
@@ -448,29 +448,18 @@ describe("settings route: live runtime overrides", () => {
     delete process.env.DATABASE_URL;
   });
 
-  it("retunes the GitHub poller, re-arms the heartbeat, and sets the log level without a restart", async () => {
+  it("sets the log level without a restart", async () => {
     const app = await buildApp();
     await app.ready();
-    const reconfigureHeartbeat = vi.fn();
-    app.reconfigureHostHeartbeat = reconfigureHeartbeat;
-
     const res = await patchSettings(app, {
-      github: { pollQuietSeconds: 90 },
-      hosts: { heartbeatSeconds: 0 },
       server: { logLevel: "debug" },
     });
     expect(res.statusCode).toBe(200);
 
-    // An unknown repo reports the quiet interval.
-    expect(app.githubActivityTracker?.getIntervalFor("nobody/nothing")).toBe(90_000);
-    expect(reconfigureHeartbeat).toHaveBeenCalledWith(0);
     expect(app.log.level).toBe("debug");
 
-    // Back to inherit restores the env defaults.
-    await patchSettings(app, { github: { pollQuietSeconds: -1 }, server: { logLevel: "inherit" } });
-    expect(app.githubActivityTracker?.getIntervalFor("nobody/nothing")).toBe(
-      app.config.GITHUB_POLL_INTERVAL_QUIET * 1000,
-    );
+    // Back to inherit restores the env default.
+    await patchSettings(app, { server: { logLevel: "inherit" } });
     expect(app.log.level).toBe(app.config.LOG_LEVEL);
 
     await app.close();

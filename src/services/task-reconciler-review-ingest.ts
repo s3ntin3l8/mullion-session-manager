@@ -377,7 +377,7 @@ async function processReviewingTasks(app: FastifyInstance): Promise<void> {
             // Hermes review (PR #1027, round 3) — review-agent path needs
             // the same durable fallback the worker path got in round 2.
             // The live `isRateLimitGraceActive` check below requires
-            // `errorState === "api_error"`; once `staleErrorSeconds` (default
+            // `errorState === "api_error"`; once `STALE_ERROR_MS` (default
             // 30 min) clears the session's error state, a review agent
             // with `rateLimitGraceMinutes > 30` falls through to
             // `isUsableSignal` and gets posted as inconclusive — the
@@ -863,7 +863,7 @@ async function ingestReviewOutcome(
  * null-baseline re-arm (see below): without that, a re-arm whose own
  * triggered review happened to ingest while the poller's cache was cold
  * (routine, not rare — `CACHE_TTL_MS` is shorter than
- * `GITHUB_POLL_INTERVAL_QUIET` can be) would leave the baseline null again,
+ * the quiet poll interval) would leave the baseline null again,
  * and the very next sweep tick would re-arm a second time with no human
  * push anywhere in the cycle. If the triggered round comes back
  * `changes-requested` again, `processReviewingTasks` re-announces the cap
@@ -948,7 +948,7 @@ async function reannounceCappedTasksAfterHumanPush(app: FastifyInstance): Promis
       // entirely when there's no prior baseline) could loop autonomously —
       // if the fresh review that this re-arm triggers happens to ingest while
       // the poller's cache is cold (routine, not rare: CACHE_TTL_MS is 60s,
-      // shorter than GITHUB_POLL_INTERVAL_QUIET can be), the ingest write's
+      // shorter than the quiet poll interval), the ingest write's
       // own best-effort lookup misses too, `lastReviewedHeadSha` stays null,
       // the cap re-announces, and the NEXT sweep tick re-arms again — with no
       // human push anywhere in the cycle. Setting it here closes that gap:

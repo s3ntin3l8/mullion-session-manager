@@ -4,16 +4,11 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   BrowserEnabledSetting,
-  BrowserFramerateSetting,
-  BrowserPoolSizeSetting,
-  DeviceDiscoverySetting,
   EmulatorGpuSetting,
-  EmulatorWindowSetting,
-  GitHubPollingSettings,
-  HostHeartbeatSetting,
   HostStaleAfterSetting,
   LogLevelSetting,
 } from "./RuntimeSettings.js";
+import { ServerDefaultNumberRow } from "./ServerDefaultNumberRow.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import type { AppSettings, ServerInfo } from "../api/index.js";
@@ -53,10 +48,7 @@ function rowFor(label: string): HTMLElement {
 
 describe("runtime settings controls", () => {
   beforeEach(() => {
-    stubFetch({
-      ...SERVER_INFO_FIXTURE,
-      runtimeEnv: { ...SERVER_INFO_FIXTURE.runtimeEnv, githubPollQuietSeconds: 45 },
-    });
+    stubFetch();
     setSettings({});
   });
 
@@ -64,69 +56,50 @@ describe("runtime settings controls", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the server default while inheriting, with no reset link", async () => {
-    render(<GitHubPollingSettings />);
-    const row = rowFor("Quiet repositories");
-    await waitFor(() => expect(within(row).getByRole("spinbutton")).toHaveValue(45));
+  // No section uses this row at the moment; the Task Master values will.
+  const numberRow = (value: number, onChange = vi.fn()) => {
+    render(
+      <ServerDefaultNumberRow
+        label="Wait"
+        desc="How long."
+        value={value}
+        serverDefault={45}
+        setting="terminal.fontSize"
+        suffix="seconds"
+        onChange={onChange}
+      />,
+    );
+    return { row: rowFor("Wait"), input: screen.getByRole("spinbutton"), onChange };
+  };
+
+  it("saves nothing when a field showing the server default is only focused", async () => {
+    const user = userEvent.setup();
+    const { row, input, onChange } = numberRow(-1);
+    expect(input).toHaveValue(45);
     expect(within(row).getByText(/Server default: 45 seconds/)).toBeInTheDocument();
     expect(within(row).queryByRole("button", { name: "Use server default" })).toBeNull();
-  });
-
-  it("commits an override on blur, clamped to the allowed range", async () => {
-    const user = userEvent.setup();
-    render(<GitHubPollingSettings />);
-    const input = within(rowFor("Active repositories")).getByRole("spinbutton");
-    await user.clear(input);
-    await user.type(input, "2");
-    await user.tab();
-    expect(useDashboardStore.getState().settings.github.pollActiveSeconds).toBe(5);
-  });
-
-  it("edits the interval for quiet repositories that send webhooks", async () => {
-    const user = userEvent.setup();
-    render(<GitHubPollingSettings />);
-    const input = within(rowFor("Quiet, with webhooks")).getByRole("spinbutton");
-    expect(input).toHaveValue(300);
-    await user.clear(input);
-    await user.type(input, "9999");
-    await user.tab();
-    expect(useDashboardStore.getState().settings.github.pollQuietWebhookSeconds).toBe(3600);
-  });
-
-  it("does not save the server default when a field is only focused and left", async () => {
-    const user = userEvent.setup();
-    render(<GitHubPollingSettings />);
-    const input = within(rowFor("Quiet repositories")).getByRole("spinbutton");
-    await waitFor(() => expect(input).toHaveValue(45));
     await user.click(input);
     await user.tab();
-    expect(useDashboardStore.getState().settings.github.pollQuietSeconds).toBe(-1);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("reverts instead of saving 0 when the field is cleared and left", async () => {
+  it("commits an override on blur, clamped, and reverts a cleared field", async () => {
     const user = userEvent.setup();
-    setSettings({
-      hosts: { heartbeatSeconds: 90, staleAfterDays: 30, publicUrl: "", agentUrl: "" },
-    });
-    render(<HostHeartbeatSetting />);
-    const input = within(rowFor("Health check interval")).getByRole("spinbutton");
+    const { input, onChange } = numberRow(15);
     await user.clear(input);
     await user.tab();
-    expect(useDashboardStore.getState().settings.hosts.heartbeatSeconds).toBe(90);
-    expect(input).toHaveValue(90);
+    expect(onChange).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, "99");
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(20);
   });
 
   it("returns an overridden value to the server default", async () => {
     const user = userEvent.setup();
-    setSettings({
-      hosts: { heartbeatSeconds: 90, staleAfterDays: 30, publicUrl: "", agentUrl: "" },
-    });
-    render(<HostHeartbeatSetting />);
-    const row = rowFor("Health check interval");
-    expect(within(row).getByRole("spinbutton")).toHaveValue(90);
-
+    const { row, onChange } = numberRow(15);
     await user.click(within(row).getByRole("button", { name: "Use server default" }));
-    expect(useDashboardStore.getState().settings.hosts.heartbeatSeconds).toBe(-1);
+    expect(onChange).toHaveBeenCalledWith(-1);
   });
 
   it("edits stale-host days and supports zero to disable flagging", async () => {
@@ -152,34 +125,18 @@ describe("runtime settings controls", () => {
     expect(useDashboardStore.getState().settings.server.logLevel).toBe("debug");
   });
 
-  it("explains when the browser pane is off on this server", async () => {
+  it("says so only when the browser pane is off on this server", async () => {
+    const { unmount } = render(<BrowserEnabledSetting />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(screen.queryByText(/browser pane is turned off/)).toBeNull();
+    unmount();
+
     stubFetch({
       ...SERVER_INFO_FIXTURE,
       features: { ...SERVER_INFO_FIXTURE.features, browser: false },
     });
-    render(<BrowserFramerateSetting />);
-    expect(
-      await screen.findByText(/browser pane is turned off on this server/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Server default: 10 fps/)).toBeInTheDocument();
-  });
-
-  it("shows no notice when the browser pane is on", async () => {
-    render(<BrowserFramerateSetting />);
-    await waitFor(() => expect(fetch).toHaveBeenCalled());
-    expect(screen.queryByText(/turned off on this server/)).toBeNull();
-  });
-
-  it("hints that a restart is needed only when the saved pool size differs from the running one", async () => {
-    setSettings({ browser: { ...DEFAULT_SETTINGS.browser, maxInstances: 8 } });
-    const { unmount } = render(<BrowserPoolSizeSetting />);
-    expect(await screen.findByText(/Restart required/)).toBeInTheDocument();
-    unmount();
-
-    setSettings({ browser: { ...DEFAULT_SETTINGS.browser, maxInstances: 4 } });
-    render(<BrowserPoolSizeSetting />);
-    await waitFor(() => expect(screen.getByText(/Server default: 4 browsers/)).toBeInTheDocument());
-    expect(screen.queryByText(/Restart required/)).toBeNull();
+    render(<BrowserEnabledSetting />);
+    expect(await screen.findByText(/browser pane is turned off/)).toBeInTheDocument();
   });
 
   it("hints that a restart is needed only when the effective browser switch differs from the running one", async () => {
@@ -195,32 +152,12 @@ describe("runtime settings controls", () => {
     expect(screen.queryByText(/Restart required/)).toBeNull();
   });
 
-  it("hints for device discovery when the saved choice differs from what booted", async () => {
-    setSettings({ devices: { ...DEFAULT_SETTINGS.devices, discoveryEnabled: "off" } });
-    render(<DeviceDiscoverySetting />);
-    expect(await screen.findByText(/Restart required/)).toBeInTheDocument();
-  });
+  it("stores an emulator GPU override for the next launch", async () => {
+    render(<EmulatorGpuSetting />);
+    const select = await screen.findByLabelText("Emulator GPU");
+    expect(dropdownLabel(select)).toMatch(/swiftshader_indirect/);
 
-  it("shows no restart hint while device discovery inherits the running value", async () => {
-    render(<DeviceDiscoverySetting />);
-    await waitFor(() => expect(screen.getByText("Find phones on the network")).toBeInTheDocument());
-    expect(screen.queryByText(/Restart required/)).toBeNull();
-  });
-
-  it("stores an emulator window and GPU override for the next launch", async () => {
-    render(
-      <>
-        <EmulatorWindowSetting />
-        <EmulatorGpuSetting />
-      </>,
-    );
-    expect(dropdownLabel(await screen.findByLabelText("Emulator window"))).toMatch(/Headless/);
-    expect(dropdownLabel(screen.getByLabelText("Emulator GPU"))).toMatch(/swiftshader_indirect/);
-
-    pickDropdownOption(screen.getByLabelText("Emulator window"), "off");
-    pickDropdownOption(screen.getByLabelText("Emulator GPU"), "host");
-
-    expect(useDashboardStore.getState().settings.devices.emulatorHeadless).toBe("off");
+    pickDropdownOption(select, "host");
     expect(useDashboardStore.getState().settings.devices.emulatorGpu).toBe("host");
   });
 

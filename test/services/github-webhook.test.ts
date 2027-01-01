@@ -49,9 +49,6 @@ describe("github-webhook service", () => {
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_WEBHOOK_BASE_URL = "https://hooks.example.com";
-    process.env.GITHUB_POLL_INTERVAL_ACTIVE = "15";
-    process.env.GITHUB_POLL_INTERVAL_QUIET = "60";
-    process.env.GITHUB_POLL_STALE_THRESHOLD = "300";
   });
 
   afterAll(() => {
@@ -59,9 +56,6 @@ describe("github-webhook service", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.MULLION_WEBHOOK_BASE_URL;
-    delete process.env.GITHUB_POLL_INTERVAL_ACTIVE;
-    delete process.env.GITHUB_POLL_INTERVAL_QUIET;
-    delete process.env.GITHUB_POLL_STALE_THRESHOLD;
   });
 
   beforeEach(() => {

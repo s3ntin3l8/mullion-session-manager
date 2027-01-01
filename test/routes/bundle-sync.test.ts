@@ -466,7 +466,7 @@ describe("re-enabling sessions.injectMullionBundle fans out to registered agent 
     const res = await app.inject({
       method: "PATCH",
       url: "/api/settings",
-      payload: { sessions: { reconcileIntervalSeconds: 45 } },
+      payload: { sessions: { confirmBeforeKill: false } },
     });
     expect(res.statusCode).toBe(200);
 

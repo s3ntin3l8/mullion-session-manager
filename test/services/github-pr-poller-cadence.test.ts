@@ -108,12 +108,7 @@ function start(): FastifyInstance {
   const app = {
     db: { select: () => ({ from: () => ({ all: () => rows, where: () => ({ all: () => [] }) }) }) },
     log: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
-    config: {
-      GITHUB_POLL_INTERVAL_ACTIVE: 15,
-      GITHUB_POLL_INTERVAL_QUIET: 60,
-      GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: 300,
-      GITHUB_POLL_STALE_THRESHOLD: 300,
-    },
+    config: {},
     pty: { projectSessions: () => [], get: () => undefined },
   } as unknown as FastifyInstance;
   cleanup = startGitHubPRPoller(app);
@@ -245,21 +240,6 @@ describe("per-repository cadence", () => {
     start();
     await advance(180_500);
     expect(refreshes("a")).toBeGreaterThanOrEqual(2);
-  });
-
-  it("retunes timers already running when the settings change", async () => {
-    addRepo("a");
-    const app = start();
-    await advance(1_000);
-    const tracker = app.githubActivityTracker!;
-    tracker.setIntervals({
-      activeIntervalMs: 15_000,
-      quietIntervalMs: 10_000,
-      staleThresholdMs: 300_000,
-    });
-    calls = [];
-    await advance(30_000);
-    expect(refreshes("a")).toBe(3);
   });
 
   it("refreshes a quiet repository at once when Mullion writes to one of its PRs", async () => {

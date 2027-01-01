@@ -68,7 +68,7 @@ export async function holdLimitedReviewSession(
 ): Promise<boolean> {
   const { task, session, info, status, now } = input;
   const held = task.reviewProviderLimitedSessionId === session.id;
-  // The live error state expires (`staleErrorSeconds`) and dies with the
+  // The live error state expires (`STALE_ERROR_MS`) and dies with the
   // process; the task's own stamp, if this session set it, does not.
   const stopped =
     (info?.errorState === "api_error" && info.errorDetail === "rate_limit") ||

@@ -138,7 +138,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   // — a CI lookup or a spawn on one host must not serialize behind a slow
   // or unreachable one. Unlike that pass, no per-task backoff state: every
   // waiting task resolves in at most `reviewCiWaitMinutes` /
-  // `reconcileIntervalSeconds` ticks (2 GitHub calls each) — bounded and
+  // reconcile ticks (2 GitHub calls each) — bounded and
   // self-terminating once it spawns, not an unbounded retry a backoff would
   // need to tame. That IS a real, if modest, standing cost at the default
   // 15-minute wait: a repo with no CI configured at all polls for the full

@@ -55,7 +55,6 @@ describe("QR pairing routes (#3745)", () => {
     closeDb();
     Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
     delete process.env.DEVICE_ENABLED;
-    delete process.env.DEVICE_DISCOVERY_ENABLED;
     for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(`${tmpDb}${suffix}`, { force: true });
   });
 
@@ -256,12 +255,13 @@ describe("QR pairing routes (#3745)", () => {
     expect(pair).not.toHaveBeenCalled();
   });
 
-  it("refuses to start when phone discovery is off on the host", async () => {
-    process.env.DEVICE_DISCOVERY_ENABLED = "false";
+  it("refuses to start when the host pairs no physical phones", async () => {
+    process.env.DEVICE_ADB_PATH = "";
     const a = await build();
+    process.env.DEVICE_ADB_PATH = "/usr/bin/adb";
     const res = await start(a);
     expect(res.statusCode).toBe(400);
-    expect(res.json().message).toMatch(/phone discovery/);
+    expect(res.json().message).toMatch(/physical phones/);
   });
 
   it("refuses an unknown host", async () => {

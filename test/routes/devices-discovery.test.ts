@@ -163,15 +163,6 @@ describe("devices discovery + pair-and-connect routes", () => {
         connectAddress: "192.168.1.23:37251",
       });
     });
-
-    it("returns an empty array when DEVICE_DISCOVERY_ENABLED is false", async () => {
-      process.env.DEVICE_DISCOVERY_ENABLED = "false";
-      const app = await buildTestAppOnPlatform("linux");
-      const res = await app.inject({ method: "GET", url: "/api/devices/discovered" });
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual([]);
-      delete process.env.DEVICE_DISCOVERY_ENABLED;
-    });
   });
 
   // Issue #1380 — the reconnect prompt is frontend-only; its data path is

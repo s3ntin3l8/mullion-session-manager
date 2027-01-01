@@ -9,78 +9,46 @@ interface RepoActivity {
   hasOpenPrs: boolean;
 }
 
+const ACTIVE_INTERVAL_MS = 15_000;
+const QUIET_INTERVAL_MS = 60_000;
+// A quiet repo that has sent a webhook: its changes arrive that way.
+const QUIET_WEBHOOK_INTERVAL_MS = 300_000;
+const ACTIVE_TIMEOUT_MS = 120_000;
+const STALE_THRESHOLD_MS = 300_000;
+
 // Tracks per-repo activity for the adaptive poller, which asks it how long to
 // wait before refreshing each repo. A repo is "active" while it has open PRs or
-// saw activity within activeTimeoutMs, "quiet" otherwise, and "stalled" when it
-// is active but no webhook has arrived for staleThresholdMs. Silence alone never
+// saw activity within ACTIVE_TIMEOUT_MS, "quiet" otherwise, and "stalled" when it
+// is active but no webhook has arrived for STALE_THRESHOLD_MS. Silence alone never
 // makes a quiet repo faster. Repo keys are case-insensitive, as on GitHub.
 export class ActivityTracker {
   private repos = new Map<string, RepoActivity>();
-  private activeIntervalMs: number;
-  private quietIntervalMs: number;
-  private quietWebhookIntervalMs: number;
-  private readonly activeTimeoutMs: number;
-  private staleThresholdMs: number;
   // Repos whose cached PR status a webhook (or Mullion's own write) has made
   // out of date, and the poller's hook to refresh them soon (see markDirty).
   private dirty = new Set<string>();
   private pullForward: ((repoKey: string) => void) | null = null;
-  private retuned: (() => void) | null = null;
 
-  constructor(
-    opts: {
-      activeIntervalMs?: number;
-      quietIntervalMs?: number;
-      quietWebhookIntervalMs?: number;
-      activeTimeoutMs?: number;
-      staleThresholdMs?: number;
-    } = {},
-  ) {
-    this.activeIntervalMs = opts.activeIntervalMs ?? 15_000;
-    this.quietIntervalMs = opts.quietIntervalMs ?? 60_000;
-    this.quietWebhookIntervalMs = opts.quietWebhookIntervalMs ?? 300_000;
-    this.activeTimeoutMs = opts.activeTimeoutMs ?? 120_000;
-    this.staleThresholdMs = opts.staleThresholdMs ?? 300_000;
-  }
-
-  // Live retune from Settings → Integrations; the poller re-times what it has
-  // already scheduled (onRetune).
-  setIntervals(opts: {
-    activeIntervalMs: number;
-    quietIntervalMs: number;
-    quietWebhookIntervalMs?: number;
-    staleThresholdMs: number;
-  }): void {
-    this.activeIntervalMs = opts.activeIntervalMs;
-    this.quietIntervalMs = opts.quietIntervalMs;
-    this.quietWebhookIntervalMs = opts.quietWebhookIntervalMs ?? this.quietWebhookIntervalMs;
-    this.staleThresholdMs = opts.staleThresholdMs;
-    this.retuned?.();
-  }
-
-  get quietInterval(): number {
-    return this.quietIntervalMs;
-  }
+  readonly quietInterval = QUIET_INTERVAL_MS;
 
   getIntervalFor(repoKey: string): number {
     const activity = this.repos.get(repoKey.toLowerCase());
-    if (!activity) return this.quietIntervalMs;
+    if (!activity) return QUIET_INTERVAL_MS;
 
     const now = Date.now();
     const active =
       activity.hasOpenPrs ||
-      (activity.lastActiveAt !== null && now - activity.lastActiveAt <= this.activeTimeoutMs);
+      (activity.lastActiveAt !== null && now - activity.lastActiveAt <= ACTIVE_TIMEOUT_MS);
 
     if (!active) {
       activity.state = "quiet";
-      return activity.lastWebhookAt === null ? this.quietIntervalMs : this.quietWebhookIntervalMs;
+      return activity.lastWebhookAt === null ? QUIET_INTERVAL_MS : QUIET_WEBHOOK_INTERVAL_MS;
     }
-    if (now - (activity.lastWebhookAt ?? activity.firstSeenAt) > this.staleThresholdMs) {
+    if (now - (activity.lastWebhookAt ?? activity.firstSeenAt) > STALE_THRESHOLD_MS) {
       activity.state = "stalled";
-      return this.activeIntervalMs * 2;
+      return ACTIVE_INTERVAL_MS * 2;
     }
     activity.state = "active";
-    return this.activeIntervalMs;
+    return ACTIVE_INTERVAL_MS;
   }
 
   private entry(repoKey: string): RepoActivity {
@@ -116,11 +84,6 @@ export class ActivityTracker {
   /** The poller registers how to bring one repo's refresh forward. */
   onPullForward(fn: ((repoKey: string) => void) | null): void {
     this.pullForward = fn;
-  }
-
-  /** The poller registers how to re-time its schedule after a settings change. */
-  onRetune(fn: (() => void) | null): void {
-    this.retuned = fn;
   }
 
   /**

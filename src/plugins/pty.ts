@@ -37,6 +37,7 @@ import {
   type RecheckAdoptedHookTokensResult,
 } from "../services/hook-token-adopt.js";
 import { runHostSessionSweeps } from "../services/host-session-sweeps.js";
+import { RECONCILE_INTERVAL_MS } from "../services/fixed-timing.js";
 import { reconcileTasks } from "../services/task-reconciler.js";
 import { registerSlotOfferQueue } from "../services/task-child-slots.js";
 import { messageState } from "./control-socket-support.js";
@@ -44,13 +45,6 @@ import { countTaskBudgetTime } from "../services/task-budget.js";
 import { fitsSunPath, maxSunPathBytes } from "../cli/sun-path.mjs";
 import { runAsGitHubCaller } from "../services/github-request-stats.js";
 import { dispatchReviewCapHeld } from "../services/task-dispatch.js";
-
-const DEFAULT_RECONCILE_INTERVAL_MS = DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds * 1000;
-const MIN_RECONCILE_INTERVAL_MS = 1000;
-
-function readReconcileIntervalMs(app: FastifyInstance): number {
-  return getStoredSettings(app.db).sessions.reconcileIntervalSeconds * 1000;
-}
 
 // Issue #437c — same "read fresh, don't cache" shape as
 // readReconcileIntervalMs above, passed to PtyManager as a closure (see its
@@ -103,30 +97,11 @@ function readInjectMullionBundle(app: FastifyInstance): boolean {
     : !readAgentBundleDisabled();
 }
 
-// Rich statuses — the errorState TTL backstop reads its own threshold fresh
-// on every tick (not just once at arm-time), same "PATCH /api/settings takes
-// effect immediately" posture the reconcile interval itself has, at
-// negligible cost since this is a settings-table read already happening
-// every tick for the interval above.
-function readStaleErrorMs(app: FastifyInstance): number {
-  return getStoredSettings(app.db).sessions.staleErrorSeconds * 1000;
-}
-
-// Issue #320 follow-up — busy latches (compactState/subagentCount/toolInFlight) get their
-// own, longer-default TTL distinct from staleErrorMs (see AppSettings.sessions.
-// staleBusySeconds' own doc comment for why).
-function readStaleBusyMs(app: FastifyInstance): number {
-  return getStoredSettings(app.db).sessions.staleBusySeconds * 1000;
-}
-
 // Issue #404 — a fixed, non-user-configurable cadence for the dev-server
 // detection sweep below, deliberately its OWN timer rather than piggybacked
-// onto the reconcile timer's user-configurable reconcileIntervalSeconds
-// (5..3600s, see settings.ts's sanitizeSettings): coupling the two would mean
-// a large reconcileIntervalSeconds silently starves this feature for
-// minutes, and a small one re-`toString("utf8")`s + regex-scans every
-// eligible session's up-to-1MiB scrollback (SCROLLBACK_MAX_BYTES,
-// scrollback-buffer.ts) far more often than a once-per-startup banner needs. 10s
+// onto the reconcile timer: this one re-`toString("utf8")`s + regex-scans
+// every eligible session's up-to-1MiB scrollback (SCROLLBACK_MAX_BYTES,
+// scrollback-buffer.ts), and a once-per-startup banner does not need that often. 10s
 // is much LESS frequent than the 500ms attention-eval tick (issue #404 asks
 // for throttling well below that tick's rate, i.e. a much longer interval
 // between scans, not a faster one).
@@ -137,10 +112,9 @@ const DEV_SERVER_DETECT_INTERVAL_MS = 10_000;
 // hook token.
 //
 // A fixed cadence, deliberately its OWN timer rather than piggybacked onto the
-// reconcile timer: that one is primary-only (it reads DB settings), while
+// reconcile timer: that one is primary-only (it reads the DB), while
 // this one also runs on the agent role, which has no database at all. 30s is the
-// same order as the default reconcile interval (settings.ts's
-// `reconcileIntervalSeconds`), so the extra `systemctl --user list-units`
+// same as the reconcile interval (RECONCILE_INTERVAL_MS), so the extra `systemctl --user list-units`
 // spawn per tick is no heavier than the sweep the primary already does on the
 // same cadence.
 //
@@ -913,30 +887,16 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   let sessionReconcileRunning = false;
   let taskReconcileRunning = false;
 
-  // Re-armable: PATCH /api/settings calls this after a write that changes
-  // sessions.reconcileIntervalSeconds, so the new interval takes effect
-  // immediately rather than only after a process restart.
+  // Re-armable so a test can tick it faster than RECONCILE_INTERVAL_MS.
   function armReconcileTimer(intervalMs: number) {
     if (reconcileTimer) clearInterval(reconcileTimer);
-    // Defense-in-depth floor: services/settings.ts's sanitizeSettings
-    // already keeps a persisted reconcileIntervalSeconds sane, but a
-    // non-finite or sub-second value here would otherwise reach
-    // setInterval directly — 0/NaN coerces to a ~1ms busy-loop.
-    const safeIntervalMs =
-      Number.isFinite(intervalMs) && intervalMs >= MIN_RECONCILE_INTERVAL_MS
-        ? intervalMs
-        : DEFAULT_RECONCILE_INTERVAL_MS;
     // unref() so this timer alone never keeps the process (or, in tests, a
     // fastify instance that's about to be closed) alive — reconciliation is
     // opportunistic housekeeping, not core request-serving work.
     reconcileTimer = setInterval(() => {
       // #4609 — the file-based usage-limit checks and the stale-state sweeps,
-      // shared with the agent role's timer below. The primary reads the stored
-      // TTLs fresh on every tick.
-      runHostSessionSweeps(app, () => ({
-        staleErrorMs: readStaleErrorMs(app),
-        staleBusyMs: readStaleBusyMs(app),
-      }));
+      // shared with the agent role's timer below.
+      runHostSessionSweeps(app);
       // #4152 — its own pass, so a slow handoff host never delays the exit
       // reconcile; it skips records another pass still holds.
       reconcileHandoffs(app).catch((err) => {
@@ -1018,12 +978,11 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
         .catch((err) => {
           app.log.error({ err }, "orphaned session tmp sweep failed");
         });
-    }, safeIntervalMs);
+    }, intervalMs);
     reconcileTimer.unref();
   }
 
-  // Reconciliation reads DB intent (readReconcileIntervalMs -> getStoredSettings
-  // -> app.db) and writes DB status — both meaningless on a DB-less "agent"
+  // Reconciliation reads DB intent (app.db) and writes DB status — both meaningless on a DB-less "agent"
   // process (issue #26), which registers this plugin before dbPlugin is ever
   // registered (see src/app.ts's role branch, which skips dbPlugin for agent
   // entirely). An agent still gets app.pty for local session spawn/attach;
@@ -1034,7 +993,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // here so the onClose hook below can clear it.
   let hookTokenRecheckTimer: ReturnType<typeof setInterval> | null = null;
   if (app.config.MULLION_ROLE === "primary") {
-    armReconcileTimer(readReconcileIntervalMs(app));
+    armReconcileTimer(RECONCILE_INTERVAL_MS);
     app.addHook("onReady", () => {
       sweepOrphanedSessionFiles(app, manager)
         .then((swept) => {
@@ -1072,15 +1031,10 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   }
 
   // #4609 — an agent host runs the same per-host sweeps for the sessions it
-  // owns. It has no settings DB, so the cadence and TTLs are the defaults.
+  // owns.
   let agentSweepTimer: ReturnType<typeof setInterval> | null = null;
   if (app.config.MULLION_ROLE === "agent") {
-    agentSweepTimer = setInterval(() => {
-      runHostSessionSweeps(app, () => ({
-        staleErrorMs: DEFAULT_SETTINGS.sessions.staleErrorSeconds * 1000,
-        staleBusyMs: DEFAULT_SETTINGS.sessions.staleBusySeconds * 1000,
-      }));
-    }, DEFAULT_RECONCILE_INTERVAL_MS);
+    agentSweepTimer = setInterval(() => runHostSessionSweeps(app), RECONCILE_INTERVAL_MS);
     agentSweepTimer.unref();
   }
 

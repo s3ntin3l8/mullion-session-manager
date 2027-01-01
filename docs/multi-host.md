@@ -1710,9 +1710,7 @@ all rejected.
 
 The primary polls every registered remote host's `/health` route (the same
 unauthenticated liveness check `ping()`/**Test connection** already used) on a
-background timer — `HOST_HEARTBEAT_INTERVAL_SECONDS` (default `30`, `0`
-disables it; also UI-configurable at runtime as "Health check interval" in
-Settings → Hosts → Advanced, no restart needed). Settings → Hosts & SSH
+background timer — every 30 seconds. Settings → Hosts & SSH
 bridges shows a continuously-updated status dot: green (online), amber
 (degraded — up to 2 consecutive missed pings), or a
 hollow dim ring with a red text label (offline — 3 or more). This is live,

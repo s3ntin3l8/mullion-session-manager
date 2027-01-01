@@ -366,13 +366,12 @@ encoded in software on the same guest vCPUs that render it. A phone-native
 screen (e.g. 1344×2992) is far more pixels than a panel of a few hundred CSS
 pixels can show, so the stream is bounded by default:
 
-| Variable                   | Default                | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| -------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DEVICE_VIDEO_MAX_SIZE`    | `1280`                 | Longest side of the streamed video, px (scrcpy `--max-size`). `0` = native.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `DEVICE_VIDEO_MAX_FPS`     | `60`                   | Frame-rate cap (scrcpy `--max-fps`). `0` = uncapped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `DEVICE_VIDEO_BIT_RATE`    | `8000000`              | H.264 bit rate, bits/s. Lower it for a remote viewer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `DEVICE_EMULATOR_GPU`      | `swiftshader_indirect` | Emulator `-gpu` mode. The default is software rendering (works headless anywhere). `host` requires a usable GLX display and access to the host graphics driver stack; restart Mullion and confirm the emulator uses the host GPU. See [Host GPU rendering](#host-gpu-rendering) for setup. Other common values: `auto`, `swangle_indirect`, `guest`. Settings → Devices can override this for the next emulator start on a primary. An agent host has no settings DB, so an emulator launched there uses this env value only. |
-| `DEVICE_EMULATOR_HEADLESS` | `true`                 | Pass `-no-window` when launching an emulator. The panel already shows the guest through scrcpy, and a headless service has no display for a window. Set `false` only when a workflow needs the emulator's own window (camera, AR, visual debugging). Settings → Devices can override this for the next emulator start on a primary. An agent host has no settings DB, so an emulator launched there uses this env value only. `-no-audio` and the allocated `-port` stay fixed.                                               |
+| Variable                | Default                | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEVICE_VIDEO_MAX_SIZE` | `1280`                 | Longest side of the streamed video, px (scrcpy `--max-size`). `0` = native.                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `DEVICE_VIDEO_MAX_FPS`  | `60`                   | Frame-rate cap (scrcpy `--max-fps`). `0` = uncapped.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `DEVICE_VIDEO_BIT_RATE` | `8000000`              | H.264 bit rate, bits/s. Lower it for a remote viewer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `DEVICE_EMULATOR_GPU`   | `swiftshader_indirect` | Emulator `-gpu` mode. The default is software rendering (works headless anywhere). `host` requires a usable GLX display and access to the host graphics driver stack; restart Mullion and confirm the emulator uses the host GPU. See [Host GPU rendering](#host-gpu-rendering) for setup. Other common values: `auto`, `swangle_indirect`, `guest`. Settings → Devices can override this for the next emulator start on a primary. An agent host has no settings DB, so an emulator launched there uses this env value only. |
 
 ### Host GPU rendering
 
@@ -723,8 +722,8 @@ and is dropped once used or when the session ends. `DELETE` cancels a session;
 the tab does on Cancel, ←, a switch to the code tab, a host change or unmount.
 The code tab is selected first instead when the dashboard is the phone being
 paired (a phone cannot scan its own screen), and the flow falls back to it when
-the session cannot start: phone discovery is off on that host
-(`DEVICE_DISCOVERY_ENABLED`), or an agent that predates QR pairing (it reports
+the session cannot start: that host
+pairs no physical phones, or an agent that predates QR pairing (it reports
 `qrPairing` in `/internal/devices/kinds`; its `/internal/devices/pair` accepts
 the 10-character password as well as the 6-digit code). QR pairing needs mDNS
 to reach the phone; on a network where it cannot, use the code tab's **Pair
@@ -733,10 +732,8 @@ manually** with both addresses. The CLI is `mullion device pair-qr`
 
 **Reconnect prompt (issue #1380).** Android picks a new connect port every time
 Wireless debugging is toggled, which used to strand a paired phone until the
-user clicked **Edit address** (issue #1347). When discovery is on
-(`DEVICE_DISCOVERY_ENABLED`, UI-configurable as Settings → Devices → "Find
-phones on the network" — a change there needs a server restart to take
-effect), Settings → Devices polls `GET /api/devices/discovered` every ~5 s (only
+user clicked **Edit address** (issue #1347). While the device panel is
+on, Settings → Devices polls `GET /api/devices/discovered` every ~5 s (only
 while an active physical row exists and the tab is visible) and compares it
 with the stored rows. A row whose stored address is no longer advertised, but
 whose host is (or, if the phone also changed IP, whose name matches the
@@ -1152,7 +1149,7 @@ code rolls the insert back and returns 400 so an immediate retry re-pairs
 instead of hitting 409 — then kicks off connect fire-and-forget and
 returns 201. Connect failures after that surface asynchronously via the
 device's own `status`/`error`, not as a 400 from this endpoint. `GET /api/devices/discovered` (with optional `?hostId=`) returns the current mDNS snapshot
-(an empty array when `DEVICE_DISCOVERY_ENABLED=false` or nothing has been
+(an empty array when the device panel is off or nothing has been
 advertised; `400` for an unknown or outdated host and `503` when the target agent
 is unreachable). `PATCH /api/devices/:id`
 (issue #1347) takes `{address}` and is **physical-only** (an emulator's
