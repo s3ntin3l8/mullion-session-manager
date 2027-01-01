@@ -40,6 +40,7 @@ const { closeDb } = await import("../../src/db/client.js");
 const { hosts, projects, sessions } = await import("../../src/db/schema.js");
 const { buildHandoffSeed, readHandoffTranscript, MAX_HANDOFF_SEED_BYTES, MAX_HANDOFF_NOTE_BYTES } =
   await import("../../src/services/session-handoff.js");
+const { applySettingsPatch } = await import("../../src/services/settings.js");
 const { reclaimSessionWorktree } = await import("../../src/services/session-worktree-reclaim.js");
 const sessionBackend = await import("../../src/services/session-backend.js");
 const { entry, git, removeTransferRoots, seedProjectAndSource, setupTransfer } =
@@ -255,6 +256,23 @@ describe("POST /api/sessions/:id/handoff", () => {
     return transfer;
   }
 
+  /** A backend with a one-page transcript and a launch that succeeds. */
+  function mockBackend(entries = [entry(1, "user", "Hello")], spawned: object = {}) {
+    const backend = {
+      getTranscript: vi
+        .fn()
+        .mockResolvedValue({ ok: true, entries, nextSeq: 1000, more: false, file: "f" }),
+      stashSeed: vi.fn().mockResolvedValue(undefined),
+      spawn: vi.fn().mockResolvedValue(spawned),
+      liveStatus: vi.fn().mockResolvedValue({}),
+      liveness: vi.fn().mockResolvedValue({}),
+    };
+    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue(
+      backend as unknown as ReturnType<typeof sessionBackend.resolveBackend>,
+    );
+    return backend;
+  }
+
   it.each(["local", "remote"])(
     "transfers the checkout and seeds a session from %s",
     async (hostId) => {
@@ -270,7 +288,11 @@ describe("POST /api/sessions/:id/handoff", () => {
         targetHostId,
       } = await openTransfer(hostId === "remote");
       // Legacy sessions without their own cwd use the source host's project path.
-      app.db.update(sessions).set({ cwd: null }).where(eq(sessions.id, source.id)).run();
+      app.db
+        .update(sessions)
+        .set({ cwd: null, skipPermissions: true })
+        .where(eq(sessions.id, source.id))
+        .run();
       const res = await handoff();
       expect(res.statusCode, res.body).toBe(201);
       const row = app.db.select().from(sessions).where(eq(sessions.id, res.json().id)).get()!;
@@ -289,6 +311,7 @@ describe("POST /api/sessions/:id/handoff", () => {
         expect.objectContaining({
           cwd,
           initialPrompt: expect.stringContaining("Continue this work"),
+          skipPermissions: true,
         }),
       );
       expect(targetBackend.spawn.mock.calls[0]?.[0].initialPrompt).toContain(
@@ -499,26 +522,14 @@ describe("POST /api/sessions/:id/handoff", () => {
   it("creates a side session via initialPrompt (never both), keeps source active, persists grant", async () => {
     openApp = await buildApp();
     const { project, source } = await seedProjectAndSource(openApp, { command: "claude" });
-    const stashSeed = vi.fn().mockResolvedValue(undefined);
-    const spawn = vi.fn().mockResolvedValue({ initialPromptApplied: true });
-    const getTranscript = vi.fn().mockResolvedValue({
-      ok: true,
-      entries: [
+    const { stashSeed, spawn } = mockBackend(
+      [
         entry(1, "user", "Start task"),
         entry(2, "tool", "NO_TOOL_LEAK"),
         entry(3, "assistant", "Done step 1"),
       ],
-      nextSeq: 1000,
-      more: false,
-      file: "abc12345",
-    });
-    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
-      getTranscript,
-      stashSeed,
-      spawn,
-      liveStatus: vi.fn().mockResolvedValue({}),
-      liveness: vi.fn().mockResolvedValue({}),
-    } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
+      { initialPromptApplied: true },
+    );
 
     const res = await openApp.inject({
       method: "POST",
@@ -549,24 +560,42 @@ describe("POST /api/sessions/:id/handoff", () => {
     expect(srcAfter?.status).toBe("active");
   });
 
+  it.each([
+    // target command, source flag, CLIs skipping by setting, expected
+    ["claude", true, [], true],
+    ["claude", false, ["claude"], false],
+    ["codex", false, ["codex"], true],
+    ["codex", true, ["claude"], false],
+  ])(
+    "gives a handoff to %s (source skips: %s, setting: %j) skipPermissions %s",
+    async (command, sourceSkips, skipPermissionsAgents, expected) => {
+      openApp = await buildApp();
+      const { source } = await seedProjectAndSource(openApp);
+      openApp.db
+        .update(sessions)
+        .set({ skipPermissions: sourceSkips })
+        .where(eq(sessions.id, source.id))
+        .run();
+      applySettingsPatch(openApp, { launchers: { skipPermissionsAgents } });
+      const { spawn } = mockBackend();
+
+      const res = await openApp.inject({
+        method: "POST",
+        url: `/api/sessions/${source.id}/handoff`,
+        payload: { command, mode: "continue" },
+      });
+      expect(res.statusCode, res.body).toBe(201);
+      const row = openApp.db.select().from(sessions).where(eq(sessions.id, res.json().id)).get();
+      expect(row?.skipPermissions).toBe(expected);
+      expect(spawn.mock.calls[0]![0]).toHaveProperty("skipPermissions", expected);
+    },
+  );
+
   it("delivers via seedPrompt (never initialPrompt) when target CLI lacks initialPrompt support", async () => {
     openApp = await buildApp();
     const { source } = await seedProjectAndSource(openApp, { command: "claude" });
     openApp.db.update(sessions).set({ parentSessionId: source.id }).run(); // a child
-    const stashSeed = vi.fn().mockResolvedValue(undefined);
-    const spawn = vi.fn().mockResolvedValue({});
-    vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
-      getTranscript: vi.fn().mockResolvedValue({
-        ok: true,
-        entries: [entry(1, "user", "Hello")],
-        nextSeq: 1000,
-        more: false,
-        file: "abc12345",
-      }),
-      stashSeed,
-      spawn,
-      liveStatus: vi.fn().mockResolvedValue({}),
-    } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
+    const { stashSeed, spawn } = mockBackend();
 
     const res = await openApp.inject({
       method: "POST",
@@ -640,19 +669,8 @@ describe("POST /api/sessions/:id/handoff", () => {
         .where(eq(sessions.id, source.id))
         .run();
 
-      vi.spyOn(sessionBackend, "resolveBackend").mockReturnValue({
-        getTranscript: vi.fn().mockResolvedValue({
-          ok: true,
-          entries: [entry(1, "user", "Working in worktree")],
-          nextSeq: 1000,
-          more: false,
-          file: "wt1",
-        }),
-        spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),
-        stashSeed: vi.fn(),
-        liveStatus: vi.fn().mockResolvedValue({}),
-        liveness: vi.fn().mockResolvedValue({ [String(source.id)]: "dead" }),
-      } as unknown as ReturnType<typeof sessionBackend.resolveBackend>);
+      const backend = mockBackend(undefined, { initialPromptApplied: true });
+      backend.liveness.mockResolvedValue({ [String(source.id)]: "dead" });
 
       const res = await openApp.inject({
         method: "POST",

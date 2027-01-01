@@ -842,6 +842,12 @@ including when the source transcript is unavailable.
 keeps running. By default the new session shares its project, host, and working
 directory.
 
+The new session's permission mode follows its agent CLI. With the same CLI as
+the source (always so for a side session), it copies the source's
+skip-permissions mode, on or off. With another CLI, it uses that CLI's
+skip-permissions setting. The same applies on another host. The request cannot
+set the mode.
+
 Set `targetHostId` with `mode: "continue"` to start in a new worktree on the
 named host. The host must pass the same placement checks as
 `POST /api/sessions` and already have a checkout of the project. Side sessions

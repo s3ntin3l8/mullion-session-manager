@@ -7,7 +7,7 @@ import { getSessionRow } from "../services/session-store.js";
 import { createSessionRecord } from "../services/session-lifecycle.js";
 import { runsInBackground } from "../services/session-adopt.js";
 import { decideSessionGithubRole } from "../services/session-github-role.js";
-import { getAdapterTranscriptFormat } from "../services/hook-adapters/index.js";
+import { commandAgentBin, getAdapterTranscriptFormat } from "../services/hook-adapters/index.js";
 import { commandSupportsSeed, resolveSeedDelivered } from "../services/task-agent-resolve.js";
 import { getStoredSettings } from "../services/settings.js";
 import { resolveSessionHostId, withLiveStatus } from "../services/session-live-info.js";
@@ -59,6 +59,14 @@ export async function sessionsHandoffRoute(app: FastifyInstance) {
         });
       }
 
+      // The same CLI keeps the source's permission mode; another one follows its
+      // own setting. Never taken from the request.
+      const bin = commandAgentBin(command);
+      const skipPermissions =
+        bin === commandAgentBin(row.command)
+          ? (row.skipPermissions ?? undefined)
+          : bin !== null && getStoredSettings(app.db).launchers.skipPermissionsAgents.includes(bin);
+
       const srcHostId = resolveSessionHostId(app, row);
       const transcript = await readHandoffTranscript(app, srcHostId, sessionId);
       if (!transcript.ok) {
@@ -100,6 +108,7 @@ export async function sessionsHandoffRoute(app: FastifyInstance) {
         command,
         ...checkout,
         kind: "terminal",
+        skipPermissions,
         placementReason:
           mode === "side"
             ? `side session started from session ${sessionId}`
