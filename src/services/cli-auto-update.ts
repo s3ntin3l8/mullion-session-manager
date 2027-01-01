@@ -98,10 +98,11 @@ async function consider(app: FastifyInstance, hostId: string, cli: AgentCli, now
     if (app.hostHeartbeatTracker?.getHealth(hostId).status === "offline") return;
     if (!(await gateOperation(app, hostId, "agent-change")).ok) return;
   }
-  const held = () => {
-    const state = cliJobStatuses(app, hostId)[cli.bin]?.job?.state;
-    return state === "queued" || state === "running" || !!cliChangeBlocker(app, hostId, cli);
-  };
+  // Any open job on the host: behind it, this one would start at a time when
+  // nobody has checked for a turn.
+  const held = () =>
+    Object.values(cliJobStatuses(app, hostId)).some(({ job }) => job && !job.finishedAt) ||
+    !!cliChangeBlocker(app, hostId, cli);
   // Asked first, as it is cheap, and again after the `await`: the button may
   // have started a job meanwhile.
   if (held() || (await inTurn(app, hostId, cli)) || held()) return;

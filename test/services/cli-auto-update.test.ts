@@ -131,6 +131,23 @@ describe("automatic CLI updates and sign-in", () => {
     expect(runCliCommand).toHaveBeenCalledTimes(2);
   });
 
+  it("does not queue behind another change on the host", async () => {
+    const app = await ready();
+    await auto(app, true);
+    let finish = (_: string) => {};
+    runCliCommand.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    await POST(app, "/api/hosts/local/agents/codex/update");
+    await vi.waitFor(() => expect(runCliCommand).toHaveBeenCalledTimes(1));
+    await cliAutomationTick(app);
+    expect((await status(app)).job).toBeNull();
+    finish("The command ended with code 1");
+    await vi.waitFor(async () => {
+      await cliAutomationTick(app);
+      expect((await status(app)).job).not.toBeNull();
+    });
+    await ended(app);
+  });
+
   it("counts an open sign-in session as one of the CLI's", async () => {
     const app = await ready();
     const projectId = await createProject(app);
