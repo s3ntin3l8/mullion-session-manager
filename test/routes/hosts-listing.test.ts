@@ -39,7 +39,13 @@ describe("hosts route: ping and health (issue #2702)", () => {
 // Issue #2569 — the update probe asks the negotiated protocol before it asks
 // the host: an agent that never listed "updates" is not updatable from here.
 describe("per-host update probe, gated on negotiated support (issue #2569)", () => {
-  it("reports updatable: false without asking a host that did not negotiate updates", async () => {
+  it.each([
+    [
+      "did not negotiate updates",
+      { protocolVersion: 0, legacy: true, operations: ["sessions"], launchOptions: [] },
+    ],
+    ["has no protocol read yet", null],
+  ])("reports updatable: false without asking a host that %s", async (_title, protocol) => {
     const hits: string[] = [];
     const agent = Fastify();
     agent.get("/internal/config", async () => ({
@@ -56,7 +62,7 @@ describe("per-host update probe, gated on negotiated support (issue #2569)", () 
       clis: null,
       capabilities: null,
       mullionVersion: "0.0.1",
-      protocol: { protocolVersion: 0, legacy: true, operations: ["sessions"], launchOptions: [] },
+      protocol,
     });
 
     expect((await listedHost(app, id))?.update).toMatchObject({

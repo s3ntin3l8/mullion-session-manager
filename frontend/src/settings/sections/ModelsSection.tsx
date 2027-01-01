@@ -5,13 +5,7 @@ import { ModelSelect } from "../ModelPicker.js";
 import type { ModelOption } from "../ModelPicker.js";
 import { SettingsForm, SettingsGroup } from "../SettingsForm.js";
 import { Dropdown, Row, Segmented } from "../../ui/primitives.js";
-import {
-  CLAUDE_MODELS,
-  CLAUDE_SMALL_MODELS,
-  CODEX_FALLBACK_MODELS,
-  useCatalog,
-  toModelOptions,
-} from "../../models/modelCatalogs.js";
+import { CLAUDE_MODELS, CLAUDE_SMALL_MODELS, useModelOptions } from "../../models/modelCatalogs.js";
 import { AGENT_CLIS } from "../../../../src/shared/agent-clis.js";
 import {
   MODEL_TIERS,
@@ -74,11 +68,12 @@ function useDetectedAgents(): ReadonlySet<string> | null {
 export function ModelsSection() {
   const { settings, updateSettings } = useDashboardStore();
   const catalogs = {
-    opencode: useCatalog(api.listOpenCodeModels),
-    agy: useCatalog(api.listAgyModels),
-    codex: useCatalog(api.listCodexModels),
-    mcode: useCatalog(api.listMcodeModels),
-    grok: useCatalog(api.listGrokModels),
+    "claude-code": useModelOptions("claude-code"),
+    opencode: useModelOptions("opencode"),
+    agy: useModelOptions("agy"),
+    codex: useModelOptions("codex"),
+    mcode: useModelOptions("mcode"),
+    grok: useModelOptions("grok"),
   };
   const detected = useDetectedAgents();
   const [picked, setPicked] = useState<string | null>(null);
@@ -87,15 +82,11 @@ export function ModelsSection() {
   const shownBin = AGENT_CLIS.some(({ bin }) => bin === shown) ? shown : AGENT_CLIS[0].bin;
   const { tiers, steps } = settings.models;
 
-  const optionsFor = (cli: Cli, tier: ModelTier): ModelOption[] => {
-    if (cli.id === "claude-code") {
-      // Low is also the small model, which takes only a full id.
-      return tier === "low" ? [...CLAUDE_MODELS, ...CLAUDE_SMALL_MODELS] : CLAUDE_MODELS;
-    }
-    const { models } = catalogs[cli.id];
-    if (cli.id === "codex" && models.length === 0) return CODEX_FALLBACK_MODELS;
-    return toModelOptions(cli.id, models);
-  };
+  // Claude's Low is also the small model, which takes only a full id.
+  const optionsFor = (cli: Cli, tier: ModelTier): ModelOption[] =>
+    cli.id === "claude-code" && tier === "low"
+      ? [...CLAUDE_MODELS, ...CLAUDE_SMALL_MODELS]
+      : catalogs[cli.id].options;
 
   const catalogNote = (cli: Cli): string | null => {
     if (cli.id === "claude-code") {
@@ -103,13 +94,13 @@ export function ModelsSection() {
     }
     // An empty Codex list has a fallback.
     if (cli.id === "codex") return null;
-    const { status, models } = catalogs[cli.id];
+    const { status, options } = catalogs[cli.id];
     if (cli.id === "opencode") {
       // An error is a genuine HTTP/network failure, NOT "opencode isn't
       // installed": the backend swallows exec failures (ENOENT included) and
       // returns [], so that case is the empty one below.
       if (status === "error") return "Couldn't load the model list. Try reopening Settings.";
-      if (status === "ready" && models.length === 0) {
+      if (status === "ready" && options.length === 0) {
         return "No models found. Check that opencode is installed and has a provider configured.";
       }
       return "Pick from opencode's list — no custom id.";
@@ -118,7 +109,7 @@ export function ModelsSection() {
       const name = cli.id === "agy" ? "agy" : cli.label;
       return `Couldn't load the ${name} model list. Try reopening Settings, or use Custom….`;
     }
-    if (status === "ready" && models.length === 0) {
+    if (status === "ready" && options.length === 0) {
       return `No models found. Check that ${cli.bin} is installed and signed in, or use Custom….`;
     }
     return null;
@@ -170,7 +161,10 @@ export function ModelsSection() {
               <strong>{cli.label}</strong>
               <span>
                 {[
-                  detected !== null && !detected.has(cli.bin) && "Not detected on this host.",
+                  detected !== null &&
+                    !detected.has(cli.bin) &&
+                    !catalogs[cli.id].listed &&
+                    "Not detected on this host.",
                   catalogNote(cli),
                 ]
                   .filter(Boolean)

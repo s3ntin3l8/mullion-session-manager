@@ -7,6 +7,8 @@ import { CLI_MODEL_RE } from "../../../src/shared/model-tiers.js";
 export interface ModelOption {
   value: string;
   label?: string;
+  /** Which hosts offer it, when not all do. */
+  note?: string;
 }
 
 const CUSTOM = "__custom__";
@@ -130,7 +132,11 @@ export function ModelSelect({
         onChange={handleSelect}
         options={[
           { value: "", label: defaultLabel },
-          ...options.map((o) => ({ value: o.value, label: o.label ?? o.value })),
+          // The chosen one's note shows under the field, where it is not clipped.
+          ...options.map((o) => ({
+            value: o.value,
+            label: (o.label ?? o.value) + (o.note && o.value !== value ? ` · ${o.note}` : ""),
+          })),
           ...(allowCustom ? [{ value: CUSTOM, label: "Custom…" }] : []),
         ]}
       />
@@ -148,6 +154,7 @@ export function ModelSelect({
           }}
         />
       )}
+      {!customMode && selected?.note && <span className="model-select-note">{selected.note}</span>}
       {error && <ErrorText style={{ paddingLeft: 6 }}>{error}</ErrorText>}
     </div>
   );

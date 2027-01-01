@@ -5,6 +5,7 @@
 // rather than two copies that could drift.
 import { useEffect, useState } from "react";
 import { api } from "../api/index.js";
+import type { ModelList } from "../api/index.js";
 import { commandToBinary } from "../cliLogos.js";
 import type { ModelOption } from "../settings/ModelPicker.js";
 import { AGENT_CLIS, agentCli, type AgentCliId } from "../../../src/shared/agent-clis.js";
@@ -28,34 +29,6 @@ export const CODEX_FALLBACK_MODELS: ModelOption[] = [
   { value: "gpt-6-luna" },
   { value: "gpt-5.6-sol" },
 ];
-
-// Every catalog is fetched from a CLI that may be missing or have no provider
-// configured — the routes answer 200 [] for that, so only a genuine HTTP/network
-// failure lands in "error". Each catalog loads independently so one failing
-// doesn't blank the other, and the Array.isArray guard keeps a malformed
-// response from throwing inside the Settings ErrorBoundary (App.tsx), which
-// would lock the user out of every section.
-//
-// Fetches once per mount, not on every render — correct for ModelsSection,
-// whose three call sites (opencode/agy/codex) each always fetch the same,
-// unchanging CLI's catalog for the section's whole lifetime. A caller whose
-// target CLI can change after mount (the command palette, as the user
-// highlights different launchers) needs useModelOptions below instead.
-export function useCatalog(fetcher: () => Promise<string[]>) {
-  const [models, setModels] = useState<string[]>([]);
-  const [status, setStatus] = useState<CatalogStatus>("loading");
-  useEffect(() => {
-    fetcher()
-      .then((list) => {
-        setModels(Array.isArray(list) ? list : []);
-        setStatus("ready");
-      })
-      .catch(() => setStatus("error"));
-    // The fetchers are stable api methods; fetch once per mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return { models, status };
-}
 
 // Which model-capable CLI (if any) `command` resolves to, mirroring the
 // backend's own matching (src/services/hook-adapters/index.ts's
@@ -87,80 +60,72 @@ export function commandHasModelFlag(command: string, cli: ModelCli): boolean {
   return new RegExp(`(?:^|\\s)${flag}(?:[\\s=]|$)`).test(command);
 }
 
-// The CLIs whose catalog comes from the backend. Claude Code is deliberately
-// absent: its options are the static CLAUDE_MODELS list, which never touches
-// the network.
-export type FetchedModelCli = Exclude<ModelCli, "claude-code">;
-
-// One fetcher per CLI, as a MAP rather than a chain of ternaries. The map's
-// key type is the full set of fetched CLIs, so adding a CLI to `ModelCli`
-// without giving it a fetcher is a COMPILE error — a ternary chain would
-// silently fall through to opencode's catalog instead (Hermes review,
-// PR #1828).
-export const MODEL_CATALOG_FETCHERS: Record<FetchedModelCli, () => Promise<string[]>> = {
-  codex: api.listCodexModels,
-  agy: api.listAgyModels,
-  opencode: api.listOpenCodeModels,
-  mcode: api.listMcodeModels,
-  grok: api.listGrokModels,
-};
-
 // Grok calls its Auto router `default`, which reads as "no choice" in a picker.
-export function toModelOptions(cli: ModelCli, models: string[]): ModelOption[] {
-  return models.map((value) =>
-    cli === "grok" && value === "default" ? { value, label: "Auto" } : { value },
-  );
+export function toModelOptions(cli: ModelCli, list: ModelList): ModelOption[] {
+  const names = new Map(list.hosts.map((host) => [host.id, host.name]));
+  return list.models.map(({ id, hosts }) => ({
+    value: id,
+    ...(cli === "grok" && id === "default" ? { label: "Auto" } : {}),
+    ...(hosts.length < names.size
+      ? { note: `Only on ${hosts.map((host) => names.get(host)).join(", ")}` }
+      : {}),
+  }));
 }
 
-// Per-CLI options for the command palette's picker, where the target CLI can
-// change after mount (the user highlights a different launcher). Unlike
-// useCatalog above, this keys its fetch on `cli` itself, so switching
-// launchers re-fetches (or, for Claude Code, switches to the static list)
-// instead of keeping whatever the first-mounted CLI's catalog was.
-export function useModelOptions(cli: ModelCli): {
+const NO_MODELS: ModelList = { hosts: [], models: [] };
+
+// One CLI's options, from `host` or from every host merged. Keyed on both, so a
+// caller whose CLI changes after mount (the launcher, as the user highlights
+// another one) never shows the previous list. Claude Code has no `models`
+// command and never touches the network. A missing CLI answers an empty list,
+// so only a genuine HTTP/network failure is "error"; the Array.isArray guard
+// keeps a malformed answer from throwing inside the Settings ErrorBoundary.
+export function useModelOptions(
+  cli: ModelCli,
+  host?: string,
+): {
   options: ModelOption[];
   status: CatalogStatus;
   allowCustom: boolean;
+  /** Whether any asked host listed models for this CLI. */
+  listed: boolean;
 } {
-  // `result` tags every fetch's outcome with the `cli` it was FOR — needed
-  // because `cli` can change between when this effect starts a fetch and
-  // when that fetch's promise settles (or before it even starts, on the
-  // very next render). `react-hooks/set-state-in-effect` forbids a
-  // synchronous `setState("loading")` at the top of the effect body (only
-  // calls inside a settled callback are allowed), so "loading" for a `cli`
-  // this state doesn't have an answer for yet is derived below during
-  // render instead — same pattern as ModelPicker.tsx's `syncedValue` resync.
-  const [result, setResult] = useState<{ cli: ModelCli; models: string[]; status: CatalogStatus }>(
-    () => ({ cli, models: [], status: cli === "claude-code" ? "ready" : "loading" }),
-  );
+  const key = `${cli} ${host ?? ""}`;
+  // Tagged with the key it answers; "loading" for any other is derived below.
+  const [result, setResult] = useState({
+    key: "",
+    list: NO_MODELS,
+    status: "ready" as CatalogStatus,
+  });
 
   useEffect(() => {
-    // Claude Code's options are the static CLAUDE_MODELS list (below), which
-    // never touches `result` — nothing to fetch or set here.
     if (cli === "claude-code") return;
     let cancelled = false;
-    const fetcher = MODEL_CATALOG_FETCHERS[cli];
-    fetcher()
+    api
+      .listModels(cli, host)
       .then((list) => {
         if (cancelled) return;
-        setResult({ cli, models: Array.isArray(list) ? list : [], status: "ready" });
+        const ok = Array.isArray(list?.models) && Array.isArray(list.hosts);
+        setResult({ key, list: ok ? list : NO_MODELS, status: "ready" });
       })
       .catch(() => {
-        if (!cancelled) setResult({ cli, models: [], status: "error" });
+        if (!cancelled) setResult({ key, list: NO_MODELS, status: "error" });
       });
     return () => {
       cancelled = true;
     };
-  }, [cli]);
+  }, [cli, host, key]);
 
-  const status: CatalogStatus =
-    cli === "claude-code" ? "ready" : result.cli === cli ? result.status : "loading";
-  const models = result.cli === cli ? result.models : [];
-
-  if (cli === "claude-code") return { options: CLAUDE_MODELS, status: "ready", allowCustom: true };
-  if (cli === "codex") {
-    const options = models.length > 0 ? models.map((value) => ({ value })) : CODEX_FALLBACK_MODELS;
-    return { options, status, allowCustom: true };
+  if (cli === "claude-code") {
+    return { options: CLAUDE_MODELS, status: "ready", allowCustom: true, listed: false };
   }
-  return { options: toModelOptions(cli, models), status, allowCustom: cli !== "opencode" };
+  const current = result.key === key;
+  const list = current ? result.list : NO_MODELS;
+  const fetched = toModelOptions(cli, list);
+  return {
+    options: cli === "codex" && fetched.length === 0 ? CODEX_FALLBACK_MODELS : fetched,
+    status: current ? result.status : "loading",
+    allowCustom: cli !== "opencode",
+    listed: list.hosts.length > 0,
+  };
 }

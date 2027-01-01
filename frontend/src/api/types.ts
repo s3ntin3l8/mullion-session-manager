@@ -83,6 +83,7 @@ import type {
 import type { NeedsHumanReason } from "../needsHuman.js";
 import type { ClearDoneBranchResult } from "./clearDoneTypes.js";
 export type { HostUpdateRun, HostUpdateStatus } from "../../../src/shared/api-types/hosts.js";
+export type { ModelList } from "../../../src/shared/api-types/agents.js";
 import type { DevicePlatform } from "./deviceTypes.js";
 import type { PlacementMode, TaskStatus } from "../../../src/shared/constants.js";
 export type {

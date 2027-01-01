@@ -502,9 +502,8 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
 /api/projects/:id/dock/config` — the write half of a project's dock
   config; the existing `GET /api/projects/:id/dock` on `projects` stays the
   merged, Docker-discovery-aware read), `opencode-models` (`GET
-/api/opencode/models` and `GET /api/agy/models`, also for codex, mcode and grok — bare-array model catalogs
-  for the Settings model pickers, despite the route's own name only naming
-  opencode), `system-resources` (Settings → Storage's resource-monitoring
+/api/models/:cli?host=` — a CLI's models from every host, each with the hosts
+  that offer it, for the model pickers; the route's name only names opencode), `system-resources` (Settings → Storage's resource-monitoring
   surface — CPU/memory/disk sampling plus the Docker, host temp-file
   (`services/temp-storage.ts`, with Claude scratch in
   `services/claude-scratch.ts`) and opt-in `~/.cache`

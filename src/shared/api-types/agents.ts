@@ -146,3 +146,10 @@ export interface BundleSyncCliAgentsStatus {
   root: string | null;
   count: number;
 }
+
+/** `GET /api/models/:cli` — a CLI's models and the hosts that offer each. */
+export interface ModelList {
+  /** The hosts that have a list for this CLI. */
+  hosts: { id: string; name: string }[];
+  models: { id: string; hosts: string[] }[];
+}

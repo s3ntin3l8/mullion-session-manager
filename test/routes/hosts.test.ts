@@ -932,6 +932,8 @@ describe("hosts route (issue #26)", () => {
       const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
       expect(res.statusCode).toBe(400);
       expect(githubCallCount).toBe(0);
+      // The refusal also corrects a row that still offered the update.
+      expect((await listedHost(app, id))?.update).toMatchObject({ upToDate: true });
     });
 
     it("apply 400s when the primary's own release has no downloadable asset yet", async () => {

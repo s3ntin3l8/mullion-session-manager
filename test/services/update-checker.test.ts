@@ -484,7 +484,7 @@ describe("resolveReleaseByTag", () => {
 
   // Independent review — a network failure or non-404 GitHub error used to
   // re-fetch on EVERY call with nothing cached; a poller hitting this every
-  // 4s (routes/hosts.ts's GET /api/hosts/:id/update) could hammer GitHub's
+  // 4s (GET /api/hosts with a behind-version host) could hammer GitHub's
   // 60/hr unauthenticated budget within minutes during an outage.
   describe("failure caching", () => {
     afterEach(() => {

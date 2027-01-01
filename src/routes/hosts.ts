@@ -695,6 +695,8 @@ export async function hostsRoute(app: FastifyInstance) {
       try {
         const hostVersion = (await client.config.read()).version;
         if (hostVersion === appVersion) {
+          // Updated by other means: the row must not go on offering it.
+          app.hostAgentTracker?.patch(id, { mullionVersion: hostVersion });
           return reply.badRequest("this host is already on the primary's version");
         }
       } catch (err) {

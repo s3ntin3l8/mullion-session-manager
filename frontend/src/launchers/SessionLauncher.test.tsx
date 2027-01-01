@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { SessionLauncherHost } from "./SessionLauncher.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import type { AppSettings, Launcher, Project } from "../api/index.js";
-import { jsonResponse } from "../test/jsonResponse.js";
+import { jsonResponse, modelList } from "../test/jsonResponse.js";
 import { mockFetch } from "../test/mockFetch.js";
 import { makeProject, makeSession, makeWorkspace } from "../test/fixtures.js";
 import { resetStore } from "../test/resetStore.js";
@@ -63,11 +63,11 @@ function stubFetch(
       return branches ? jsonResponse(200, branches) : new Response(null, { status: 204 });
     },
     "GET /api/projects/discover": empty,
-    "GET /api/codex/models": empty,
-    "GET /api/agy/models": empty,
-    "GET /api/opencode/models": empty,
-    "GET /api/mcode/models": empty,
-    "GET /api/grok/models": empty,
+    "GET /api/models/codex": empty,
+    "GET /api/models/agy": empty,
+    "GET /api/models/opencode": empty,
+    "GET /api/models/mcode": empty,
+    "GET /api/models/grok": empty,
     "GET /api/sessions": empty,
     "GET /api/hosts": empty,
     "GET /api/groups": () => jsonResponse(200, opts.groups ?? []),
@@ -98,7 +98,7 @@ function holdActions(list: Launcher[], onCreateSession: (body: unknown) => void 
         release.current = () => resolve(jsonResponse(200, list));
       }),
     "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
-    "GET /api/codex/models": () => jsonResponse(200, []),
+    "GET /api/models/codex": () => jsonResponse(200, []),
     "GET /api/sessions": () => jsonResponse(200, []),
     "GET /api/hosts": () => jsonResponse(200, []),
     "POST /api/sessions": ({ init }) => {
@@ -842,7 +842,7 @@ describe("SessionLauncher — a fast Enter from the palette (#3054)", () => {
           releaseActions = () => resolve(jsonResponse(200, [CLAUDE, CODEX, BASH]));
         }),
       "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
-      "GET /api/codex/models": () => jsonResponse(200, []),
+      "GET /api/models/codex": () => jsonResponse(200, []),
       "GET /api/sessions": () => jsonResponse(200, []),
       "GET /api/hosts": () => jsonResponse(200, []),
       "POST /api/sessions": ({ init }) => {
@@ -939,7 +939,7 @@ describe("SessionLauncher — a fast Enter from the palette (#3054)", () => {
   it("populates Codex's model options from the live catalog", async () => {
     const result = mockFetch({
       "GET /api/projects/:id/actions": () => jsonResponse(200, [CLAUDE, CODEX]),
-      "GET /api/codex/models": () => jsonResponse(200, ["gpt-6-astra", "gpt-6-luna"]),
+      "GET /api/models/codex": () => jsonResponse(200, modelList(["gpt-6-astra", "gpt-6-luna"])),
       "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
       "GET /api/sessions": () => jsonResponse(200, []),
       "GET /api/hosts": () => jsonResponse(200, []),

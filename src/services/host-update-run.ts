@@ -12,7 +12,7 @@ import type {
   HostUpdateStatus,
 } from "../shared/api-types/hosts.js";
 import { appVersion } from "./app-version.js";
-import { refreshHostProtocolSoon, refreshRemoteHostAgents } from "./host-agents.js";
+import { hostSupports, refreshHostProtocolSoon, refreshRemoteHostAgents } from "./host-agents.js";
 import { holdHost, releaseHost, runningHostSteps, runThroughHostHold } from "./host-holds.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
 import { hostRequestReason, isOutcomeUnknown } from "./remote-host-errors.js";
@@ -90,8 +90,11 @@ function knownRelease(app: FastifyInstance): Lookup | undefined {
         (release) => (entry.known = { release, error: null }),
         (err: unknown) => {
           if (!(err instanceof UpdateCheckError)) throw err;
+          // A failure is cached for a minute: logged once, not on every list read.
+          if (entry.known?.error !== err) {
+            app.log.warn({ repo, statusCode: err.statusCode }, "release lookup unavailable");
+          }
           entry.known = { release: null, error: err };
-          app.log.warn({ repo, statusCode: err.statusCode }, "release lookup unavailable");
         },
       )
       .catch((err: unknown) => app.log.warn({ err }, "release lookup failed"))
@@ -113,8 +116,9 @@ function unavailable(
     unavailableReason: string | null,
     unavailableRetryAt: number | null = null,
   ) => ({ updatable: false, unavailableCode, unavailableReason, unavailableRetryAt });
-  const { protocol, updateStatus } = app.hostAgentTracker?.get(hostId) ?? {};
-  if (updateStatus === null || (protocol && !protocol.operations.includes("updates"))) {
+  // An agent with no update route, or (like every gate, #2596) an unread protocol.
+  const noRoute = app.hostAgentTracker?.get(hostId)?.updateStatus === null;
+  if (noRoute || !hostSupports(app, hostId, "updates")) {
     return no(
       "agent-too-old",
       "This agent's build predates auto-update — update it by hand once (see deploy/README.md), after which every future update can go through this button.",
