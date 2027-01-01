@@ -59,8 +59,6 @@ describe("Settings -> Hosts", () => {
         upToDate: true,
         updatable: false,
         unavailableReason: null,
-        assetUrl: null,
-        checksumUrl: null,
         status: { phase: "idle" },
       },
     };
@@ -80,15 +78,17 @@ describe("Settings -> Hosts", () => {
     upToDate: false,
     updatable: true,
     unavailableReason: null,
-    assetUrl: "https://github.com/x/y/a.tgz",
-    checksumUrl: "https://github.com/x/y/a.tgz.sha256",
     status: { phase: "idle" },
   });
 
   function baseRoutes(): RouteTable {
     return {
       "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, hostsDb),
+      "GET /api/hosts": () =>
+        jsonResponse(
+          200,
+          hostsDb.map((h) => ({ ...h, update: updateInfoDb[h.id] })),
+        ),
       "GET /api/projects": () => jsonResponse(200, []),
       "GET /api/sessions": () => jsonResponse(200, []),
       // Issue #820 PR7c — HostsSection now always renders BridgesSection
@@ -132,7 +132,6 @@ describe("Settings -> Hosts", () => {
           crsConfigDir: params.id === "local" ? "/home/me/.config/crs" : "/remote/.config/crs",
           browserEnabled: false,
         }),
-      "GET /api/hosts/:id/update": ({ params }) => jsonResponse(200, updateInfoDb[params.id]),
       "POST /api/hosts/:id/update/apply": ({ params, query }) => {
         const forced = query.get("force") === "true";
         const run: HostUpdateRun =
@@ -439,11 +438,6 @@ describe("Settings -> Hosts", () => {
 
   // Issue #647 / roadmap 7.8.
   describe("agent updates", () => {
-    // Issue #3574 — the update status is read on the update-status poll's
-    // own ticks. A new row's first tick is immediate, so the status lands
-    // with the row; the waits below are only a margin, not a cadence.
-    const UPDATE_STATUS_TIMEOUT = 5000;
-
     it("shows the version skew and lets the user trigger an update, reflecting the in-flight phase", async () => {
       updateInfoDb["remote-1"] = {
         hostVersion: "0.2.18",
@@ -451,19 +445,13 @@ describe("Settings -> Hosts", () => {
         upToDate: false,
         updatable: true,
         unavailableReason: null,
-        assetUrl: "https://github.com/x/y/a.tgz",
-        checksumUrl: "https://github.com/x/y/a.tgz.sha256",
         status: { phase: "idle" },
       };
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
       const row = await screen.findByTestId("host-row-remote-1");
-      expect(
-        await within(row).findByText("v0.2.18 → v0.2.20", undefined, {
-          timeout: UPDATE_STATUS_TIMEOUT,
-        }),
-      ).toBeInTheDocument();
+      expect(await within(row).findByText("v0.2.18 → v0.2.20")).toBeInTheDocument();
 
       await user.click(within(row).getByRole("button", { name: "Update" }));
 
@@ -474,7 +462,7 @@ describe("Settings -> Hosts", () => {
       // Optimistically disabled the instant the click fires (applyingUpdate
       // is set synchronously, before the POST resolves), then reflects the
       // agent's real in-flight phase once the response — and the next
-      // status poll — land.
+      // host list — land.
       await waitFor(() => expect(within(row).getByText("Updating")).toBeInTheDocument());
     });
 
@@ -485,18 +473,12 @@ describe("Settings -> Hosts", () => {
         upToDate: false,
         updatable: false,
         unavailableReason: "The primary's own release has no downloadable asset yet.",
-        assetUrl: null,
-        checksumUrl: null,
         status: { phase: "idle" },
       };
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
       const row = await screen.findByTestId("host-row-remote-1");
-      expect(
-        await within(row).findByText("update unavailable", undefined, {
-          timeout: UPDATE_STATUS_TIMEOUT,
-        }),
-      ).toBeInTheDocument();
+      expect(await within(row).findByText("update unavailable")).toBeInTheDocument();
       expect(within(row).queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
     });
 
@@ -517,13 +499,7 @@ describe("Settings -> Hosts", () => {
 
       const row = await screen.findByTestId("host-row-remote-1");
       expect(within(row).queryByRole("button", { name: "Update anyway" })).not.toBeInTheDocument();
-      await user.click(
-        await within(row).findByRole(
-          "button",
-          { name: "Update" },
-          { timeout: UPDATE_STATUS_TIMEOUT },
-        ),
-      );
+      await user.click(await within(row).findByRole("button", { name: "Update" }));
 
       expect(await within(row).findByText("starting task #274")).toBeInTheDocument();
       await user.click(within(row).getByRole("button", { name: "Update anyway" }));
@@ -557,11 +533,7 @@ describe("Settings -> Hosts", () => {
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
       const row = await screen.findByTestId("host-row-remote-1");
-      expect(
-        await within(row).findByText("Updated, 1 of 5 sessions lost", undefined, {
-          timeout: UPDATE_STATUS_TIMEOUT,
-        }),
-      ).toBeInTheDocument();
+      expect(await within(row).findByText("Updated, 1 of 5 sessions lost")).toBeInTheDocument();
       expect(within(row).getByText("Lost: fix the parser")).toBeInTheDocument();
       expect(within(row).getByText("Could not be checked: shell")).toBeInTheDocument();
 

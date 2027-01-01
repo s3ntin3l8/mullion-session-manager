@@ -2,13 +2,11 @@
 // Issue #4392 — a host row while its update runs: the step, the time it has
 // taken on that host, and the note about a slow install.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { HostsSection } from "./HostsSection.js";
 import { useDashboardStore } from "../../store/index.js";
-import { api } from "../../api/index.js";
 import type { HostUpdateStatus } from "../../api/index.js";
 import { makeHost } from "../../test/fixtures.js";
-import { HOST_UPDATE_POLL_MS } from "../useHostUpdateStatusPoll.js";
 import { SLOW_INSTALL_HINT } from "../updatePhaseText.js";
 
 const info = (
@@ -20,8 +18,6 @@ const info = (
   upToDate: false,
   updatable: true,
   unavailableReason: null,
-  assetUrl: null,
-  checksumUrl: null,
   status,
   ...(runPhase
     ? {
@@ -45,23 +41,16 @@ describe("HostsSection — an update under way", () => {
       "fetch",
       vi.fn(() => new Promise(() => {})), // nothing else answers
     );
-    useDashboardStore.setState({
-      hosts: [makeHost({ id: "h1", name: "win-pc", hasMachineIdentity: true })],
-    });
-    vi.useFakeTimers();
   });
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  const renderWith = async (answer: HostUpdateStatus) => {
-    vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(answer);
-    render(<HostsSection />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(HOST_UPDATE_POLL_MS);
+  const renderWith = (update: HostUpdateStatus) => {
+    useDashboardStore.setState({
+      hosts: [makeHost({ id: "h1", name: "win-pc", hasMachineIdentity: true, update })],
     });
+    render(<HostsSection />);
   };
 
   it.each<[number | undefined, string, boolean]>([
@@ -70,15 +59,15 @@ describe("HostsSection — an update under way", () => {
     [119, "Installing… 1 min", false],
     [120, "Installing… 2 min", true],
     [200, "Installing… 3 min", true],
-  ])("after %s s reads %s", async (elapsedSeconds, text, hint) => {
-    await renderWith(info({ phase: "installing", elapsedSeconds }));
+  ])("after %s s reads %s", (elapsedSeconds, text, hint) => {
+    renderWith(info({ phase: "installing", elapsedSeconds }));
 
     expect(screen.getByRole("button", { name: text })).toBeDisabled();
     expect(screen.queryByText(SLOW_INSTALL_HINT) !== null).toBe(hint);
   });
 
-  it("shows the step and the time in a safe update's line", async () => {
-    await renderWith(info({ phase: "installing", elapsedSeconds: 200 }, "updating"));
+  it("shows the step and the time in a safe update's line", () => {
+    renderWith(info({ phase: "installing", elapsedSeconds: 200 }, "updating"));
 
     expect(screen.getByTestId("host-update-run")).toHaveTextContent("Installing… 3 min");
     expect(screen.getAllByText(SLOW_INSTALL_HINT)).toHaveLength(1);
@@ -86,16 +75,16 @@ describe("HostsSection — an update under way", () => {
 
   it.each(["checking", "done", "failed"] as const)(
     "shows no slow-install hint on a %s run",
-    async (runPhase) => {
-      await renderWith(info({ phase: "installing", elapsedSeconds: 200 }, runPhase));
+    (runPhase) => {
+      renderWith(info({ phase: "installing", elapsedSeconds: 200 }, runPhase));
 
       expect(screen.getByTestId("host-update-run")).toBeInTheDocument();
       expect(screen.queryByText(SLOW_INSTALL_HINT)).toBeNull();
     },
   );
 
-  it("keeps a safe update's line as it was for an agent that sends no time", async () => {
-    await renderWith(info({ phase: "installing" }, "updating"));
+  it("keeps a safe update's line as it was for an agent that sends no time", () => {
+    renderWith(info({ phase: "installing" }, "updating"));
 
     expect(screen.getByTestId("host-update-run")).toHaveTextContent(/^Updating$/);
     expect(screen.queryByText(SLOW_INSTALL_HINT)).toBeNull();

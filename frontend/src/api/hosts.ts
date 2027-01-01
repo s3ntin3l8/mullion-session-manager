@@ -3,13 +3,7 @@
 // frontend/src/api.ts (PR 22 of the refactoring roadmap).
 import { request } from "./client.js";
 import type { HostEditableRole } from "../../../src/shared/constants.js";
-import type {
-  DetectCheckoutsResult,
-  Host,
-  HostConfig,
-  HostUpdateStatus,
-  HostUpdateRun,
-} from "./types.js";
+import type { DetectCheckoutsResult, Host, HostConfig, HostUpdateRun } from "./types.js";
 
 export const hostsApi = {
   listHosts: () => request<Host[]>("/api/hosts"),
@@ -107,9 +101,6 @@ export const hostsApi = {
     }),
 
   // Issue #647 / roadmap 7.8.
-  getHostUpdateStatus: (id: string) =>
-    request<HostUpdateStatus>(`/api/hosts/${encodeURIComponent(id)}/update`),
-
   applyHostUpdate: (id: string, opts?: { force?: boolean }) =>
     request<HostUpdateRun>(
       `/api/hosts/${encodeURIComponent(id)}/update/apply${opts?.force ? "?force=true" : ""}`,

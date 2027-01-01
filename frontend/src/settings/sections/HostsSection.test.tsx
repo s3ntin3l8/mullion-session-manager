@@ -2,14 +2,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HostsSection } from "./HostsSection.js";
+import { HostsSection, HOST_UPDATE_POLL_MS } from "./HostsSection.js";
 import { HostStatusLabel } from "../../HostStatusLabel.js";
-import { useDashboardStore } from "../../store/index.js";
-import { api, ApiError } from "../../api/index.js";
+import { useDashboardStore, LIVE_REFRESH_INTERVAL_MS } from "../../store/index.js";
+import { api } from "../../api/index.js";
 import type { HostUpdateStatus } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { makeHost, makeServerInfo } from "../../test/fixtures.js";
-import { HOST_UPDATE_POLL_MAX_MS, HOST_UPDATE_POLL_MS } from "../useHostUpdateStatusPoll.js";
 
 // Token rotation and the "waiting for the agent" row state. The rest of the
 // section is exercised through its own components' tests.
@@ -65,7 +64,7 @@ function stubFetch(opts: {
       if (url.startsWith("/api/hosts/") && method === "DELETE" && opts.deleteHost) {
         return Promise.resolve(opts.deleteHost());
       }
-      // Per-host update status etc.: unavailable here, which the section swallows.
+      // Anything else is unavailable here, which the section swallows.
       return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
     }),
   );
@@ -660,220 +659,62 @@ describe("HostsSection", () => {
     expect(dialog.queryByRole("button", { name: "Add with a token" })).toBeNull();
   });
 
-  // Issue #3574 — the update-status poll must not ask a host that cannot
-  // answer, and must back off when one answers 409/503.
-  describe("update-status poll (issue #3574)", () => {
-    const status = (): HostUpdateStatus => ({
-      hostVersion: "0.3.70",
-      primaryVersion: "0.3.70",
-      upToDate: true,
-      updatable: false,
+  // Issue #4990 — the update state comes with the host list, so no host is
+  // asked on its own, and the list is read faster only while an update runs.
+  describe("host list refresh during an update", () => {
+    const update = (phase: "idle" | "installing"): HostUpdateStatus => ({
+      hostVersion: "0.3.0",
+      primaryVersion: "0.4.0",
+      upToDate: false,
+      updatable: true,
       unavailableReason: null,
-      assetUrl: null,
-      checksumUrl: null,
-      status: { phase: "idle" },
+      status: { phase },
     });
-
-    const advance = async (ms: number) => {
-      await act(async () => {
+    const advance = (ms: number) =>
+      act(async () => {
         await vi.advanceTimersByTimeAsync(ms);
       });
-    };
-
-    const setVisibility = (state: "visible" | "hidden") => {
-      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-    };
 
     afterEach(() => {
       vi.useRealTimers();
       Reflect.deleteProperty(document, "visibilityState");
     });
 
-    it("never polls a host that is awaiting approval, and polls it once it is approved", async () => {
-      stubFetch({});
-      const getHostUpdateStatus = vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(status());
+    it.each([
+      ["idle", LIVE_REFRESH_INTERVAL_MS],
+      ["installing", HOST_UPDATE_POLL_MS],
+    ] as const)("reads only the list while %s, every %s ms", async (phase, interval) => {
+      const calls = stubFetch({});
       useDashboardStore.setState({
-        hosts: [makeHost({ id: "h-pending", name: "new-worker", approvalPending: true })],
+        hosts: [makeHost({ id: "h1", name: "worker", update: update(phase) })],
+      });
+      vi.useFakeTimers();
+      render(<HostsSection />);
+      await advance(0);
+      const listReads = () => calls.filter((c) => c === "GET /api/hosts").length;
+      const first = listReads();
+
+      await advance(interval * 3);
+
+      expect(listReads()).toBe(first + 3);
+      expect(calls.filter((c) => c.startsWith("GET /api/hosts/"))).toEqual([]);
+    });
+
+    it("reads nothing while the page is hidden", async () => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      const calls = stubFetch({});
+      useDashboardStore.setState({
+        hosts: [makeHost({ id: "h1", name: "worker", update: update("installing") })],
       });
       vi.useFakeTimers();
       render(<HostsSection />);
 
       await advance(10_000);
-      expect(getHostUpdateStatus).not.toHaveBeenCalled();
 
-      // The operator approves it: the host's own state changes.
-      await act(async () => {
-        useDashboardStore.setState({
-          hosts: [makeHost({ id: "h-pending", name: "new-worker", approvalPending: false })],
-        });
-      });
-      await advance(2_000);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledWith("h-pending");
-
-      getHostUpdateStatus.mockRestore();
-    });
-
-    it("does not poll a host whose machine identity is revoked", async () => {
-      stubFetch({});
-      const getHostUpdateStatus = vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(status());
-      useDashboardStore.setState({
-        hosts: [makeHost({ id: "h-revoked", name: "old-worker", machineIdentityRevoked: true })],
-      });
-      vi.useFakeTimers();
-      render(<HostsSection />);
-
-      await advance(10_000);
-      expect(getHostUpdateStatus).not.toHaveBeenCalled();
-
-      getHostUpdateStatus.mockRestore();
-    });
-
-    it("polls a host that can answer on the normal cadence, and never asks the local host", async () => {
-      stubFetch({});
-      const getHostUpdateStatus = vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(status());
-      useDashboardStore.setState({
-        hosts: [
-          makeHost({ id: "local", name: "This machine", isLocal: true }),
-          makeHost({ id: "h1", name: "worker" }),
-        ],
-      });
-      vi.useFakeTimers();
-      render(<HostsSection />);
-
-      // A new row's first tick is immediate: the row's version label lands
-      // with the row, as it did before this poll was keyed per host.
-      await advance(0);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledWith("h1");
-      // Then the normal cadence takes over.
-      await advance(HOST_UPDATE_POLL_MS - 1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(1);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(2);
-
-      getHostUpdateStatus.mockRestore();
-    });
-
-    it("does not ask a host while the tab is hidden, and picks it up again when it comes back", async () => {
-      stubFetch({});
-      const getHostUpdateStatus = vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(status());
-      useDashboardStore.setState({ hosts: [makeHost({ id: "h1", name: "worker" })] });
-      // The tab starts hidden.
-      setVisibility("hidden");
-      vi.useFakeTimers();
-      render(<HostsSection />);
-
-      await advance(10_000);
-      expect(getHostUpdateStatus).not.toHaveBeenCalled();
-
-      // The tab comes back: the host is polled again, on the normal cadence.
-      setVisibility("visible");
-      document.dispatchEvent(new Event("visibilitychange"));
-      await advance(2_000);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(1);
-
-      getHostUpdateStatus.mockRestore();
-    });
-
-    it("backs off a host that answers 503, and returns to the normal cadence after a success", async () => {
-      stubFetch({});
-      const getHostUpdateStatus = vi
-        .spyOn(api, "getHostUpdateStatus")
-        .mockRejectedValue(new ApiError("Host h1 is unreachable", 503));
-      useDashboardStore.setState({ hosts: [makeHost({ id: "h1", name: "worker" })] });
-      vi.useFakeTimers();
-      render(<HostsSection />);
-
-      // The row's first tick is immediate, and every answer the host could
-      // not give doubles the wait before the next one: the polls land at
-      // 0s, 2s, 6s, 14s, 30s, 62s …
-      await advance(0);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(1);
-      await advance(1_999);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(1);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(2);
-      await advance(3_999);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(2);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(3);
-      await advance(7_999);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(3);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(4);
-      await advance(15_999);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(4);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(5);
-      await advance(31_999);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(5);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(6);
-
-      // The cap is the constant the wait is measured against, and a minute
-      // is what the issue's acceptance criteria name.
-      expect(HOST_UPDATE_POLL_MAX_MS).toBe(60_000);
-
-      // Never more often than a minute apart, however long the host stays
-      // silent.
-      await advance(HOST_UPDATE_POLL_MAX_MS - 1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(6);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(7);
-
-      // A host that answers again is back on the normal cadence.
-      getHostUpdateStatus.mockResolvedValue(status());
-      await advance(HOST_UPDATE_POLL_MAX_MS);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(8);
-      await advance(HOST_UPDATE_POLL_MS - 1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(8);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(9);
-
-      getHostUpdateStatus.mockRestore();
-    });
-
-    it("drops the backoff when the host's state changes, and polls it again within one interval", async () => {
-      stubFetch({});
-      const getHostUpdateStatus = vi
-        .spyOn(api, "getHostUpdateStatus")
-        .mockRejectedValue(new ApiError("Host h1 is unreachable", 503));
-      useDashboardStore.setState({
-        hosts: [makeHost({ id: "h1", name: "worker", health: "offline" })],
-      });
-      vi.useFakeTimers();
-      render(<HostsSection />);
-
-      // The immediate poll is answered with a 503, so the wait doubles: the
-      // next poll is 2s out, the one after that 4s.
-      await advance(0);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(1);
-      await advance(2_000);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(2);
-
-      // The host's health changes: the backoff is dropped and the host is
-      // polled again within one interval — not after the 4s it was backed
-      // off to.
-      await act(async () => {
-        useDashboardStore.setState({
-          hosts: [makeHost({ id: "h1", name: "worker", health: "online" })],
-        });
-      });
-      await advance(HOST_UPDATE_POLL_MS - 1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(2);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(3);
-
-      // And the host is back on the normal cadence: the 503 it answers
-      // with earns the base interval again, not the doubled one it was
-      // backed off to.
-      await advance(HOST_UPDATE_POLL_MS - 1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(3);
-      await advance(1);
-      expect(getHostUpdateStatus).toHaveBeenCalledTimes(4);
-
-      getHostUpdateStatus.mockRestore();
+      expect(calls.filter((c) => c === "GET /api/hosts")).toEqual([]);
     });
   });
 });
@@ -886,33 +727,25 @@ describe("HostsSection — why an agent update is unavailable", () => {
     upToDate: false,
     updatable: false,
     unavailableReason: "The long explanation.",
-    assetUrl: null,
-    checksumUrl: null,
     status: { phase: "idle" },
     ...extra,
   });
+  const showHost = (update: HostUpdateStatus) =>
+    useDashboardStore.setState({
+      hosts: [makeHost({ id: "h1", name: "win-pc", hasMachineIdentity: true, update })],
+    });
   const retryAt = new Date(2026, 9, 1, 14, 5).getTime();
 
   beforeEach(() => {
     stubFetch({});
-    useDashboardStore.setState({
-      hosts: [makeHost({ id: "h1", name: "win-pc", hasMachineIdentity: true })],
-    });
   });
   afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  const renderWith = async (status: HostUpdateStatus) => {
-    vi.useFakeTimers();
-    const poll = vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(status);
+  const renderWith = (status: HostUpdateStatus) => {
+    showHost(status);
     render(<HostsSection />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(HOST_UPDATE_POLL_MS);
-    });
-    return poll;
   };
 
   it.each<[Partial<HostUpdateStatus>, string]>([
@@ -929,8 +762,8 @@ describe("HostsSection — why an agent update is unavailable", () => {
     [{ unavailableCode: "lookup-failed" }, "GitHub lookup failed, retrying"],
     // An older backend sends neither field.
     [{}, "update unavailable"],
-  ])("shows %o as %s, with the full reason one tap away", async (extra, text) => {
-    await renderWith(behind(extra));
+  ])("shows %o as %s, with the full reason one tap away", (extra, text) => {
+    renderWith(behind(extra));
 
     const summary = screen.getByText(text);
     expect(summary.tagName).toBe("SUMMARY");
@@ -939,15 +772,12 @@ describe("HostsSection — why an agent update is unavailable", () => {
     expect(screen.getByText("The long explanation.")).toBeVisible();
   });
 
-  it("changes to the Update button once a later poll returns updatable", async () => {
-    const poll = await renderWith(behind({ unavailableCode: "no-asset" }));
+  it("changes to the Update button once the list reports updatable", () => {
+    renderWith(behind({ unavailableCode: "no-asset" }));
     expect(screen.getByText("release still building")).toBeInTheDocument();
 
-    poll.mockResolvedValue(
-      behind({ updatable: true, unavailableReason: null, unavailableCode: null }),
-    );
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(HOST_UPDATE_POLL_MS);
+    act(() => {
+      showHost(behind({ updatable: true, unavailableReason: null, unavailableCode: null }));
     });
 
     expect(screen.getByRole("button", { name: "Update" })).toBeInTheDocument();
@@ -965,40 +795,31 @@ describe("HostsSection — a failed agent update", () => {
     upToDate: false,
     updatable: true,
     unavailableReason: null,
-    assetUrl: null,
-    checksumUrl: null,
     status: { phase: "failed", version: "0.4.0", ...state },
     ...extra,
   });
 
   beforeEach(() => {
     stubFetch({});
-    useDashboardStore.setState({
-      hosts: [makeHost({ id: "h1", name: "mac", hasMachineIdentity: true })],
-    });
-    vi.useFakeTimers();
   });
   afterEach(() => {
-    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
-  const tick = () =>
-    act(async () => {
-      await vi.advanceTimersByTimeAsync(HOST_UPDATE_POLL_MS);
+  const showHost = (update: HostUpdateStatus) =>
+    useDashboardStore.setState({
+      hosts: [makeHost({ id: "h1", name: "mac", hasMachineIdentity: true, update })],
     });
   // The section has other alerts of its own; only the host row's matter here.
   const row = () => within(screen.getByTestId("host-row-h1"));
-  const renderWith = async (info: HostUpdateStatus) => {
-    const poll = vi.spyOn(api, "getHostUpdateStatus").mockResolvedValue(info);
+  const renderWith = (info: HostUpdateStatus) => {
+    showHost(info);
     render(<HostsSection />);
-    await tick();
-    return poll;
   };
 
-  it("announces the reason and offers to try again, clearing it on click", async () => {
-    await renderWith(status({ error: "checksum mismatch" }));
+  it("announces the reason and offers to try again, clearing it on click", () => {
+    renderWith(status({ error: "checksum mismatch" }));
     expect(row().getByRole("alert")).toHaveTextContent("Update failed: checksum mismatch");
     vi.spyOn(api, "applyHostUpdate").mockReturnValue(new Promise(() => {}));
 
@@ -1008,8 +829,8 @@ describe("HostsSection — a failed agent update", () => {
     expect(screen.getByRole("button", { name: "starting…" })).toBeDisabled();
   });
 
-  it("says unknown error when the agent gave none", async () => {
-    await renderWith(status({}));
+  it("says unknown error when the agent gave none", () => {
+    renderWith(status({}));
     expect(row().getByRole("alert")).toHaveTextContent("Update failed: unknown error");
   });
 
@@ -1017,24 +838,25 @@ describe("HostsSection — a failed agent update", () => {
     ["an up-to-date host", status({}, { upToDate: true })],
     ["another target version", status({ version: "0.3.9" })],
     ["an update in progress", status({ phase: "downloading" })],
-  ])("shows nothing for %s", async (_name, info) => {
-    await renderWith(info);
+  ])("shows nothing for %s", (_name, info) => {
+    renderWith(info);
     expect(row().queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("shows the failure once a poll moves from downloading to failed", async () => {
-    const poll = await renderWith(status({ phase: "downloading" }));
-    poll.mockResolvedValue(status({ error: "disk full" }));
+  it("shows the failure once the list moves from downloading to failed", () => {
+    renderWith(status({ phase: "downloading" }));
 
-    await tick();
+    act(() => {
+      showHost(status({ error: "disk full" }));
+    });
 
     expect(row().getByRole("alert")).toHaveTextContent("Update failed: disk full");
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
 
-  it("replaces the old Mac wrapper advice with the installer command", async () => {
-    await renderWith(
+  it("replaces the old Mac wrapper advice with the installer command", () => {
+    renderWith(
       status({
         error:
           "the Mullion Server wrapper is missing or its signature does not verify; run `scripts/macos-app-wrapper.sh build`",

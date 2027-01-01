@@ -345,8 +345,7 @@
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
     "frontend/src/settings/sections/HostUpdateFailure.tsx",
     "frontend/src/settings/sections/updateFailureText.ts",
-    "frontend/src/settings/HostAddressSettings.tsx",
-    "frontend/src/settings/useHostUpdateStatusPoll.ts"
+    "frontend/src/settings/HostAddressSettings.tsx"
   ],
   "settings-hosts-update-failed": [
     "frontend/src/settings/sections/HostsSection.tsx",
@@ -358,8 +357,7 @@
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
     "frontend/src/settings/sections/HostUpdateFailure.tsx",
     "frontend/src/settings/sections/updateFailureText.ts",
-    "frontend/src/settings/HostAddressSettings.tsx",
-    "frontend/src/settings/useHostUpdateStatusPoll.ts"
+    "frontend/src/settings/HostAddressSettings.tsx"
   ],
   "settings-hosts-update-unavailable": [
     "frontend/src/settings/sections/HostsSection.tsx",
@@ -371,8 +369,7 @@
     "frontend/src/settings/sections/AutomationTokensSection.tsx",
     "frontend/src/settings/sections/HostRow.tsx",
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
-    "frontend/src/settings/HostAddressSettings.tsx",
-    "frontend/src/settings/useHostUpdateStatusPoll.ts"
+    "frontend/src/settings/HostAddressSettings.tsx"
   ],
   "settings-hosts-updating": [
     "frontend/src/settings/sections/HostsSection.tsx",
@@ -386,8 +383,7 @@
     "frontend/src/settings/sections/HostUpdateUnavailable.tsx",
     "frontend/src/settings/sections/HostUpdateFailure.tsx",
     "frontend/src/settings/sections/updateFailureText.ts",
-    "frontend/src/settings/HostAddressSettings.tsx",
-    "frontend/src/settings/useHostUpdateStatusPoll.ts"
+    "frontend/src/settings/HostAddressSettings.tsx"
   ],
   "settings-models": [
     "frontend/src/settings/sections/ModelsSection.tsx",

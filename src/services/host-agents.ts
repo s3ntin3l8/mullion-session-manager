@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { appVersion } from "./app-version.js";
+import type { UpdateStatus } from "./update-apply.js";
 import { getAgentsReadAt, getCachedAgents, type DetectedAgent } from "./agent-detect.js";
 import { createForcedRead } from "./forced-read.js";
 import { getSessionEnvInfo, type SessionEnvInfo } from "./user-shell-env.js";
@@ -40,6 +41,9 @@ export interface HostAgentEntry {
   sessionEnv?: SessionEnvInfo | null;
   /** The host's Mullion version; null when it could not be read. */
   mullionVersion: string | null;
+  /** The agent's own update status, read while it is behind the primary; null
+   * when its build has no such route. */
+  updateStatus?: UpdateStatus | null;
   /** The host's `PROJECTS_ROOTS` (where a managed clone goes); absent/null when unknown. */
   projectsRoots?: string[] | null;
   /** The negotiated protocol (issue #2248); absent/null when not read yet. */
@@ -156,13 +160,16 @@ export class HostAgentTracker {
   }
 
   /**
-   * A capabilities read that landed after its refresh recorded (#3511). Only
-   * the capabilities change; a host with no entry (pruned meanwhile) is left
-   * alone, and the entry's age is not refreshed.
+   * A reading that landed on its own (late capabilities, #3511; an update run).
+   * A host with no entry (pruned meanwhile) is left alone, and the entry's age
+   * is not refreshed.
    */
-  patchCapabilities(hostId: string, capabilities: string[] | null): void {
+  patch(
+    hostId: string,
+    fields: Partial<Pick<HostAgentEntry, "capabilities" | "mullionVersion" | "updateStatus">>,
+  ): void {
     const entry = this.entries.get(hostId);
-    if (entry) this.entries.set(hostId, { ...entry, capabilities });
+    if (entry) this.entries.set(hostId, { ...entry, ...fields });
   }
 
   recordProtocolReadFailure(hostId: string, now = Date.now()): void {
@@ -310,7 +317,8 @@ async function readRemoteHostAgents(
   } catch (err) {
     if (err instanceof HostRequestError && err.statusCode === 404) sessionEnv = null;
   }
-  let mullionVersion: string | null = null;
+  // A failed read keeps the last known version: the Hosts row goes on showing it.
+  let mullionVersion: string | null = tracker.get(hostId)?.mullionVersion ?? null;
   let projectsRoots: string[] | null = tracker.get(hostId)?.projectsRoots ?? null;
   try {
     const config = await client.config.read();
@@ -332,6 +340,14 @@ async function readRemoteHostAgents(
       protocolStale = false;
     }
   }
+  let updateStatus = tracker.get(hostId)?.updateStatus;
+  if (mullionVersion !== appVersion && protocol?.operations?.includes("updates")) {
+    updateStatus = await client.config
+      .updateStatus()
+      .catch((err: unknown) =>
+        err instanceof HostRequestError && err.statusCode === 404 ? null : updateStatus,
+      );
+  }
   // A capabilities read that lands within a short grace is recorded with the
   // rest; a slower one is patched into the entry when it lands.
   const early = capabilitiesRead
@@ -340,7 +356,7 @@ async function readRemoteHostAgents(
   if (early === PENDING && capabilitiesRead) {
     void capabilitiesRead.then((late) => {
       if (late !== KEEP_CAPABILITIES && tracker.epoch(hostId) === epoch) {
-        tracker.patchCapabilities(hostId, late);
+        tracker.patch(hostId, { capabilities: late });
       }
     });
   }
@@ -358,6 +374,7 @@ async function readRemoteHostAgents(
     capabilities,
     sessionEnv,
     mullionVersion,
+    updateStatus,
     projectsRoots,
     protocol,
     protocolStale,

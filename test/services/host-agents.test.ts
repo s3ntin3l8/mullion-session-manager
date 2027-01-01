@@ -21,7 +21,12 @@ const client = {
   detectCapabilities: vi.fn(),
   detectSessionEnv: vi.fn(),
   detectProtocol: vi.fn(),
-  config: { agents: vi.fn(), read: vi.fn(), refreshAgents: vi.fn() },
+  config: {
+    agents: vi.fn(),
+    read: vi.fn(),
+    refreshAgents: vi.fn(),
+    updateStatus: vi.fn(async () => ({ phase: "idle" })),
+  },
 };
 vi.mock("../../src/services/remote-host-client.js", async () => {
   class HostRequestError extends Error {
@@ -253,7 +258,8 @@ describe("host agent tracker (issue #2240)", () => {
     await refreshRemoteHostAgents(fakeApp(tracker), "mac");
     expect(tracker.get("mac")).toMatchObject({
       clis: detectedClis(["codex"]),
-      mullionVersion: null,
+      // The failed read keeps the version the Hosts row shows (#4990).
+      mullionVersion: "0.3.40",
     });
   });
 

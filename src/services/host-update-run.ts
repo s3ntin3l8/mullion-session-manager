@@ -6,13 +6,20 @@ import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { setTimeout as delay } from "node:timers/promises";
 import { projects, sessions } from "../db/schema.js";
-import type { HostUpdateRun, HostUpdateRunSession } from "../shared/api-types/hosts.js";
-import { refreshHostProtocolSoon } from "./host-agents.js";
+import type {
+  HostUpdateRun,
+  HostUpdateRunSession,
+  HostUpdateStatus,
+} from "../shared/api-types/hosts.js";
+import { appVersion } from "./app-version.js";
+import { refreshHostProtocolSoon, refreshRemoteHostAgents } from "./host-agents.js";
 import { holdHost, releaseHost, runningHostSteps, runThroughHostHold } from "./host-holds.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
 import { hostRequestReason, isOutcomeUnknown } from "./remote-host-errors.js";
 import { resolveBackend } from "./session-backend.js";
 import { IN_FLIGHT_PHASES, type ApplyUpdateBody, type UpdateStatus } from "./update-apply.js";
+import { resolveReleaseByTag, UpdateCheckError } from "./update-checker.js";
+import type { ReleaseByTagResult } from "./update-checker.js";
 
 /** Mutable so tests can shorten them. */
 export const hostUpdateTimings = {
@@ -47,7 +54,7 @@ function runsOf(app: FastifyInstance): Map<string, Run> {
 
 const isFinished = (state: HostUpdateRun) => state.phase === "done" || state.phase === "failed";
 
-export function getHostUpdateRun(app: FastifyInstance, hostId: string): HostUpdateRun | null {
+function getHostUpdateRun(app: FastifyInstance, hostId: string): HostUpdateRun | null {
   const run = runsOf(app).get(hostId);
   if (!run) return null;
   return run.state.phase === "waiting"
@@ -63,15 +70,119 @@ export function isHostUpdateRunning(app: FastifyInstance, hostId: string): boole
 /** What the agent last said while a run's update was under way, by run state. */
 const agentStatuses = new WeakMap<HostUpdateRun, UpdateStatus>();
 
-/** Null unless the run is updating and the agent has reported a running update.
- * Kept while it restarts and cannot be asked, so the row does not lose its step;
- * a later phase has no step, so the last one must not be shown under it. */
-export function getHostUpdateAgentStatus(
+interface Lookup {
+  release: ReleaseByTagResult | null;
+  error: UpdateCheckError | null;
+}
+
+const lookups = new WeakMap<FastifyInstance["db"], { known?: Lookup; reading?: boolean }>();
+
+/** The primary's own release as last looked up, and starts the next (cached)
+ * lookup: the host list never waits for GitHub. */
+function knownRelease(app: FastifyInstance): Lookup | undefined {
+  let entry = lookups.get(app.db);
+  if (!entry) lookups.set(app.db, (entry = {}));
+  if (!entry.reading) {
+    entry.reading = true;
+    const repo = app.config.MULLION_UPDATE_REPO;
+    void resolveReleaseByTag(repo, appVersion)
+      .then(
+        (release) => (entry.known = { release, error: null }),
+        (err: unknown) => {
+          if (!(err instanceof UpdateCheckError)) throw err;
+          entry.known = { release: null, error: err };
+          app.log.warn({ repo, statusCode: err.statusCode }, "release lookup unavailable");
+        },
+      )
+      .catch((err: unknown) => app.log.warn({ err }, "release lookup failed"))
+      .finally(() => (entry.reading = false));
+  }
+  return entry.known;
+}
+
+/** Why a behind host cannot be updated from its row, if that is known. */
+function unavailable(
   app: FastifyInstance,
   hostId: string,
-): UpdateStatus | null {
-  const run = runsOf(app).get(hostId);
-  return (run?.state.phase === "updating" && agentStatuses.get(run.state)) || null;
+): Pick<
+  HostUpdateStatus,
+  "updatable" | "unavailableCode" | "unavailableReason" | "unavailableRetryAt"
+> {
+  const no = (
+    unavailableCode: HostUpdateStatus["unavailableCode"],
+    unavailableReason: string | null,
+    unavailableRetryAt: number | null = null,
+  ) => ({ updatable: false, unavailableCode, unavailableReason, unavailableRetryAt });
+  const { protocol, updateStatus } = app.hostAgentTracker?.get(hostId) ?? {};
+  if (updateStatus === null || (protocol && !protocol.operations.includes("updates"))) {
+    return no(
+      "agent-too-old",
+      "This agent's build predates auto-update — update it by hand once (see deploy/README.md), after which every future update can go through this button.",
+    );
+  }
+  const lookup = knownRelease(app);
+  if (!lookup) return no(null, null);
+  if (lookup.error) {
+    return no(
+      lookup.error.retryAt === undefined ? "lookup-failed" : "github-rate-limited",
+      "Could not check the primary's own release right now — this is usually transient (a GitHub outage or rate limit); try again shortly.",
+      lookup.error.retryAt ?? null,
+    );
+  }
+  if (!lookup.release?.assetUrl || !lookup.release.checksumUrl) {
+    return no(
+      "no-asset",
+      "The primary's own release has no downloadable asset yet — try again once its build finishes, or update the fleet by hand.",
+    );
+  }
+  return {
+    updatable: true,
+    unavailableCode: null,
+    unavailableReason: null,
+    unavailableRetryAt: null,
+  };
+}
+
+/**
+ * Issue #4990 — one agent host's update state for the host list, from what is
+ * already known: nothing here waits for the host. Undefined while there is
+ * neither a version nor a run to report.
+ */
+export function hostUpdateState(
+  app: FastifyInstance,
+  hostId: string,
+): HostUpdateStatus | undefined {
+  const run = getHostUpdateRun(app, hostId) ?? undefined;
+  const running = run !== undefined && !isFinished(run);
+  const entry = app.hostAgentTracker?.get(hostId);
+  const hostVersion = entry?.mullionVersion ?? (run?.phase === "done" ? run.version : "");
+  if (!hostVersion && !run) return undefined;
+  const upToDate = hostVersion === appVersion;
+
+  // The run's own reading while it is under way. Only while updating: a later
+  // phase has no step, so the last one must not be shown under it.
+  let status: UpdateStatus | undefined;
+  if (running) {
+    const live = runsOf(app).get(hostId)!.state;
+    if (live.phase === "updating") status = agentStatuses.get(live);
+  } else if (!upToDate) {
+    status = entry?.updateStatus ?? undefined;
+    // An update this server did not start (or forgot in a restart): follow it.
+    if (status && IN_FLIGHT_PHASES.has(status.phase)) {
+      void refreshRemoteHostAgents(app, hostId).catch(() => {});
+    }
+  }
+
+  return {
+    hostVersion,
+    primaryVersion: appVersion,
+    upToDate,
+    ...(upToDate || running
+      ? { updatable: false, unavailableCode: null, unavailableReason: null }
+      : unavailable(app, hostId)),
+    status: status ?? { phase: "idle" },
+    run,
+  };
 }
 
 /** Forgets a finished run's result. False while one is still running. */
@@ -184,6 +295,7 @@ async function perform(
     if (version === release.version) break;
     const status = await client.config.updateStatus().catch(() => null);
     if (status?.phase === "failed" && status.updatedAt !== earlierStatusAt) {
+      app.hostAgentTracker?.patch(hostId, { updateStatus: status });
       throw new Error(status.error ?? "The agent reported that its update failed");
     }
     // Not what an earlier run left in the file.
@@ -193,6 +305,7 @@ async function perform(
       deadline = Math.min(Date.now() + hostUpdateTimings.restartMs, limit);
     }
   }
+  app.hostAgentTracker?.patch(hostId, { mullionVersion: release.version });
   refreshHostProtocolSoon(app, hostId);
 
   state.phase = "checking";

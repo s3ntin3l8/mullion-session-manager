@@ -36,8 +36,7 @@ import { countStillRunningByHost } from "../services/session-stop-owed.js";
 import {
   abortHostUpdateRuns,
   dismissHostUpdateRun,
-  getHostUpdateAgentStatus,
-  getHostUpdateRun,
+  hostUpdateState,
   isHostUpdateRunning,
   startHostUpdateRun,
 } from "../services/host-update-run.js";
@@ -62,8 +61,6 @@ import {
   summarizeHostClis,
 } from "../services/host-agents.js";
 import { resolveReleaseByTag, UpdateCheckError } from "../services/update-checker.js";
-import type { ReleaseByTagResult } from "../services/update-checker.js";
-import type { UpdateStatus } from "../services/update-apply.js";
 import { boundedProbe } from "../services/host-heartbeat.js";
 
 interface UpdateHostBody {
@@ -286,6 +283,11 @@ export async function hostsRoute(app: FastifyInstance) {
         channel: channelStatus(app, host.id),
         mullionVersion:
           host.id === LOCAL_HOST_ID ? reportedVersion(app) : (agentEntry?.mullionVersion ?? null),
+        // Issue #4990 — an agent host's update state, from what is known.
+        update:
+          host.id === LOCAL_HOST_ID || !host.hasMachineIdentity || host.approvalPending
+            ? undefined
+            : hostUpdateState(app, host.id),
         // The LOCAL host's platform is this process's own — the row simply
         // never had one, because nothing self-reported it. Reporting it
         // here keeps one fact in one place: without it, the same response
@@ -661,142 +663,6 @@ export async function hostsRoute(app: FastifyInstance) {
     },
   );
 
-  // Issue #647 / roadmap 7.8 — per-host update status for the Settings ->
-  // Hosts row: the agent's own version (via the existing #247/7.4 config
-  // fetch), whether it's already on the primary's version, and — if not —
-  // whether the primary's own release actually has a downloadable asset to
-  // send it (resolveReleaseByTag can legitimately come back empty: a dev
-  // build with no matching tag, or a release whose build-tarball job hasn't
-  // finished — see that function's own doc comment). That last case is
-  // surfaced as `updatable: false` with a reason, not a 502 that would read
-  // like GitHub itself is down.
-  app.get<{ Params: { id: string } }>("/api/hosts/:id/update", async (request, reply) => {
-    const { id } = request.params;
-    if (id === LOCAL_HOST_ID) {
-      return reply.badRequest("the local host updates from Settings → Server, not here");
-    }
-    const pending = pendingHostReply(app, id, reply);
-    if (pending) return pending;
-    const client = getRemoteHostClient(app, id);
-
-    // Issue #4351 — while a run is under way the agent may be restarting, so
-    // the row is answered from the run alone, with the agent's status as the run
-    // last read it.
-    const run = getHostUpdateRun(app, id) ?? undefined;
-    const fromRun = () => ({
-      // Empty when the agent cannot be asked.
-      hostVersion: run!.phase === "done" ? run!.version : "",
-      primaryVersion: appVersion,
-      upToDate: run!.phase === "done",
-      updatable: false,
-      unavailableReason: null,
-      unavailableCode: null,
-      unavailableRetryAt: null,
-      assetUrl: null,
-      checksumUrl: null,
-      status: getHostUpdateAgentStatus(app, id) ?? { phase: "idle" as const },
-      run,
-    });
-    if (run && isHostUpdateRunning(app, id)) return fromRun();
-
-    // The primary's own release, as a host's update row reads when the host
-    // cannot be updated from here (the "updates" operation is not negotiated).
-    const updatesUnavailable = (hostVersion: string) => ({
-      hostVersion,
-      primaryVersion: appVersion,
-      upToDate: hostVersion === appVersion,
-      updatable: false,
-      unavailableReason:
-        "This agent's build predates auto-update — update it by hand once (see deploy/README.md), after which every future update can go through this button.",
-      unavailableCode: "agent-too-old" as const,
-      unavailableRetryAt: null,
-      assetUrl: null,
-      checksumUrl: null,
-      status: { phase: "unavailable" as const },
-      ...(run ? { run } : {}),
-    });
-
-    let hostVersion: string;
-    try {
-      hostVersion = (await client.config.read()).version;
-    } catch (err) {
-      if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
-      app.log.warn({ hostId: id, err }, "host unreachable, update status unavailable");
-      // A finished run's result outlives an agent that did not come back.
-      if (run) return fromRun();
-      return reply.serviceUnavailable(hostUnreachableText(id, err));
-    }
-
-    if (!(await gateOperation(app, id, "updates")).ok) return updatesUnavailable(hostVersion);
-
-    let status: UpdateStatus;
-    try {
-      status = await client.config.updateStatus();
-    } catch (err) {
-      // A 404 here specifically means this agent's build predates #647's
-      // /internal/updates/* routes (the "updates" operation, issue #2569) —
-      // not any other 4xx, which would be conflated with a version-skew
-      // message that tells the operator to do the wrong thing.
-      if (err instanceof HostRequestError && err.statusCode === 404) {
-        return updatesUnavailable(hostVersion);
-      }
-      if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
-      app.log.warn({ hostId: id, err }, "host unreachable, update status unavailable");
-      return reply.serviceUnavailable(hostUnreachableText(id, err));
-    }
-
-    const upToDate = hostVersion === appVersion;
-    let release: ReleaseByTagResult | null = null;
-    // Independent review — distinguished from "no asset yet" below: a
-    // failed lookup (GitHub unreachable, rate-limited, ...) is a different,
-    // transient condition, and reporting it with the "no asset yet, wait
-    // for the build" message actively misleads an operator into waiting on
-    // a build that already finished. resolveReleaseByTag itself now caches
-    // this failure briefly (see its own FAILURE_CACHE_TTL_MS comment), so
-    // this route's own 4s poll interval no longer hammers GitHub while this
-    // branch is hit repeatedly.
-    let lookupError: UpdateCheckError | null = null;
-    if (!upToDate) {
-      try {
-        release = await resolveReleaseByTag(app.config.MULLION_UPDATE_REPO, appVersion);
-      } catch (err) {
-        if (!(err instanceof UpdateCheckError)) throw err;
-        lookupError = err;
-        app.log.warn(
-          { repo: app.config.MULLION_UPDATE_REPO, statusCode: err.statusCode },
-          "release lookup unavailable for host update",
-        );
-      }
-    }
-
-    const updatable = !upToDate && Boolean(release?.assetUrl) && Boolean(release?.checksumUrl);
-    let unavailableCode: "no-asset" | "github-rate-limited" | "lookup-failed" | null = null;
-    let unavailableReason: string | null = null;
-    if (lookupError) {
-      unavailableCode = lookupError.retryAt === undefined ? "lookup-failed" : "github-rate-limited";
-      unavailableReason =
-        "Could not check the primary's own release right now — this is usually transient (a GitHub outage or rate limit); try again shortly.";
-    } else if (!upToDate && !updatable) {
-      unavailableCode = "no-asset";
-      unavailableReason =
-        "The primary's own release has no downloadable asset yet — try again once its build finishes, or update the fleet by hand.";
-    }
-
-    return {
-      hostVersion,
-      primaryVersion: appVersion,
-      upToDate,
-      updatable,
-      unavailableReason,
-      unavailableCode,
-      unavailableRetryAt: lookupError?.retryAt ?? null,
-      assetUrl: release?.assetUrl ?? null,
-      checksumUrl: release?.checksumUrl ?? null,
-      status,
-      ...(run ? { run } : {}),
-    };
-  });
-
   // Issue #647 / roadmap 7.8 — triggers an already-registered agent's own
   // self-update to the PRIMARY's currently running version (not "latest on
   // GitHub" — see resolveReleaseByTag's own doc comment on why that
@@ -851,7 +717,7 @@ export async function hostsRoute(app: FastifyInstance) {
       }
 
       // Issue #4351 — the run holds the host, waits for what is running there,
-      // updates and checks the sessions; GET .../update reports its progress.
+      // updates and checks the sessions; GET /api/hosts reports its progress.
       const run = startHostUpdateRun(app, {
         hostId: id,
         hostName: getHostRow(app, id)?.name || id,

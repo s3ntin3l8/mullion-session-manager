@@ -55,14 +55,14 @@ describe("per-host update probe, gated on negotiated support (issue #2569)", () 
     app.hostAgentTracker?.record(id, {
       clis: null,
       capabilities: null,
-      mullionVersion: null,
+      mullionVersion: "0.0.1",
       protocol: { protocolVersion: 0, legacy: true, operations: ["sessions"], launchOptions: [] },
     });
 
-    const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ updatable: false, status: { phase: "unavailable" } });
+    expect((await listedHost(app, id))?.update).toMatchObject({
+      updatable: false,
+      unavailableCode: "agent-too-old",
+    });
     expect(hits).not.toContain("/internal/updates/status");
   });
 });
