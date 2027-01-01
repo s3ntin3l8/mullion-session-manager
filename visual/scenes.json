@@ -2515,7 +2515,10 @@
         },
         { "click": ".settings-nav-item:has-text(\"Agents\")" },
         { "click": "button[data-page=\"codex\"], .list-page-head .ui-dropdown-field" },
-        { "waitFor": ".list-page" }
+        { "press": "c" },
+        { "press": "Tab" },
+        { "click": ".list-page-page >> text=\"This machine\"" },
+        { "waitFor": "[aria-label=\"Codex Medium model\"]" }
       ],
       "settle": 500
     },

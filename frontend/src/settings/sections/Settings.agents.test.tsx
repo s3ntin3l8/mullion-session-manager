@@ -149,7 +149,8 @@ describe("Settings -> Agents: list and hosts", () => {
     fireEvent.click(item("Shell"));
     expect(screen.queryByRole("region", { name: "Hosts" })).toBeNull();
     const start = screen.getByRole("region", { name: "Starting sessions" });
-    pickDropdownOption(within(start).getByRole("combobox", { name: "Default shell" }), "bash");
+    pickDropdownOption(screen.getByRole("combobox", { name: "Default shell" }), "bash");
+    expect(within(start).getByRole("combobox", { name: "Default shell" })).toBeInTheDocument();
     expect(item("Shell")).toHaveTextContent("bash");
   });
 

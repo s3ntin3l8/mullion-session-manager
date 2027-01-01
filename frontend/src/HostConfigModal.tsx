@@ -440,7 +440,7 @@ export function HostConfigModal({
         </div>
       )}
       <details className="storage-details">
-        <summary>Details: folders, versions, session environment</summary>
+        <summary>Details: folders, versions, agent CLIs, session environment</summary>
         <div className="create-modal-body" style={{ padding: "14px 0 0" }}>
           {!config && !error && (
             <div style={{ fontSize: "0.75rem", color: "var(--dim)" }}>Loading…</div>
@@ -603,7 +603,11 @@ export function HostConfigModal({
             {config?.version ?? host.mullionVersion ?? "unknown"}
           </ReadOnlyField>
           <ReadOnlyField label="Agent CLIs">
-            <button className="settings-inline-link" onClick={() => leave(onOpenAgents)}>
+            <button
+              type="button"
+              className="settings-inline-link"
+              onClick={() => leave(onOpenAgents)}
+            >
               Settings → Agents
             </button>
           </ReadOnlyField>

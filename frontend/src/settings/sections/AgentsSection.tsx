@@ -38,7 +38,7 @@ function DefaultShell() {
   );
 }
 
-function Defaults() {
+function Defaults({ shell }: { shell: boolean }) {
   const { settings, updateSettings } = useDashboardStore();
   const [copied, setCopied] = useState(false);
   const [configDir, setConfigDir] = useState("~/.config/crs");
@@ -68,7 +68,7 @@ function Defaults() {
           options={AGENT_OPTIONS}
         />
       </Row>
-      <DefaultShell />
+      {shell && <DefaultShell />}
       <Row
         label="Global launchers"
         desc="Custom commands available in every project. Copy the file path to edit it."
@@ -167,7 +167,8 @@ export function AgentsSection(page: ListPageProps) {
           {latestError && <ErrorText>Latest versions: {latestError}</ErrorText>}
         </>
       }
-      footer={<Defaults />}
+      // The Shell page has the default shell itself.
+      footer={<Defaults shell={page.open?.id !== SHELL} />}
     >
       {(id) =>
         id === SHELL ? (
