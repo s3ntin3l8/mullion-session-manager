@@ -7,10 +7,12 @@ import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { sessionMessages, sessions, tasks } from "../db/schema.js";
 import type { SessionInfo } from "./pty-manager.js";
+import { findBranchPreview } from "./preview-registry.js";
 import { notifyTaskNeedsAttention } from "./push-delivery.js";
 import { readSessionRateLimitReset } from "./rate-limit-reset.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveSessionHostId } from "./session-host.js";
+import { killSession } from "./session-lifecycle-kill.js";
 import {
   defaultDeriveStatusInfo,
   deriveSessionStatus,
@@ -67,7 +69,7 @@ export function resetFeatureWorkerStateForTests(): void {
 /** Makes the task wait for a person and tells them. */
 export async function recordFeatureStop(
   app: FastifyInstance,
-  task: Pick<TaskRow, "id" | "projectId">,
+  task: Pick<TaskRow, "id" | "projectId" | "branchName">,
   kind: FeatureStopKind,
   note: string,
   now: Date = new Date(),
@@ -85,6 +87,16 @@ export async function recordFeatureStop(
     .where(and(eq(tasks.id, task.id), eq(tasks.status, "in_progress")))
     .run();
   if (updated.changes === 0) return false;
+  // #4971 — end the branch's preview before anyone hears of the stop: the next
+  // "Open preview" then starts one from the newest commit.
+  if (kind === "preview" && task.branchName) {
+    try {
+      const sessionId = findBranchPreview(app, task.projectId, task.branchName)?.sessionId;
+      if (sessionId != null) await killSession(app, sessionId);
+    } catch (err) {
+      app.log.warn({ err, taskId: task.id }, "feature build: ending the preview failed");
+    }
+  }
   broadcastTaskEvent({ taskId: task.id, projectId: task.projectId, kind: "nudge", ts: Date.now() });
   try {
     await notifyTaskNeedsAttention(
