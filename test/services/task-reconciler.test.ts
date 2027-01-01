@@ -463,7 +463,7 @@ describe("reconcileTasks", () => {
 
         expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
       } finally {
-        await patchSettings(app, { taskMaster: { enabled: "inherit" } });
+        await patchSettings(app, { taskMaster: { enabled: "on" } });
       }
     });
 
@@ -663,7 +663,7 @@ describe("reconcileTasks", () => {
       await patchSettings(app, { taskMaster: { enabled: "off" } });
       await notifyApprovalsAwaitingHuman(app);
       expect(mockNotifyTaskNeedsAttention).not.toHaveBeenCalled();
-      await patchSettings(app, { taskMaster: { enabled: "inherit" } });
+      await patchSettings(app, { taskMaster: { enabled: "on" } });
     });
 
     it("records nothing while the push channel is off, and announces once it is back on", async () => {

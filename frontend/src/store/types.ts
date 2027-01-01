@@ -438,7 +438,7 @@ export interface TaskViewsSlice {
 
 export interface TasksSlice {
   // Phase 6 Task Master (6.5/#218) — the full task board's backing list.
-  // taskMasterEnabled (server-info's flag) no longer gates whether this is
+  // taskMasterEnabled (settings.taskMaster.enabled) no longer gates whether this is
   // fetched at all (6.9/#233: the local board works regardless — see the
   // roadmap's Flag semantics decision); it only gates whether Claim/
   // Approve/Reject render as enabled in the UI.

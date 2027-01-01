@@ -153,7 +153,7 @@ export function recordTaskTransition(
 }
 
 /** Statuses that hold a live worker session and therefore consume a slot in
- * the MULLION_TASK_MAX_CONCURRENT cap and the reconciler's own polling
+ * the settings.taskMaster.maxConcurrent cap and the reconciler's own polling
  * filter (task-reconciler.ts's SELECT). A queued task is `ready` and holds no
  * slot, so a claim click past the cap queues instead of failing.
  * `reviewing` is excluded: a review awaiting manual

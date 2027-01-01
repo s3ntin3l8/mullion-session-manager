@@ -119,7 +119,7 @@ const promoteOk = () =>
     prNumber: 9,
   });
 
-/** Toggles Task Master off for `body`, back to inherit afterwards. */
+/** Toggles Task Master off for `body`, back on afterwards. */
 async function withTaskMasterOff(app: TestApp, body: () => Promise<void>) {
   const setEnabled = (enabled: string) =>
     app.inject({ method: "PATCH", url: "/api/settings", payload: { taskMaster: { enabled } } });
@@ -127,7 +127,7 @@ async function withTaskMasterOff(app: TestApp, body: () => Promise<void>) {
     await setEnabled("off");
     await body();
   } finally {
-    await setEnabled("inherit");
+    await setEnabled("on");
   }
 }
 

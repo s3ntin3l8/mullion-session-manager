@@ -581,7 +581,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
-        payload: { taskMaster: { enabled: "inherit" } },
+        payload: { taskMaster: { enabled: "on" } },
       });
     }
   });

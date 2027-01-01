@@ -176,7 +176,7 @@ export async function checkReviewingGate(
  *    the budget force-fail below, and it transitions normally on the next
  *    tick once re-enabled.
  *  - flips it to "failed" (and terminates the session) once
- *    MULLION_TASK_BUDGET_MINUTES of counted time (task-budget.ts: only time in
+ *    settings.taskMaster.budgetMinutes of counted time (task-budget.ts: only time in
  *    which the worker's host answered) is used up, regardless of
  *    what the session is doing — the budget is a hard backstop, not a
  *    negotiation with the agent's own judgment — or early (`via:

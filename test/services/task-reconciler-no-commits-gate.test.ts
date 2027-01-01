@@ -29,7 +29,7 @@ const { mockOpenDraftPRForTask, mockResolveHostGitStatus, mockCommitHostWipChang
 const sessionById = (app: TestApp, id: number) =>
   app.db.select().from(sessions).where(eq(sessions.id, id)).all()[0];
 
-async function setTaskMaster(app: TestApp, enabled: "off" | "inherit") {
+async function setTaskMaster(app: TestApp, enabled: "off" | "on") {
   await app.inject({ method: "PATCH", url: "/api/settings", payload: { taskMaster: { enabled } } });
 }
 
@@ -272,8 +272,7 @@ describe("reconcileTasks — reviewing gate (#722)", () => {
             else expect(row.failureReason).toBeNull();
           } finally {
             process.env.MULLION_TASK_BUDGET_MINUTES = "120";
-            // Settings persist across tests in this file — restore the default.
-            if (!taskMaster) await setTaskMaster(app, "inherit");
+            if (!taskMaster) await setTaskMaster(app, "on");
           }
         });
       }

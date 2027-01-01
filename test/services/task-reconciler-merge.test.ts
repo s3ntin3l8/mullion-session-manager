@@ -899,7 +899,7 @@ describe("reconcileTasks — merge blocked review decision (#737)", () => {
 
       expect(mockGetPullRequestByNumber).not.toHaveBeenCalled();
     } finally {
-      await setEnabled(app, "inherit");
+      await setEnabled(app, "on");
     }
   });
 
