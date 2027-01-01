@@ -26,7 +26,11 @@ describe("settings load and save failures (#4424)", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) !== "/api/settings") return Promise.resolve(jsonResponse(200, []));
+        // Context & tools also mounts the bundle panel, which reads a status object.
+        if (String(input) !== "/api/settings") {
+          const url = String(input);
+          return Promise.resolve(jsonResponse(200, url.includes("bundle") ? { clis: [] } : []));
+        }
         if (init?.method === "PATCH") {
           patches.push(String(init.body));
           return patch();

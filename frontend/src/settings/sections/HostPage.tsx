@@ -742,7 +742,7 @@ export function HostPage({
         </Row>
         <SettingsMore
           lazy
-          label="SSH agent bridge"
+          label="SSH agent bridges (all hosts)"
           desc={config ? sshAuthSockText(config.sshAuthSock) : undefined}
         >
           <BridgesSection />

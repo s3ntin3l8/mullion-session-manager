@@ -9,7 +9,7 @@ import { formatRelativeAge } from "../../relativeTime.js";
 import { choiceOptions } from "../../../../src/shared/settings-rules.js";
 import { useDashboardStore } from "../../store/index.js";
 import { Dropdown, Row, SecondaryButton } from "../../ui/primitives.js";
-import { SettingsForm, SettingsGroup, SettingsMore } from "../../ui/settingsForm.js";
+import { SettingsGroup, SettingsMore } from "../../ui/settingsForm.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { reloadAfterUpdate } from "../../postUpdateReload.js";
@@ -164,7 +164,7 @@ export function ServerInfoSection() {
   }
 
   return (
-    <SettingsForm>
+    <>
       <SettingsGroup title="Mullion">
         <UpdatesSubsection />
         <LogLevelSetting />
@@ -267,7 +267,7 @@ export function ServerInfoSection() {
           </div>
         </SettingsMore>
       </SettingsGroup>
-    </SettingsForm>
+    </>
   );
 }
 

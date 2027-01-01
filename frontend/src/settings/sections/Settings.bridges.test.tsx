@@ -118,7 +118,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   /** The bridges sit behind their row on a host's page. */
   const openBridges = () => {
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-    fireEvent.click(screen.getByText("SSH agent bridge"));
+    fireEvent.click(screen.getByText("SSH agent bridges (all hosts)"));
   };
 
   it("shows the empty state when no bridge is paired", async () => {

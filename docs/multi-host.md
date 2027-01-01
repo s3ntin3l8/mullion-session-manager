@@ -1732,7 +1732,7 @@ all rejected.
 
 The primary polls every registered remote host's `/health` route (the same
 unauthenticated liveness check `ping()`/**Test connection** already used) on a
-background timer — every 30 seconds. Settings → Hosts & SSH
+background timer — every 30 seconds. Settings → Hosts
 bridges shows a continuously-updated status dot: green (online), amber
 (degraded — up to 2 consecutive missed pings), or a
 hollow dim ring with a red text label (offline — 3 or more). This is live,
@@ -2538,7 +2538,7 @@ can go through the button.
 
 If a session on an agent host needs to authenticate with a key that lives on
 your laptop (1Password, `ssh-agent`, ...), pair the SSH agent bridge once
-from the primary's Settings → Hosts → a host → SSH agent bridge — that
+from the primary's Settings → Hosts → a host → SSH agent bridges (all hosts) — that
 single pairing serves every enrolled agent host, with no per-host tunnel or
 laptop-side change needed when you enroll another one later. See
 [`ssh-agent.md`](ssh-agent.md) for setup, the manual per-host `ssh -R`

@@ -851,7 +851,7 @@ const CHECKS = [
       };
 
       // The desktop shell has no top bar (#3009), so the theme is switched where
-      // a user switches it: the left rail's Settings button, then Appearance.
+      // a user switches it: the left rail's Settings button, then General.
       for (const theme of themes) {
         if (theme === "light") {
           let switchError = null;
@@ -877,7 +877,7 @@ const CHECKS = [
             .catch(() => false);
           await page.waitForTimeout(700);
           preconditions.push({
-            precondition: "Settings → Appearance switches to the light theme",
+            precondition: "Settings → General switches to the light theme",
             ok: switched && settingsClosed,
             switched,
             settingsClosed,
