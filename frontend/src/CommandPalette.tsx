@@ -1,4 +1,4 @@
-import type { SettingsSection } from "./settings/settingsSections.js";
+import type { SettingsSectionLink } from "./settings/settingsSections.js";
 import { toggleActiveWorkspacePin } from "./hooks/useWorkspacePinnedProjects.js";
 import type { LayoutTier } from "./lib/layoutTierTypes.js";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -168,7 +168,7 @@ interface CommandPaletteProps {
   // Issue #432: same section, opening the (read-only) skills panel for this
   // project.
   onOpenSkills: (projectId: number) => void;
-  onOpenSettingsSection: (section: SettingsSection) => void;
+  onOpenSettingsSection: (section: SettingsSectionLink) => void;
   // Issue #1434: the palette used to claim (in its own and App.tsx's
   // comments) that it could enter Tasks, but had no such entry — this is
   // that entry. Project-independent (the task board is install-wide, not

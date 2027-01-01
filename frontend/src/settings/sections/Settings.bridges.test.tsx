@@ -13,6 +13,7 @@ import { BRIDGES_POLL_MS } from "./BridgesSection.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { mockFetch } from "../../test/mockFetch.js";
 import { resetStore } from "../../test/resetStore.js";
+import { makeLocalHost } from "../../test/fixtures.js";
 
 // Issue #820 PR7c — same fake-in-memory-backend shape as
 // Settings.hosts.test.tsx's own describe block: exercises Settings ->
@@ -34,10 +35,11 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
     ({ fetchMock, unexpectedCalls } = mockFetch({
       "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, []),
+      "GET /api/hosts": () => jsonResponse(200, [makeLocalHost()]),
       "GET /api/host-pairings": () => jsonResponse(200, []),
       "GET /api/automation-tokens": () => jsonResponse(200, []),
       "GET /api/settings/addresses": () => jsonResponse(200, null),
+      "GET /api/hosts/:id/config": () => jsonResponse(404, { message: "not asked here" }),
       "GET /api/projects": () => jsonResponse(200, []),
       "GET /api/sessions": () => jsonResponse(200, []),
       "GET /api/bridges": () =>
@@ -105,7 +107,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    resetStore({ hosts: [], settingsLoaded: true });
+    resetStore({ hosts: [makeLocalHost()], settingsLoaded: true });
   });
 
   afterEach(() => {
@@ -113,8 +115,14 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the empty state when no bridge is paired", async () => {
+  /** The bridges sit behind their row on a host's page. */
+  const openBridges = () => {
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    fireEvent.click(screen.getByText("SSH agent bridge"));
+  };
+
+  it("shows the empty state when no bridge is paired", async () => {
+    openBridges();
 
     expect(await screen.findByText(/No SSH agent bridges yet/)).toBeInTheDocument();
   });
@@ -124,7 +132,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   // confirmed success rather than "couldn't reach the server."
   it("shows a load error instead of the empty state when the list fetch fails", async () => {
     bridgesShouldFail = true;
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     expect(await screen.findByText("Couldn't load SSH agent bridges.")).toBeInTheDocument();
     expect(screen.queryByText(/No SSH agent bridges yet/)).not.toBeInTheDocument();
@@ -143,7 +151,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
         priority: 0,
       },
     ];
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     expect(within(row).getByText("laptop-1")).toBeInTheDocument();
@@ -164,7 +172,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
         priority: 0,
       },
     ];
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     expect(within(row).getByText(/ago$/)).toBeInTheDocument();
@@ -190,7 +198,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
         priority: 0,
       },
     ];
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     expect(within(row).getByText("pairing pending")).toBeInTheDocument();
@@ -210,7 +218,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
         priority: 0,
       },
     ];
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     expect(within(row).getByText("session expired")).toBeInTheDocument();
@@ -230,7 +238,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
       },
     ];
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     // ConfirmButton (Revoke's own guard against a stray click) requires two
@@ -253,7 +261,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
   it("pairs a new bridge via the modal and shows the generated payload", async () => {
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     await user.click(await screen.findByText("Pair a new bridge"));
 
@@ -308,7 +316,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
     vi.useFakeTimers();
     try {
-      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+      openBridges();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
@@ -407,10 +415,11 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
     ({ fetchMock, unexpectedCalls } = mockFetch({
       "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, []),
+      "GET /api/hosts": () => jsonResponse(200, [makeLocalHost()]),
       "GET /api/host-pairings": () => jsonResponse(200, []),
       "GET /api/automation-tokens": () => jsonResponse(200, []),
       "GET /api/settings/addresses": () => jsonResponse(200, null),
+      "GET /api/hosts/:id/config": () => jsonResponse(404, { message: "not asked here" }),
       "GET /api/projects": () => jsonResponse(200, []),
       "GET /api/sessions": () => jsonResponse(200, []),
       "GET /api/bridges": () => jsonResponse(200, bridgesDb),
@@ -435,7 +444,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
     vi.useFakeTimers();
     try {
-      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+      openBridges();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
@@ -524,10 +533,11 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
     ({ fetchMock, unexpectedCalls } = mockFetch({
       "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, []),
+      "GET /api/hosts": () => jsonResponse(200, [makeLocalHost()]),
       "GET /api/host-pairings": () => jsonResponse(200, []),
       "GET /api/automation-tokens": () => jsonResponse(200, []),
       "GET /api/settings/addresses": () => jsonResponse(200, null),
+      "GET /api/hosts/:id/config": () => jsonResponse(404, { message: "not asked here" }),
       "GET /api/projects": () => jsonResponse(200, []),
       "GET /api/sessions": () => jsonResponse(200, []),
       "GET /api/bridges": () => jsonResponse(200, bridgesDb),
@@ -537,7 +547,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
     vi.useFakeTimers();
     try {
-      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+      openBridges();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
@@ -599,7 +609,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
       },
     ];
 
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row1 = await screen.findByTestId("bridge-row-bridge-1");
     const row2 = await screen.findByTestId("bridge-row-bridge-2");

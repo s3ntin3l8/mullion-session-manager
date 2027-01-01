@@ -43,7 +43,7 @@ export const NEEDS_REPAIR_WORD = "needs re-pair";
 /** The chip's hover: what is wrong, and what fixes it. */
 export const NEEDS_REPAIR_TITLE =
   "This host has no machine identity, so it cannot connect. " +
-  "Use Re-pair in the host row menu (Settings → Hosts) to pair it again.";
+  "Use Re-pair on the host's page (Settings → Hosts) to pair it again.";
 
 /**
  * The chip a host that needs re-pairing gets, and the hover that goes with it:

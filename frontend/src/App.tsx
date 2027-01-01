@@ -32,7 +32,7 @@ import { CommandPalette } from "./CommandPalette.js";
 import { SessionLauncherHost } from "./launchers/SessionLauncher.js";
 import { ProjectSettingsHost } from "./project-settings/ProjectSettingsDialog.js";
 import { launchIntoWorkspace } from "./lib/launchIntoWorkspace.js";
-import type { SettingsSection } from "./Settings.js";
+import type { SettingsSectionLink } from "./Settings.js";
 import { SettingsLoadingFallback } from "./SettingsLoadingFallback.js";
 import { Dock } from "./Dock.js";
 import { GridIcon, RefreshIcon, ServerRackIcon, WarningTriangleIcon } from "./ui/icons.js";
@@ -221,7 +221,7 @@ export function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [phoneInboxOpen, setPhoneInboxOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionLink>("general");
   // Bumped on the Settings ErrorBoundary's own reset — see loadSettings'
   // header comment for why a fresh lazy() payload (not just remounting)
   // is what actually lets a later reopen retry a chunk-load failure.
@@ -475,7 +475,7 @@ export function App() {
   const { dockviewRef } = useDockviewDrop({ dockviewApi });
   useBalanceOnDrop({ dockviewApi, enabled: settings.balancePanesOnDrop });
 
-  const openSettings = useCallback((section: SettingsSection = "appearance") => {
+  const openSettings = useCallback((section: SettingsSectionLink = "general") => {
     setSettingsSection(section);
     setSettingsOpen(true);
   }, []);

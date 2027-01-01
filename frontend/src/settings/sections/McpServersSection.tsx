@@ -15,7 +15,7 @@ import {
   TextInput,
   Toggle,
 } from "../../ui/primitives.js";
-import { SettingsForm, SettingsGroup } from "../SettingsForm.js";
+import { SettingsForm, SettingsGroup } from "../../ui/settingsForm.js";
 
 type ServerKind = "command" | "url";
 

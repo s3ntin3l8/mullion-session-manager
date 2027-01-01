@@ -1,13 +1,22 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HostsSection, HOST_UPDATE_POLL_MS } from "./HostsSection.js";
+import type { OpenPage } from "../ListPage.js";
 import { HostStatusLabel } from "../../HostStatusLabel.js";
 import { useDashboardStore, LIVE_REFRESH_INTERVAL_MS } from "../../store/index.js";
 import { api } from "../../api/index.js";
 import type { HostUpdateStatus } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
+
+const page = (id = "h1") => within(screen.getByTestId(`host-page-${id}`));
+
+function Hosts({ at }: { at?: string }) {
+  const [open, setOpen] = useState<OpenPage | null>(at ? { id: at, title: "" } : null);
+  return <HostsSection layout="columns" open={open} onOpen={setOpen} onOpenAgents={() => {}} />;
+}
 import { makeHost, makeServerInfo } from "../../test/fixtures.js";
 
 // Token rotation and the "waiting for the agent" row state. The rest of the
@@ -83,7 +92,7 @@ describe("HostsSection", () => {
 
   it("shows a host whose agent has not connected yet as waiting, with no address line", () => {
     stubFetch({});
-    render(<HostsSection />);
+    render(<Hosts />);
     expect(screen.getByText(/waiting for the agent to connect/)).toBeInTheDocument();
     expect(screen.queryByText(/http:\/\//)).toBeNull();
   });
@@ -91,11 +100,11 @@ describe("HostsSection", () => {
   it("edits stale-host days and supports zero to disable flagging", async () => {
     stubFetch({});
     const user = userEvent.setup();
-    render(<HostsSection />);
+    render(<Hosts at="all-hosts" />);
     const input = screen.getByRole("spinbutton", { name: "Flag offline hosts after" });
     expect(input).toHaveValue(30);
     for (const [typed, stored] of [
-      ["45.9", 45],
+      ["45.9", 46],
       ["0", 0],
     ] as const) {
       await user.clear(input);
@@ -117,9 +126,9 @@ describe("HostsSection", () => {
         }),
       ],
     });
-    render(<HostsSection />);
-    expect(screen.getByText("online")).toBeInTheDocument();
-    expect(screen.queryByText(/waiting for the agent/)).not.toBeInTheDocument();
+    render(<Hosts />);
+    expect(page("h1").getByText("online")).toBeInTheDocument();
+    expect(page("h1").queryByText(/waiting for the agent/)).not.toBeInTheDocument();
   });
 
   it("shows a saturated channel's reason on the row, with an explanation on hover (issue #2702)", () => {
@@ -135,8 +144,8 @@ describe("HostsSection", () => {
         }),
       ],
     });
-    render(<HostsSection />);
-    expect(screen.getByText("channel saturated")).toHaveAttribute(
+    render(<Hosts />);
+    expect(page("h").getByText("channel saturated")).toHaveAttribute(
       "title",
       expect.stringMatching(/every request slot has been busy/),
     );
@@ -145,8 +154,8 @@ describe("HostsSection", () => {
   it("flags a host with leaked browsers (issue #2641)", () => {
     stubFetch({});
     useDashboardStore.setState({ hosts: [makeHost({ id: "h", name: "ctr", leakedBrowsers: 2 })] });
-    render(<HostsSection />);
-    expect(screen.getByText("2 leaked browsers")).toBeInTheDocument();
+    render(<Hosts />);
+    expect(page("h").getByText("2 leaked browsers")).toBeInTheDocument();
   });
 
   it("says how many stopped sessions are still running on a host (issue #4487)", () => {
@@ -154,11 +163,11 @@ describe("HostsSection", () => {
     useDashboardStore.setState({
       hosts: [makeHost({ id: "h", name: "ctr", stillRunningSessions: 3 })],
     });
-    render(<HostsSection />);
-    expect(screen.getByText("3 stopped sessions still running")).toBeInTheDocument();
+    render(<Hosts />);
+    expect(page("h").getByText("3 stopped sessions still running")).toBeInTheDocument();
   });
 
-  it("names the CLIs with an update, on this machine too (issue #4883)", () => {
+  it("names the CLIs with an update, on this machine too (issue #4883)", async () => {
     stubFetch({});
     const latestCliVersions = { codex: "0.180.0" };
     useDashboardStore.setState({
@@ -178,12 +187,13 @@ describe("HostsSection", () => {
         }),
       ],
     });
-    render(<HostsSection />);
-    expect(screen.getByText("CLI updates available: codex")).toHaveAttribute(
+    render(<Hosts />);
+    expect(page("local").getByText("CLI updates available: codex")).toHaveAttribute(
       "title",
       "codex 0.174.0 — 0.180.0 is the latest published version",
     );
-    expect(screen.getByText("CLI updates available: agy")).toHaveAttribute(
+    await userEvent.click(screen.getByRole("button", { name: /^mac/ }));
+    expect(page("h").getByText("CLI updates available: agy")).toHaveAttribute(
       "title",
       "agy 1.5.0 — another host has the newer 1.6.0",
     );
@@ -201,11 +211,11 @@ describe("HostsSection", () => {
         makeHost({ id: "new", name: "current", needsRepair: false, hasMachineIdentity: true }),
       ],
     });
-    render(<HostsSection />);
-    const chip = screen.getByText("needs re-pair");
+    render(<Hosts at="old" />);
+    const chip = page("old").getByText("needs re-pair");
     expect(chip).toHaveAttribute("title", expect.stringMatching(/no machine identity/));
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair in the host row menu/));
-    expect(screen.getAllByText("needs re-pair")).toHaveLength(1);
+    expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair on the host's page/));
+    expect(page("old").getAllByText("needs re-pair")).toHaveLength(1);
   });
 
   it("shows no chip for a paired host or a revoked one (issue #3619)", () => {
@@ -227,9 +237,9 @@ describe("HostsSection", () => {
         }),
       ],
     });
-    render(<HostsSection />);
+    render(<Hosts at="r" />);
     expect(screen.queryByText(/needs re-pair/)).toBeNull();
-    expect(screen.getByText(/Re-pair to reconnect the agent/)).toBeInTheDocument();
+    expect(page("r").getByText(/Re-pair to reconnect the agent/)).toBeInTheDocument();
   });
 
   it("shows the same chip and hover as the places that name a host (issue #3573, #3619)", () => {
@@ -238,8 +248,8 @@ describe("HostsSection", () => {
     stubFetch({});
     const host = makeHost({ id: "h", name: "macbook", needsRepair: true });
     useDashboardStore.setState({ hosts: [host] });
-    render(<HostsSection />);
-    const rowChip = screen.getByText("needs re-pair");
+    render(<Hosts />);
+    const rowChip = page("h").getByText("needs re-pair");
 
     const label = render(<HostStatusLabel host={host} />);
     const labelChip = within(label.container).getByText("needs re-pair");
@@ -257,15 +267,12 @@ describe("HostsSection", () => {
       ],
     });
     const user = userEvent.setup();
-    render(<HostsSection />);
-    expect(screen.getByText(/Possible duplicate of ctr-old/)).toBeInTheDocument();
-    const [oldMenu, newMenu] = screen.getAllByRole("button", { name: "More…" });
-    await user.click(oldMenu);
-    expect(screen.getByText("Remove stale host")).toBeInTheDocument();
-    await user.keyboard("{Escape}");
-    await user.click(newMenu);
+    render(<Hosts at="new" />);
+    expect(page("new").getByText(/Possible duplicate of ctr-old/)).toBeInTheDocument();
+    expect(page("new").getByRole("button", { name: "Delete host" })).toBeInTheDocument();
     expect(screen.queryByText("Remove stale host")).not.toBeInTheDocument();
-    expect(screen.getByText("Delete host")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^ctr-old/ }));
+    expect(page("old").getByRole("button", { name: "Remove stale host" })).toBeInTheDocument();
   });
 
   it("names the match reason and adopts the old host on confirmation (issue #3181)", async () => {
@@ -283,8 +290,10 @@ describe("HostsSection", () => {
       ],
     });
     const user = userEvent.setup();
-    render(<HostsSection />);
-    expect(screen.getByText(/Possible duplicate of desk-old \(same machine\)/)).toBeInTheDocument();
+    render(<Hosts at="new" />);
+    expect(
+      page("new").getByText(/Possible duplicate of desk-old \(same machine\)/),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Replace old host/ }));
     expect(adopt).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: /Confirm replace/ }));
@@ -308,8 +317,8 @@ describe("HostsSection", () => {
       ],
     });
     const user = userEvent.setup();
-    render(<HostsSection />);
-    expect(screen.getByText(/a \(same hostname\), c \(same machine\)/)).toBeInTheDocument();
+    render(<Hosts at="new" />);
+    expect(page("new").getByText(/a \(same hostname\), c \(same machine\)/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Replace old host a/ }));
     expect(adopt).not.toHaveBeenCalled();
   });
@@ -332,13 +341,13 @@ describe("HostsSection", () => {
         }),
       ],
     });
-    render(<HostsSection />);
+    render(<Hosts />);
     expect(
-      screen.getByText("PATH recovery fell back: timeout — will retry in 4m"),
+      page("h1").getByText("PATH recovery fell back: timeout — will retry in 4m"),
     ).toBeInTheDocument();
   });
 
-  it("warns about an incompatible protocol, missing operations and launch options", () => {
+  it("warns about an incompatible protocol, missing operations and launch options", async () => {
     stubFetch({});
     useDashboardStore.setState({
       hosts: [
@@ -378,13 +387,16 @@ describe("HostsSection", () => {
         makeHost({ id: "unk", name: "unk", protocol: null }),
       ],
     });
-    render(<HostsSection />);
-    const row = (id: string) => screen.getByTestId(`host-row-${id}`);
-    expect(row("ok")).not.toHaveTextContent(/update this host/);
-    expect(row("old")).toHaveTextContent(
-      "missing: updates — update this host · launch options: model unavailable",
-    );
-    expect(row("bad")).toHaveTextContent("incompatible — update this host");
+    render(<Hosts />);
+    const open = async (name: string) => {
+      await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+      return screen.getByTestId(`host-page-${name}`);
+    };
+    expect(await open("ok")).not.toHaveTextContent(/update this host/);
+    const old = await open("old");
+    expect(old).toHaveTextContent("missing: updates — update this host");
+    expect(old).toHaveTextContent("launch options: model unavailable");
+    expect(await open("bad")).toHaveTextContent("incompatible — update this host");
   });
 
   it.each([
@@ -395,25 +407,22 @@ describe("HostsSection", () => {
     { kind: "manual paired", host: { origin: "manual", needsRepair: false } },
     { kind: "enrolled", host: { origin: "enrolled" } },
   ] as const)("shows the allowed actions for a $kind host", async ({ host }) => {
-    const user = userEvent.setup();
     useDashboardStore.setState({ hosts: [makeHost(host)] });
     stubFetch({});
-    render(<HostsSection />);
+    render(<Hosts />);
 
-    await user.click(screen.getByRole("button", { name: "More…" }));
-    const menu = within(screen.getByRole("menu"));
-    for (const action of ["Park host", "Re-pair", "Revoke identity", "Delete host"]) {
-      expect(menu.getByText(action, { exact: action !== "Park host" })).toBeInTheDocument();
+    const park = page().getByRole("button", { name: "Park host" });
+    expect(park).toBeInTheDocument();
+    for (const name of ["Re-pair", "Revoke identity", "Delete host"]) {
+      expect(page().getByRole("button", { name })).toBeInTheDocument();
     }
     expect(screen.queryByText("Identity revoked")).not.toBeInTheDocument();
-    expect(menu.queryByText(/rotate token and discard/i)).not.toBeInTheDocument();
-    expect(menu.queryByText(/rotate token/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/rotate token/i)).not.toBeInTheDocument();
   });
 
   it.each([false, true])(
     "shows a revoked identity and recovery actions (paired: %s)",
     async (paired) => {
-      const user = userEvent.setup();
       useDashboardStore.setState({
         hosts: [
           makeHost({
@@ -427,31 +436,27 @@ describe("HostsSection", () => {
         ],
       });
       stubFetch({});
-      render(<HostsSection />);
+      render(<Hosts />);
 
-      const row = within(screen.getByTestId("host-row-h1"));
-      expect(row.getByText("Identity revoked")).toHaveAttribute(
+      expect(page().getByText("Identity revoked")).toHaveAttribute(
         "title",
         expect.stringMatching(/agent can no longer connect.*Re-pair/),
       );
-      expect(row.queryByText(/paired — waiting for the agent to connect/)).not.toBeInTheDocument();
-      await user.click(row.getByRole("button", { name: "More…" }));
-      const menu = within(screen.getByRole("menu"));
-      for (const action of ["Park host", "Re-pair", "Delete host"]) {
-        expect(menu.getByText(action, { exact: action !== "Park host" })).toBeInTheDocument();
+      expect(page().queryByText(/paired — waiting/)).not.toBeInTheDocument();
+      for (const name of ["Re-pair", "Delete host"]) {
+        expect(page().getByRole("button", { name })).toBeInTheDocument();
       }
-      expect(menu.queryByText("Revoke identity")).not.toBeInTheDocument();
-      expect(menu.queryByText(/rotate token/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Revoke identity" })).not.toBeInTheDocument();
+      expect(screen.queryByText(/rotate token/i)).not.toBeInTheDocument();
     },
   );
 
   it("can revoke a manual host that has no machine identity", async () => {
     const user = userEvent.setup();
     const calls = stubFetch({ revoke: () => new Response(null, { status: 204 }) });
-    render(<HostsSection />);
+    render(<Hosts />);
 
-    await user.click(screen.getByRole("button", { name: "More…" }));
-    await user.click(screen.getByText("Revoke identity"));
+    await user.click(screen.getByRole("button", { name: "Revoke identity" }));
     await user.click(screen.getByText("Click again to revoke"));
     expect(calls).toContain("POST /api/hosts/h1/revoke");
   });
@@ -484,12 +489,12 @@ describe("HostsSection", () => {
       },
     });
 
-    render(<HostsSection />);
+    render(<Hosts at="h1" />);
 
     expect(screen.getByTestId("host-identity-replaced-h1")).toHaveTextContent(
       /Identity replaced 5 min ago/,
     );
-    expect(screen.getByText(/Identity replaced/)).toHaveAttribute(
+    expect(page().getByText(/Identity replaced/)).toHaveAttribute(
       "title",
       expect.stringContaining("Re-pairing is the operator's way to replace an agent"),
     );
@@ -537,7 +542,7 @@ describe("HostsSection", () => {
       deleteHost: () => jsonResponse(204, null),
     });
 
-    render(<HostsSection />);
+    render(<Hosts at="h-pending" />);
 
     expect(screen.getByTestId("host-approval-pending-h-pending")).toHaveTextContent(
       "Awaiting approval",
@@ -551,6 +556,7 @@ describe("HostsSection", () => {
       expect(screen.queryByTestId("host-approval-pending-h-pending")).not.toBeInTheDocument(),
     );
 
+    await user.click(screen.getByRole("button", { name: /^bad-worker/ }));
     const rejectDetail = screen.getByTestId("host-approval-pending-h-reject");
     await user.click(within(rejectDetail).getByRole("button", { name: "Reject" }));
     expect(calls).not.toContain("DELETE /api/hosts/h-reject");
@@ -573,10 +579,9 @@ describe("HostsSection", () => {
     const user = userEvent.setup();
     const createPairing = vi.fn(pairingResponse);
     stubFetch({ createPairing });
-    render(<HostsSection />);
+    render(<Hosts />);
 
-    await user.click(screen.getByRole("button", { name: "More…" }));
-    await user.click(screen.getByText("Re-pair"));
+    await user.click(screen.getByRole("button", { name: "Re-pair" }));
     const dialog = within(screen.getByRole("dialog", { name: "Re-pair win-pc" }));
     expect(dialog.getByText(/disconnects the running agent immediately/)).toBeInTheDocument();
     expect(createPairing).not.toHaveBeenCalled();
@@ -592,7 +597,7 @@ describe("HostsSection", () => {
     const user = userEvent.setup();
     const createPairing = vi.fn(pairingResponse);
     stubFetch({ createPairing });
-    render(<HostsSection />);
+    render(<Hosts />);
 
     expect(screen.queryByText("Pair a desktop")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add host" }));
@@ -631,7 +636,7 @@ describe("HostsSection", () => {
     });
     const createPairing = vi.fn(() => pending);
     stubFetch({ createPairing });
-    render(<HostsSection />);
+    render(<Hosts />);
 
     await user.click(screen.getByRole("button", { name: "Add host" }));
     const dialog = within(screen.getByRole("dialog", { name: "Add host" }));
@@ -652,7 +657,7 @@ describe("HostsSection", () => {
       .fn(pairingResponse)
       .mockReturnValueOnce(jsonResponse(500, { message: "Pairing failed" }));
     stubFetch({ createPairing });
-    render(<HostsSection />);
+    render(<Hosts />);
 
     await user.click(screen.getByRole("button", { name: "Add host" }));
     const generate = screen.getByRole("button", { name: "Generate pairing code" });
@@ -667,7 +672,7 @@ describe("HostsSection", () => {
   it("offers no advanced token-host disclosure and keeps the pairing flow untouched", async () => {
     const user = userEvent.setup();
     stubFetch({});
-    render(<HostsSection />);
+    render(<Hosts />);
 
     await user.click(screen.getByRole("button", { name: "Add host" }));
     const dialog = within(screen.getByRole("dialog", { name: "Add host" }));
@@ -706,7 +711,7 @@ describe("HostsSection", () => {
         hosts: [makeHost({ id: "h1", name: "worker", update: update(phase) })],
       });
       vi.useFakeTimers();
-      render(<HostsSection />);
+      render(<Hosts />);
       await advance(0);
       const listReads = () => calls.filter((c) => c === "GET /api/hosts").length;
       const first = listReads();
@@ -714,7 +719,10 @@ describe("HostsSection", () => {
       await advance(interval * 3);
 
       expect(listReads()).toBe(first + 3);
-      expect(calls.filter((c) => c.startsWith("GET /api/hosts/"))).toEqual([]);
+      // The open page reads its host's config once; the update state is not asked per host.
+      expect(calls.filter((c) => c.startsWith("GET /api/hosts/"))).toEqual([
+        "GET /api/hosts/h1/config",
+      ]);
     });
 
     it("reads nothing while the page is hidden", async () => {
@@ -727,7 +735,7 @@ describe("HostsSection", () => {
         hosts: [makeHost({ id: "h1", name: "worker", update: update("installing") })],
       });
       vi.useFakeTimers();
-      render(<HostsSection />);
+      render(<Hosts />);
 
       await advance(10_000);
 
@@ -762,7 +770,7 @@ describe("HostsSection — why an agent update is unavailable", () => {
 
   const renderWith = (status: HostUpdateStatus) => {
     showHost(status);
-    render(<HostsSection />);
+    render(<Hosts />);
   };
 
   it.each<[Partial<HostUpdateStatus>, string]>([
@@ -829,10 +837,10 @@ describe("HostsSection — a failed agent update", () => {
       hosts: [makeHost({ id: "h1", name: "mac", hasMachineIdentity: true, update })],
     });
   // The section has other alerts of its own; only the host row's matter here.
-  const row = () => within(screen.getByTestId("host-row-h1"));
+  const row = () => page();
   const renderWith = (info: HostUpdateStatus) => {
     showHost(info);
-    render(<HostsSection />);
+    render(<Hosts />);
   };
 
   it("announces the reason and offers to try again, clearing it on click", () => {

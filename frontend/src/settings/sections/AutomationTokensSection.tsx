@@ -7,7 +7,8 @@ import type {
 } from "../../api/index.js";
 import { formatRelativeAge, formatRelativeUntil } from "../../relativeTime.js";
 import { HostsIcon, PlusIcon } from "../../ui/icons.js";
-import { GroupHeading, ListRow, SecondaryButton, StyledList } from "../../ui/primitives.js";
+import { ListRow, SecondaryButton, StyledList } from "../../ui/primitives.js";
+import { SettingsMore } from "../../ui/settingsForm.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 
 const LIFETIME_OPTIONS = [
@@ -115,11 +116,10 @@ export function AutomationTokensSection() {
   };
 
   return (
-    <>
-      <GroupHeading
-        title="Automation tokens"
-        desc="Scoped bearer tokens (for Ansible or CI) that can only mint one-off pairing codes on POST /api/host-pairings."
-      />
+    <SettingsMore
+      label="Automation tokens"
+      desc="Scoped bearer tokens (for Ansible or CI) that can only mint one-off pairing codes on POST /api/host-pairings."
+    >
       <div data-testid="automation-tokens">
         {!formOpen && (
           <button
@@ -320,6 +320,6 @@ export function AutomationTokensSection() {
           })}
         </StyledList>
       )}
-    </>
+    </SettingsMore>
   );
 }

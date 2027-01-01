@@ -4,7 +4,7 @@ import type { Session } from "./api/index.js";
 import { needsYouTasks } from "./github/taskMasterSummary.js";
 import { NotificationBell } from "./NotificationBell.js";
 import { RailStatusList } from "./rail/RailStatusList.js";
-import type { SettingsSection } from "./Settings.js";
+import type { SettingsSectionLink } from "./Settings.js";
 import { useDashboardStore } from "./store/index.js";
 import { GearIcon, GridIcon, LayersIcon, SearchIcon, SidebarToggleIcon } from "./ui/icons.js";
 
@@ -16,7 +16,7 @@ export interface LeftRailProps {
   sidebarShown: boolean;
   /** The command box: the command palette. */
   onOpenLauncher: () => void;
-  onOpenSettings: (section?: SettingsSection) => void;
+  onOpenSettings: (section?: SettingsSectionLink) => void;
   onOpenSession: (session: Session) => void;
   onOpenTimeline?: (session: Session) => void;
   onOpenBrowser: (projectId: number) => void;

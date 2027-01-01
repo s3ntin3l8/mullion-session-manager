@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { SERVER_INFO_FIXTURE } from "../../test/serverInfoFixture.js";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import type { Host, HostUpdateStatus, HostUpdateRun } from "../../api/index.js";
@@ -175,7 +175,7 @@ describe("Settings -> Hosts", () => {
     };
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-    const row = await screen.findByTestId("host-row-remote-1");
+    const row = await screen.findByTestId("host-page-remote-1");
     expect(within(row).getByText(/linux · 12 cores/i)).toBeInTheDocument();
     expect(within(row).getByText(/load 1\.23/)).toBeInTheDocument();
     expect(within(row).getByText(/free of/)).toBeInTheDocument();
@@ -185,7 +185,7 @@ describe("Settings -> Hosts", () => {
   it("shows a host that reports NO capacity as unknown, never as zero", async () => {
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-    const row = await screen.findByTestId("host-row-remote-1");
+    const row = await screen.findByTestId("host-page-remote-1");
     expect(within(row).getByText(/capacity unknown/)).toBeInTheDocument();
     // The distinction that matters: a missing reading must never read as
     // "this machine is idle".
@@ -204,7 +204,7 @@ describe("Settings -> Hosts", () => {
     };
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-    const row = await screen.findByTestId("host-row-remote-1");
+    const row = await screen.findByTestId("host-page-remote-1");
     expect(within(row).getByText(/load 1\.23/)).toBeInTheDocument();
     expect(within(row).getByText(/reading from 5 min ago/)).toBeInTheDocument();
   });
@@ -213,47 +213,36 @@ describe("Settings -> Hosts", () => {
   // an action, so the row keeps everything else; what changes is that the
   // host stops being chosen for new work.
   describe("the drain switch", () => {
-    it("shows a parked host as parked, and un-parks it from the kebab menu", async () => {
+    const parkSwitch = async (id = "remote-1") =>
+      within(await screen.findByTestId(`host-page-${id}`)).getByRole("button", {
+        name: "Park host",
+      });
+
+    it.each([
+      ["parks", false],
+      ["un-parks", true],
+    ])("%s a host from its page", async (_name, drained) => {
       const user = userEvent.setup();
-      hostsDb[0].drained = true;
+      hostsDb[0].drained = drained;
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      const row = await screen.findByTestId("host-row-remote-1");
-      await waitFor(() => expect(within(row).getByText("parked")).toBeInTheDocument());
+      const park = await parkSwitch();
+      expect(park).toHaveAttribute("aria-pressed", String(drained));
+      await user.click(park);
 
-      await user.click(within(row).getByTitle("More…"));
-      await user.click(await screen.findByText("Unpark host"));
-
-      await waitFor(() => expect(hostsDb[0].drained).toBe(false));
-    });
-
-    it("parks an unparked host from the kebab menu", async () => {
-      const user = userEvent.setup();
-      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-
-      const row = await screen.findByTestId("host-row-remote-1");
-      await waitFor(() => expect(within(row).queryByText("parked")).not.toBeInTheDocument());
-
-      await user.click(within(row).getByTitle("More…"));
-      await user.click(await screen.findByText("Park host (take no new work)"));
-
-      await waitFor(() => expect(hostsDb[0].drained).toBe(true));
+      await waitFor(() => expect(hostsDb[0].drained).toBe(!drained));
     });
 
     it("sets a remote host to burst from its role select", async () => {
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      const row = await screen.findByTestId("host-row-remote-1");
-      fireEvent.click(within(row).getByRole("button", { name: "Settings" }));
+      await screen.findByTestId("host-page-remote-1");
       pickDropdownOption(screen.getByRole("combobox", { name: "Role" }), "Burst");
 
       await waitFor(() => expect(hostsDb[0].role).toBe("burst"));
     });
 
-    it("surfaces a failed park instead of leaving the row unchanged in silence", async () => {
-      // The KebabMenu calls onClick() with no error handling of its own, so
-      // a park that never reached the server would leave the user thinking
-      // it had worked.
+    it("surfaces a failed park instead of leaving the page unchanged in silence", async () => {
       const user = userEvent.setup();
       const { fetchMock: failing } = mockFetch({
         ...baseRoutes(),
@@ -262,23 +251,18 @@ describe("Settings -> Hosts", () => {
       vi.stubGlobal("fetch", failing);
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      const row = await screen.findByTestId("host-row-remote-1");
-      await user.click(within(row).getByTitle("More…"));
-      await user.click(await screen.findByText("Park host (take no new work)"));
+      await user.click(await parkSwitch());
 
       expect(await screen.findByText(/host unreachable/i)).toBeInTheDocument();
     });
 
-    it("offers the switch on the primary's own row — parking it is how you drain it", async () => {
+    it("offers the switch on this machine too — parking it is how you drain it", async () => {
       const user = userEvent.setup();
       hostsDb.push({ ...hostsDb[0], id: "local", name: "local", isLocal: true });
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      const row = await screen.findByTestId("host-row-local");
-      expect(within(row).getByText("This machine")).toBeInTheDocument();
-      await user.click(within(row).getByTitle("More…"));
-      expect(screen.getAllByRole("menuitem")).toHaveLength(1);
-      await user.click(screen.getByText("Park host (take no new work)"));
+      await user.click(await parkSwitch("local"));
+      expect(screen.queryByRole("button", { name: "Delete host" })).toBeNull();
 
       await waitFor(() => expect(hostsDb[1].drained).toBe(true));
     });
@@ -288,19 +272,16 @@ describe("Settings -> Hosts", () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-    const row = await screen.findByTestId("host-row-remote-1");
+    const row = await screen.findByTestId("host-page-remote-1");
 
-    await user.click(within(row).getByTitle("More…"));
-    // The menu portals to document.body, outside `row` — query the whole
-    // screen for it instead.
-    await user.click(await screen.findByText("Delete host"));
+    await user.click(within(row).getByRole("button", { name: "Delete host" }));
     await user.click(await screen.findByText("Click again to delete"));
 
     expect(await screen.findByText(/host still has 2 project\(s\)/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Delete host and its projects" }));
 
-    await waitFor(() => expect(screen.queryByTestId("host-row-remote-1")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTestId("host-page-remote-1")).not.toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/hosts/remote-1?cascade=true",
       expect.objectContaining({ method: "DELETE" }),
@@ -312,17 +293,21 @@ describe("Settings -> Hosts", () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-    const row = await screen.findByTestId("host-row-remote-1");
+    const row = await screen.findByTestId("host-page-remote-1");
 
-    await user.click(within(row).getByTitle("More…"));
-    await user.click(await screen.findByText("Delete host"));
+    await user.click(within(row).getByRole("button", { name: "Delete host" }));
     await user.click(await screen.findByText("Click again to delete"));
 
-    await waitFor(() => expect(screen.queryByTestId("host-row-remote-1")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByTestId("host-page-remote-1")).not.toBeInTheDocument());
     expect(screen.queryByText(/pass \?cascade=true/)).not.toBeInTheDocument();
   });
 
   describe("stale hosts", () => {
+    /** Removing offline hosts is on the list's last page. */
+    async function openOfflineHosts(user: ReturnType<typeof userEvent.setup>) {
+      await user.click(await screen.findByRole("button", { name: /^Pairing & offline hosts/ }));
+    }
+
     function markStale() {
       hostsDb[0].stale = true;
       hostsDb[0].health = "offline";
@@ -332,8 +317,9 @@ describe("Settings -> Hosts", () => {
     it("shows the elapsed-days badge only for a stale host", async () => {
       markStale();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-      const row = await screen.findByTestId("host-row-remote-1");
+      const row = await screen.findByTestId("host-page-remote-1");
       expect(within(row).getByText("Not seen for 45 days")).toBeInTheDocument();
+      await openOfflineHosts(userEvent.setup());
       expect(screen.getByRole("button", { name: "Remove selected hosts" })).toBeDisabled();
       expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
     });
@@ -341,7 +327,7 @@ describe("Settings -> Hosts", () => {
     it("does not offer cleanup or a badge for a host not marked stale", async () => {
       hostsDb[0].lastSeenAt = new Date(Date.now() - 45 * 86_400_000).toISOString();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-      await screen.findByTestId("host-row-remote-1");
+      await openOfflineHosts(userEvent.setup());
       expect(screen.queryByText(/Not seen for/)).not.toBeInTheDocument();
       expect(screen.queryByText("Remove stale hosts")).not.toBeInTheDocument();
     });
@@ -353,7 +339,8 @@ describe("Settings -> Hosts", () => {
       updateInfoDb["remote-2"] = updateInfoDb["remote-1"];
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-      await user.click(await screen.findByRole("checkbox", { name: "home-server" }));
+      await openOfflineHosts(user);
+      await user.click(screen.getByRole("checkbox", { name: "home-server" }));
       await user.click(screen.getByRole("button", { name: "Remove selected hosts" }));
       await waitFor(() => expect(hostsDb.map((host) => host.id)).toEqual(["remote-2"]));
       const deletes = fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE");
@@ -368,7 +355,8 @@ describe("Settings -> Hosts", () => {
       updateInfoDb["remote-2"] = updateInfoDb["remote-1"];
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-      await user.click(await screen.findByRole("checkbox", { name: "home-server" }));
+      await openOfflineHosts(user);
+      await user.click(screen.getByRole("checkbox", { name: "home-server" }));
       await user.click(screen.getByRole("checkbox", { name: "other-server" }));
       await user.click(screen.getByRole("button", { name: "Remove selected hosts" }));
       expect(await screen.findByText(/host still has 2 project\(s\)/)).toBeInTheDocument();
@@ -392,7 +380,8 @@ describe("Settings -> Hosts", () => {
       vi.stubGlobal("fetch", fetchMock);
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-      await user.click(await screen.findByRole("checkbox", { name: "home-server" }));
+      await openOfflineHosts(user);
+      await user.click(screen.getByRole("checkbox", { name: "home-server" }));
       await user.click(screen.getByRole("checkbox", { name: "other-server" }));
       await user.click(screen.getByRole("button", { name: "Remove selected hosts" }));
       expect(await screen.findByText("home-server: Could not remove host")).toBeInTheDocument();
@@ -407,7 +396,8 @@ describe("Settings -> Hosts", () => {
       markStale();
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
-      await user.click(await screen.findByRole("checkbox", { name: "home-server" }));
+      await openOfflineHosts(user);
+      await user.click(screen.getByRole("checkbox", { name: "home-server" }));
       await user.click(screen.getByRole("button", { name: "Remove selected hosts" }));
       await screen.findByText(/host still has 2 project\(s\)/);
       await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -421,19 +411,18 @@ describe("Settings -> Hosts", () => {
 
   // Issue #247 / roadmap 7.4.
   it.each([
-    ["local", "This machine settings", "primary", "/home/me/projects"],
-    ["remote-1", "home-server settings", "agent", "/remote/projects"],
-  ])("opens the settings of %s with its own config", async (id, title, role, root) => {
+    ["local", /^This machine/, "primary", "/home/me/projects"],
+    ["remote-1", /^home-server/, "agent", "/remote/projects"],
+  ])("opens the page of %s with its own config", async (id, entry, role, root) => {
     const user = userEvent.setup();
     hostsDb.push({ ...hostsDb[0], id: "local", name: "local", isLocal: true });
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-    const row = await screen.findByTestId(`host-row-${id}`);
-    await user.click(within(row).getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: entry }));
+    const page = within(await screen.findByTestId(`host-page-${id}`));
 
-    expect(await screen.findByText(title)).toBeInTheDocument();
-    expect(await screen.findByText(role)).toBeInTheDocument();
-    expect(await screen.findByText(root)).toBeInTheDocument();
+    expect(await page.findByText(role)).toBeInTheDocument();
+    expect(page.getByText(root, { selector: "li" })).toBeInTheDocument();
   });
 
   // Issue #647 / roadmap 7.8.
@@ -450,8 +439,8 @@ describe("Settings -> Hosts", () => {
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      const row = await screen.findByTestId("host-row-remote-1");
-      expect(await within(row).findByText("v0.2.18 → v0.2.20")).toBeInTheDocument();
+      const row = await screen.findByTestId("host-page-remote-1");
+      expect(await within(row).findByText("v0.2.18, v0.2.20 available")).toBeInTheDocument();
 
       await user.click(within(row).getByRole("button", { name: "Update" }));
 
@@ -477,7 +466,7 @@ describe("Settings -> Hosts", () => {
       };
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      const row = await screen.findByTestId("host-row-remote-1");
+      const row = await screen.findByTestId("host-page-remote-1");
       expect(await within(row).findByText("update unavailable")).toBeInTheDocument();
       expect(within(row).queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
     });
@@ -497,7 +486,7 @@ describe("Settings -> Hosts", () => {
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      const row = await screen.findByTestId("host-row-remote-1");
+      const row = await screen.findByTestId("host-page-remote-1");
       expect(within(row).queryByRole("button", { name: "Update anyway" })).not.toBeInTheDocument();
       await user.click(await within(row).findByRole("button", { name: "Update" }));
 
@@ -532,7 +521,7 @@ describe("Settings -> Hosts", () => {
       const user = userEvent.setup();
       render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-      const row = await screen.findByTestId("host-row-remote-1");
+      const row = await screen.findByTestId("host-page-remote-1");
       expect(await within(row).findByText("Updated, 1 of 5 sessions lost")).toBeInTheDocument();
       expect(within(row).getByText("Lost: fix the parser")).toBeInTheDocument();
       expect(within(row).getByText("Could not be checked: shell")).toBeInTheDocument();

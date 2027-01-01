@@ -130,7 +130,7 @@ const show = async (name = "Claude Code") => {
 const line = (id: string) => screen.getByTestId(`agent-host-${id}`);
 
 describe("Settings -> Agents: list and hosts", () => {
-  it("lists every agent, Shell with launch settings only, and the global launchers last", async () => {
+  it("lists every agent, Shell with launch settings only, then the global launchers and usage limits", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await show();
@@ -148,6 +148,7 @@ describe("Settings -> Agents: list and hosts", () => {
       "Pi",
       "Shell",
       "Global launchers",
+      "Usage limits",
     ]);
     expect(item("Claude Code")).toHaveTextContent("Up to date");
     expect(line("local")).toHaveTextContent(
@@ -441,7 +442,7 @@ describe("Settings -> Agents: layout", () => {
     expect(content()).not.toBeNull();
     back();
     expect(content()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Terminal & input" }));
     expect(frame()).not.toHaveClass("settings-nav-away");
   });
 });

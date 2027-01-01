@@ -81,7 +81,6 @@ describe("Settings -> Runway quota", () => {
 
   it("renders the section", async () => {
     await renderSection();
-    expect(screen.getByText("Runway quota")).toBeInTheDocument();
     expect(screen.getByText(/separate AI-usage tracker/)).toBeInTheDocument();
   });
 

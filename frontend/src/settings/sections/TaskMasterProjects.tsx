@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Project } from "../../api/index.js";
 import { useDashboardStore } from "../../store/index.js";
-import { Eyebrow, TextInput, Toggle } from "../../ui/primitives.js";
+import { TextInput, Toggle } from "../../ui/primitives.js";
+import { SettingsGroup } from "../../ui/settingsForm.js";
 import { ProjectPrioritySelect } from "../../ProjectPrioritySelect.js";
 import { parseMaxTaskWorkers } from "./maxTaskWorkers.js";
 
@@ -102,14 +103,13 @@ function ProjectRow({ project }: { project: Project }) {
 export function TaskMasterProjects() {
   const projects = useDashboardStore((s) => s.projects);
   return (
-    <>
-      <Eyebrow
-        title="Projects"
-        desc="A task needs room under the global, host and project limits. A project limit does not add slots. Pause auto-claim above stops every project."
-      />
+    <SettingsGroup
+      title="Projects"
+      desc="A task needs room under the global, host and project limits. A project limit does not add slots. Pause auto-claim above stops every project."
+    >
       {(projects ?? []).map((project) => (
         <ProjectRow key={project.id} project={project} />
       ))}
-    </>
+    </SettingsGroup>
   );
 }

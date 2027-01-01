@@ -15,14 +15,13 @@ import { useSdkLicenses } from "../../hooks/useSdkLicenses.js";
 import { DEVICES_POLL_MS } from "../../SidebarDevices.js";
 import {
   AddButton,
-  Dropdown,
-  GroupHeading,
   ListRow,
   Row,
   SecondaryButton,
   StyledList,
   TextInput,
 } from "../../ui/primitives.js";
+import { SettingsForm, SettingsGroup } from "../../ui/settingsForm.js";
 import { ConfirmButton } from "../../ui/ConfirmButton.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 import { PlusIcon, TrashIcon } from "../../ui/icons.js";
@@ -30,28 +29,6 @@ import { DeviceCreateForm } from "./DeviceCreateForm.js";
 import { SdkSystemImages } from "./SdkSystemImages.js";
 import { findReconnectSuggestions } from "./deviceReconnect.js";
 import { emulatorsOn, useServerInfo } from "../useServerInfo.js";
-import { saveLocalHostSettings, useLocalHostSettings } from "../../hooks/useLocalHostSettings.js";
-
-const EMULATOR_GPU_MODES = ["swiftshader_indirect", "host", "auto", "swangle_indirect", "guest"];
-
-function EmulatorGpuSetting() {
-  const stored = useLocalHostSettings()?.emulatorGpu;
-  const saved = stored ?? EMULATOR_GPU_MODES[0];
-  const modes = new Set([...EMULATOR_GPU_MODES, saved]);
-  return (
-    <Row
-      label="Emulator GPU"
-      desc="How the emulator draws. Software rendering works everywhere; the GPU mode “host” uses this machine's GPU and needs a display. Applies the next time an emulator starts."
-    >
-      <Dropdown<string>
-        ariaLabel="Emulator GPU"
-        value={saved}
-        onChange={(v) => saveLocalHostSettings({ emulatorGpu: v })}
-        options={[...modes].map((mode) => ({ value: mode, label: mode }))}
-      />
-    </Row>
-  );
-}
 
 // Settings -> Devices (issue #1326) — the full-lifecycle management surface
 // (create / edit address / start / stop / delete; pairing hands over to the
@@ -603,7 +580,7 @@ export function DevicesSection({
   );
 
   return (
-    <>
+    <SettingsForm>
       {serverInfo && !serverInfo.features.devices && (
         <div className="settings-footer-note" style={{ marginTop: 0, marginBottom: 12 }}>
           Android devices are turned off on this server. The server administrator can enable them.
@@ -615,12 +592,11 @@ export function DevicesSection({
       )}
 
       {showAndroid && (
-        <section aria-label="Android" data-testid="devices-android">
-          <GroupHeading
-            title="Android"
-            desc="Emulators and phones whose screens you can open in a panel."
-          />
-          {emulatorOn && <EmulatorGpuSetting />}
+        <SettingsGroup
+          title="Android"
+          testId="devices-android"
+          desc="Emulators and phones whose screens you can open in a panel."
+        >
           {renderList("android", androidDevices)}
           <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
             {onPairPhone && (
@@ -647,15 +623,15 @@ export function DevicesSection({
             />
           )}
           <SdkSystemImages installOp={installOp} licenseOp={licenseOp} />
-        </section>
+        </SettingsGroup>
       )}
 
       {(showIos || iosHints.length > 0) && (
-        <section aria-label="iOS Simulator" data-testid="devices-ios" style={{ marginTop: 20 }}>
-          <GroupHeading
-            title="iOS Simulator"
-            desc="Xcode simulators on a Mac host, streamed into a panel."
-          />
+        <SettingsGroup
+          title="iOS Simulator"
+          testId="devices-ios"
+          desc="Xcode simulators on a Mac host, streamed into a panel."
+        >
           {showIos && renderList("ios", iosSimulators)}
           {iosHints.length > 0 && (
             <ul role="list" data-testid="devices-ios-unavailable" style={IOS_HINTS_STYLE}>
@@ -690,21 +666,20 @@ export function DevicesSection({
               onSimulatorsLoaded={handleSimulatorsLoaded}
             />
           )}
-        </section>
+        </SettingsGroup>
       )}
 
       {(iphoneHosts.length > 0 || iphones.length > 0) && (
-        <section aria-label="Physical iPhones" style={{ marginTop: 20 }}>
-          <GroupHeading title="Physical iPhones" desc="iPhones connected to Mac hosts over USB." />
+        <SettingsGroup title="Physical iPhones" desc="iPhones connected to Mac hosts over USB.">
           {iphones.length > 0 && <StyledList>{iphones.map(renderDevice)}</StyledList>}
           {iphoneHosts.map((host) => (
             <ConnectedIphones key={host.hostId} hostId={host.hostId} hostName={host.name} />
           ))}
-        </section>
+        </SettingsGroup>
       )}
 
       {deleteError && <ErrorText style={{ marginTop: 8 }}>{deleteError}</ErrorText>}
       {toggleError && <ErrorText style={{ marginTop: 8 }}>{toggleError}</ErrorText>}
-    </>
+    </SettingsForm>
   );
 }

@@ -46,6 +46,7 @@ describe("Settings -> Hosts outbound channel status & unbind", () => {
     return {
       "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
       "GET /api/hosts": () => jsonResponse(200, hostsDb),
+      "GET /api/hosts/:id/config": () => jsonResponse(404, { message: "not connected" }),
       "GET /api/projects": () => jsonResponse(200, []),
       "GET /api/sessions": () => jsonResponse(200, []),
       "GET /api/bridges": () => jsonResponse(200, []),
@@ -77,13 +78,12 @@ describe("Settings -> Hosts outbound channel status & unbind", () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
 
-    const row = await screen.findByTestId("host-row-remote-1");
+    const row = await screen.findByTestId("host-page-remote-1");
     expect(
       await within(row).findByText("bound to the outbound channel, not connected"),
     ).toBeInTheDocument();
 
-    await user.click(within(row).getByTitle("More…"));
-    await user.click(screen.getByText("Unbind channel"));
+    await user.click(within(row).getByRole("button", { name: "Unbind channel" }));
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/hosts/remote-1/unbind",

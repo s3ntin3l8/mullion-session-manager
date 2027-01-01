@@ -5,32 +5,43 @@
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
   min-width: 0;
 }
 .settings-form-group {
-  border: 1px solid var(--border-soft);
-  border-radius: 10px;
-  padding: 18px;
   min-width: 0;
-  background: var(--chrome);
 }
-.settings-form .settings-group-heading {
-  padding: 0 0 12px;
+.settings-form .settings-eyebrow-block {
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--border-soft);
 }
-.settings-form .settings-group-title {
-  font-weight: 600;
-}
+/* A label and its control share a line while both fit; a wide control (a text
+   field) wraps under its label. */
 .settings-form .settings-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 20rem);
-  gap: 24px;
-  align-items: start;
-  padding: 16px 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 0;
+}
+.settings-form .settings-row-text {
+  flex: 1 1 12rem;
 }
 .settings-form .settings-row-control {
+  flex-shrink: 1;
+  align-self: center;
   min-width: 0;
-  width: 100%;
+  max-width: 100%;
+  margin-left: auto;
+}
+.settings-form
+  .settings-row-control:has(
+    input[type="text"],
+    input[type="password"],
+    input[type="url"],
+    textarea
+  ) {
+  width: 20rem;
 }
 .settings-form
   .settings-row-control
@@ -53,9 +64,6 @@
 .settings-form .settings-row-control .ui-dropdown-field,
 .settings-form .settings-row-control input {
   min-height: 36px;
-}
-.settings-form .settings-row-control .ui-dropdown-field {
-  width: 100%;
 }
 .settings-form .settings-form-field-actions,
 .settings-form .settings-form-field-stack {
@@ -81,13 +89,46 @@
   color: var(--c);
   margin-bottom: 4px;
 }
-@container (max-width: 620px) {
-  .settings-form .settings-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
+.settings-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 24px;
+  padding: 10px 0;
+  list-style: none;
+  cursor: pointer;
+}
+.settings-more > summary::-webkit-details-marker {
+  display: none;
+}
+.settings-more > summary > svg {
+  flex-shrink: 0;
+  color: var(--dim);
+}
+.settings-more[open] > summary > svg {
+  transform: rotate(90deg);
+}
+.settings-more > summary .settings-row-text,
+.settings-more > summary .settings-row-desc {
+  display: block;
+}
+.settings-more {
+  border-bottom: 1px solid var(--border-soft);
+}
+.settings-more-body {
+  padding: 0 0 12px 12px;
 }
 @media (pointer: coarse) {
+  .settings-form :is(.settings-secondary-btn, .settings-add-btn, .settings-segmented-btn),
+  .settings-form .settings-more > summary,
+  .settings-form .ui-dropdown-field {
+    min-height: 44px;
+  }
+  .settings-form .settings-toggle::after {
+    content: "";
+    position: absolute;
+    inset: -11px -3px;
+  }
   .settings-form .settings-row-control .ui-dropdown-field,
   .settings-form .settings-row-control input[type="text"],
   .settings-form .settings-row-control input[type="password"],
@@ -360,4 +401,32 @@
   .settings-mcp-kv-row {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Settings → Hosts */
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+.settings-folder-list {
+  margin: 0;
+  padding: 0 0 4px 18px;
+  font-family: var(--font-mono, monospace);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.host-notes {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.settings-form .warn {
+  color: var(--y);
+}
+.host-status {
+  font-size: 0.75rem;
+  margin-right: 8px;
 }

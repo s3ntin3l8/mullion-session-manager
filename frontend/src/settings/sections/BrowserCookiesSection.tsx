@@ -4,7 +4,6 @@ import { api, ApiError } from "../../api/index.js";
 import type { BrowserCookieProfile } from "../../api/index.js";
 import {
   Dropdown,
-  GroupHeading,
   ListRow,
   Row,
   SecondaryButton,
@@ -132,10 +131,10 @@ export function BrowserCookiesSection() {
 
   return (
     <>
-      <GroupHeading
-        title="Import browser cookies"
-        desc="Import cookies from a Chrome or Firefox profile on this machine so a project's browser opens already signed in."
-      />
+      <div className="settings-row-desc">
+        Import cookies from a Chrome or Firefox profile on this machine so a project's browser opens
+        already signed in.
+      </div>
 
       <Row label="Project">
         <Dropdown
