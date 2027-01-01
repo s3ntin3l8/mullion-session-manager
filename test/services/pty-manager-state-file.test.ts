@@ -175,6 +175,21 @@ describe("Session state file persistence (issue #323)", () => {
     expect(session.toInfo().workFinishedAt).not.toBeNull();
   });
 
+  it.each([
+    ["a turn that was open", { turnMayBeOpen: true }, true],
+    ["a turn that had ended and was seen", { turnMayBeOpen: false, turnResumedAt: 1 }, false],
+    ["an older file with no turn end", { turnResumedAt: 1, lastTurnEndedAt: null }, true],
+    ["an older file with a turn end", { turnResumedAt: 1, lastTurnEndedAt: 2 }, false],
+    ["an older file of a session with no turn yet", { turnResumedAt: null }, false],
+  ])("says after a restart whether a turn may be open: %s", (_name, state, open) => {
+    writeState(state);
+    const session = makeSession("1");
+    expect(session.toInfo().turnMayBeOpen).toBe(open);
+    expect(session.agentInTurn).toBe(false);
+    session.emitHookEvent({ kind: "progress", phase: "done" });
+    expect(session.toInfo().turnMayBeOpen).toBe(false);
+  });
+
   it("restores errorState, errorAt and errorDetail from a .state.json written before they were one latch (#3274)", () => {
     // The on-disk shape is three sibling keys. A file from before the latch
     // was grouped must still restore every one of them, not just the ones a

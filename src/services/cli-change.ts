@@ -22,7 +22,9 @@ export function changeCli(cli: AgentCli, action: CliAction): Promise<CliChange> 
 async function run(cli: AgentCli, action: CliAction): Promise<CliChange> {
   const version = (clis: DetectedAgent[]) =>
     clis.find((c) => c.kind === "agent" && c.command === cli.bin && c.available)?.version ?? null;
-  const before = version(await getCachedAgents(true));
+  // Not read anew: the primary has just checked for a turn, and seconds of
+  // probing here would let one begin.
+  const before = version(await getCachedAgents());
   const failure = await runCliCommand(
     action === "update"
       ? cli.update

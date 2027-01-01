@@ -4,7 +4,7 @@ import { createProject, insertSessionRow, mockSpawnModule } from "../helpers/ses
 import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { hosts } from "../../src/db/schema.js";
+import { hosts, sessions } from "../../src/db/schema.js";
 import { registerCliChangeRoute } from "../../src/routes/internal-cli-change.js";
 import { registerHookToken } from "../../src/services/hook-token-registry.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
@@ -35,6 +35,14 @@ let installed: DetectedAgent[] = [];
 vi.mock("../../src/services/agent-detect.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   getCachedAgents: async () => installed,
+}));
+const idle = { alive: true, activity: "idle", turnMayBeOpen: false };
+const inTurn = { ...idle, turnMayBeOpen: true };
+/** Every session's live state; null: its host does not answer. */
+let live: object | null = idle;
+vi.mock("../../src/services/session-live-info.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  readSessionLiveInfo: async () => ({ info: live, hostReachable: live !== null }),
 }));
 
 const has = (versions: Record<string, string>) =>
@@ -69,6 +77,7 @@ describe("installing and updating a CLI on a host", () => {
   useHostsRouteApps();
   beforeEach(() => {
     has({ claude: "2.1.0", codex: "0.1.0" });
+    live = idle;
     runCliCommand.mockReset().mockResolvedValue(null);
   });
 
@@ -184,20 +193,70 @@ describe("installing and updating a CLI on a host", () => {
   it("refuses while a session of the CLI is open where that is not known to be safe", async () => {
     const app = await open();
     const far = await remoteHostId(app, "mac");
+    app.db.delete(sessions).run();
     app.db.update(hosts).set({ platform: "darwin" }).where(eq(hosts.id, far)).run();
     const projectId = await createProject(app);
-    for (const command of ["codex --model x", "claude", "/usr/bin/pi"])
-      await insertSessionRow(app, { projectId, command, status: "active" });
-    await insertSessionRow(app, { projectId, command: "claude", status: "active", hostId: far });
-    await insertSessionRow(app, { projectId, command: "grok", status: "exited", hostId: far });
+    const row = (command: string, over = {}) =>
+      insertSessionRow(app, { projectId, command, status: "active", ...over });
+    for (const command of ["claude", "/usr/bin/pi", "opencode --model x/y"]) await row(command);
+    for (const command of ["claude", "codex", "opencode"]) await row(command, { hostId: far });
+    await row("grok", { status: "exited", hostId: far });
 
-    const res = await change(app, "codex");
+    const res = await change(app, "pi");
     expect(res.statusCode).toBe(409);
-    expect(res.json().message).toMatch(/^Codex has 1 open session on this host, and the update/);
-    expect((await status(app, "pi")).blocked).toMatch(/^Pi has 1 open session/);
+    expect(res.json().message).toMatch(/^Pi has 1 open session on this host, and open/);
     expect((await status(app, "claude")).blocked).toBeNull();
     expect((await status(app, "claude", far)).blocked).toMatch(/only on Linux is it known/);
+    for (const cli of ["codex", "opencode"])
+      expect((await status(app, cli, far)).blocked).toMatch(/has 1 open session on this host/);
     expect((await status(app, "grok", far)).blocked).toBeNull();
+
+    // Mullion gives an opencode session a server of its own, but not these.
+    expect((await status(app, "opencode")).blocked).toBeNull();
+    for (const command of ["opencode --server http://x", "env opencode auth login"])
+      await row(command);
+    expect((await status(app, "opencode")).blocked).toMatch(/has 2 open sessions on the shared/);
+  });
+
+  it.each([
+    ["an idle session", idle, null],
+    ["a turn that prints nothing", inTurn, /^Codex is working in 1 session on this host, and the/],
+    ["a running tool", { ...idle, toolInFlight: { tool: "x", startedAt: 1 } }, /is working in 1/],
+    ["a program that is not attached", { ...idle, alive: false }, /may be working in 1 session/],
+    ["a host that does not answer", null, /may be working in 1 session that can't be checked/],
+  ])("lets only a turn block Codex on Linux: %s", async (_name, state, reason) => {
+    const app = await open();
+    app.db.delete(sessions).run();
+    const projectId = await createProject(app);
+    await insertSessionRow(app, { projectId, command: "codex --model x", status: "active" });
+    live = state;
+    const { blocked } = await status(app, "codex");
+    if (reason) expect(blocked).toMatch(reason);
+    else expect(blocked).toBeNull();
+    expect((await change(app, "codex")).statusCode).toBe(reason ? 409 : 202);
+  });
+
+  it("checks for a turn again when a waiting job starts, here and on a remote host", async () => {
+    const { app, id } = await connectedHost("far", fakeAgent());
+    app.db.delete(sessions).run();
+    app.db.update(hosts).set({ platform: "linux" }).where(eq(hosts.id, id)).run();
+    const projectId = await createProject(app);
+    for (const hostId of ["local", id]) {
+      await insertSessionRow(app, { projectId, command: "codex", status: "active", hostId });
+      runCliCommand.mockClear();
+      live = idle;
+      const end = heldCommand();
+      await change(app, "claude", "update", hostId);
+      expect((await change(app, "codex", "update", hostId)).statusCode).toBe(202);
+      await vi.waitFor(() => expect(runCliCommand).toHaveBeenCalledTimes(1));
+      live = inTurn;
+      end();
+      expect(await ended(app, "codex", hostId)).toMatchObject({
+        state: "failed",
+        reason: expect.stringMatching(/^Codex is working in 1 session/),
+      });
+      expect(runCliCommand.mock.calls).toEqual([["claude update"]]);
+    }
   });
 
   it("holds a launch of the CLI until the job ended, also when it failed", async () => {

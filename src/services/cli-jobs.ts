@@ -10,11 +10,28 @@ import type { CliAction, CliChange, CliJob, CliJobStatus } from "../shared/types
 import { changeCli } from "./cli-change.js";
 import { latestCliVersions } from "./cli-latest-versions.js";
 import { commandCliBin } from "./hook-adapters/index.js";
+import { opencodeUsesSharedServer } from "./hook-adapters/opencode.js";
 import { unsupportedOperation } from "./host-agents.js";
 import { hostUpdatingReason, startBackgroundHostStep } from "./host-holds.js";
 import { LOCAL_HOST_ID, getHostRow } from "./host-registry.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
 import { HostOutcomeUnknownError, hostUnreachableText } from "./remote-host-errors.js";
+import { readSessionLiveInfo } from "./session-live-info.js";
+import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
+import { getStoredSettings } from "./settings.js";
+
+/** Statuses in which a turn has begun and not ended. */
+const IN_TURN = new Set([
+  "working",
+  "compacting",
+  "subagent",
+  "awaiting_permission",
+  "awaiting_plan",
+  "awaiting_review_gate",
+  "awaiting_promote",
+  "awaiting_question",
+  "awaiting_elicitation",
+]);
 
 interface Entry {
   job: CliJob;
@@ -42,6 +59,9 @@ function openEntry(app: FastifyInstance, hostId: string, bin: string): Entry | u
   return entry?.job.finishedAt === null ? entry : undefined;
 }
 
+export const isCliChanging = (app: FastifyInstance, hostId: string, bin: string) =>
+  !!openEntry(app, hostId, bin);
+
 const platformOf = (app: FastifyInstance, hostId: string) =>
   hostId === LOCAL_HOST_ID ? process.platform : getHostRow(app, hostId)?.platform;
 
@@ -64,12 +84,69 @@ export function openCliSessions(app: FastifyInstance, hostId: string, cli: Agent
     .filter((session) => session.command === signIn || commandCliBin(session.command) === cli.bin);
 }
 
-/** Why the CLI can't be changed on this host now, for a person; null when it can. */
-export function cliChangeBlocker(
+/** How many of these sessions are in a turn, and of how many that is not known. */
+export async function sessionsInTurn(
+  app: FastifyInstance,
+  hostId: string,
+  rows: ReturnType<typeof openCliSessions>,
+): Promise<{ working: number; unknown: number }> {
+  const idleMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
+  const found = { working: 0, unknown: 0 };
+  await Promise.all(
+    rows.map(async (row) => {
+      const live = await readSessionLiveInfo(app, row, idleMs, hostId, { fresh: true });
+      const { info, hostReachable } = live;
+      if (!hostReachable || !info?.alive) return void found.unknown++;
+      // An older agent host leaves fields out.
+      const input = { dbStatus: row.status, hostReachable, info: defaultDeriveStatusInfo(info) };
+      const { status } = deriveSessionStatus(input);
+      if (
+        IN_TURN.has(status) ||
+        info.agentTurnInFlight ||
+        info.toolInFlight ||
+        info.turnMayBeOpen
+      ) {
+        found.working++;
+      }
+    }),
+  );
+  return found;
+}
+
+const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+/** Which open sessions stand in the way of a change, for a person; null when none does. */
+async function sessionsInTheWay(
   app: FastifyInstance,
   hostId: string,
   cli: AgentCli,
-): string | null {
+): Promise<string | null> {
+  const open = openCliSessions(app, hostId, cli);
+  const linuxRisk = platformOf(app, hostId) === "linux" ? cli.linuxRisk : undefined;
+  if (linuxRisk === "in-turn") {
+    const signIn = signInSessionCommand(cli);
+    if (open.some((s) => s.command === signIn)) return "has an open sign-in session on this host";
+    const { working, unknown } = await sessionsInTurn(app, hostId, open);
+    if (working > 0) return `is working in ${counted(working, "session")} on this host`;
+    return unknown > 0
+      ? `may be working in ${counted(unknown, "session")} that can't be checked on this host`
+      : null;
+  }
+  if (linuxRisk === "shared-server") {
+    const shared = open.filter((s) => opencodeUsesSharedServer(s.command)).length;
+    return shared > 0
+      ? `has ${counted(shared, "open session")} on the shared server of this host`
+      : null;
+  }
+  return open.length > 0 ? `has ${counted(open.length, "open session")} on this host` : null;
+}
+
+/** Why the CLI can't be changed on this host now, for a person; null when it can. */
+export async function cliChangeBlocker(
+  app: FastifyInstance,
+  hostId: string,
+  cli: AgentCli,
+): Promise<string | null> {
   if (app.config.MULLION_DEMO) return "A demo installs nothing";
   const risk =
     cli.openSessionRisk ??
@@ -77,23 +154,30 @@ export function cliChangeBlocker(
       ? null
       : "only on Linux is it known that open sessions keep working through an update");
   if (risk === null) return null;
-  const open = openCliSessions(app, hostId, cli).length;
-  if (open === 0) return null;
-  return `${cli.label} has ${open} open session${open === 1 ? "" : "s"} on this host, and ${risk}`;
+  const inTheWay = await sessionsInTheWay(app, hostId, cli);
+  return inTheWay && `${cli.label} ${inTheWay}, and ${risk}`;
 }
 
-export function cliJobStatuses(app: FastifyInstance, hostId: string): Record<string, CliJobStatus> {
-  const jobs = stateOf(app).jobs.get(hostId);
+export async function cliJobStatuses(
+  app: FastifyInstance,
+  hostId: string,
+): Promise<Record<string, CliJobStatus>> {
+  const linux = platformOf(app, hostId) === "linux";
   return Object.fromEntries(
-    MANAGED_CLIS.map((cli) => [
-      cli.bin,
-      {
-        job: jobs?.get(cli.bin)?.job ?? null,
-        blocked: cliChangeBlocker(app, hostId, cli),
-        // Seen to keep working, on Linux only (docs/multi-host.md).
-        keepsSessions: !cli.openSessionRisk && platformOf(app, hostId) === "linux",
-      },
-    ]),
+    await Promise.all(
+      MANAGED_CLIS.map(async (cli) => {
+        const blocked = await cliChangeBlocker(app, hostId, cli);
+        return [
+          cli.bin,
+          {
+            job: stateOf(app).jobs.get(hostId)?.get(cli.bin)?.job ?? null,
+            blocked,
+            // Seen to keep working, on Linux only (docs/multi-host.md).
+            keepsSessions: linux && (!cli.openSessionRisk || cli.linuxRisk === "shared-server"),
+          },
+        ] as const;
+      }),
+    ),
   );
 }
 
@@ -126,18 +210,23 @@ function errorReason(hostId: string, err: unknown): string {
 
 /**
  * Starts a job, or returns the one already open for this CLI. Never throws: a
- * failure is the job's `reason`. `blocked` is `cliChangeBlocker`'s. The caller
- * has checked that the host supports the operation.
+ * failure is the job's `reason`. `blocked` is `cliChangeBlocker`'s, which is
+ * asked again when the job's turn comes; `onRun` is called once it let the
+ * command run. The caller has checked that the host supports the operation.
  */
-export function startCliJob(
+export async function startCliJob(
   app: FastifyInstance,
   hostId: string,
   cli: AgentCli,
   action: CliAction,
-): { job: CliJob } | { blocked: string } {
+  onRun?: () => void,
+): Promise<{ job: CliJob } | { blocked: string }> {
+  // Nothing to check for a job that is open; it may also open during the check.
+  const blocked = isCliChanging(app, hostId, cli.bin)
+    ? null
+    : await cliChangeBlocker(app, hostId, cli);
   const open = openEntry(app, hostId, cli.bin);
   if (open) return open;
-  const blocked = cliChangeBlocker(app, hostId, cli);
   if (blocked) return { blocked };
   const { jobs, tails } = stateOf(app);
   const job: CliJob = {
@@ -157,6 +246,9 @@ export function startCliJob(
   const work = async () => {
     job.state = "running";
     try {
+      const blockedNow = await cliChangeBlocker(app, hostId, cli);
+      if (blockedNow) return finish(blockedNow);
+      onRun?.();
       const epoch = app.hostAgentTracker?.epoch(hostId);
       const change = await (hostId === LOCAL_HOST_ID
         ? changeCli(cli, action)
