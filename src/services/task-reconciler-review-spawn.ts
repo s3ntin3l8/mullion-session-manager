@@ -17,7 +17,7 @@ import { isAheadHeld } from "./task-ahead-hold.js";
 import { holdForUnpushedHead } from "./task-unpushed-hold.js";
 import { holdForBehindWorktree } from "./task-behind-worktree.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
-import { clearConflictHold, holdConflictingReview, resolveReviewCi } from "./task-review-gate.js";
+import { clearConflictHold, resolveReviewCi } from "./task-review-gate.js";
 import { canSpawnReviewer } from "./task-approval-state.js";
 import { resolveReviewAgentCommand } from "./task-agent-resolve.js";
 import { modelCliOf, resolveModel, resolveSmallModel } from "./task-model-resolve.js";
@@ -25,7 +25,6 @@ import { spawnReviewAgentNow } from "./task-review-spawn.js";
 import { REVIEW_SPAWN_CLAIM_STALE_MS, reviewerChoiceUnchanged } from "./task-reviewer-choice.js";
 import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task-auto-rebase.js";
 import { pushFinishedRebases } from "./task-rebase-push.js";
-import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 
@@ -229,17 +228,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
             resolvedTaskMaster.reviewDuringCi,
           );
           if (ci === "wait") return;
-          if (ci !== undefined && "conflict" in ci) {
-            await holdConflictingReview(
-              app,
-              task,
-              project,
-              ci.conflict.baseRef,
-              resolvedTaskMaster,
-              autoReturnTask,
-            );
-            return;
-          }
+          if (ci !== undefined && "conflict" in ci) return;
           clearConflictHold(app, task);
 
           // Claim the slot immediately before the spawn's own I/O (the CI

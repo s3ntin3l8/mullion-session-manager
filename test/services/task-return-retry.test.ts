@@ -231,7 +231,7 @@ describe("reconcileTasks — a return whose restart fails (#4488)", () => {
     expect(row.pendingReviewReturn).toMatchObject({ attempts: 2, reachableFailures: 2 });
   });
 
-  it("does not record or repeat a failed conflict return: the task is parked", async () => {
+  it("records and spaces a failed conflict return like any other", async () => {
     const { app, taskId } = await triggered("pr-comment");
     m.mockGetPullRequestByNumber.mockResolvedValue(
       mockPr({ mergeable: false, mergeableState: "dirty" }),
@@ -242,16 +242,18 @@ describe("reconcileTasks — a return whose restart fails (#4488)", () => {
       threads: [],
     });
     await unreviewed(app, taskId);
+    await tick(app, taskId);
     const row = await tick(app, taskId);
     expect(mockTerminate).toHaveBeenCalledTimes(1);
     expect(row).toMatchObject({
       status: "reviewing",
-      pendingReviewReturn: null,
-      needsHumanReason: "rebase-exhausted",
+      lastAutoReturnReason: null,
+      needsHumanReason: null,
+      pendingReviewReturn: { reason: "conflict", attempts: 1 },
     });
   });
 
-  it("does not park a conflicting task while another return's record is not due", async () => {
+  it("leaves a conflicting task alone while a return's record is not due", async () => {
     const { app, taskId } = await triggered("pr-comment");
     await tick(app, taskId);
     m.mockGetPullRequestByNumber.mockResolvedValue(
@@ -263,26 +265,5 @@ describe("reconcileTasks — a return whose restart fails (#4488)", () => {
     expect(row.pendingReviewReturn).toMatchObject({ reason: "pr-comment", attempts: 1 });
     expect(row.needsHumanReason).toBeNull();
     expect(row.mergeError).toBeNull();
-  });
-
-  it("drops another return's record when a failed conflict restart parks the task", async () => {
-    const { app, taskId } = await triggered("ci");
-    await tick(app, taskId);
-    m.mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-    m.mockFetchCheckRunsForHead.mockResolvedValue([]);
-    m.mockGetPullRequestByNumber.mockResolvedValue(
-      mockPr({ mergeable: false, mergeableState: "dirty" }),
-    );
-    await unreviewed(app, taskId);
-    later(MINUTE);
-    const row = await tick(app, taskId);
-    expect(mockTerminate).toHaveBeenCalledTimes(2);
-    expect(row).toMatchObject({
-      status: "reviewing",
-      pendingReviewReturn: null,
-      needsHumanReason: "rebase-exhausted",
-    });
-    const shown = (await app.inject({ url: `/api/tasks/${taskId}` })).json();
-    expect(shown.pendingReviewReturn).toBeNull();
   });
 });

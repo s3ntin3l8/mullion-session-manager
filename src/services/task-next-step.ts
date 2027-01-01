@@ -38,6 +38,8 @@ export interface NextStepFacts {
   firstBlockingAt: number | null;
   roundsUsed: number;
   roundsLimit: number;
+  /** Another round for a conflict alone would not help. */
+  conflictSpent: boolean;
   maxCollectMs?: number;
   commentQuietMs?: number;
 }
@@ -76,7 +78,12 @@ export function decideNextStep(facts: NextStepFacts): NextStepDecision {
 
   const blocking = sources.filter((s) => s.blocking);
   if (blocking.length > 0) {
-    if (facts.roundsUsed >= facts.roundsLimit) return decide("human", "round-limit");
+    // A round for a conflict alone spends none, so it has a bound of its own.
+    if (blocking.every((s) => s.source === "conflict")) {
+      if (facts.conflictSpent) return decide("human", "conflict-unresolved");
+    } else if (facts.roundsUsed >= facts.roundsLimit) {
+      return decide("human", "round-limit");
+    }
     const quietMs = facts.commentQuietMs ?? DEFAULT_COMMENT_QUIET_MS;
     if (
       blocking.every((s) => s.source === "pr-comment") &&

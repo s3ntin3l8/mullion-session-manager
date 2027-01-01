@@ -120,9 +120,6 @@ export function pendingReturnPatch(
     previous.pendingReviewReturn && isReturnCurrent(previous.pendingReviewReturn, previous)
       ? previous.pendingReviewReturn
       : null;
-  // The conflict gate parks the task instead of retrying: record nothing, and
-  // put back another trigger's record as it was.
-  if (failure.reason === "conflict") return { pendingReviewReturn: before };
   const hostId = resolveTaskWorkerHost(app, previous);
   const notOnline = isHostNotOnline(app, hostId);
   const unreachable = failure.hostTransient || notOnline;

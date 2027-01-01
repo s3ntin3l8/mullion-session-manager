@@ -132,6 +132,7 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
         lastReviewVerdict: "approved",
         lastReviewVerdictAt: new Date(),
         rebaseAttempts: MAX_REBASE_ATTEMPTS,
+        lastAutoReturnReason: "conflict",
         ...values,
       });
       mockSessionInfo(app, { lastTurnEndedAt: Date.now() });
@@ -139,8 +140,13 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
       reconcilerMocks.mockResolveGitHubToken.mockResolvedValue("tok");
       reconcilerMocks.mockFetchRunsForHead.mockResolvedValue(h.ciRun("success"));
       mockResolveHostGitStatus.mockImplementation(async () => gitStatus(tip, true));
+      // The rebased head no longer conflicts.
       mockGetPullRequestByNumber.mockImplementation(async () =>
-        h.mockPr({ headSha: prHead, mergeable: false, mergeableState: "dirty" }),
+        h.mockPr(
+          prHead === "sha-pushed"
+            ? { headSha: prHead, mergeable: false, mergeableState: "dirty" }
+            : { headSha: prHead, mergeable: true, mergeableState: "clean" },
+        ),
       );
       mockOpenDraftPRForTask.mockImplementation(async (...args: unknown[]) => {
         const compared = args[4] as { sourceSha: string };

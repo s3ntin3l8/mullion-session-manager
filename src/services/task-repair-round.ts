@@ -1,7 +1,6 @@
-// The one way a `reviewing` task goes back to its worker for something other
-// than a conflict: the open points of the next-step decision in one prompt, for
-// one round. The CI handling that is not a round, and the round limit, are here
-// too.
+// The one way a `reviewing` task goes back to its worker: the open points of
+// the next-step decision in one prompt, for one round. The CI handling that is
+// not a round, and what parks a task instead of a round, are here too.
 
 import { and, eq, isNull, ne, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -21,14 +20,18 @@ import { neutraliseCiHoldCommentText } from "./task-decisions.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { postReviewFindingsComment } from "./task-github-sync.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
+import { recordMergeError } from "./task-merge-human.js";
 import type { NextStepDecision } from "./task-next-step.js";
+import { isConflictSpent } from "./task-next-step-facts.js";
 import type { PrCommentRead } from "./task-pr-comments.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { taskCiUnfixablePath, taskCommitTitlePath } from "./task-prompt.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
+import { baseOutranMessage } from "./task-auto-rebase.js";
 import { buildRepairPrompt, type RepairPoints } from "./task-repair-prompt.js";
 import type { fetchCurrentCiStatus } from "./task-review-gate.js";
 import { hasCurrentApproval } from "./task-review-signals.js";
+import { MAX_REBASE_OUTRUNS } from "./worker-rapid-exit.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -123,8 +126,21 @@ async function resolveCiPoint(
   };
 }
 
-/** The parts of the prompt for the decision's open points, conflicts excepted:
- * those have their own path. */
+/** Another round for the conflict would not help: a person resolves it. */
+export function parkConflict(app: FastifyInstance, task: TaskRow, baseRef: string): void {
+  const why =
+    task.rebaseOutrunCount >= MAX_REBASE_OUTRUNS
+      ? baseOutranMessage(task.rebaseOutrunCount)
+      : "the worker was already sent back once to resolve it and the PR still conflicts, needs manual resolution";
+  recordMergeError(app, task.id, `Conflicts with ${baseRef} — ${why}`, "rebase-exhausted");
+  // #4488 — drop another trigger's waiting record, or the board would go on
+  // announcing a retry that may never come. A stopped one announces none.
+  if (task.pendingReviewReturn && !task.pendingReviewReturn.stopped) {
+    app.db.update(tasks).set({ pendingReviewReturn: null }).where(eq(tasks.id, task.id)).run();
+  }
+}
+
+/** The parts of the prompt for the decision's open points. */
 async function collectPoints(
   app: FastifyInstance,
   task: TaskRow,
@@ -134,6 +150,9 @@ async function collectPoints(
 ): Promise<RepairPoints> {
   const open = new Set(decision.sources.map((s) => s.source));
   const points: RepairPoints = {};
+  if (open.has("conflict") && current) {
+    points.conflict = { baseRef: current.baseRef, featureMode: task.featureMode };
+  }
   if (open.has("review")) {
     // A row from before the findings were stored on their own has the history.
     points.review = { findings: task.openReviewPoints ?? task.reviewFindings ?? "" };
@@ -142,7 +161,7 @@ async function collectPoints(
     points.prComments = { comments: comments.newComments, withheld: comments.withheld };
   }
   if (open.has("ci") && current) {
-    const alone = !points.review && !points.prComments;
+    const alone = Object.keys(points).length === 0;
     const ci = await resolveCiPoint(app, task, project, current, alone);
     if (ci) points.ci = ci;
   }
@@ -175,14 +194,29 @@ export async function startRepairRound(
     return;
   }
   const points = await collectPoints(app, task, project, decision, visit);
-  const reason = points.review ? "review" : points.ci ? "ci" : points.prComments && "pr-comment";
+  const reason = points.review
+    ? "review"
+    : points.ci
+      ? "ci"
+      : points.prComments
+        ? "pr-comment"
+        : points.conflict && "conflict";
   if (!reason) return;
+  // A red check can drop out of the round after the decision, leaving the
+  // conflict alone: the same bound holds then.
+  if (reason === "conflict" && isConflictSpent(task)) {
+    return parkConflict(app, task, points.conflict!.baseRef);
+  }
   if (decision.step === "human") return parkAtRoundLimit(app, task, project, points, visit);
 
-  // A fix for a red check does not make the reviewed work any less approved. Any
-  // other point is work the approval never covered.
+  // Resolving a conflict or fixing a red check does not make the reviewed work
+  // any less approved. Any other point is work the approval never covered, and
+  // so is what a feature build merges in.
   const carryApproval =
-    points.ci !== undefined && !points.prComments && !points.review && hasCurrentApproval(task);
+    !points.review &&
+    !points.prComments &&
+    !(points.conflict && task.featureMode) &&
+    hasCurrentApproval(task);
   // Built only when the attempt goes ahead (#4488): it asks the worker's host.
   const seedPrompt = async () => {
     const hostId = resolveTaskWorkerHost(app, task);
@@ -267,6 +301,7 @@ async function parkAtRoundLimit(
     ...(points.ci.failingWorkflows ?? []),
   ];
   const open = [
+    points.conflict && "a merge conflict",
     points.review && "the review's requested changes",
     red && `failing CI (${neutraliseCiHoldCommentText(red.map((c) => c.name).join(", "))})`,
     points.prComments && "new review comments",

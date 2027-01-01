@@ -1,6 +1,5 @@
-// A conflicting PR (mergeableState "dirty") gets no review: the dispatch passes
-// hand it to the auto-rebase flow, and once that gives up (or is off) back to
-// its worker (#3339).
+// A conflicting PR (mergeableState "dirty") gets no review (#3339): the
+// next-step sweep sends it back to its worker in a repair round.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { TestApp } from "../helpers/task-reconciler-harness.js";
 import {
@@ -24,16 +23,11 @@ import {
   openApp,
 } from "../helpers/task-reconciler-harness.js";
 
-const { mockAttemptAutoRebase, mockReadBranchTip, mockBaseAdvanced } = vi.hoisted(() => ({
-  mockAttemptAutoRebase: vi.fn(),
+const { mockReadBranchTip, mockBaseAdvanced } = vi.hoisted(() => ({
   mockReadBranchTip: vi.fn(),
   mockBaseAdvanced: vi.fn(),
 }));
 
-vi.mock("../../src/services/task-auto-rebase.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  attemptAutoRebase: mockAttemptAutoRebase,
-}));
 vi.mock("../../src/services/task-rebase-ancestry.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   readBranchTip: mockReadBranchTip,
@@ -68,15 +62,13 @@ const {
   mockReseedTaskIfSessionExited,
   mockHermesUsable,
   mockDispatchTaskReview,
+  mockPromoteTaskToPR,
 } = reconcilerMocks;
 
 type App = TestApp;
 
 const DIRTY = { mergeable: false, mergeableState: "dirty" };
 const UNKNOWN = { mergeable: null, mergeableState: "unknown" };
-const PARKED_NOTE =
-  "Conflicts with main — no worker to send it back to, needs manual resolution (Mullion will not retry automatically)";
-
 async function createReviewingTask(
   app: App,
   agent: "codex" | "hermes",
@@ -112,23 +104,37 @@ async function createReviewingTask(
   return row.id;
 }
 
-/** A dirty PR, an app and a reviewing task; auto-rebase answers `rebase` when given. */
+/** A dirty PR, an app and a reviewing task. */
 async function dirtyTask(
   agent: "codex" | "hermes",
   opts: Parameters<typeof createReviewingTask>[2] = {},
-  rebase?: string,
 ) {
   mockGetPullRequestByNumber.mockResolvedValue(mockPr(DIRTY));
-  if (rebase) mockAttemptAutoRebase.mockResolvedValue(rebase);
   const app = await openApp();
   return { app, taskId: await createReviewingTask(app, agent, opts) };
 }
 
 /** One reconcile tick, then the task's row. */
 async function tick(app: TestApp, taskId: number) {
+  // The DB and its ids restart per suite; an earlier one's backoff would not.
+  resetAutoApproveBackoff(taskId);
   await reconcileTasks(app);
   return getTask(app, taskId);
 }
+/** The prompt of the one round that was started. */
+function onlyPrompt(): string {
+  expect(mockReseedTaskIfSessionExited).toHaveBeenCalledTimes(1);
+  return mockReseedTaskIfSessionExited.mock.calls[0][3] as string;
+}
+
+function mockRepo() {
+  mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
+  mockResolveGitHubToken.mockResolvedValue("tok");
+  mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
+  mockGetPullRequestByNumber.mockResolvedValue(mockPr());
+  mockReseedTaskIfSessionExited.mockReset().mockResolvedValue(true);
+}
+
 describe.each([
   {
     agent: "codex" as const,
@@ -143,7 +149,7 @@ describe.each([
   setupReconcilerTestLifecycle(`task-reconciler-review-conflict-${agent}`);
 
   beforeEach(() => {
-    mockAttemptAutoRebase.mockReset().mockResolvedValue("spawned");
+    vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true");
     mockHermesUsable.mockReset().mockReturnValue(true);
     mockDispatchTaskReview.mockReset().mockResolvedValue({
       runId: "run_1",
@@ -152,284 +158,47 @@ describe.each([
       idempotencyKey: "k",
       sessionId: "s",
     });
-    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
-    mockResolveGitHubToken.mockResolvedValue("tok");
-    mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-    mockGetPullRequestByNumber.mockResolvedValue(mockPr());
-    mockReseedTaskIfSessionExited.mockReset().mockResolvedValue(true);
+    mockRepo();
   });
 
   it("dispatches as before when the PR is mergeable", async () => {
     const app = await openApp();
     const taskId = await createReviewingTask(app, agent);
 
-    await reconcileTasks(app);
+    await tick(app, taskId);
 
     expect(await dispatched(app, taskId)).toBe(true);
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
-  it("does not dispatch a review for a dirty PR; it hands the task to auto-rebase", async () => {
+  it("starts neither a review nor a worker for a dirty PR", async () => {
+    // A rebase worker in the worktree keeps the repair round out of this tick.
+    const { app, taskId } = await dirtyTask(agent, {
+      task: { reviewingAt: new Date(Date.now() - 60 * 60_000), rebaseStartedAt: new Date() },
+    });
+
+    const row = await tick(app, taskId);
+
+    expect(await dispatched(app, taskId)).toBe(false);
+    expect(row.reviewSpawnClaimedAt).toBeNull();
+    expect(row.rebaseAttempts).toBe(0);
+    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
+  });
+
+  it("sends a dirty PR back in one round that spends none, past the round cap", async () => {
     const { app, taskId } = await dirtyTask(agent);
 
-    await reconcileTasks(app);
-
-    expect(await dispatched(app, taskId)).toBe(false);
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    expect(mockAttemptAutoRebase.mock.calls[0][3]).toBe("main");
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.reviewSpawnClaimedAt).toBeNull();
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
-  });
-
-  it("dirty past the CI wait deadline still gets no review", async () => {
-    const { app, taskId } = await dirtyTask(agent, {
-      task: { reviewingAt: new Date(Date.now() - 60 * 60_000) },
-    });
-
-    await reconcileTasks(app);
-
-    expect(await dispatched(app, taskId)).toBe(false);
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves a task whose rebase worker is still running alone", async () => {
-    const { app, taskId } = await dirtyTask(agent, {
-      task: { rebaseStartedAt: new Date(), rebaseAttempts: 1 },
-    });
-
-    await reconcileTasks(app);
-
-    expect(await dispatched(app, taskId)).toBe(false);
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
-  });
-
-  it("sends the task back to its worker once auto-rebase has given up, spending no round", async () => {
-    const { app, taskId } = await dirtyTask(agent, {
-      task: { rebaseAttempts: MAX_REBASE_ATTEMPTS, inconclusiveReviewRearmCount: 1 },
-    });
-
-    await reconcileTasks(app);
-
-    expect(await dispatched(app, taskId)).toBe(false);
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.lastAutoReturnReason).toBe("conflict");
-    expect(row.autoReturnRounds).toBe(3);
-    expect(row.inconclusiveReviewRearmCount).toBe(1);
-    expect(row.approvalCarriedAt).toBeNull();
-    expect(mockReseedTaskIfSessionExited).toHaveBeenCalledTimes(1);
-    const prompt = mockReseedTaskIfSessionExited.mock.calls[0][3] as string;
-    expect(prompt).toContain("conflicts with main");
-    expect(prompt).toContain("git merge");
-    expect(prompt).toContain("origin/main");
-  });
-
-  it("waits, unparked, while the worktree folder is still in use (#4643)", async () => {
-    const { app, taskId } = await dirtyTask(agent, {
-      task: { rebaseAttempts: MAX_REBASE_ATTEMPTS },
-    });
-    const ensure = vi
-      .spyOn(worktreeRepair, "ensureTaskWorktree")
-      .mockResolvedValue({ outcome: "unknown", detail: "in use", inUse: true });
-
-    expect(await tick(app, taskId)).toMatchObject({
-      status: "reviewing",
-      needsHumanReason: null,
-      lastAutoReturnReason: null,
-    });
-    expect((await getTask(app, taskId)).mergeError ?? "").not.toContain("will not retry");
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
-
-    ensure.mockRestore();
-    expect((await tick(app, taskId)).status).toBe("in_progress");
-  });
-
-  it("sends the task back to its worker when auto-rebase declines before reaching the cap", async () => {
-    const { app, taskId } = await dirtyTask(agent, { task: { rebaseAttempts: 0 } }, "declined");
-
-    await reconcileTasks(app);
-
-    expect(await dispatched(app, taskId)).toBe(false);
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.lastAutoReturnReason).toBe("conflict");
-    expect(row.autoReturnRounds).toBe(3);
-    const prompt = mockReseedTaskIfSessionExited.mock.calls[0][3] as string;
-    expect(prompt).toContain("git merge");
-    expect(prompt).toContain("origin/main");
-  });
-
-  it("leaves the task reviewing while a rebase is waiting", async () => {
-    const { app, taskId } = await dirtyTask(agent, { task: { rebaseAttempts: 0 } }, "waiting");
-
-    await reconcileTasks(app);
-
-    expect(await dispatched(app, taskId)).toBe(false);
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.lastAutoReturnReason).toBeNull();
-  });
-
-  it("parks a task whose blocking session cannot be stopped, once", async () => {
-    const { app, taskId } = await dirtyTask(agent, { task: { rebaseAttempts: 0 } }, "blocked");
-
-    await reconcileTasks(app);
-    await reconcileTasks(app);
-
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
-    expect(await dispatched(app, taskId)).toBe(false);
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.needsHumanReason).toBe("rebase-exhausted");
-  });
-
-  it("parks the task after one failed return instead of retrying every tick", async () => {
-    mockReseedTaskIfSessionExited.mockResolvedValue(false);
-    const { app, taskId } = await dirtyTask(agent, { task: { rebaseAttempts: 0 } }, "declined");
-
-    await reconcileTasks(app);
-    await reconcileTasks(app);
-
-    expect(mockReseedTaskIfSessionExited).toHaveBeenCalledTimes(1);
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.needsHumanReason).toBe("rebase-exhausted");
-  });
-
-  it("parks once even when the row already carries a review-loop needs-human reason", async () => {
-    const { app, taskId } = await dirtyTask(
-      agent,
-      {
-        task: { rebaseAttempts: 0, needsHumanReason: "no-progress" },
-      },
-      "blocked",
-    );
-
-    await reconcileTasks(app);
-    await reconcileTasks(app);
-
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    expect((await getTask(app, taskId)).needsHumanReason).toBe("no-progress");
-  });
-
-  it("rebases again once a human reject cleared the reason of a parked task", async () => {
-    const { app } = await dirtyTask(
-      agent,
-      {
-        task: {
-          rebaseAttempts: 0,
-          needsHumanReason: null,
-          mergeError: PARKED_NOTE,
-        },
-      },
-      "spawned",
-    );
-
-    await reconcileTasks(app);
-    await reconcileTasks(app);
-
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(2);
-  });
-
-  it("re-parks a lifted park at the attempt cap without rebasing again", async () => {
-    const { app, taskId } = await dirtyTask(agent, {
-      task: {
-        rebaseAttempts: MAX_REBASE_ATTEMPTS,
-        needsHumanReason: null,
-        lastAutoReturnReason: "conflict",
-        mergeError: PARKED_NOTE,
-      },
-    });
-
-    await reconcileTasks(app);
-
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
-    const row = await getTask(app, taskId);
-    expect(row.needsHumanReason).toBe("rebase-exhausted");
-    expect(row.mergeError).toMatch(/\(Mullion will not retry automatically\)$/);
-  });
-
-  it("drops the stale park note when a lifted park is retried", async () => {
-    const { app, taskId } = await dirtyTask(
-      agent,
-      {
-        task: {
-          rebaseAttempts: 0,
-          needsHumanReason: null,
-          mergeError: PARKED_NOTE,
-        },
-      },
-      "spawned",
-    );
-
-    await reconcileTasks(app);
-
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    expect((await getTask(app, taskId)).mergeError).toBeNull();
-  });
-
-  it("stops rebasing a task already parked after a conflict return", async () => {
-    const { app } = await dirtyTask(
-      agent,
-      {
-        task: { rebaseAttempts: 0, lastAutoReturnReason: "conflict" },
-      },
-      "declined",
-    );
-
-    await reconcileTasks(app);
-    await reconcileTasks(app);
-
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
-  });
-
-  it("parks a task whose worker agent cannot take a seed prompt", async () => {
-    const { app, taskId } = await dirtyTask(
-      agent,
-      {
-        task: { rebaseAttempts: 0, agentCommand: "pi" },
-      },
-      "declined",
-    );
-
     const row = await tick(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.needsHumanReason).toBe("rebase-exhausted");
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
-  });
 
-  it("sends the task back directly when the project has auto-rebase off", async () => {
-    const { app, taskId } = await dirtyTask(agent, { autoApprove: false });
-
-    await reconcileTasks(app);
-
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
-    const row = await getTask(app, taskId);
-    expect(row.status).toBe("in_progress");
-    expect(row.autoReturnRounds).toBe(3);
-    expect(mockReseedTaskIfSessionExited.mock.calls[0][3]).toContain("Automatic rebase is off");
-  });
-
-  it("parks a task for a human when its worker was already sent back for a conflict", async () => {
-    const { app, taskId } = await dirtyTask(agent, {
-      task: { rebaseAttempts: MAX_REBASE_ATTEMPTS, lastAutoReturnReason: "conflict" },
-    });
-
-    const row = await tick(app, taskId);
-    expect(row.status).toBe("reviewing");
-    expect(row.needsHumanReason).toBe("rebase-exhausted");
-    expect(row.mergeError).toContain("already sent back once");
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
     expect(await dispatched(app, taskId)).toBe(false);
+    expect(row).toMatchObject({
+      status: "in_progress",
+      lastAutoReturnReason: "conflict",
+      autoReturnRounds: 3,
+      approvalCarriedAt: null,
+      rebaseAttempts: 0,
+    });
+    expect(onlyPrompt()).toContain("conflicts with main");
+    expect(onlyPrompt()).toContain("origin/main");
   });
 
   it("waits while GitHub is still computing mergeability, even with CI finished", async () => {
@@ -437,11 +206,10 @@ describe.each([
     const app = await openApp();
     const taskId = await createReviewingTask(app, agent);
 
-    await reconcileTasks(app);
+    const row = await tick(app, taskId);
 
     expect(await dispatched(app, taskId)).toBe(false);
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
-    expect((await getTask(app, taskId)).status).toBe("reviewing");
+    expect(row.status).toBe("reviewing");
   });
 
   it("dispatches as before once an unknown mergeable state outlasts the wait deadline", async () => {
@@ -451,22 +219,123 @@ describe.each([
       task: { reviewingAt: new Date(Date.now() - 16 * 60_000) },
     });
 
-    await reconcileTasks(app);
+    await tick(app, taskId);
 
     expect(await dispatched(app, taskId)).toBe(true);
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
-  it("clears the conflict note the rebase flow left once the PR is mergeable again", async () => {
+  it("clears a conflict note once the PR is mergeable again", async () => {
     const app = await openApp();
     const taskId = await createReviewingTask(app, agent, {
-      task: { mergeError: "Conflicts with main — an auto-rebase attempt is in progress" },
+      task: { mergeError: "Conflicts with main — needs manual resolution" },
     });
 
-    await reconcileTasks(app);
+    const row = await tick(app, taskId);
 
     expect(await dispatched(app, taskId)).toBe(true);
-    expect((await getTask(app, taskId)).mergeError).toBeNull();
+    expect(row.mergeError).toBeNull();
+  });
+});
+
+describe("reconcileTasks — a conflict as a point of the repair round", () => {
+  setupReconcilerTestLifecycle("task-reconciler-conflict-round");
+
+  beforeEach(() => {
+    vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true");
+    mockRepo();
+  });
+
+  const approved = {
+    reviewRunId: "r",
+    reviewRunIngestedId: "r",
+    lastReviewVerdict: "approved" as const,
+    autoReturnRounds: 0,
+  };
+
+  it("takes a red check and review findings along in one normal round", async () => {
+    mockFetchRunsForHead.mockResolvedValue(ciRun("failure"));
+    const { app, taskId } = await dirtyTask("codex", {
+      task: {
+        ...approved,
+        lastReviewVerdict: "changes-requested",
+        openReviewPoints: "The retry loop never backs off.",
+      },
+    });
+
+    const row = await tick(app, taskId);
+
+    expect(row).toMatchObject({
+      status: "in_progress",
+      lastAutoReturnReason: "review",
+      autoReturnRounds: 1,
+      approvalCarriedAt: null,
+    });
+    for (const heading of ["## Merge conflict", "## Failing CI", "## Review findings"]) {
+      expect(onlyPrompt()).toContain(heading);
+    }
+  });
+
+  it.each([true, false])(
+    "carries an approval through the round and needs no new review (autoApprove %s)",
+    async (autoApprove) => {
+      const { app, taskId } = await dirtyTask("codex", { autoApprove, task: approved });
+
+      const returned = await tick(app, taskId);
+      expect(returned.status).toBe("in_progress");
+      expect(returned.approvalCarriedAt).not.toBeNull();
+
+      mockGetPullRequestByNumber.mockResolvedValue(mockPr());
+      app.db.update(tasks).set({ status: "reviewing" }).where(eq(tasks.id, taskId)).run();
+      mockPromoteTaskToPR.mockResolvedValue({ ok: true, prUrl: "u", prNumber: 9 });
+      const row = await tick(app, taskId);
+
+      expect(row.status).toBe(autoApprove ? "done" : "reviewing");
+      expect(row.reviewSessionId).toBeNull();
+      expect(row.reviewRunId).toBe("r");
+    },
+  );
+
+  it.each([
+    ["alone", "success" as const, null],
+    ["beside a red check that drops out of the round", "failure" as const, "sha-head"],
+  ])("parks a conflict round that made no progress, %s", async (_what, ci, ciReturnHeadSha) => {
+    mockFetchRunsForHead.mockResolvedValue(ciRun(ci));
+    const { app, taskId } = await dirtyTask("codex", {
+      task: { lastAutoReturnReason: "conflict", ciReturnHeadSha },
+    });
+
+    await tick(app, taskId);
+    const row = await tick(app, taskId);
+
+    expect(row).toMatchObject({ status: "reviewing", needsHumanReason: "rebase-exhausted" });
+    expect(row.mergeError).toContain("already sent back once");
+    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
+  });
+
+  it("leaves a task with no worker that can take the round to a person", async () => {
+    const { app, taskId } = await dirtyTask("codex", { task: { agentCommand: "pi" } });
+
+    const row = await tick(app, taskId);
+
+    expect(row).toMatchObject({ status: "reviewing", needsHumanReason: "review-return-failed" });
+    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
+  });
+
+  it("waits, unparked, while the worktree folder is still in use (#4643)", async () => {
+    const { app, taskId } = await dirtyTask("codex");
+    const ensure = vi
+      .spyOn(worktreeRepair, "ensureTaskWorktree")
+      .mockResolvedValue({ outcome: "unknown", detail: "in use", inUse: true });
+
+    expect(await tick(app, taskId)).toMatchObject({
+      status: "reviewing",
+      needsHumanReason: null,
+      lastAutoReturnReason: null,
+    });
+    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
+
+    ensure.mockRestore();
+    expect((await tick(app, taskId)).status).toBe("in_progress");
   });
 });
 
@@ -486,13 +355,10 @@ describe("reconcileTasks — the budget after a conflict return that made progre
   };
 
   beforeEach(() => {
-    mockAttemptAutoRebase.mockReset().mockResolvedValue("spawned");
+    vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true");
     mockReadBranchTip.mockReset().mockResolvedValue(HEAD);
     mockBaseAdvanced.mockReset().mockResolvedValue(true);
-    mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
-    mockResolveGitHubToken.mockResolvedValue("tok");
-    mockFetchRunsForHead.mockResolvedValue(ciRun("success"));
-    mockReseedTaskIfSessionExited.mockReset().mockResolvedValue(true);
+    mockRepo();
   });
 
   /** A task whose conflict round was just handed to review, on a PR that conflicts again. */
@@ -509,50 +375,19 @@ describe("reconcileTasks — the budget after a conflict return that made progre
     return { app, taskId };
   }
 
-  it("spawns a new auto-rebase attempt instead of parking, and refunds once", async () => {
+  it("sends the conflict back again instead of parking, and refunds once", async () => {
     const { app, taskId } = await handedOff();
-
-    await tick(app, taskId);
-    const row = await tick(app, taskId);
-
-    expect(row.status).toBe("reviewing");
-    expect(row.needsHumanReason).toBeNull();
-    expect(row.rebaseAttempts).toBe(0);
-    expect(row.rebaseOutrunCount).toBe(1);
-    expect(row.conflictReturnProgress).toBe(true);
-    expect(row.lastAutoReturnReason).toBe("conflict");
-    expect(mockAttemptAutoRebase).toHaveBeenCalled();
-    expect(mockBaseAdvanced).toHaveBeenCalledTimes(1);
-    expect(mockBaseAdvanced.mock.calls[0].slice(2)).toEqual(["/tmp", START, HEAD]);
-  });
-
-  it("sends the conflict back a second time with auto-approve off, clearing the record", async () => {
-    const { app, taskId } = await handedOff({ autoApprove: false });
 
     const row = await tick(app, taskId);
 
     expect(row.status).toBe("in_progress");
     expect(row.needsHumanReason).toBeNull();
     expect(row.conflictReturnProgress).toBeNull();
+    expect(row.rebaseAttempts).toBe(0);
     expect(row.rebaseOutrunCount).toBe(1);
     expect(mockReseedTaskIfSessionExited).toHaveBeenCalledTimes(1);
-  });
-
-  it("gives an approved task its attempts back before auto-approve sees the conflict", async () => {
-    // The auto-approve sweep runs only with Task Master on.
-    vi.stubEnv("MULLION_TASK_MASTER_ENABLED", "true");
-    const { app, taskId } = await handedOff({
-      task: { reviewRunId: "r", reviewRunIngestedId: "r", lastReviewVerdict: "approved" },
-    });
-    // An earlier suite's sweep left a backoff entry under this task id.
-    resetAutoApproveBackoff(taskId);
-
-    const row = await tick(app, taskId);
-    vi.unstubAllEnvs();
-
-    expect(row.needsHumanReason).toBeNull();
-    expect(row.rebaseAttempts).toBe(0);
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
+    expect(mockBaseAdvanced).toHaveBeenCalledTimes(1);
+    expect(mockBaseAdvanced.mock.calls[0].slice(2)).toEqual(["/tmp", START, HEAD]);
   });
 
   it.each([

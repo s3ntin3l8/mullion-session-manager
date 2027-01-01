@@ -1,7 +1,7 @@
 // Review dispatch gating: the CI / mergeability lookup the dispatch passes
 // (`processPendingReviewSpawns`, `processHermesDispatch`) wait on, and what
-// they do with a PR that conflicts with its base (#3339). Split out of
-// task-reconciler.ts, which `autoReturnTask` keeps: it is passed in.
+// they learn of a PR that conflicts with its base (#3339): it gets no review,
+// and the next-step sweep sends it back to its worker.
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
@@ -12,35 +12,8 @@ import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
 import { computeCiStatus, fetchRunsForHeadChecked } from "./github.js";
 import type { PrCheckRuns } from "./pr-check-runs.js";
-import { resolveSessionsDirWithFallback, resolveBackend } from "./session-backend.js";
-import { resolveTaskWorkerHost, onTaskHost } from "./session-live-info.js";
-import { commandSupportsSeed } from "./task-agent-resolve.js";
-import { deriveTaskBranchName } from "./git-worktree.js";
-import {
-  MAX_REBASE_ATTEMPTS,
-  attemptAutoRebase,
-  baseOutranMessage,
-  settleRapidRebaseExit,
-} from "./task-auto-rebase.js";
-import { isInterruptedRebaseUnjudged } from "./task-rebase-outage.js";
-import { judgeConflictReturn } from "./task-conflict-return.js";
-import { MAX_REBASE_OUTRUNS } from "./worker-rapid-exit.js";
-import { CLEARED_MERGE_ERROR, recordMergeError } from "./task-merge-human.js";
-import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
-import { resolveWorkerDelegation } from "./task-delegation.js";
-import type { resolveTaskMasterConfig } from "./task-config.js";
-import { taskCommitTitlePath } from "./task-prompt.js";
-import { buildRepairPrompt } from "./task-repair-prompt.js";
+import { CLEARED_MERGE_ERROR } from "./task-merge-human.js";
 import type { ReviewCiInfo } from "./task-prompt.js";
-import { runTaskWork } from "./task-slow-work.js";
-
-/** `autoReturnTask` (task-reconciler.ts), passed in to avoid an import cycle. */
-type AutoReturn = (
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-  project: typeof projects.$inferSelect,
-  opts: { reason: "conflict"; seedPrompt: () => Promise<string> },
-) => Promise<{ ok: boolean; skipped?: boolean }>;
 
 /** `resolveReviewCi`'s verdict for a PR that conflicts with its base (#3339). */
 type ReviewConflict = { conflict: { baseRef: string } };
@@ -181,7 +154,7 @@ export async function resolveReviewCi(
 
     // A PR that conflicts with its base never gets a `pull_request` workflow
     // run, so there is no CI to wait for and a review of its stale head is
-    // wasted: the caller hands it to the rebase flow instead (#3339).
+    // wasted (#3339).
     if (current.mergeableState === "dirty") return { conflict: { baseRef: current.baseRef } };
     // GitHub is still computing mergeability (right after a push): wait one
     // more tick, bounded by the same deadline as the CI wait, then proceed as
@@ -256,199 +229,7 @@ export async function resolveReviewCi(
   }
 }
 
-/**
- * A PR that conflicts with its base gets no review (#3339). The dispatch loops
- * call this in place of the spawn/run: the task goes to the auto-rebase flow
- * (`attemptAutoRebase`, which owns the attempt counter, `rebaseStartedAt`
- * hold-back and rapid-exit backoff the loops already honour before they get
- * here), and once that cannot run or has given up (`declined`), back to its worker. Every
- * tick either spawns/awaits a rebase attempt (capped by MAX_REBASE_ATTEMPTS),
- * returns the task (once, see `returnConflictingPrToWorker`) or parks it for a
- * human, so the loop cannot spin.
- */
-export async function holdConflictingReview(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-  project: typeof projects.$inferSelect,
-  baseRef: string,
-  resolvedTaskMaster: ReturnType<typeof resolveTaskMasterConfig>,
-  autoReturn: AutoReturn,
-): Promise<void> {
-  // Issue #4351 — one step, from judging the last attempt to the return: none of
-  // it on a held host, and a hold cannot start halfway through.
-  await runTaskWork(app, task.id, async () => {
-    await onTaskHost(app, task, () =>
-      resolveConflictingReview(app, task, project, baseRef, resolvedTaskMaster, autoReturn),
-    );
-  });
-}
-
-async function resolveConflictingReview(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-  project: typeof projects.$inferSelect,
-  baseRef: string,
-  resolvedTaskMaster: ReturnType<typeof resolveTaskMasterConfig>,
-  autoReturn: AutoReturn,
-): Promise<void> {
-  // Parked for a human by an earlier tick (a worker that could not be stopped,
-  // a return that failed): retrying would repeat the same failure every tick.
-  if (isParkedForHuman(task)) return;
-  // A park lifted by a reject or re-arm leaves its "will not retry" note behind;
-  // this tick is a retry, so drop the note (a fresh park rewrites it).
-  if (task.mergeError?.endsWith(PARKED_SUFFIX)) clearConflictHold(app, task);
-  // Judge a finished attempt first: a rapid exit is refunded, which can take
-  // the task back under the cap.
-  await settleRapidRebaseExit(app, task, project);
-  // #4353 — a conflict round handed off this very tick is judged here.
-  await judgeConflictReturn(app, task, project);
-  if (
-    project.autoApprove &&
-    (task.rebaseAttempts < MAX_REBASE_ATTEMPTS || isInterruptedRebaseUnjudged(task))
-  ) {
-    const outcome = await attemptAutoRebase(app, task, project, baseRef, { alreadySettled: true });
-    if (outcome === "blocked") {
-      parkConflict(
-        app,
-        task,
-        `Conflicts with ${baseRef} — a session that has to stop before the rebase could not be stopped, needs manual resolution`,
-      );
-      return;
-    }
-    // A rebase that cannot run (no worktree, no seed-capable agent, a failed
-    // spawn) would otherwise leave the task in `reviewing` every tick with no
-    // attempt counted: send it back to its worker instead.
-    if (outcome !== "declined") return;
-  }
-  await returnConflictingPrToWorker(app, task, project, baseRef, resolvedTaskMaster, autoReturn);
-}
-
-// Suffix of a conflict hold this gate parked for good (see `parkConflict`).
-const PARKED_SUFFIX = " (Mullion will not retry automatically)";
-
-function parkConflict(app: FastifyInstance, task: typeof tasks.$inferSelect, message: string) {
-  recordMergeError(app, task.id, `${message}${PARKED_SUFFIX}`, "rebase-exhausted");
-  // #4488 — a parked task is a human's: drop another trigger's waiting record, or
-  // the board would go on announcing a retry that may never come. A stopped one
-  // announces none.
-  const record = app.db
-    .select({ pending: tasks.pendingReviewReturn })
-    .from(tasks)
-    .where(eq(tasks.id, task.id))
-    .get()?.pending;
-  if (record && !record.stopped) {
-    app.db.update(tasks).set({ pendingReviewReturn: null }).where(eq(tasks.id, task.id)).run();
-  }
-}
-
-function isParkedForHuman(task: typeof tasks.$inferSelect): boolean {
-  // The suffix is the once-only marker: `recordMergeError` keeps an existing
-  // review-loop `needsHumanReason` (cap, no-progress, ...), so the reason
-  // cannot say *that this gate* parked the task. But a park always leaves a
-  // non-null reason, and a human reject or a re-arm clears it without touching
-  // `mergeError`: a null reason means the park was lifted, so the stale marker
-  // must not keep the gate silent.
-  return !!task.mergeError?.endsWith(PARKED_SUFFIX) && task.needsHumanReason !== null;
-}
-
-/**
- * Sends a conflicting PR back to its worker with a prompt to rebase onto the base and
- * resolve the conflicts (the `conflict` auto-return: spends no review round,
- * is not an inconclusive re-arm). Done at most once in a row: a worker that was
- * already sent back for a conflict and left it conflicting goes to a human,
- * since this return deliberately spends no round and so has no cap of its own.
- * A return that got the branch onto a newer base does not count (#4353); those
- * are bounded by MAX_REBASE_OUTRUNS (task-conflict-return.ts).
- */
-async function returnConflictingPrToWorker(
-  app: FastifyInstance,
-  task: typeof tasks.$inferSelect,
-  project: typeof projects.$inferSelect,
-  baseRef: string,
-  resolvedTaskMaster: ReturnType<typeof resolveTaskMasterConfig>,
-  autoReturn: AutoReturn,
-): Promise<void> {
-  // #4353 — a return that got the branch onto a newer base succeeded: this is a
-  // new conflict, not the one it was sent back for.
-  if (task.lastAutoReturnReason === "conflict" && task.conflictReturnProgress !== true) {
-    parkConflict(
-      app,
-      task,
-      task.rebaseOutrunCount >= MAX_REBASE_OUTRUNS
-        ? `Conflicts with ${baseRef} — ${baseOutranMessage(task.rebaseOutrunCount)}`
-        : `Conflicts with ${baseRef} — the worker was already sent back once to resolve it and the PR still conflicts, needs manual resolution`,
-    );
-    return;
-  }
-  if (!task.worktreePath || !task.agentCommand) {
-    parkConflict(
-      app,
-      task,
-      `Conflicts with ${baseRef} — no worker to send it back to, needs manual resolution`,
-    );
-    return;
-  }
-  if (!commandSupportsSeed(task.agentCommand)) {
-    // The worker would spawn with no conflict prompt and burn its budget.
-    parkConflict(
-      app,
-      task,
-      `Conflicts with ${baseRef} — the worker's agent cannot take a seed prompt, needs manual resolution`,
-    );
-    return;
-  }
-  const { worktreePath, agentCommand } = task;
-  // Built only if the attempt goes ahead: it asks the worker's host.
-  const seedPrompt = async () => {
-    const workerHostId = resolveTaskWorkerHost(app, task);
-    const sessionsDir = await resolveSessionsDirWithFallback(
-      app,
-      resolveBackend(app, workerHostId),
-      { taskId: task.id, hostId: workerHostId },
-    );
-    const issueContext = await resolveTaskIssueContextSafe(app, task, project);
-    const reason = task.featureMode
-      ? "Mullion never rebases a feature branch."
-      : project.autoApprove
-        ? `Mullion's automatic rebase could not resolve it (${task.rebaseAttempts} of ${MAX_REBASE_ATTEMPTS} attempt(s) used).`
-        : "Automatic rebase is off for this project.";
-    return buildRepairPrompt({
-      task: {
-        ...task,
-        comments: issueContext?.comments,
-        parent: issueContext?.parent,
-      },
-      branchName: task.branchName ?? deriveTaskBranchName(task),
-      worktreePath,
-      budgetMinutes: resolvedTaskMaster.budgetMinutes,
-      commitTitlePath: project.conventionalCommitTitles
-        ? taskCommitTitlePath(sessionsDir, task.id)
-        : undefined,
-      agentCommand,
-      delegation: resolveWorkerDelegation(app, agentCommand, task, "conflict"),
-      issueLabel: app.config.MULLION_TASK_LABEL,
-      hasSetupRecipe: Boolean(project.setupRecipe?.trim()),
-      points: { conflict: { baseRef, reason, featureMode: task.featureMode } },
-    });
-  };
-  const returned = await autoReturn(app, task, project, { reason: "conflict", seedPrompt });
-  if (returned.ok) {
-    app.log.info(
-      { taskId: task.id, prNumber: task.prNumber },
-      "task reconcile: conflicting PR sent back to its worker before review dispatch",
-    );
-  } else if (!returned.skipped) {
-    // The return rolled back (e.g. the reseed could not spawn): park after one
-    // try rather than repeating it every tick.
-    parkConflict(
-      app,
-      task,
-      `Conflicts with ${baseRef} — sending it back to the worker failed, needs manual resolution`,
-    );
-  }
-}
-
-/** Drops the conflict note the rebase flow left once the PR reads mergeable. */
+/** Drops a conflict note once the PR reads mergeable. */
 export function clearConflictHold(app: FastifyInstance, task: typeof tasks.$inferSelect): void {
   if (!task.mergeError?.startsWith("Conflicts with")) return;
   app.db.update(tasks).set(CLEARED_MERGE_ERROR).where(eq(tasks.id, task.id)).run();

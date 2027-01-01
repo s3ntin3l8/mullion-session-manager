@@ -1,7 +1,7 @@
-// #4621 — a feature build's pull request that conflicts with the default branch
-// goes back to its orchestrator, which merges the default branch in. The
-// automatic rebase every other task gets would flatten the merged parts.
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+// #4621 — an approved feature build whose pull request conflicts with the default
+// branch goes back to review. The next-step sweep then sends it to its
+// orchestrator, which merges the default branch in.
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { resolveGitHubToken } from "./github-integration.js";
@@ -10,13 +10,11 @@ import { getPullRequestByNumber } from "./github-write.js";
 import { resolveRepoRef } from "./host-git.js";
 import { isTaskHostHeld } from "./session-live-info.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
+import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { syncTaskTransition } from "./task-github-sync.js";
 import { parkOffBranch } from "./task-off-branch.js";
-import { autoReturnTask } from "./task-reconciler-auto-return.js";
 import { discardRecreatedWorktree, recreateDoneTaskWorktree } from "./task-reopen-worktree.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
-import { holdConflictingReview } from "./task-review-gate.js";
-import { hasIngestedCurrentReview } from "./task-review-handle.js";
 import { runTaskStep, runTaskWork } from "./task-slow-work.js";
 import { recordTaskTransition } from "./task-state.js";
 
@@ -33,7 +31,7 @@ async function reopenDone(app: FastifyInstance, task: TaskRow, project: ProjectR
   const recreated = await recreateDoneTaskWorktree(app, task, project, label);
   if (!recreated.ok) {
     if (recreated.broken) parkOffBranch(app, task, recreated.reason);
-    return undefined;
+    return;
   }
   const { worktree } = recreated;
   const reopened = app.db
@@ -47,6 +45,8 @@ async function reopenDone(app: FastifyInstance, task: TaskRow, project: ProjectR
       mergeError: null,
       mergeWaiting: false,
       mergeOverrideHeadSha: null,
+      // A hold left from the merge must not stop the round that ends it.
+      ...CLEARED_NEEDS_HUMAN,
       staleBaseRefreshes: 0,
       worktreePath: worktree.path,
       branchName: worktree.branch,
@@ -56,7 +56,7 @@ async function reopenDone(app: FastifyInstance, task: TaskRow, project: ProjectR
     .get();
   if (!reopened) {
     await discardRecreatedWorktree(app, task, project, worktree, label);
-    return undefined;
+    return;
   }
   recordTaskTransition(app, {
     taskId: task.id,
@@ -69,19 +69,6 @@ async function reopenDone(app: FastifyInstance, task: TaskRow, project: ProjectR
     message:
       "Back in review: the pull request conflicts with the default branch. The orchestrator is sent to merge it in.",
   });
-  return reopened;
-}
-
-/** Whether this task's conflict is this sweep's: the review dispatch returns a
- * task that has no review yet, and a parked one waits for a person. */
-function isDue(task: TaskRow): boolean {
-  if (task.needsHumanReason === "off-branch") return false;
-  if (task.status === "done") return task.endedSupersededAt === null;
-  return (
-    task.needsHumanReason === null &&
-    task.pendingReviewReturn === null &&
-    hasIngestedCurrentReview(task)
-  );
 }
 
 export async function processFeatureConflicts(app: FastifyInstance): Promise<void> {
@@ -94,7 +81,8 @@ export async function processFeatureConflicts(app: FastifyInstance): Promise<voi
     .where(
       and(
         eq(tasks.featureMode, true),
-        inArray(tasks.status, ["reviewing", "done"]),
+        eq(tasks.status, "done"),
+        isNull(tasks.endedSupersededAt),
         isNotNull(tasks.prNumber),
         isNull(tasks.mergedAt),
         isNull(tasks.archivedAt),
@@ -103,7 +91,7 @@ export async function processFeatureConflicts(app: FastifyInstance): Promise<voi
     .all();
   for (const { task, project } of rows) {
     await runTaskStep(app, task.id, "featureConflicts", async () => {
-      if (!isDue(task) || isTaskHostHeld(app, task)) return;
+      if (task.needsHumanReason === "off-branch" || isTaskHostHeld(app, task)) return;
       if (!checks.shouldAttempt(task.id, Date.now())) return;
       if (await isProjectGitHubPaused(app, project)) return;
       checks.record(task.id, Date.now());
@@ -113,15 +101,9 @@ export async function processFeatureConflicts(app: FastifyInstance): Promise<voi
         if (!token) return;
         const pr = await getPullRequestByNumber(token, ref.owner, ref.repo, task.prNumber!);
         if (pr.state !== "open" || pr.mergeableState !== "dirty") return;
-        let reviewing: TaskRow | undefined = task;
-        if (task.status === "done") {
-          reviewing = undefined;
-          await runTaskWork(app, task.id, async () => {
-            reviewing = await reopenDone(app, task, project);
-          });
-        }
-        if (!reviewing) return;
-        await holdConflictingReview(app, reviewing, project, pr.baseRef, config, autoReturnTask);
+        await runTaskWork(app, task.id, async () => {
+          await reopenDone(app, task, project);
+        });
       } catch (err) {
         app.log.warn({ err, taskId: task.id }, "task reconcile: feature conflict check failed");
       }

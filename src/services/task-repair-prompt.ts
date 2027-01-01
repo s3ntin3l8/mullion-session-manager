@@ -30,11 +30,9 @@ export interface PrReviewCommentInfo {
 }
 
 export interface RepairPoints {
-  /** The pull request conflicts with its base and auto-rebase could not (or
-   * may not) resolve it. */
+  /** The pull request conflicts with its base. */
   conflict?: {
     baseRef: string;
-    reason: string;
     conflicts?: RebaseConflictInfo;
     featureMode?: boolean;
   };
@@ -68,11 +66,15 @@ type Options = RepairPromptOptions;
 
 function conflictSection(opts: Options, point: NonNullable<RepairPoints["conflict"]>): string {
   if (point.featureMode) {
-    return featureMergeInstructions(opts.branchName, point.baseRef, point.reason);
+    return featureMergeInstructions(
+      opts.branchName,
+      point.baseRef,
+      "Mullion never rebases a feature branch.",
+    );
   }
   return (
     `Your pull request for ${opts.branchName} conflicts with ${point.baseRef}, so GitHub cannot ` +
-    `merge it and runs no checks on it. ${point.reason}\n\n` +
+    `merge it and runs no checks on it.\n\n` +
     `Run \`git fetch origin\`, then rebase ${opts.branchName} onto \`origin/${point.baseRef}\` ` +
     `(\`git rebase\`, never \`git merge\`; if \`origin/${opts.branchName}\` has commits you ` +
     `lack, rebase onto that first) and resolve every conflict. ${REBASE_SIGNING_HINT}\n\n` +
