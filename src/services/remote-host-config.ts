@@ -11,7 +11,9 @@ import { HostRequestError } from "./remote-host-errors.js";
 import {
   AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
   AGENT_QUICK_WRITE_TIMEOUT_MS,
+  CLI_CHANGE_TIMEOUT_MS,
 } from "./remote-host-budgets.js";
+import type { CliAction, CliChange } from "../shared/types.js";
 import type { ComposeService } from "./docker-service-detect.js";
 
 // RemoteHostClient config facet (issue #3289 / #3624; convention in
@@ -35,6 +37,9 @@ const MODELS_REQUEST_TIMEOUT_MS = 15_000;
 // A forced read can wait out one already running on the agent, then does all of
 // the above again.
 export const AGENTS_REFRESH_REQUEST_TIMEOUT_MS = 2 * AGENTS_REQUEST_TIMEOUT_MS;
+
+// The command's own limit, plus a forced detection before and after it.
+const CLI_CHANGE_REQUEST_TIMEOUT_MS = CLI_CHANGE_TIMEOUT_MS + 2 * AGENTS_REFRESH_REQUEST_TIMEOUT_MS;
 
 // Issue #1951 follow-up — the agent validates every root with a few stat/realpath
 // calls on its own disk; a network share or a sleeping disk makes that slower
@@ -326,6 +331,16 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
         "/internal/agents/refresh",
         { method: "POST" },
         AGENTS_REFRESH_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    /** Issue #4994. Only the CLI's binary and the action are sent: the command
+     * comes from the agent's own table. */
+    changeCli(cli: string, action: CliAction): Promise<CliChange> {
+      return request(
+        `/internal/agents/${encodeURIComponent(cli)}/${action}`,
+        { method: "POST" },
+        CLI_CHANGE_REQUEST_TIMEOUT_MS,
       );
     },
 

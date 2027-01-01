@@ -10,7 +10,7 @@ import {
 import { buildSessionEnv } from "./session-env.js";
 import { getCodexHookTrust } from "./hook-adapters/codex-trust.js";
 import type { DetectedAgent } from "../shared/types.js";
-import { AGENT_CLIS } from "../shared/agent-clis.js";
+import { MANAGED_CLIS, managedCli } from "../shared/agent-clis.js";
 import { opencodeVersionWarning } from "./hook-adapters/opencode.js";
 import { getAdapterEmits, getAdapterVersionProbe } from "./hook-adapters/index.js";
 import { parseLastDottedVersion } from "./hook-adapters/shared.js";
@@ -41,7 +41,7 @@ const KNOWN_SHELLS = ["bash", "zsh"];
 // (Phase 6, 6.2/#215) so task-agent-resolve.ts's issue-body `Agent:` line
 // validates against the same list rather than a second, driftable copy.
 // `pi` is the one entry with no hook adapter.
-export const KNOWN_AGENTS: string[] = [...AGENT_CLIS.map((cli) => cli.bin), "pi"];
+export const KNOWN_AGENTS: string[] = MANAGED_CLIS.map((cli) => cli.bin);
 
 const KNOWN_BINS = [...KNOWN_SHELLS, ...KNOWN_AGENTS];
 // Each builtin writes its result in the current shell. Start on a fresh line
@@ -75,6 +75,15 @@ async function probeVersion(bin: string): Promise<string | null> {
   const spec = getAdapterVersionProbe(bin) ?? DEFAULT_VERSION_PROBE;
   const output = await runLoginShell(`${bin} ${spec.args}`);
   return output === null ? null : spec.parse(output);
+}
+
+/** Only the state is kept: the output can name the account. */
+async function probeSignIn(bin: string): Promise<DetectedAgent["signIn"]> {
+  const spec = managedCli(bin)?.signInState;
+  const output = spec && (await runLoginShell(`${bin} ${spec.args} 2>&1`));
+  if (!output) return undefined;
+  if (spec.signedOut.test(output)) return "signed-out";
+  return spec.signedIn.test(output) ? "signed-in" : undefined;
 }
 
 /** True when the interactive-PATH resolve failed for a transient reason (not a
@@ -116,7 +125,8 @@ async function findWindowsScripts(bins: readonly string[]): Promise<Map<string, 
 
 /** Resolve every known shell and agent CLI in one login shell, using the
  * session's PATH. If that lookup fails, keep earlier positive or failed
- * answers from `previous`. Version queries run two at a time. */
+ * answers from `previous`. Two CLIs at a time are asked for their version and
+ * sign-in state. */
 export async function detectAgents(
   previous: readonly DetectedAgent[] = [],
   platform: NodeJS.Platform = process.platform,
@@ -129,12 +139,15 @@ export async function detectAgents(
   const probed = await runLoginShellDetailed(PATH_PROBE_SCRIPT);
   const paths = parseAgentPaths(probed.stdout ?? "");
   const versions = new Map<string, string | null>();
+  const signIns = new Map<string, DetectedAgent["signIn"]>();
   const resolvedAgents = KNOWN_AGENTS.filter((bin) => paths.has(bin));
   let nextAgent = 0;
   const probeVersions = async () => {
     while (nextAgent < resolvedAgents.length) {
       const bin = resolvedAgents[nextAgent++];
-      versions.set(bin, await probeVersion(bin));
+      const [version, signIn] = await Promise.all([probeVersion(bin), probeSignIn(bin)]);
+      versions.set(bin, version);
+      signIns.set(bin, signIn);
     }
   };
   await Promise.all([probeVersions(), probeVersions()]);
@@ -162,6 +175,7 @@ export async function detectAgents(
     const version = versions.get(bin) ?? null;
     const versionWarning = bin === "opencode" ? opencodeVersionWarning(version) : null;
     const script = scripts.get(bin);
+    const signIn = signIns.get(bin);
     return {
       id: `${kind}:${bin}`,
       title: bin,
@@ -177,6 +191,7 @@ export async function detectAgents(
       ...(bin === "codex" ? { hookTrust: getCodexHookTrust() } : {}),
       ...(version ? { version } : {}),
       ...(versionWarning ? { versionWarning } : {}),
+      ...(signIn ? { signIn } : {}),
       emits: getAdapterEmits(bin),
     };
   });

@@ -230,7 +230,7 @@ export async function hostsRoute(app: FastifyInstance) {
     const stillRunning = countStillRunningByHost(app);
     const recentReplacements = listRecentIdentityReplacements(app);
     const pendingEnrollmentPeers = listPendingEnrollmentPeers(app);
-    const latest = latestCliVersions(app.config.MULLION_DEMO);
+    const latest = latestCliVersions(app);
     return listHosts(app).map((host) => {
       const health = app.hostHeartbeatTracker?.getHealth(host.id) ?? {
         status: "pending" as const,

@@ -598,15 +598,54 @@ path, when it was checked and a **Check** button, and one of: `Can't launch`,
 `Not reported` (the host's list is unknown or lacks the CLI, which is never
 shown as not installed) or `Not installed`; a shell reads `Installed`. **Check all hosts** re-checks every reachable
 host and the published versions; the refresh route's limit counts per host.
-The primary reads the latest published version of each CLI that has an
-npm package (`src/shared/agent-clis.ts`) from registry.npmjs.org about once a
-day, sending nothing about the install. `GET /api/hosts` answers with what is
+The primary reads the latest version of each CLI about once a day, sending
+nothing about the install: from registry.npmjs.org for a CLI with an npm package
+(`src/shared/agent-clis.ts`), from the vendor's own version file for Grok Build
+and Antigravity. The version and its release time are kept in the database; a
+vendor that gives no date (Antigravity) gets the time the version was first
+seen. `GET /api/hosts` answers with what is
 cached as `latestCliVersions`, and `POST /api/agents/latest/refresh` reads again.
 The host row, "This machine" included, says which CLIs have an update. A CLI
-with no known published version (`agy`, `grok`, or a failed read with nothing
-cached) is compared with the newest version on any host instead. None of this
+with no known published version (a failed read with nothing stored) is compared with the newest version on any host instead. None of this
 gates placement, a missing or unparseable version is **unknown**, not older, and
 a host (or a primary) that predates it still reads normally.
+
+A detected CLI also carries `signIn`, `signed-in` or `signed-out`, read and
+cached with its version. Absent means unknown, which MiniMax Code and Pi always
+are (neither has a command that tells). The account is never read out.
+
+**Installing and updating a CLI.** `POST /api/hosts/:id/agents/:cli/install` (or
+`/update`) starts a job on that host (`local` works too) and answers it at once;
+`GET /api/hosts/:id/agents/jobs` has, per CLI, the last job (`queued`, `running`,
+`done`, or `failed` with a `reason`) and `blocked`, why the CLI can't be changed
+now. A request names a CLI and nothing else: the command comes from the table in
+`src/shared/agent-clis.ts` on the host that runs it, in its login shell, never
+with sudo, for at most 10 minutes. Asking again joins the open job; jobs on one
+host run one after another, different hosts at the same time. A job is done only
+when the CLI is then found with a newer version, or already has the newest one.
+An agent without the `agent-change` operation is refused with "update this host"
+(501), an unreachable one with 503. Jobs are in memory: a restart of the primary
+forgets them, though a command already running on a host may still finish. A new
+session of a CLI that is being changed on its host waits for the job, also when
+it fails; open sessions are not stopped.
+
+A CLI whose open sessions may not survive an update is refused (409) while one is
+open on that host. This was tested on Linux in an isolated home with a fake model
+server, without signing in (January 2027):
+
+| CLI          | Versions          | An open session after the update                                         | While a session is open |
+| ------------ | ----------------- | ------------------------------------------------------------------------ | ----------------------- |
+| Claude Code  | 2.1.351 → 2.1.358 | Keeps working, also during a tool call; npm and native install           | Allowed                 |
+| Grok Build   | 2.0.30 → 2.0.31   | Keeps working, also during a tool call                                   | Allowed                 |
+| Codex        | 0.177.0 → 0.180.0 | Kept working, but the update may restart its background server           | Refused                 |
+| opencode     | 2.6.0 → 2.7.0     | The next launch replaces the shared server and interrupts a running turn | Refused                 |
+| Pi           | 1.8.0 → 1.12.0    | Fails until restarted when it had not had a turn yet                     | Refused                 |
+| MiniMax Code | 0.9.0 → 0.9.4     | The next turn fails until restarted                                      | Refused                 |
+| Antigravity  | not testable      | Only the newest version can be installed, so there was no update to test | Refused                 |
+
+macOS and Windows are untested (Windows also locks files in use), so there every
+CLI is refused while one of its sessions is open. `mcode update` needs a terminal,
+so MiniMax Code is updated with npm, and only where npm installed it.
 
 **Host roles.** Each host has a role, set in the host's settings (**Settings → Hosts**) or with
 `PATCH /api/hosts/:id` `{"role": "worker" | "burst"}`:
