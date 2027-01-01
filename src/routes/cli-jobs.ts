@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { managedCli } from "../shared/agent-clis.js";
-import { autoUpdateState } from "../services/cli-auto-update.js";
+import { autoUpdateStates } from "../services/cli-auto-update.js";
 import { cliJobStatuses, startCliJob } from "../services/cli-jobs.js";
 import { startCliSignIn } from "../services/cli-sign-in.js";
 import { gateOperation } from "../services/host-agents.js";
@@ -13,10 +13,11 @@ export async function cliJobsRoute(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>("/api/hosts/:id/agents/jobs", async (request, reply) => {
     const { id } = request.params;
     if (!getHostRow(app, id)) return reply.notFound();
+    const autoState = autoUpdateStates(app, id);
     return Object.fromEntries(
       Object.entries(cliJobStatuses(app, id)).map(([bin, status]) => [
         bin,
-        { ...status, ...autoUpdateState(app, id, bin) },
+        { ...status, ...autoState(bin) },
       ]),
     );
   });

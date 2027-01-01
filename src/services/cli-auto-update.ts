@@ -54,21 +54,25 @@ function pendingRelease(app: FastifyInstance, hostId: string, bin: string) {
   return isOlderVersion(found.version, release.version) ? release : undefined;
 }
 
-export function autoUpdateState(app: FastifyInstance, hostId: string, bin: string) {
-  const autoUpdate = !!readHostSettings(app, hostId).autoUpdateClis?.includes(bin);
-  const tried = triesOf(app).get(`${hostId} ${bin}`);
-  const gaveUp =
-    autoUpdate &&
-    !!tried &&
-    tried.tries >= MAX_TRIES &&
-    pendingRelease(app, hostId, bin)?.version === tried.version;
-  return { autoUpdate, gaveUp };
+/** Per CLI of one host, whose settings are read once. */
+export function autoUpdateStates(app: FastifyInstance, hostId: string) {
+  const wanted = readHostSettings(app, hostId).autoUpdateClis ?? [];
+  return (bin: string) => {
+    const autoUpdate = wanted.includes(bin);
+    const tried = triesOf(app).get(`${hostId} ${bin}`);
+    const gaveUp =
+      autoUpdate &&
+      !!tried &&
+      tried.tries >= MAX_TRIES &&
+      pendingRelease(app, hostId, bin)?.version === tried.version;
+    return { autoUpdate, gaveUp };
+  };
 }
 
 /** Whether any session of the CLI on this host is in a turn. Unknown counts. */
-async function inTurn(app: FastifyInstance, hostId: string, bin: string): Promise<boolean> {
+async function inTurn(app: FastifyInstance, hostId: string, cli: AgentCli): Promise<boolean> {
   const idleMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
-  for (const row of openCliSessions(app, hostId, bin)) {
+  for (const row of openCliSessions(app, hostId, cli)) {
     const { info, hostReachable } = await readSessionLiveInfo(app, row, idleMs, hostId);
     if (!hostReachable || !info) return true;
     const { status } = deriveSessionStatus({
@@ -94,10 +98,13 @@ async function consider(app: FastifyInstance, hostId: string, cli: AgentCli, now
     if (app.hostHeartbeatTracker?.getHealth(hostId).status === "offline") return;
     if (!(await gateOperation(app, hostId, "agent-change")).ok) return;
   }
-  if (await inTurn(app, hostId, cli.bin)) return;
-  // No `await` from here on: the button may have started a job meanwhile.
-  const state = cliJobStatuses(app, hostId)[cli.bin]?.job?.state;
-  if (state === "queued" || state === "running" || cliChangeBlocker(app, hostId, cli)) return;
+  const held = () => {
+    const state = cliJobStatuses(app, hostId)[cli.bin]?.job?.state;
+    return state === "queued" || state === "running" || !!cliChangeBlocker(app, hostId, cli);
+  };
+  // Asked first, as it is cheap, and again after the `await`: the button may
+  // have started a job meanwhile.
+  if (held() || (await inTurn(app, hostId, cli)) || held()) return;
   triesOf(app).set(key, { version: release.version, tries: tries + 1 });
   startCliJob(app, hostId, cli, "update");
 }

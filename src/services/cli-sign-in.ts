@@ -4,7 +4,7 @@
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
-import type { AgentCli } from "../shared/agent-clis.js";
+import { signInSessionCommand, type AgentCli } from "../shared/agent-clis.js";
 import { cliJobStatuses } from "./cli-jobs.js";
 import { refreshHostClis } from "./host-agents.js";
 import { parseHostCwds } from "./host-cwds.js";
@@ -48,8 +48,7 @@ async function start(app: FastifyInstance, hostId: string, cli: AgentCli): Promi
   const created = await createSessionRecord(app, {
     projectId: project.id,
     hostId,
-    // `env` keeps the hook adapters from adding their flags to a subcommand.
-    command: `env ${cli.signIn}`,
+    command: signInSessionCommand(cli),
     name: `Sign in to ${cli.label}`,
     nameLocked: true,
   });

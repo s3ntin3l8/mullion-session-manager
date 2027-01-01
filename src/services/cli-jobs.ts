@@ -4,7 +4,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
-import { MANAGED_CLIS, type AgentCli } from "../shared/agent-clis.js";
+import { MANAGED_CLIS, signInSessionCommand, type AgentCli } from "../shared/agent-clis.js";
 import { isOlderVersion } from "../shared/agent-versions.js";
 import type { CliAction, CliChange, CliJob, CliJobStatus } from "../shared/types.js";
 import { changeCli } from "./cli-change.js";
@@ -45,8 +45,10 @@ function openEntry(app: FastifyInstance, hostId: string, bin: string): Entry | u
 const platformOf = (app: FastifyInstance, hostId: string) =>
   hostId === LOCAL_HOST_ID ? process.platform : getHostRow(app, hostId)?.platform;
 
-/** The sessions of this CLI whose program may be running on this host. */
-export function openCliSessions(app: FastifyInstance, hostId: string, bin: string) {
+/** The sessions of this CLI, sign-in ones too, whose program may be running on
+ * this host. */
+export function openCliSessions(app: FastifyInstance, hostId: string, cli: AgentCli) {
+  const signIn = signInSessionCommand(cli);
   return app.db
     .select({ session: sessions })
     .from(sessions)
@@ -59,7 +61,7 @@ export function openCliSessions(app: FastifyInstance, hostId: string, bin: strin
     )
     .all()
     .map((row) => row.session)
-    .filter((session) => commandCliBin(session.command) === bin);
+    .filter((session) => session.command === signIn || commandCliBin(session.command) === cli.bin);
 }
 
 /** Why the CLI can't be changed on this host now, for a person; null when it can. */
@@ -75,7 +77,7 @@ export function cliChangeBlocker(
       ? null
       : "only on Linux is it known that open sessions keep working through an update");
   if (risk === null) return null;
-  const open = openCliSessions(app, hostId, cli.bin).length;
+  const open = openCliSessions(app, hostId, cli).length;
   if (open === 0) return null;
   return `${cli.label} has ${open} open session${open === 1 ? "" : "s"} on this host, and ${risk}`;
 }

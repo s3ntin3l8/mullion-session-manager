@@ -1,18 +1,29 @@
 // Must come first: see mock-pty.ts.
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { createProject, insertSessionRow, mockSpawnModule } from "../helpers/sessions-routes.js";
+import Fastify from "fastify";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { cliReleases, hosts, projects, sessions } from "../../src/db/schema.js";
-import { cliAutomationTick } from "../../src/plugins/cli-automation.js";
+import { CLI_AUTOMATION_INTERVAL_MS, cliAutomationTick } from "../../src/plugins/cli-automation.js";
+import { registerCliChangeRoute } from "../../src/routes/internal-cli-change.js";
+import { refreshHostClis } from "../../src/services/host-agents.js";
+import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
 import { registerHookToken } from "../../src/services/hook-token-registry.js";
 import type { CliJobStatus, DetectedAgent } from "../../src/shared/types.js";
 import { detectedClis } from "../helpers/detected-clis.js";
 import { GET, POST } from "../helpers/inject.js";
-import { open, useHostsRouteApps, type App } from "../helpers/hosts-routes.js";
+import {
+  connectedHost,
+  open,
+  remoteHostId,
+  useHostsRouteApps,
+  type App,
+} from "../helpers/hosts-routes.js";
 
 // Issue #4998. The command runner, the detection and the sessions' live state
 // are faked: no test starts a CLI or a shell.
+process.env.MULLION_TEST_REAL_PROTOCOL = "1";
 const ptyMock = createNodePtyMock();
 vi.mock("node-pty", () => ({ spawn: (...args: []) => ptyMock.spawn(...args) }));
 vi.mock("node:child_process", async (importOriginal) => mockSpawnModule(await importOriginal()));
@@ -42,10 +53,10 @@ const release = (app: App, hoursAgo: number) => {
     .onConflictDoUpdate({ target: cliReleases.bin, set: row })
     .run();
 };
-const auto = (app: App, on: boolean, headers = {}) =>
+const auto = (app: App, on: boolean, headers = {}, host = "local") =>
   app.inject({
     method: "PUT",
-    url: "/api/hosts/local/agents/claude/auto-update",
+    url: `/api/hosts/${host}/agents/claude/auto-update`,
     payload: { on },
     headers,
   });
@@ -118,6 +129,52 @@ describe("automatic CLI updates and sign-in", () => {
     release(app, 25);
     await cliAutomationTick(app);
     expect(runCliCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts an open sign-in session as one of the CLI's", async () => {
+    const app = await ready();
+    const projectId = await createProject(app);
+    await insertSessionRow(app, {
+      projectId,
+      command: "env codex login --device-auth",
+      status: "active",
+    });
+    const res = await POST(app, "/api/hosts/local/agents/codex/update");
+    expect(res.statusCode).toBe(409);
+  });
+
+  it("updates a remote host through its agent, and spends no try on an unreachable one", async () => {
+    const agent = Fastify();
+    agent.get("/internal/protocol", async () => localProtocolInfo());
+    agent.post("/internal/agents/refresh", async () => installed);
+    registerCliChangeRoute(agent);
+    const { app, id } = await connectedHost("far", agent);
+    release(app, 25);
+    const gone = await remoteHostId(app, "gone");
+    for (const host of [id, gone]) {
+      app.hostAgentTracker?.recordClis(host, installed);
+      await auto(app, true, {}, host);
+    }
+    await cliAutomationTick(app);
+    await vi.waitFor(() => expect(runCliCommand).toHaveBeenCalledTimes(1));
+    const jobs = await GET(app, `/api/hosts/${gone}/agents/jobs`);
+    expect(jobs.json().claude.job).toBeNull();
+
+    installed = detectedClis(["claude"], { claude: "2.1.1" });
+    await refreshHostClis(app, id);
+    expect(app.hostAgentTracker?.cliList(id).clis).toEqual(installed);
+  });
+
+  it("ticks on a timer that closing the app stops", async () => {
+    const started = vi.spyOn(globalThis, "setInterval");
+    const stopped = vi.spyOn(globalThis, "clearInterval");
+    const app = await open();
+    await app.ready();
+    const at = started.mock.calls.findIndex(([, ms]) => ms === CLI_AUTOMATION_INTERVAL_MS);
+    expect(at).toBeGreaterThanOrEqual(0);
+    await app.close();
+    expect(stopped).toHaveBeenCalledWith(started.mock.results[at]!.value);
+    vi.restoreAllMocks();
   });
 
   it("keeps the host's other settings, and takes no session's token", async () => {
