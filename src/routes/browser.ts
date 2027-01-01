@@ -194,7 +194,7 @@ export async function browserRoute(app: FastifyInstance): Promise<void> {
       preValidation: async (request, reply) => {
         if (!app.browserEnabled) {
           return reply.badRequest(
-            "Browser feature is disabled — turn it on in Settings → Browser, then restart the Mullion server.",
+            "Browser feature is disabled — turn it on in Settings → Hosts, then restart the Mullion server.",
           );
         }
 

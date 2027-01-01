@@ -191,7 +191,7 @@ export async function browserAutomationRoute(app: FastifyInstance): Promise<void
         ok: false,
         status: 400,
         message:
-          "Browser feature is disabled — turn it on in Settings → Browser, then restart the Mullion server.",
+          "Browser feature is disabled — turn it on in Settings → Hosts, then restart the Mullion server.",
       };
     }
     // Driving a session's browser binds it, so closing the session closes a

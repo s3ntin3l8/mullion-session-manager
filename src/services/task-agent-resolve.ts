@@ -178,7 +178,7 @@ export function hermesReviewAgentRefusal(
   name: string | null | undefined,
 ): string | null {
   if (name !== HERMES_REVIEW_AGENT || hermesTaskReviewerUsable(app)) return null;
-  return "Hermes isn't set up as a Task Master reviewer — turn on 'Task Master reviews' and set the API URL and key in Settings → Review relay first";
+  return "Hermes isn't set up as a Task Master reviewer — turn on 'Task Master reviews' and set the API URL and key in Settings → GitHub & reviews first";
 }
 
 /**

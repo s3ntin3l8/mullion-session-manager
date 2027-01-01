@@ -21,7 +21,7 @@ function noteFor(err: unknown, path: string): string {
   if (!(err instanceof ApiError)) return `Couldn't open ${path}`;
   switch (err.code) {
     case "not_allowlisted":
-      return `${path} isn't in a readable folder. Add its folder under Settings → Projects & discovery → Readable paths to open it.`;
+      return `${path} isn't in a readable folder. Add its folder under Settings → Projects & previews → Readable paths to open it.`;
     case "too_large":
       return `${path} is over the 1 MiB limit — too large to view here.`;
     case "binary":

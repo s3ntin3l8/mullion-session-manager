@@ -736,7 +736,7 @@ async function pushForPromotion(
   if (forbiddenMatch) {
     // The push token is the App's, or the shared PAT when the App could not
     // mint one, so name who was refused instead of assuming it was the App.
-    const forbidden = `GitHub refused the push (403): ${forbiddenMatch[2]} has no write access to ${forbiddenMatch[1]}. For the GitHub App, give the installation access to the repository with Contents: write; for a PAT, grant it write access (Settings → Integrations → GitHub shows what the App is missing). It retries on its own within the hour, or right away once the credential is re-saved`;
+    const forbidden = `GitHub refused the push (403): ${forbiddenMatch[2]} has no write access to ${forbiddenMatch[1]}. For the GitHub App, give the installation access to the repository with Contents: write; for a PAT, grant it write access (Settings → GitHub & reviews → GitHub shows what the App is missing). It retries on its own within the hour, or right away once the credential is re-saved`;
     notes.syncError(forbidden);
     return { ok: false, reason: "push-forbidden", detail: forbidden };
   }

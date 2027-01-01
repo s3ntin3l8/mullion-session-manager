@@ -40,7 +40,7 @@ export const getDockConfig = {
   name: "get_dock_config",
   description:
     "Your project's dock config: the raw `.crs/dock.json` ({controls, invalid, reason}) behind " +
-    "Settings → Dock. Read it before set_dock_config.",
+    "Settings → Projects & previews. Read it before set_dock_config.",
   inputSchema: { type: "object", properties: { projectId: projectIdProp } },
   async handler(args, client) {
     return JSON.stringify(await client.getDockConfig(args?.projectId));

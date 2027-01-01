@@ -149,7 +149,7 @@ interface CommandPaletteProps {
   // open-or-focus-existing-panel handler Sidebar.tsx's session rows use).
   onOpenSession: (session: Session) => void;
   // Issue #27: the palette's own "Integrations" section, opening the
-  // per-project GitHub panel or the Settings -> Integrations section
+  // per-project GitHub panel or the Settings -> GitHub & reviews section
   // (App.tsx owns both dockviewApi and the Settings modal, neither of
   // which this component has direct access to).
   onOpenGitHub: (projectId: number) => void;

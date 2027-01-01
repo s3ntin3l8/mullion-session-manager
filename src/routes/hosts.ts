@@ -497,7 +497,7 @@ export async function hostsRoute(app: FastifyInstance) {
   });
 
   // Issue #2090 — "Detect now": run the auto-detect sweep for this host on
-  // demand (Settings -> Projects & discovery). It applies the same rules as the
+  // demand (Settings -> Projects & previews). It applies the same rules as the
   // host-came-online trigger and does NOTHING while
   // `settings.autoDetectHostCheckouts` is off — the response says so
   // (`enabled: false`) rather than failing, so the button can explain itself.

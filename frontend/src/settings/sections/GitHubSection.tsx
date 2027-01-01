@@ -552,7 +552,9 @@ function WebhooksSection({ integration }: { integration: GitHubIntegration | nul
                   ? "Receiving real-time updates"
                   : "Checking for updates periodically"
             }
-            trailing={<Toggle on={webhookStatus?.enabled ?? false} onChange={toggle} />}
+            trailing={
+              <Toggle ariaLabel="Webhooks" on={webhookStatus?.enabled ?? false} onChange={toggle} />
+            }
           />
         </StyledList>
       </SettingsMore>

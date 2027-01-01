@@ -447,7 +447,7 @@ already a setting:
 
 - **per project** — the auto-fetch toggle in the Git panel (`autoFetch: false`);
 - **everywhere** — set `gitAutoFetchIntervalSeconds` to `0` in Settings →
-  Projects.
+  Projects & previews.
 
 Mullion still fetches when you click **Fetch** or **Pull**, and before it
 pushes a branch.

@@ -476,7 +476,7 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   `POST /api/sessions/:id/triage-request` for a triage run — see
   [`github-integration.md`](github-integration.md)), `reviews` (`GET /api/reviews` — the
   operator-facing list of the review runs THIS Mullion dispatched (Settings →
-  Integrations → Review relay → Recent reviews); unlike the per-session ops
+  GitHub & reviews → Review relay → Recent reviews); unlike the per-session ops
   in `review-relay`, this is not pinned to a session, so the operator can
   stop any tracked run), `task-push` (`POST /api/sessions/:id/task-push` —
   the push a Task Master worker makes THROUGH Mullion instead of with its own
@@ -600,7 +600,7 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   [`agent-context.md`](agent-context.md#scaffolding-it-into-the-repo-instead)),
   `workflow-conventions` (`GET /api/workflow-conventions/questions`, `POST
 /api/workflow-conventions/preview` — the two read-only endpoints backing
-  the Settings → Agent context & skills wizard; neither reads nor writes the actual
+  the Settings → Context & tools wizard; neither reads nor writes the actual
   `settings.sessions.workflowConventionsText` value, which rides the
   ordinary `PATCH /api/settings` path — see
   [`agent-context.md`](agent-context.md#workflow-conventions-issue-937)).
@@ -862,7 +862,7 @@ the code does.
 
 **Width, not device.** `lib/layoutTier.ts` resolves the width into one of five
 bands (`LayoutBand`, exposed as `data-band` on `.app`) and a coarser tier
-(`LayoutTier`, `data-tier`) that most code reads. Settings → Appearance →
+(`LayoutTier`, `data-tier`) that most code reads. Settings → General →
 Layout mode (`settings.layoutMode`) can force a tier.
 
 | Band             | Width        | Tier      | Shell                                                                        |

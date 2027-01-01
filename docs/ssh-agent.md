@@ -46,7 +46,7 @@ Use the [manual tunnel](#manual-tunnel-ssh--r) on those platforms for now.
 
 ### Pair
 
-1. In Mullion, open **Settings → Hosts → Advanced → SSH agent bridges**
+1. In Mullion, open **Settings → Hosts → a host → SSH agent bridge**
    and choose **Pair a new bridge**.
 2. Copy the one-time payload. It expires after 10 minutes.
 3. Open the Mullion desktop app, paste the payload into its pairing screen, and pair.
@@ -86,7 +86,7 @@ credential and close its live connection immediately. Re-pairing afterward
 requires a new payload.
 
 When more than one laptop is paired, Mullion tries them in the order shown
-in Settings → Hosts → Advanced → SSH agent bridges — drag a row to
+in Settings → Hosts → a host → SSH agent bridge — drag a row to
 reorder the list and set which laptop should be preferred. Reordering takes
 effect immediately,
 including for a laptop that's already connected. A bridge that isn't

@@ -151,7 +151,11 @@ export function hostListState(
   if (host.approvalPending) return warn("Awaiting approval");
   if (host.recentIdentityReplacement) return warn("Identity replaced");
   if (failed) return warn("The last action failed");
-  if (updating) return warn(update ? updatePhaseText(update.status) : "Updating…");
+  if (updating) {
+    // A run still waiting for the host reports no step of its own.
+    const step = update && !["idle", "failed"].includes(update.status.phase);
+    return warn(step ? updatePhaseText(update.status) : "Updating…");
+  }
   if (status.label && status.label !== "online") return warn(status.label);
   if (update && !update.upToDate && update.hostVersion) {
     return warn("Online, Mullion update available");

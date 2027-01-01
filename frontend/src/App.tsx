@@ -832,9 +832,9 @@ export function App() {
   );
 
   // #3048 — the launcher's project management closes a deleted project's
-  // panes and can send an empty discovery to Settings → Projects.
+  // panes and can send an empty discovery to Settings → Hosts.
   const launcherProjectActions = useMemo(
-    () => ({ onSessionEnded, onOpenSettingsProjects: () => openSettings("projects") }),
+    () => ({ onSessionEnded, onOpenSettingsProjects: () => openSettings("hosts") }),
     [onSessionEnded, openSettings],
   );
 
@@ -1269,7 +1269,7 @@ export function App() {
       onOpenSessionAsFloat={onOpenSessionAsFloat}
       onSessionEnded={onSessionEnded}
       onOpenProjectLauncher={openProjectLauncher}
-      onOpenSettingsProjects={() => openSettings("projects")}
+      onOpenSettingsProjects={() => openSettings("hosts")}
       onOpenGit={onOpenGit}
       onOpenProjectSetup={onOpenProjectSetup}
     />
@@ -1460,7 +1460,7 @@ export function App() {
           the command box, bell and settings are the rail's bottom cluster,
           the sidebar toggle sits under the mode switch, New session is each
           sidebar project's "+" (the launcher, #3013) and the command box (the
-          ⌘K palette), and the theme is in Settings → Appearance.
+          ⌘K palette), and the theme is in Settings → General.
           The top bar's version label is in Settings → Server. */}
       {/* Not in the phone's Tasks mode (#4386): the board's own row, with the
           host status, is the top row there. */}

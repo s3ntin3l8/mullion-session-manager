@@ -18,7 +18,7 @@ isn't available.
   third-party sites (GitHub UI, Gmail, admin consoles).
 
 If `mullion browser <action>` (or the MCP tools) reply that the browser
-feature is disabled (the switch in Settings → Browser is off for this host), that's the reason, not a bug —
+feature is disabled (the switch in Settings → Hosts is off for this host), that's the reason, not a bug —
 fall back to another browser tool then.
 
 ## Which browser you get

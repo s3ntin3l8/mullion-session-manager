@@ -1506,7 +1506,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   missing PR-description section or an unrun draft-only check is at most a
   suggestion, even when the issue or the repo's AGENTS.md asks for it.
 
-  The "Prompt repository" and "Prompt path" settings (Settings → Review relay)
+  The "Prompt repository" and "Prompt path" settings (Settings → GitHub & reviews)
   configure the GitHub-side relay's prompt only. Task Master reviews, including
   Hermes as the review agent, always use `buildReviewPrompt`.
 
@@ -1973,7 +1973,7 @@ throws to its caller.
 
 `ReviewAgent: hermes` (or the task, project or install-wide default set to
 `hermes`) sends the review to Hermes instead of spawning a CLI session. It is
-opt-in twice: **Settings → Review relay → "Task Master
+opt-in twice: **Settings → GitHub & reviews → "Task Master
 reviews"** (`reviewRelay.taskMasterReviewer`) plus a stored Hermes URL and
 key. `reviewRelay.taskMasterReviewer` is off by default (its default is `false`
 in the `reviewRelay` defaults of `src/shared/settings-defaults.ts`).

@@ -76,7 +76,7 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   notification feed are kept). Web-push to other devices is unaffected.
 - **Voice dictation.** Hold or tap the mic button in a terminal pane (or hold
   the desktop hotkey — Ctrl+Shift+Space by default, rebindable in Settings →
-  Keyboard & input) to dictate into the CLI's prompt via your browser's speech
+  Terminal & input) to dictate into the CLI's prompt via your browser's speech
   engine — a card over the terminal shows what it heard so far, and the
   transcript is inserted for you to review when you stop, never sent
   automatically. Requires a secure (`https://`) origin, and only works in
@@ -89,7 +89,7 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   **The CLIs' own dictation** (Claude Code's `/voice` and Google Antigravity's,
   F5) records on the Mullion host, which usually has no microphone. With the
   setting `terminal.voice.hostMicrophone` on (off by default; Settings →
-  Keyboard & input → "Share microphone with CLIs"),
+  Terminal & input → "Share microphone with CLIs"),
   new sessions on Linux hosts get an `arecord`/`pw-record` stand-in on `PATH`
   that records from the browser you use the session in. It
   needs no packages, sound server or root; each CLI still needs its own login
@@ -104,7 +104,7 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   **Default hotkey collision:** Ctrl+Shift+Space is 1Password's factory
   Quick Access shortcut on Windows and Linux — if pressing it opens
   1Password instead of starting dictation, rebind either side (Settings →
-  Keyboard & input → "Hotkey" here, or 1Password's own Settings → General →
+  Terminal & input → "Hotkey" here, or 1Password's own Settings → General →
   Shortcuts).
 - **Resource monitoring.** Settings → Server shows CPU and memory;
   Settings → Storage shows per-path disk usage (home, Mullion's own

@@ -1766,7 +1766,7 @@ grok 2.0.31 in an isolated home directory.
   `~/.cursor`, and in the same folders of the project, and loads each name once.
   Mullion already installs its skills into `~/.agents/skills` (for Codex) and
   `~/.claude/skills`. There
-  is no separate copy: grok's row under Settings → Agent context & skills shows
+  is no separate copy: grok's row under Settings → Context & tools shows
   the state of the `~/.agents/skills` one.
 - **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
   This follows grok's documentation and has not been run on Windows. A long

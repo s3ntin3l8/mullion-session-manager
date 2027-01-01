@@ -557,7 +557,7 @@ text field would only duplicate what the file already does well. The only
 per-project knob is a boolean: inject the global text, or don't.
 
 - **The global text** lives at `settings.sessions.workflowConventionsText`
-  (default in `src/shared/settings-defaults.ts`), authored in **Settings → Agent context & skills**. Empty
+  (default in `src/shared/settings-defaults.ts`), authored in **Settings → Context & tools**. Empty
   by default — a fresh install has no opinion yet — and an empty value is
   its own independent "nothing to inject" gate, not just an uninteresting
   default.
@@ -676,7 +676,7 @@ pinned note]` `additionalContext` ordering `hooks.ts` composes for
 
 ## Settings
 
-Four related controls, all under **Settings → Agent context & skills**
+Four related controls, all under **Settings → Context & tools**
 (default **on** for the three boolean toggles, except workflow conventions'
 own text default of ""):
 
@@ -702,7 +702,7 @@ own text default of ""):
   switch of its own.
 
 Separately from these four, the **extra MCP servers** a user configures once for
-every agent CLI (`mcpServers`, managed in **Settings → MCP servers** or via the settings
+every agent CLI (`mcpServers`, managed in **Settings → Context & tools** or via the settings
 API, passed to Claude Code, Codex, opencode, agy, mcode and grok; see
 [`configuration.md`](configuration.md#extra-mcp-servers-for-every-agent-cli))
 are added next to the `mullion` server at launch. Changes apply to newly
