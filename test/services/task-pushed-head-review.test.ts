@@ -112,12 +112,9 @@ describe("POST /api/sessions/:id/task-push and the verdict (#4631)", () => {
     expect(hasCurrentApproval(after)).toBe(false);
   });
 
-  it.each([
-    ["an auto-rebase worker pushes", { rebaseSpawnHeadSha: "sha-old" }, "sha-rebased"],
-    ["the push did not move the head", {}, "sha-old"],
-  ])("keeps it when %s", async (_title, over, headSha) => {
-    const { sessionId, task } = approved(over);
-    pushRecords(task.id, headSha);
+  it("keeps it when the push did not move the head", async () => {
+    const { sessionId, task } = approved();
+    pushRecords(task.id, "sha-old");
 
     expect((await push(sessionId)).statusCode).toBe(200);
 

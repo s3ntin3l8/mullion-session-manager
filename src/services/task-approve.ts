@@ -137,7 +137,9 @@ async function promoteAndComplete(
       // never inline here, since main's branch protection requires an
       // up-to-date branch and green checks that a just-pushed commit almost
       // never has yet.
-      mergeRequestedAt: project.mergeOnApprove ? new Date() : null,
+      // Otherwise left as it is: a request is there only when a person asked
+      // for the merge before the task was reopened (task-reopen-done.ts).
+      ...(project.mergeOnApprove ? { mergeRequestedAt: new Date() } : {}),
       mergeError: null,
       mergeWaiting: false,
       mergeOverrideHeadSha: null,
@@ -157,7 +159,6 @@ async function promoteAndComplete(
       // CI hold; what they recorded goes with them.
       ...clearedHoldDetails(sql`'off-branch', ${CI_PARK_SQL}`),
       reviewPostPending: clearReviewPostFailedMarker,
-      rebaseStartedAt: null,
     })
     .where(stillDue)
     .returning()

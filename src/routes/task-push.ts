@@ -19,18 +19,10 @@ import { findPushableTaskBySession, getProjectById, updateTask } from "../servic
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 import { resolveTaskWorkerHost } from "../services/session-live-info.js";
 import { openDraftPRForTask } from "../services/task-promote.js";
-import { recordRebasePushAncestry } from "../services/task-rebase-ancestry.js";
 import { clearSupersededVerdict } from "../services/task-pushed-head-review.js";
-import {
-  MAX_BASE_CONFLICT_REPEATS,
-  baseConflictGuidance,
-  checkTaskBranchMergesIntoBase,
-  spendBaseConflictRepeat,
-} from "../services/task-base-conflict.js";
 
-// Statuses a worker session can still be pushing in: a review-fix or CI-fix
-// round (back in `in_progress`), and the auto-rebase worker, which runs against
-// a `reviewing` or `done` task.
+// Statuses a worker session can still be pushing in: a round (`in_progress`), or
+// a worker that is still up after its task was handed off or approved.
 const PUSHABLE_STATUSES = ["in_progress", "reviewing", "done"] as const;
 
 /** What the agent should do next, per failure reason. */
@@ -89,32 +81,8 @@ export async function taskPushRoute(app: FastifyInstance) {
       if (!project) return reply.notFound("Project not found");
 
       const hostId = resolveTaskWorkerHost(app, task, project);
-      // #4352 — an open rebase attempt (never a review/CI fix round) is not
-      // pushed while its tip conflicts with the freshly fetched base.
-      if (
-        task.rebaseSpawnHeadSha !== null &&
-        task.status !== "in_progress" &&
-        task.baseConflictRepeats < MAX_BASE_CONFLICT_REPEATS
-      ) {
-        const check = await checkTaskBranchMergesIntoBase(app, task, hostId);
-        if (check.state === "conflicts" && spendBaseConflictRepeat(app, task.id, check.paths)) {
-          const guidance = baseConflictGuidance(check, "then call this again.");
-          return reply.code(409).send({
-            statusCode: 409,
-            error: "Conflict",
-            message: guidance,
-            ok: false,
-            reason: "base-conflict",
-            paths: check.paths,
-            guidance,
-          });
-        }
-      }
-      // #4631 — an auto-rebase worker pushes here too, and its approval is
-      // carried. Read before the push: the attempt can be settled during it.
-      const rebaseAttempt = task.rebaseSpawnHeadSha !== null;
       const outcome = await openDraftPRForTask(app, task, project, hostId, undefined, () => {
-        if (!rebaseAttempt) clearSupersededVerdict(app, task);
+        clearSupersededVerdict(app, task);
       });
       if (outcome.ok) {
         // #4621 — the merged parts of a feature build are pushed before its first
@@ -123,9 +91,6 @@ export async function taskPushRoute(app: FastifyInstance) {
           const { prUrl, prNumber } = outcome;
           updateTask(app, task.id, { prUrl, prNumber }, { whenStatus: task.status });
         }
-        // A rebase attempt records whether this head contained the base tip
-        // now, before main can move again. Review-fix pushes no-op inside.
-        await recordRebasePushAncestry(app, task, hostId);
         return { ok: true, prUrl: outcome.prUrl, prNumber: outcome.prNumber };
       }
       const guidance =

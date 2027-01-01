@@ -33,8 +33,8 @@ reject, retry, entering reviewing).
 
 Ingestion starts no round. `decideNextStep` (`task-next-step.ts`) decides on every
 open point together, and `startRepairRound` (`task-repair-round.ts`) is the only
-caller of `autoReturnTask` in that sweep (`task-feature-conflict.ts` only reopens
-an approved feature build). A conflict-only round is bounded by
+caller of `autoReturnTask` in that sweep (`task-reopen-done.ts` only reopens
+an approved task). A conflict-only round is bounded by
 `isConflictSpent` instead of the round limit. The round limit parks a task there
 too, once, and only when a blocking point is open.
 

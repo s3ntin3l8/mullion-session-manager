@@ -17,7 +17,7 @@ sweep instead of applied ([Collected nits](#collected-nits)) (and even that huma
 approve/reject on its own.
 
 **See also: [`tasks-internals.md`](tasks-internals.md)** for reconciler
-mechanics — the gates, auto-return, auto-approve, auto-rebase, rate-limit
+mechanics — the gates, auto-return, auto-approve, rate-limit
 grace, GitHub sync, and review-agent internals behind everything summarized
 here.
 
@@ -492,7 +492,7 @@ its project.
      checkout cloned for it — the same `needsCheckout` placement computes),
      the agent CLI and the required capability, the task's `worktreePath`
      moves to that host, and the new worker session decides the host from
-     then on (the reviewer and the rebase worker follow it). The checkout is
+     then on (the reviewer follows it). The checkout is
      taken at **`origin`'s tip**, not at whatever the host happens to hold: a
      branch ref outlives the worktree it was checked out in, so the host
      fetches the branch first (after pruning any stale worktree registration
@@ -1438,9 +1438,9 @@ stopped and only you can move it. `tasks.needsHumanReason` says why:
   re-run) ended without a verdict. Click **Retry review**, use `mullion review`
   or `request_review` from another session to dispatch a Hermes review for the
   task's PR, or review the PR by hand.
-- `rebase-exhausted` — the PR conflicts with main and the auto-rebase budget
-  (two attempts) is spent. Rebase it by hand, or **Reject** it: Reject resets
-  the budget, so a fresh conflict can be auto-rebased again.
+- `rebase-exhausted` — the PR conflicts with main and the worker's conflict round
+  did not solve it (or main kept moving ahead of five that did). Rebase it by
+  hand, or **Reject** it with feedback (**Send back** once it is approved).
 - `blocked-threads` — the merge is blocked on unresolved review conversations
   that Mullion did not open (a code-scanning bot, a reviewer). Mullion resolves
   only its own threads, so resolve these on GitHub. The card and the task
@@ -1589,7 +1589,7 @@ non-Abandon-path task) are not gated either way.
   conversations are never touched. See
   [`tasks-internals.md`](tasks-internals.md#approving-over-open-review-findings-4647).
 - **Superseded** (`reviewing → done`, automatic) — the task's PR was closed
-  (or its auto-rebase ran) and the branch holds nothing beyond the base. The
+  and the branch holds nothing beyond the base. The
   task is `done` with `endedSupersededAt` set: there is nothing to merge, so the
   card and task detail say "Superseded — PR closed, nothing to merge" with a
   link to the PR, offer no Merge now, Send back or Merge anyway, and
@@ -1631,8 +1631,7 @@ non-Abandon-path task) are not gated either way.
   feedback delivered to a fresh re-seed (the approving worker has usually
   exited). It is a human action: not gated on `project.autoApprove`, and it
   spends neither `autoReturnRounds` nor `postApproveCiFixAttempts`. It 409s,
-  changing nothing, for a merged task, while a live auto-rebase owns the
-  worktree, when the worktree cannot be recreated, or when the task's agent
+  changing nothing, for a merged task, when the worktree cannot be recreated, or when the task's agent
   takes no seed prompt.
 - **Retry** (`failed`/`cancelled → ready → in_progress`) — queues a resume of a failed or cancelled task's preserved
   branch into a fresh worktree and spawns a new worker; see "Lifecycle"
@@ -2183,7 +2182,7 @@ Host: 3f2a9c1e-…
   host has to be eligible, and the task waits or is refused exactly as above.
   "Project default" clears it. Deleting the host clears it too.
 - The chosen host runs the whole task: the worktree is cut and the base ref
-  resolved there, and the reviewer, the rebase worker and Retry join the
+  resolved there, and the reviewer and Retry join the
   worker's host. The requirement is recorded on the task
   (`placementRequirement`, in `GET /api/tasks`) and the placement reason
   ("placed on platform darwin at the task's requirement — …") on its session, so
@@ -2434,8 +2433,7 @@ the sidebar and the Unified Board's ad-hoc lane indefinitely (both filter
 out `"killed"` sessions, never `"active"`/`"exited"` ones).
 
 **Task sessions are named and hidden from the sidebar by default (`#9`).**
-Every task-owned spawn (claim/retry's worker, the reviewer, a rebase worker
-— `#758`) is created with `name: "Task #<id> · worker"` / `"Task #<id> ·
+Every task-owned spawn (claim/retry's worker, the reviewer) is created with `name: "Task #<id> · worker"` / `"Task #<id> ·
 review"` and `nameLocked: true`, instead of the bare launch command a
 manually-started `claude`/`opencode` session would show as. `nameLocked:
 true` here is a deliberate deviation from that column's own default
@@ -2656,8 +2654,9 @@ extensive design comments.
   now"/"Retry merge" in the task detail re-arms the sweep immediately. See
   [`tasks-internals.md`](tasks-internals.md#merge-on-approve) for what each
   `mergeable_state` means and what the sweep does about it, and
-  [`tasks-internals.md`](tasks-internals.md#auto-rebase-758) if the project
-  has `autoApprove` on and the PR is `dirty`. In a repository that requires
+  [`tasks-internals.md`](tasks-internals.md#reopening-a-conflicting-task-4960)
+  if the project has `autoApprove` on and the PR is `dirty`: the task goes back to
+  `reviewing` by itself and its worker resolves the conflict. In a repository that requires
   resolved conversations, "N review conversations are still open" is the cause:
   resolve them on GitHub, or choose **Resolve them and approve** at Approve.
 - **The task detail says "Merge status could not be confirmed".** The merge request

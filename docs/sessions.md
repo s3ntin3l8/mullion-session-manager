@@ -68,7 +68,7 @@ keeps an isolated worktree from being reclaimed.
 empty database**, not the main checkout's data.
 
 **Task Master's worktrees never get the copy**: a task's worktree, its retry,
-its reviewer's and rebase worker's, a worktree a Task Master session's own
+its reviewer's, a worktree a Task Master session's own
 agent makes through the hook, and a worktree Mullion cuts for a child a Task
 Master session spawned. Those
 sessions run unattended, and a `.env` usually carries the project's dev

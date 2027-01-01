@@ -49,9 +49,8 @@ const { reconcileTasks, resetMergeBackoff, MERGE_UNCONFIRMED_PREFIX } =
   await import("../../src/services/task-reconciler.js");
 const { subscribeToTaskEvents, clearTaskEventSubscribersForTests } =
   await import("../../src/services/task-events.js");
-const { tasks, sessions, projects } = await import("../../src/db/schema.js");
+const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
-const { deriveWorktreePath } = await import("../../src/services/git-worktree.js");
 const { GitHubApiError } = await import("../../src/services/github.js");
 const { recordGitHubRateLimit, resetGitHubRateLimitForTests } =
   await import("../../src/services/github-fetch.js");
@@ -75,7 +74,6 @@ const {
   mockCreatePullRequestReview,
   mockGetPullRequestReviewDecision,
   mockResumeTaskWorktree,
-  mockRemoveWorktree,
   mockPushHostBranch,
   mockRebaseRemoteHostBranch,
 } = reconcilerMocks;
@@ -113,7 +111,7 @@ async function mergeErrorAfterTick(app: TestApp, taskId: number) {
 
 /**
  * A "done" task with a PR and a pending merge, plus the fields
- * attemptAutoRebase needs: branchName/agentCommand (a claimed task always has
+ * a conflict round needs: branchName/agentCommand (a claimed task always has
  * both by the time it's "done" — see task-claim.ts's own reservation
  * transaction). project.autoApprove defaults ON; `autoApprove: null` leaves
  * the project's default alone (no PATCH); `withSession` spawns the task's
@@ -405,22 +403,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       expect(row.mergeError).toContain("could not rebase it (host unreachable)");
     });
 
-    it("waits when a behind branch already has an auto-rebase in progress", async () => {
-      const { app, taskId } = await pendingMerge({
-        mergeableState: "behind",
-        headRef: "mullion/task-9-behind",
-        baseRef: "main",
-      });
-      await setTask(app, taskId, { rebaseStartedAt: new Date() });
-
-      const row = await tick(app, taskId);
-
-      expect(mockRebaseRemoteHostBranch).not.toHaveBeenCalled();
-      expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-      expect(mockUpdatePullRequestBranch).not.toHaveBeenCalled();
-      expect(row.mergeError).toContain("auto-rebase attempt is in progress");
-    });
-
     it("does not push when a behind branch is already up to date on origin", async () => {
       const { app, taskId } = await pendingMerge({
         mergeableState: "behind",
@@ -435,22 +417,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       const row = await tick(app, taskId);
       expect(mockPushHostBranch).not.toHaveBeenCalled();
       expect(row.mergeError).toContain("already up to date on origin");
-    });
-
-    it("hands off a behind branch with conflicts to auto-rebase", async () => {
-      const { app, taskId } = await pendingMerge({
-        mergeableState: "behind",
-        headRef: "mullion/task-9-behind",
-        baseRef: "main",
-      });
-      mockRebaseRemoteHostBranch.mockResolvedValue({
-        ok: true,
-        value: { ok: false, reason: "conflicts", conflicts: ["src/a.ts"] },
-      });
-
-      const row = await tick(app, taskId);
-      expect(mockPushHostBranch).not.toHaveBeenCalled();
-      expect(row.mergeError).toContain("Conflicts with main");
     });
 
     it("records a merge error when pushing the rebased behind branch fails", async () => {
@@ -554,221 +520,6 @@ describe("reconcileTasks — merge-on-approve sweep", () => {
       // the next tick just needs to see the title-lint check clear and
       // mergeable_state -> "clean".
       expect(finalRow.mergeRequestedAt).not.toBeNull();
-    });
-
-    describe("auto-rebase on a real conflict (#758)", () => {
-      // Unlike the bare merge-sweep tests above (which leave project.autoApprove
-      // off to prove the plain-backoff fallback), the project's autoApprove is ON.
-      const sessionRow = (app: TestApp, id: number) =>
-        app.db.select().from(sessions).where(eq(sessions.id, id)).all()[0];
-
-      /** An app with a conflicted done task; `resume` makes the worktree resume. */
-      async function conflict(
-        overrides: Parameters<typeof createDoneTaskWithConflict>[1] = {},
-        resume = false,
-      ) {
-        const app = await openApp();
-        const created = await createDoneTaskWithConflict(app, overrides);
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
-        if (resume) {
-          mockResumeTaskWorktree.mockResolvedValue({
-            path: "/tmp/.mullion-worktrees/mullion-task-x",
-            branch: "mullion/task-x",
-          });
-        }
-        return { app, ...created };
-      }
-
-      const stale = () => new Date(Date.now() - 31 * 60_000);
-
-      it("spawns an auto-rebase worker when autoApprove is on", async () => {
-        const { app, taskId } = await conflict({}, true);
-
-        const row = await tick(app, taskId);
-
-        expect(mockResumeTaskWorktree).toHaveBeenCalledWith("/tmp", "mullion/task-x");
-        expect(row.rebaseAttempts).toBe(1);
-        expect(row.rebaseStartedAt).not.toBeNull();
-        expect(row.sessionId).not.toBeNull();
-        expect(row.worktreePath).toBe("/tmp/.mullion-worktrees/mullion-task-x");
-        expect(row.mergeError).toContain("in progress");
-        // #9 — the rebase worker is still task #N's worker, named/locked
-        // the same as the claim/retry spawns.
-        expect(sessionRow(app, row.sessionId!)).toMatchObject({
-          name: `Task #${taskId} · worker`,
-          nameLocked: true,
-        });
-      });
-
-      it("clears a stale worktree from a prior attempt before resuming", async () => {
-        const { app } = await conflict({}, true);
-
-        await reconcileTasks(app);
-
-        const expectedStalePath = deriveWorktreePath("/tmp", "mullion/task-x");
-        expect(mockRemoveWorktree).toHaveBeenCalledWith(expectedStalePath, "/tmp");
-        // Cleared BEFORE resuming, not after — a second attempt at the same
-        // deterministic path fails outright otherwise (resumeTaskWorktree's
-        // own "target path already exists" refusal).
-        const removeOrder = mockRemoveWorktree.mock.invocationCallOrder[0];
-        const resumeOrder = mockResumeTaskWorktree.mock.invocationCallOrder[0];
-        expect(removeOrder).toBeLessThan(resumeOrder);
-      });
-
-      it("does not spawn a second worker while one is still in flight", async () => {
-        const { app, taskId } = await conflict({ rebaseAttempts: 1, rebaseStartedAt: new Date() });
-
-        const row = await tick(app, taskId);
-
-        expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-        expect(row.rebaseAttempts).toBe(1);
-        expect(row.mergeError).toContain("in progress");
-      });
-
-      it("retries once the previous attempt's window goes stale", async () => {
-        const { app, taskId } = await conflict(
-          { rebaseAttempts: 1, rebaseStartedAt: stale() },
-          true,
-        );
-
-        const row = await tick(app, taskId);
-
-        expect(mockResumeTaskWorktree).toHaveBeenCalledWith("/tmp", "mullion/task-x");
-        expect(row.rebaseAttempts).toBe(2);
-      });
-
-      // Fresh review, PR #783 — a stale rebaseStartedAt is a TIME check, not
-      // proof the previous attempt's session actually died: Task Master
-      // workers are told to keep running, so "still active" is normal even
-      // for a genuinely long-running (not abandoned) rebase-and-reverify
-      // round. This proves the still-active session is terminated (and its
-      // row flips to "killed", not left "active") BEFORE the stale-worktree
-      // force-remove/retry proceeds — never force-removing a worktree a live
-      // process might still be writing to.
-      it("terminates a stale attempt's still-active session before clearing its worktree and retrying", async () => {
-        const {
-          app,
-          taskId,
-          sessionId: staleSessionId,
-        } = await conflict(
-          { withSession: true, rebaseAttempts: 1, rebaseStartedAt: stale() },
-          true,
-        );
-
-        const updatedRow = await tick(app, taskId);
-
-        expect(sessionRow(app, staleSessionId).status).toBe("killed");
-        expect(mockResumeTaskWorktree).toHaveBeenCalledWith("/tmp", "mullion/task-x");
-        expect(updatedRow.rebaseAttempts).toBe(2);
-        expect(updatedRow.sessionId).not.toBe(staleSessionId);
-      });
-
-      it("gives up and falls back to plain conflict backoff once attempts are exhausted", async () => {
-        const { app, taskId } = await conflict({ rebaseAttempts: 2 });
-
-        const row = await tick(app, taskId);
-
-        expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-        expect(mockRemoveWorktree).not.toHaveBeenCalled();
-        expect(row.rebaseAttempts).toBe(2);
-        expect(row.mergeRequestedAt).not.toBeNull();
-        expect(row.mergeError).toContain("gave up after 2 attempt(s)");
-      });
-
-      // Second review, PR #783 — the cap check must run BEFORE the
-      // stale-attempt termination, not after: a task that's already at the
-      // cap gets no more attempts either way, so terminating a possibly
-      // still-working session only to then immediately give up would be a
-      // pointless, irreversible kill. This is the one case that combination
-      // can actually happen in (stale window + at cap + session still
-      // active) — the previous "gives up..." test above never sets
-      // rebaseStartedAt, so it can't exercise this ordering.
-      // Third review, PR #783 — the in-flight/window check runs BEFORE the
-      // cap check specifically so a last-attempt-at-cap still within its
-      // window waits for it rather than being reported as "gave up" while
-      // it may yet succeed. Every other test here covers rebaseAttempts at
-      // 1 (under cap) or a STALE window at the cap — nothing pins the
-      // "at cap, but still fresh" combination, which is exactly the case
-      // that ordering exists to get right and a future refactor could
-      // silently regress.
-      it("keeps waiting on an in-flight attempt even when it's the last one allowed (at cap, still within its window)", async () => {
-        const { app, taskId } = await conflict({ rebaseAttempts: 2, rebaseStartedAt: new Date() });
-
-        const row = await tick(app, taskId);
-
-        expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-        expect(mockRemoveWorktree).not.toHaveBeenCalled();
-        expect(row.rebaseAttempts).toBe(2);
-        expect(row.mergeError).toContain("in progress");
-        expect(row.mergeError).not.toContain("gave up");
-      });
-
-      it("gives up without terminating a stale attempt's still-active session, once attempts are exhausted", async () => {
-        const {
-          app,
-          taskId,
-          sessionId: staleSessionId,
-        } = await conflict({
-          withSession: true,
-          rebaseAttempts: 2,
-          rebaseStartedAt: stale(),
-        });
-
-        const updatedRow = await tick(app, taskId);
-
-        expect(mockResumeTaskWorktree).not.toHaveBeenCalled();
-        expect(mockRemoveWorktree).not.toHaveBeenCalled();
-        expect(sessionRow(app, staleSessionId).status).toBe("active");
-        expect(updatedRow.rebaseAttempts).toBe(2);
-        expect(updatedRow.sessionId).toBe(staleSessionId);
-        expect(updatedRow.mergeError).toContain("gave up after 2 attempt(s)");
-      });
-
-      it("surfaces rather than retries when the branch can't be recreated", async () => {
-        const { app, taskId } = await conflict();
-        mockResumeTaskWorktree.mockResolvedValue(null);
-
-        const row = await tick(app, taskId);
-
-        // Not retryable by spawning again — attempts/rebaseStartedAt are left
-        // untouched so a later merge-sweep tick doesn't mistake this for an
-        // in-flight or exhausted attempt; it's surfaced for a human instead.
-        expect(row.rebaseAttempts).toBe(0);
-        expect(row.rebaseStartedAt).toBeNull();
-        expect(row.mergeError).toContain("could not recreate the worktree");
-      });
-
-      // Fresh review, PR #783 — a rebased-then-merged task's worktree/session
-      // are real again (attemptAutoRebase overwrote them from their
-      // post-approve null) nothing else ever cleans them up once the
-      // conflict resolves: the task never leaves "done", so approveTask's
-      // own cleanup (which only fires on a "-> done" transition) never fires
-      // a second time for it. clearMergeState must do that cleanup itself —
-      // and must NOT reset rebaseAttempts, a lifetime counter design point 8
-      // otherwise has zero coverage for.
-      it("cleans up the worktree/session and clears rebaseStartedAt on a successful merge, but preserves rebaseAttempts", async () => {
-        const { app, taskId, sessionId } = await conflict({
-          autoApprove: null,
-          withSession: true,
-          projectName: `p-rebase-merge-${Math.random()}`,
-          title: "was-conflicted",
-          worktreePath: "/tmp/.mullion-worktrees/mullion-task-x",
-          rebaseAttempts: 1,
-          rebaseStartedAt: new Date(),
-        });
-        mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "clean" }));
-        mockMergePullRequest.mockResolvedValue({ merged: true, sha: "sha-merged" });
-        mockDeleteRemoteBranch.mockResolvedValue(undefined);
-
-        const updatedRow = await tick(app, taskId);
-
-        expect(updatedRow.mergeRequestedAt).toBeNull();
-        expect(updatedRow.rebaseStartedAt).toBeNull();
-        // The lifetime counter — never reset, unlike everything else
-        // clearMergeState clears.
-        expect(updatedRow.rebaseAttempts).toBe(1);
-        expect(sessionRow(app, sessionId).status).toBe("killed");
-      });
     });
   });
 });
@@ -935,7 +686,7 @@ describe("#2750 — merges that need a human", () => {
   // A merge that only a human can unblock is flagged with
   // `tasks.needsHumanReason` (`rebase-exhausted` here; `blocked-threads` in
   // task-merge-blocked.test.ts), and the flag goes away with its cause.
-  // The project is autoApprove ON, as attemptAutoRebase needs.
+  // The project is autoApprove ON, as a reopen needs.
   async function createTask(overrides: Partial<TaskInsert> = {}) {
     const app = await openApp();
     const { taskId } = await createDoneTaskWithConflict(app, {
@@ -950,19 +701,19 @@ describe("#2750 — merges that need a human", () => {
     reviewPostPending: "review-post-failed",
   } as const;
 
-  it("flags rebase-exhausted when the rebase budget is spent and the PR still conflicts", async () => {
-    const { app, id } = await createTask({ rebaseAttempts: 2 });
+  it("flags rebase-exhausted when the conflict round is spent and the PR still conflicts", async () => {
+    const { app, id } = await createTask({ lastAutoReturnReason: "conflict" });
     mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
 
     const row = await tick(app, id);
 
-    expect(row.mergeError).toContain("gave up after 2 attempt(s)");
+    expect(row.mergeError).toContain("already sent back once");
     expect(row.needsHumanReason).toBe("rebase-exhausted");
   });
 
-  it("does not flag a conflict while the rebase budget is not spent", async () => {
-    // No agent command: the rebase cannot spawn, so only an error is recorded.
-    const { app, id } = await createTask({ rebaseAttempts: 0, agentCommand: null });
+  it("does not flag a conflict while the conflict round is not spent", async () => {
+    // No agent command: no round can start, so only an error is recorded.
+    const { app, id } = await createTask({ agentCommand: null });
     mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "dirty" }));
 
     expect((await tick(app, id)).needsHumanReason).toBeNull();
@@ -970,8 +721,7 @@ describe("#2750 — merges that need a human", () => {
 
   it("clears rebase-exhausted when the error changes to a different cause", async () => {
     const { app, id } = await createTask({
-      rebaseAttempts: 2,
-      mergeError: "Conflicts with main — auto-rebase gave up after 2 attempt(s)",
+      mergeError: "Conflicts with main — already sent back once",
       needsHumanReason: "rebase-exhausted",
     });
     mockGetPullRequestByNumber.mockResolvedValue(mockPr({ mergeableState: "blocked" }));
@@ -980,7 +730,7 @@ describe("#2750 — merges that need a human", () => {
 
     const row = await tick(app, id);
 
-    expect(row.mergeError).not.toContain("gave up");
+    expect(row.mergeError).not.toContain("already sent back once");
     expect(row.needsHumanReason).toBeNull();
   });
 

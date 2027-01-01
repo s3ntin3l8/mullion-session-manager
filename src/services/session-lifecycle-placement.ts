@@ -167,8 +167,8 @@ function preparingCheckout(app: FastifyInstance, project: ProjectRow, hostId: st
  * Three inputs, in order of precedence:
  *
  *   1. `params.hostId` — an EXPLICIT host (Task Master only): the session
- *      must run where another session is (the reviewer and the rebase worker
- *      read the task's worktree, so they must be on the host that holds it).
+ *      must run where another session is (the reviewer reads the
+ *      task's worktree, so it must be on the host that holds it).
  *      The placement policy is not consulted at all.
  *   2. `resolvePlacement()` (issue #1723) — the policy's choice, for an
  *      "auto" project. It never fails: with no eligible host it falls back
@@ -182,7 +182,7 @@ function preparingCheckout(app: FastifyInstance, project: ProjectRow, hostId: st
  * The cwd is the project's root ON THE CHOSEN HOST: `projects.cwd` for the
  * project's own host, and the operator's per-host map
  * (`projects.hostCwds`) for any other. A caller-supplied `params.cwd` is a
- * path the CALLER chose on a host it knows (Task Master's rebase worker,
+ * path the CALLER chose on a host it knows (Task Master's reviewer,
  * pointing at an existing worktree), so it is used as-is and the map is not
  * consulted for it.
  */
@@ -511,7 +511,7 @@ export async function prepareWorktree(
     // The worktree is created on the PLACEMENT host (issue #1724) — the
     // session runs there, so its directory has to be there — so the rollback
     // unwinds it there. Recorded SEPARATELY from rb.hostId (the scope's
-    // host) because a caller-supplied cwd (Task Master's rebase worker)
+    // host) because a caller-supplied cwd (Task Master's reviewer)
     // still points at a worktree on the project's own host.
     rb.worktreeHostId = placement.hostId;
     rb.worktreePath = result.path;

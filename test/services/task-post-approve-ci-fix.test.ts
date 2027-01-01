@@ -249,7 +249,8 @@ describe("a done task held by a non-required check that first ran after approve"
     expect(row.postApproveCiFixHeadSha).toBe(HEAD);
     expect(row.postApproveCiFixAttempts).toBe(1);
     expect(row.completedAt).toBeNull();
-    expect(row.mergeRequestedAt).toBeNull();
+    // Merge on approve is off here, so nothing would ask for the merge again.
+    expect(row.mergeRequestedAt).not.toBeNull();
     expect(row.worktreePath).toBe("/tmp/.mullion-worktrees/mullion-task-x");
     expect(mockResume).toHaveBeenCalledTimes(1);
     expect(row.status).toBe("in_progress");
@@ -400,18 +401,6 @@ describe("a done task held by a non-required check that first ran after approve"
 
     expect(getTask().status).toBe("done");
     expect(getTask().postApproveCiFixAttempts).toBe(0);
-    await app.close();
-  });
-
-  it("does not compete with an auto-rebase worker that is still running", async () => {
-    const { app, getTask } = await setup("p-post-approve-rebase", {
-      task: { rebaseStartedAt: new Date(), rebaseAttempts: 1 },
-    });
-
-    await reconcileTasks(app);
-
-    expect(getTask().status).toBe("done");
-    expect(mockResume).not.toHaveBeenCalled();
     await app.close();
   });
 

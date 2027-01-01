@@ -47,9 +47,9 @@ such an entry needs a two-tick test.
 **Invariant.** Every point that supersedes a task's worker or review session
 must end it with `killSession`, which marks the `sessions` row `killed` before
 awaiting the host terminate. A bare backend `terminate()` leaves the row
-`active`. The sanctioned exceptions are `task-reseed.ts` (it flips the row
+`active`. The sanctioned exception is `task-reseed.ts` (it flips the row
 itself and restores `active` if terminate fails, since it must confirm death
-before spawning a second agent) and the `attemptAutoRebase` guards.
+before spawning a second agent).
 `cleanupTaskSessions(app, row)` only works if the transition's UPDATE did not
 null the pointer columns on the row it was handed.
 

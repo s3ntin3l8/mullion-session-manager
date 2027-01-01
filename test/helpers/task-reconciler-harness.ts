@@ -811,7 +811,6 @@ export async function createAutoApproveCandidate(
     autoApprove: boolean;
     worktreePath: string | null;
     branchName: string | null;
-    rebaseAttempts: number;
     agentCommand: string | null;
     reviewAgent: string | null;
     autoReturnRounds: number;

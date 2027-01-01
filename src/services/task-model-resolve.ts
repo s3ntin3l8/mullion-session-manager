@@ -136,14 +136,13 @@ export function explicitModelError(
 }
 
 /**
- * Why a worker is being spawned for a follow-up round: an auto-return reason,
- * or "rebase" for the auto-rebase worker. Absent for a claim, a human Retry
- * or a Reject.
+ * Why a worker is being spawned for a follow-up round: an auto-return reason.
+ * Absent for a claim, a human Retry or a Reject.
  */
-export type WorkerRoundReason = Exclude<UsageRoundReason, "claim" | "retry">;
+export type WorkerRoundReason = Exclude<UsageRoundReason, "claim" | "retry" | "rebase">;
 
 /** The rounds that are repairs, not task work. */
-const REPAIR_ROUNDS: readonly WorkerRoundReason[] = ["ci", "conflict", "rebase", "pr-comment"];
+const REPAIR_ROUNDS: readonly WorkerRoundReason[] = ["ci", "conflict", "pr-comment"];
 
 /** The step a worker start belongs to. */
 export function workerStep(

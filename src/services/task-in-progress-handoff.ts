@@ -172,10 +172,8 @@ export async function handoffInProgressWorker(args: {
       // #3809 — the round is over either way: its park-resume prompt must not
       // outlive it and be replayed into an unrelated round.
       resumeSeedPrompt: null,
-      // The backoff stamp is shared with the rebase consumer: a round that
-      // ends must not leave it to delay a later auto-rebase.
+      // A round that ends must not leave its backoff to delay the review.
       rapidExitRetryAfter: null,
-      // …nor the auto-rebase's rate-limit marker beside it.
       rateLimitMessage: null,
       // #4626 — a worker round ran, so the next verdict judges it as usual.
       humanPushRearmed: false,

@@ -470,7 +470,7 @@ async function reseedTask(
       `${logContext}: lost a race with a concurrent transition — killing the freshly re-seeded session, nothing points at it`,
     );
     // Nothing links it, so no later tick would find it: it would stay live and
-    // promptable (#2804). Same as the auto-rebase and review-spawn lost-CAS paths.
+    // promptable (#2804). Same as the review-spawn lost-CAS path.
     await killSession(app, result.row.id).catch((err) => {
       app.log.warn(
         { err, taskId: task.id, newSessionId: result.row.id },

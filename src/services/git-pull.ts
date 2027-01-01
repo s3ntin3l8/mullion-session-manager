@@ -24,7 +24,7 @@ export type { GitPullReason, GitPullResult };
 // Git Pull (issue #745) — the mutating counterpart to git-fetch.ts.
 // Fetch only updates remote-tracking refs, while Pull advances the local working
 // tree using strict --ff-only semantics. A UI Pull must NEVER auto-create a
-// merge commit or auto-rebase; any diverged history is a refusal.
+// merge commit or rebase; any diverged history is a refusal.
 //
 // Same absolute-path + no-".."-segment guard, gitEnv(), and timeout posture
 // as git-fetch.ts and git-branch-delete.ts.

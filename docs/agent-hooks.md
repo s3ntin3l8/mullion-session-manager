@@ -1254,8 +1254,7 @@ the 5-hour window (`end_time`, `current_interval_status`,
 
 `parseMinimaxPlanReset` (`src/services/minimax-plan-reset.ts`) returns the end
 of the exhausted window, or the later end when both are out. The park
-(`parkRateLimitedTask`) and the auto-rebase hold reach it through
-`readSessionRateLimitReset` when the failure text stated no reset. That applies
+(`parkRateLimitedTask`) reaches it through `readSessionRateLimitReset` when the failure text stated no reset. That applies
 only to a **local** session whose latest `stop_failure` is a MiniMax plan quota:
 
 - mcode's `Usage limit reached.` (code 42212 when one was painted) on a

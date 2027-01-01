@@ -64,8 +64,7 @@ after an uncaught awaited run fetch reintroduces the pin.
 `processHermesRuns`; both feed the same `ingestReviewOutcome` as session
 reviews. Any give-up or stall clock for such a task must anchor on a column that
 dispatch attempts do not re-stamp (`reviewingAt`, falling back to `claimedAt`
-then `createdAt`), not on `reviewSpawnClaimedAt`. `attemptAutoRebase` stops an
-in-flight run with `stopHermesRunQuietly` before displacing the worktree.
+then `createdAt`), not on `reviewSpawnClaimedAt`.
 
 **Breaks.** A review never gives up because its clock keeps resetting, or a run
 keeps reviewing a worktree being rebuilt.

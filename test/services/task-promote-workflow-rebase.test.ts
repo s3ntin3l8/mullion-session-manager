@@ -21,7 +21,6 @@ const mockResolveRepoRef = vi.fn();
 const mockCreatePullRequest = vi.fn();
 const mockRecordGithubSyncError = vi.fn();
 const mockClearGithubSyncError = vi.fn();
-const mockAttemptAutoRebase = vi.fn();
 const mockRecordWorkflowHold = vi.fn();
 
 vi.mock("../../src/services/github-integration.js", () => ({
@@ -49,9 +48,6 @@ vi.mock("../../src/services/task-workflow-gate.js", async (importOriginal) => {
   const actual = await importOriginal<typeof WorkflowGate>();
   return { ...actual, recordWorkflowHold: mockRecordWorkflowHold };
 });
-vi.mock("../../src/services/task-auto-rebase.js", () => ({
-  attemptAutoRebase: mockAttemptAutoRebase,
-}));
 vi.mock("../../src/services/host-git.js", async (importOriginal) => {
   const actual = await importOriginal<typeof HostGit>();
   return { ...actual, resolveRepoRef: mockResolveRepoRef };
@@ -145,27 +141,6 @@ describe("openDraftPRForTask: a branch behind the default branch's workflow chan
     // The aborted rebase left the worktree on its own commit, not mid-rebase.
     expect(git(cwd, ["rev-parse", "HEAD"]).trim()).toBe(before);
     expect(git(cwd, ["status", "--porcelain"]).trim()).toBe("");
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ["done" as const, 1],
-    ["reviewing" as const, 0],
-  ])("hands a %s task's conflicting rebase to %i auto-rebase", async (status, calls) => {
-    commit(cwd, "a.txt", "task side\n");
-    git(other, ["pull", "origin", "main"]);
-    commit(other, "a.txt", "main side\n");
-    commit(other, ".github/workflows/ci.yml", "name: ci\n");
-    git(other, ["push", "origin", "main"]);
-
-    const result = await openDraftPRForTask(
-      app,
-      baseTask({ worktreePath: cwd, branchName: BRANCH, status }),
-      baseProject({ cwd, autoApprove: true }),
-    );
-
-    expect(result).toMatchObject({ ok: false, reason: "rebase-needed" });
-    expect(mockAttemptAutoRebase.mock.calls.map((c) => c[3])).toEqual(Array(calls).fill("main"));
   });
 
   it("does not rebase a branch that is behind only by changes outside .github/workflows/", async () => {
@@ -194,23 +169,6 @@ describe("openDraftPRForTask: a branch behind the default branch's workflow chan
     expect(mockRecordWorkflowHold).toHaveBeenCalledTimes(1);
   });
 
-  it("does not hand an in-flight worker's own push to the auto-rebase", async () => {
-    commit(cwd, "a.txt", "task side\n");
-    git(other, ["pull", "origin", "main"]);
-    commit(other, "a.txt", "main side\n");
-    commit(other, ".github/workflows/ci.yml", "name: ci\n");
-    git(other, ["push", "origin", "main"]);
-
-    const result = await openDraftPRForTask(
-      app,
-      baseTask({ worktreePath: cwd, branchName: BRANCH, status: "in_progress" }),
-      baseProject({ cwd, autoApprove: true }),
-    );
-
-    expect(result).toMatchObject({ ok: false, reason: "rebase-needed" });
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
-  });
-
   it("does not rebase a branch that already has a PR (an update, not a new branch)", async () => {
     commit(cwd, "work.txt", "work\n");
     landOnMain(".github/workflows/ci.yml", "name: ci\n");
@@ -228,7 +186,6 @@ describe("openDraftPRForTask: a branch behind the default branch's workflow chan
     ).catch((err) => err);
 
     expect(git(cwd, ["rev-parse", "HEAD"]).trim()).toBe(before);
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
     expect(result).toMatchObject({ ok: true, prNumber: 9 });
     expect(git(remote, ["rev-parse", BRANCH]).trim()).toBe(before);
   });
@@ -246,7 +203,6 @@ describe("openDraftPRForTask: a branch behind the default branch's workflow chan
 
     expect(result).toMatchObject({ ok: true, prNumber: 9 });
     expect(git(cwd, ["rev-parse", "HEAD"]).trim()).toBe(before);
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
   it("gates on the cached ref and still pushes when the fetch fails", async () => {

@@ -3,7 +3,7 @@
 // load-bearing.
 
 import { runTaskStep } from "./task-slow-work.js";
-import { and, eq, isNull, lt, lte, or } from "drizzle-orm";
+import { and, eq, isNull, lt, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import {
@@ -23,8 +23,6 @@ import { resolveReviewAgentCommand } from "./task-agent-resolve.js";
 import { modelCliOf, resolveModel, resolveSmallModel } from "./task-model-resolve.js";
 import { spawnReviewAgentNow } from "./task-review-spawn.js";
 import { REVIEW_SPAWN_CLAIM_STALE_MS, reviewerChoiceUnchanged } from "./task-reviewer-choice.js";
-import { REBASE_ATTEMPT_STALE_MS, holdRateLimitedReviewingRebases } from "./task-auto-rebase.js";
-import { pushFinishedRebases } from "./task-rebase-push.js";
 import { draftPrRetryBackoff, maybeOpenDraftPR } from "./task-reconciler-draft-pr.js";
 import { isParkedWithoutCommit } from "./task-unchanged-round.js";
 
@@ -101,13 +99,6 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
   // reviewer normally on the next tick once re-enabled.
   if (!resolvedTaskMaster.enabled) return;
 
-  // This pass (and processHermesDispatch after it) skips a task whose rebase
-  // worker is inside its window, so a rate-limited worker is judged here
-  // rather than once the window lapses.
-  await holdRateLimitedReviewingRebases(app);
-  // A finished rebase worker that never called `mullion task push`: push it for it.
-  await pushFinishedRebases(app);
-
   const now = Date.now();
   // #4610 — a held review whose reset passed is cleared here, to spawn below.
   await retryHeldReviewSessions(app, now);
@@ -122,13 +113,6 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
         isNull(tasks.reviewSessionId),
         // A review dispatched to an external reviewer (#2369) is not "missing".
         isNull(tasks.reviewRunId),
-        // Exclude tasks with an in-flight auto-rebase attempt (which runs a worker
-        // in task.worktreePath). Spawning a reviewer concurrently would put two autonomous
-        // agent PTYs writing to one worktree simultaneously.
-        or(
-          isNull(tasks.rebaseStartedAt),
-          lte(tasks.rebaseStartedAt, new Date(now - REBASE_ATTEMPT_STALE_MS)),
-        ),
       ),
     )
     .all();
@@ -168,17 +152,7 @@ async function processPendingReviewSpawns(app: FastifyInstance): Promise<void> {
           if (task.needsHumanReason === "off-branch") return; // #4523
           if (isParkedWithoutCommit(task)) return;
           if (isAheadHeld(task)) return; // not pushed yet: no review
-          if (
-            task.rebaseStartedAt !== null &&
-            now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-          ) {
-            return;
-          }
-          // A rapid-exit rebase abort nulls rebaseStartedAt (settleRapidRebaseExit)
-          // and parks the retry until rapidExitRetryAfter. A reviewer spawned in
-          // that gap would be terminated by the retry's pre-removal cleanup, so
-          // hold until the backoff ends. attemptAutoRebase's own use of
-          // rebaseStartedAt is unchanged.
+          // The worker is to start again then, in this worktree.
           if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) {
             return;
           }

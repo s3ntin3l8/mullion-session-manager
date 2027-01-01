@@ -1,5 +1,5 @@
 // The auto-approve sweep (processAutoApprovals): when it approves a reviewing
-// task, when it holds, the auto-rebase of a conflicted one, its retry backoff,
+// task, when it holds, its retry backoff,
 // and a dirty-tree refusal streak that parks the task (#3553). What it does
 // with a red check or a new PR review comment instead (#755, #757) is in
 // task-reconciler-ci-hold.test.ts.
@@ -151,11 +151,10 @@ describe("reconcileTasks — auto-approve sweep", () => {
       };
       const closedPr = { state: "closed" as const, merged: false };
 
-      it("holds a closed PR through its grace window without approving, then fails the task and clears its rebase bookkeeping", async () => {
+      it("holds a closed PR through its grace window without approving, then fails the task and clears its merge error", async () => {
         const { app, taskId } = await candidate({}, closedPr);
         await setTask(app, taskId, {
-          rebaseStartedAt: new Date(),
-          mergeError: "Conflicts with main — an auto-rebase attempt is in progress",
+          mergeError: "Conflicts with main — needs manual resolution",
         });
 
         // Nothing past the PR-state check may act on a closed PR.
@@ -166,7 +165,6 @@ describe("reconcileTasks — auto-approve sweep", () => {
         const row = await getTask(app, taskId);
         expect(row.status).toBe("failed");
         expect(row.failureReason).toBe("PR closed without merging");
-        expect(row.rebaseStartedAt).toBeNull();
         expect(row.mergeError).toBeNull();
       });
 
@@ -589,21 +587,6 @@ describe("reconcileTasks — auto-approve sweep", () => {
         expect(mockFetchRunsForHead.mock.calls.length).toBeGreaterThan(callsAfterFirst);
         expect((await getTask(app, taskId)).status).toBe("done");
       });
-    });
-
-    it("starts no round while a rebase worker is still in the worktree", async () => {
-      const { app, taskId } = await candidate(
-        { branchName: "mullion/task-x", agentCommand: "claude" },
-        { mergeable: false, mergeableState: "dirty" },
-      );
-      await setTask(app, taskId, { rebaseStartedAt: new Date() });
-
-      const row = await tick(app, taskId);
-
-      expect(row.status).toBe("reviewing");
-      expect(row.autoApproveHold).toBe("merge-conflict");
-      expect(row.lastAutoReturnReason).toBeNull();
-      expect(row.rebaseStartedAt).not.toBeNull();
     });
   });
 });

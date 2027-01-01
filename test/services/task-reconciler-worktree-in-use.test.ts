@@ -134,21 +134,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("auto-rebase with a worktree folder in use", () => {
-  it("waits without spending an attempt, then rebases once the folder is free", async () => {
+describe("reopening a conflicting task with its worktree folder in use", () => {
+  it("stays done, then is reopened once the folder is free", async () => {
     const t = await setup("held-free");
 
     await t.tick();
 
-    expect(t.row()).toMatchObject({ needsHumanReason: null, rebaseAttempts: 0 });
-    expect(t.row().mergeError).toContain("Auto-rebase waiting: ");
+    expect(t.row()).toMatchObject({ status: "done", needsHumanReason: null });
+    expect(t.row().mergeError).toContain("could not be checked");
     expect(t.create).not.toHaveBeenCalled();
 
     held.on = false;
     await t.tick();
 
-    expect(t.create).toHaveBeenCalledTimes(1);
-    expect(t.row().rebaseAttempts).toBe(1);
+    expect(t.row()).toMatchObject({ status: "reviewing", mergeError: null });
   });
 
   it("parks the task after 30 minutes in use", async () => {

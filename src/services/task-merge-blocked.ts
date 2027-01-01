@@ -177,7 +177,7 @@ export async function holdBlockedPullRequest(
   // `reviewDecision` to `"APPROVED"` and the condition below closes
   // immediately. It only reopens when something DISMISSES that
   // approval, which is always a push (`"behind"`'s
-  // `updatePullRequestBranch`, or an auto-rebase worker's
+  // `updatePullRequestBranch`, or a repair round's
   // commits) — so the number of re-asserts this can ever produce is
   // bounded by the number of pushes to the head branch, not by how
   // many sweep ticks pass while blocked, PROVIDED the re-assert

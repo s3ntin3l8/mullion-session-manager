@@ -2,7 +2,7 @@
 
 This is the reconciler-mechanics companion to [`tasks.md`](tasks.md) — how
 Task Master's autonomous machinery actually decides what to do next: the
-gates that guard each transition, the auto-return/auto-approve/auto-rebase
+gates that guard each transition, the auto-return/auto-approve
 loops, the rate-limit grace window, GitHub sync, and the review agent. Read
 [`tasks.md`](tasks.md) first for the operator-facing model (enabling,
 labeling, lifecycle overview, board actions, safety envelope); come here for
@@ -512,7 +512,7 @@ happens on GitHub, `routes/task-parts.ts` the session operations.
 - The pull request of a part is on no task, so nothing in Task Master merges or
   rebases it.
 - **A feature branch is never rebased**, which would flatten the merged parts.
-  `attemptAutoRebase` declines a feature task, the hold behind another task
+  The hold behind another task
   releases without its rebase, and a branch that is only behind is updated with
   GitHub's merge. On a conflict, the repair round sends the task to the
   orchestrator with a prompt to merge the default branch in. An approved task
@@ -1144,13 +1144,13 @@ leans on.
 
 **Review phase of a `reviewing` task with no live review.** `deriveReviewPhase`
 (`task-approval-state.ts`) names what the board shows while no reviewer runs:
-`rebasing`, `rebase-rate-limited`, `head-diverged`, `no-reviewer`,
+`rebase-rate-limited`, `head-diverged`, `no-reviewer`,
 `push-failed` or `awaiting-review`. `push-failed` is a task with no `prNumber`
 and a non-null `githubSyncError`: GitHub has no pull request for the branch (the push was refused, or the
 push worked but opening the PR failed), so no review can start until the
 recorded GitHub error is fixed; the text points to it rather than naming a cause.
-It outranks `awaiting-review` but not a live review session/run, the `rebasing`
-hold or the rate-limit hold. A task that has a PR is never `push-failed`, so a
+It outranks `awaiting-review` but not a live review session/run or the
+rate-limit hold. A task that has a PR is never `push-failed`, so a
 stale sync error cannot trigger it.
 
 **The review agent is not purely advisory — it can drive one bounded round
@@ -1217,9 +1217,6 @@ reviewing` transition itself — `task-reconciler.ts`'s
   is a point of the repair round (`processAutoApprovals`, whatever
   `autoApprove` says): `startRepairRound` sends the task back to its own worker
   with every open point in one prompt, the conflict first.
-  - No rebase worker is started for a `reviewing` task. One started while the
-    task was `done` keeps the visit waiting until `rebaseStartedAt` is cleared
-    or older than `REBASE_ATTEMPT_STALE_MS`.
   - A round whose only point is the conflict has the reason `conflict`: it
     spends no `autoReturnRounds` round, ignores the round limit and does not
     touch `inconclusiveReviewRearmCount`. With another point it is one normal
@@ -1247,7 +1244,7 @@ resolution` with `needsHumanReason: "rebase-exhausted"` (or keeps the
   the worker's host; `/internal/git-reattach-task-branch` for a remote one) runs
   when a worker's round ends (`handoffInProgressWorker`, before the no-commits
   gate and any push) and before a worker starts again in a kept worktree
-  (re-seed, Send back, retry, auto-rebase), and before approve and re-review. It
+  (re-seed, Send back, retry), and before approve and re-review. It
   writes only in the task's own linked worktree. A detached HEAD at or ahead of
   the branch tip is reattached: `git update-ref <ref> <new> <old>`, then
   `git symbolic-ref HEAD`, leaving index and files alone. Another branch,
@@ -1255,18 +1252,17 @@ resolution` with `needsHumanReason: "rebase-exhausted"` (or keeps the
   rebase/merge/cherry-pick/revert/bisect is refused: nothing is pushed, reviewed
   or started, no round is used, and the task waits with
   `needsHumanReason: "off-branch"` (the note is in `tasks.ciHoldNote`). An
-  unfinished operation in a conflict or rebase round keeps that round's own
+  unfinished operation in a conflict round keeps that round's own
   handling. `clearStaleNeedsHumanReasons` lifts the hold once the worktree is
   back on the branch. An answer git or the host cannot give, including an agent
   too old for the route (logged once per host), changes nothing.
 
   **A broken task worktree (#4379).** Task worktrees live inside the project
   checkout, so git run in a folder that lost its `.git` answers for the main
-  checkout. Every start of a worker, reviewer or rebase agent in an existing
-  task worktree (re-seed, auto-return, Send back, retry, review spawn,
-  auto-rebase) first goes through `ensureTaskWorktree`
-  (`src/services/task-worktree-repair.ts`; auto-rebase skips it for a worktree
-  it has just found usable). The check runs on the worker's host
+  checkout. Every start of a worker or reviewer in an existing
+  task worktree (re-seed, auto-return, Send back, retry, review spawn)
+  first goes through `ensureTaskWorktree`
+  (`src/services/task-worktree-repair.ts`). The check runs on the worker's host
   (`checkTaskWorktree` in `git-task-worktree.ts`;
   `/internal/git-task-worktree/check` for a remote one) and answers:
 
@@ -1291,14 +1287,12 @@ resolution` with `needsHumanReason: "rebase-exhausted"` (or keeps the
   If that fails, no agent starts and no round is spent. The reason names the
   folder and git's own error: Send back, review spawn and auto-return hold the
   task with `needsHumanReason: "off-branch"` and a `ciHoldNote`, a retry fails
-  the task again with it as `failureReason`, and auto-rebase records it in
-  `mergeError`. An agent too old for the routes starts as before (logged
+  the task again with it as `failureReason`. An agent too old for the routes starts as before (logged
   once per host).
 
-  `recreateDoneTaskWorktree` (Send back, post-approve CI fix) uses the same
-  repair and now leaves a usable leftover worktree, with its uncommitted work,
-  as it is. When auto-rebase's removal leaves files behind, `mergeError` says
-  `could not remove the old worktree: …` and the leftovers take the same repair.
+  `recreateDoneTaskWorktree` (Send back and every reopen of a `done` task)
+  uses the same repair and now leaves a usable leftover worktree, with its
+  uncommitted work, as it is.
 
   **A removal that stops halfway, and a folder still in use (#4643).**
   `git worktree remove --force` has its own limit
@@ -1310,7 +1304,7 @@ resolution` with `needsHumanReason: "rebase-exhausted"` (or keeps the
   locked worktree is left alone). The repair's rename is retried for about 10 s
   on `EPERM`, `EBUSY` and `EACCES`; a folder that becomes missing or empty
   meanwhile needs no rename. When it is still held, the answer is **could not
-  tell**: auto-rebase and the conflict return try again on a later tick and
+  tell**: a reopen and the conflict return try again on a later tick and
   spend nothing. After 30 minutes of that for one task (in memory, so a restart
   starts it again) it is parked with the usual note. Any other rename error
   parks at once. `clearStaleNeedsHumanReasons` also lifts a park for an
@@ -1364,15 +1358,15 @@ resolution` with `needsHumanReason: "rebase-exhausted"` (or keeps the
   (`task-late-commits.ts`) pushes a `reviewing` task's branch when its tip is
   no longer that commit and all of this holds: the worker ended a turn since the
   push and is not in one, no background command runs, the worktree is clean, on
-  the task's branch and in no rebase or merge, no review is running, no rebase
-  attempt is in flight, and the pull request head is still the recorded commit.
+  the task's branch and in no rebase or merge, no review is running,
+  and the pull request head is still the recorded commit.
   The push is `openDraftPRForTask` leased on that commit, so a push by somebody
   else is never overwritten; any other head keeps the hold above. Afterwards the
   review handle and carried approval are cleared, so the new head is checked and
   reviewed like any other; a parked review round is re-armed as a human push
   re-arms it (`tasks.humanPushRearmed` included, so the next verdict is not
   judged against the parked round). A `rebase-exhausted` or
-  `head-diverged` park is lifted, but no rebase attempt is given back, so a new
+  `head-diverged` park is lifted, but no conflict round is given back, so a new
   conflict parks the task again. While such commits are waiting, auto-approve
   holds with `unpushed-commits` (a dirty tree is left to approval's own
   refusal). A worker whose session has ended will never finish a turn, so its
@@ -1381,9 +1375,9 @@ resolution` with `needsHumanReason: "rebase-exhausted"` (or keeps the
 
   **Other pushes that move the head (#4631).** An approval is for the head the
   reviewer saw. A `task-push` for a `reviewing` task with an ingested verdict
-  and no rebase attempt on record clears the review handle and carried approval
+  clears the review handle and carried approval
   the same way (`task-pushed-head-review.ts`), unless the recorded head did not
-  move; an auto-rebase worker's push keeps them. The push of an approved
+  move. The push of an approved
   workflow change (`retryUnpushedExistingPrs`) waits while the worker is in a
   turn or has a background command running, and also clears an ingested
   session verdict unless the worker's last turn is known to have ended before
@@ -1836,8 +1830,8 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   so neither cuts the other. The 10-minute activity note carries the same
   redacted screen. An unreadable or empty screen keeps the generic reason.
 - **Merge-tied reasons.** `tasks.needsHumanReason` also takes
-  `rebase-exhausted` (the merge path's `recordMergeError` in
-  `task-reconciler.ts` hit `MAX_REBASE_ATTEMPTS` with the PR still dirty;
+  `rebase-exhausted` (the conflict rounds are spent with the PR still
+  dirty, `isConflictSpent`;
   `clearStaleNeedsHumanReasons` in `task-stale-needs-human.ts` clears it once
   the PR is mergeable and no longer dirty/computing) and
   `blocked-threads` (the merge is blocked on unresolved conversations whose
@@ -1906,9 +1900,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   before its approval.
   `recordMergeError` clears them whenever it records a different error, and
   `clearMergeNeedsHumanReason` (`task-merge-human.ts`) clears them wherever
-  `mergeError` is cleared and when a merge is recorded. Reject also resets
-  `rebaseAttempts` to 0, so a worker that failed to rebase can be followed by
-  a fresh auto-rebase.
+  `mergeError` is cleared and when a merge is recorded.
 
 - **Round headings.** Each stored round is `## Round N`, with a parenthetical
   of notes (`retry N`, `late verdict — …`) from
@@ -1993,8 +1985,7 @@ has no fresh id per round the way a session does. Two reconcile passes drive it:
 
 - `processHermesDispatch` (after `processPendingReviewSpawns`) starts the run
   for a `reviewing` task with a PR and no review handle: same CI wait, same
-  auto-rebase hold-back, same rapid-exit backoff hold (`rapidExitRetryAfter`,
-  see [the rapid-exit guard](#auto-rebase-758)) and same claim slot
+  backoff hold (`rapidExitRetryAfter`) and same claim slot
   (`reviewSpawnClaimedAt`) as the session spawn. The prompt is `buildReviewPrompt` in `reply` mode with a
   `clone` workspace, so Hermes checks out the PR head itself and replies with
   the findings JSON; Mullion posts the review. An unreachable Hermes is retried
@@ -2080,7 +2071,7 @@ never pattern-matched client-side. `Hermes` is offered in the pickers only
 while `hermesReviewerAvailable` (`settings/agentOptions.ts`) holds.
 
 A run is stopped (`stopHermesRunQuietly`, fire-and-forget) wherever a review
-session would be killed: re-entering `reviewing`, auto-rebase, the inconclusive
+session would be killed: re-entering `reviewing`, the inconclusive
 re-arm, approve / give-up / merge cleanup (`cleanupTaskSessions`) and the
 abandon teardown. Task Master never uses the GitHub relay's
 `stopHermesReview` / `getHermesReviewStatus` for these runs.
@@ -2455,7 +2446,7 @@ since nothing was cut (Retry has nothing to resume, so it resets the task
 `failed → ready`). The resolved requirement is stored as JSON on
 `tasks.placementRequirement`, beside `agentCommand`, so a past placement can be
 explained; a re-claim re-parses the body like every other directive. The
-reviewer, the rebase worker, reseed and Retry already follow the worker's host
+reviewer, reseed and Retry already follow the worker's host
 (`resolveTaskWorkerHost`), so a task pinned to a Mac reviews and retries there.
 
 When a matching host **exists but is not eligible right now** (`#2006`:
@@ -2823,8 +2814,7 @@ checkout of every project: on the project's own host, and on each registered
 host in `hostCwds`, at that host's path. A folder is **kept** when:
 
 - the task id in its name, or a task recording exactly that path, still needs
-  it: `in_progress`, `reviewing`, a queued retry in `ready`, or a
-  `done` task inside its rebase window. The id matters because a task placed on
+  it: `in_progress`, `reviewing`, or a queued retry in `ready`. The id matters because a task placed on
   another host has the project's own path on its row until its dispatch ends.
 - its task is held as `off-branch`: the folder may hold the only reference to a
   commit a person has to recover.
@@ -2839,10 +2829,9 @@ asks for this with `finishRemovalPaths` on `/internal/git-worktree/prune`; an
 agent that predates the field ignores it and keeps the folder. The branch is
 never deleted.
 
-A folder being removed is marked (`task-worktree-busy.ts`), so a dispatch or an
-auto-rebase of that task waits for the next tick, and reopening it (Send back,
-a CI or conflict fix) is refused meanwhile. A folder whose rebase is running, or
-whose task was just reopened, is left alone. A host held for an update takes no step. An unreachable,
+A folder being removed is marked (`task-worktree-busy.ts`), so a dispatch of
+that task waits for the next tick, and reopening it (Send back, a CI or conflict
+fix) is refused meanwhile. A folder whose task was just reopened is left alone. A host held for an update takes no step. An unreachable,
 busy or too old host ends the pass for that host alone; any other error skips
 one project. A pass logs at `info` when it removed something or the set of kept
 folders changed, else at `debug`.
@@ -2927,8 +2916,7 @@ that acts.
 
 ### Superseded tasks and their issue (#4338)
 
-A task that ends `done` (superseded), by either route (a closed PR, or
-`endIfRebaseEmptied`), has no merge coming to close its issue, so
+A task that ends `done` (superseded) because its PR was closed has no merge coming to close its issue, so
 `syncSupersededIssue` (`task-superseded-close.ts`) settles it instead of the
 ordinary `done` sync. The labels move as for any `done`. An empty branch alone
 proves nothing (a bad reset or rebase empties it too), so the issue is closed
@@ -3046,7 +3034,7 @@ once GitHub allows it:
 | `behind`                         | Updates the branch, waits for the next tick (checks must re-run first)                                                            |
 | `unstable`                       | Backs off and retries — does **not** merge (a non-required check, e.g. this repo's own `test-e2e`, is failing/pending; see below) |
 | `blocked`                        | Backs off and retries — see the review-decision breakdown and re-assert behavior below                                            |
-| `dirty`                          | Spawns a worker to auto-rebase (bounded, opt-in — see "Auto-rebase" below); backs off and retries otherwise                       |
+| `dirty`                          | Sends the task back to its worker (bounded, opt-in — see "Reopening a conflicting task" below); backs off and retries otherwise   |
 | `unknown` (`mergeable === null`) | Backs off and retries — GitHub is still computing mergeability                                                                    |
 | merged/closed (out of band)      | Clears the merge flag — idempotent no-op                                                                                          |
 
@@ -3063,13 +3051,13 @@ that change a file the PR also changes:
   Only GitHub's timestamps are compared.
 - Paths match exactly, both names of a renamed file count, Markdown does not.
 - Stale: the branch is refreshed as in the `behind` row, the task stays `done`
-  and approved, and the merge note says why. A conflict goes to the auto-rebase.
+  and approved, and the merge note says why. A conflict sends the task back to its worker.
   After two refreshes (`tasks.stale_base_refreshes`, cleared by a merge or a
   return to the worker) the PR merges as it is, with a log line.
 - No answer (a failed request, or a file list cut at 300 with no match) or a
   failed refresh waits with the usual backoff; the third in a row merges.
-- A conflict the auto-rebase does not take on (auto-approve off, attempts used
-  up, no seed-capable agent, a session that cannot be stopped) is not a failed
+- A conflict that does not go back to the worker (auto-approve off, conflict
+  rounds spent, no seed-capable agent, no usable worktree) is not a failed
   refresh: the PR stays held for a human, like a `dirty` one.
 - A human's "Merge anyway" on that head, and a merge from the GitHub panel, skip
   the check.
@@ -3157,8 +3145,8 @@ decision read failed.
 once it's `done` — a human clicked Approve, or auto-approve's own gate
 fired — so an `APPROVED` review going missing here can only mean something
 _dismissed_ it after the fact. The obvious cause is Mullion's own later
-pushes: `"behind"`'s `updatePullRequestBranch` above, or an auto-rebase
-worker's commits, both of which a repo with "Dismiss stale pull request
+pushes: `"behind"`'s `updatePullRequestBranch` above, or a repair
+round's commits, both of which a repo with "Dismiss stale pull request
 approvals when new commits are pushed" enabled will dismiss automatically.
 When `reviewDecision` is specifically `REVIEW_REQUIRED` — no active review
 objects, but the required-approval count isn't met, exactly what a
@@ -3207,280 +3195,128 @@ Turning that on has consequences worth knowing before you do it:
   push on a task that required one. That's the re-assert behavior above
   working as intended, not a bug.
 
-#### Auto-rebase (`#758`)
+#### Reopening a conflicting task (`#4960`)
 
-`dirty` is different from the rest of that table: a
-real conflict with the base branch never resolves on its own. `attemptAutoRebase`
-(`task-auto-rebase.ts`) acts on `done` tasks only: the merge sweep's `dirty`
-row above (already approved, its worktree removed by `approveTask` at approve
-time) and `task-promote.ts`. A `reviewing` task's
-conflict is a point of its repair round (see review dispatch gating, #3339).
-With `projects.autoApprove` on (the same "nobody is watching" opt-in `#755`'s
-red-CI-return and `#757`'s PR-comment-ingest use), the sweep spawns a worker into
-the task's branch to fix the conflict instead of just backing off:
+`dirty` is different from the rest of that table: a real conflict with the base
+branch never resolves on its own. There is no separate worker for it. The merge
+sweep sends the approved task back to its own worker, and the same goes for a
+conflict that Mullion's own rebase of a `behind` or stale branch meets:
 
-- Recreates the worktree with `resumeTaskWorktree` (the same primitive Retry
-  uses) at a deterministic path, **force-removing whatever's already there
-  first**. Before touching the worktree, `attemptAutoRebase` terminates a
-  still-`active` session of its own prior attempt (if `rebaseStartedAt` is
-  stale): force-removing a worktree with a live process still attached to it
-  would yank the directory out from under a running agent, not just leak one.
-  The code still has handling for a `reviewing` task (it also terminates and
-  clears `task.reviewSessionId`); that is legacy, since no caller passes one.
-- A removal that git does not finish is completed by hand, and a folder that is
-  still in use makes the attempt wait without counting it: see "A removal that
-  stops halfway" above (#4643).
-- The seed prompt (`buildRebasePrompt`) asks the worker to rebase onto the
-  current base, resolve conflicts, re-run the repo's own verification gate,
-  and — unlike every other Task Master spawn — pushes the result inside its
-  own turn, but through Mullion (`mullion task push` / the `push_task_branch`
-  tool, #2102), never with `git push`: Mullion's own automatic push only ever
-  happens once, at the `-> reviewing` transition, and no call site
-  revisits it through the ordinary path. The push goes through the workflow-
-  change approval gate with the bot's identity, as a force-with-lease, and any
-  failure (a stale lease, a held workflow change, refused credentials) comes
-  back to the agent in the same turn. A task session's plain `git push` is
-  refused (its `remote.origin.pushurl` is overridden in its environment).
-  The gate holds a push whose branch changes `.github/workflows/` until an
-  operator approves its head. The task panel shows that commit's
-  `.github/workflows/` patch first (`GET /api/tasks/:id/workflow-diff`, strict
-  reads, no external or textconv diff drivers; `/internal/git-workflow-diff` on
-  a remote host, where an agent build without it shows an error and approving
-  still works). A later head keeps the approval while the
-  branch's workflow change against base is verifiably the approved one
-  (`git-workflow-approval.ts`, strict history reads: no replace refs, grafts,
-  commit-graph or shallow history). On a remote host the agent runs that
-  check behind `/internal/git-workflow-covers` (#3717), and the gate trusts a
-  host's workflow listing only when `/internal/git-diff` reports
-  `strictHistory: true`; an agent build without it leaves every workflow
-  check `unverified` ("update the host agent") — never clear, never approved.
-  The gate first fetches `origin` (on a remote host, `/internal/git-diff`
-  with `fetch=1`; a failed fetch is logged and the cached ref is used). A
-  branch with no workflow edit of its own that is behind a default branch
-  which changed `.github/workflows/` since their merge-base would be refused by
-  GitHub (it compares a new branch's tip with the default branch), so the gate
-  answers `behind-workflows` and `preparePromotion` rebases it mechanically
-  (`rebaseBranch`) and re-reads the gate, but only a branch with no PR yet and
-  not yet on `origin` (the gate asks the remote for that one branch, `branch=` on
-  the agent route; an agent that cannot say proposes nothing). A failed fetch or a
-  failed branch lookup proposes nothing either: the gate reads the cached ref as before. A conflicting rebase is the
-  `rebase-needed` outcome (nothing pushed, no approval hold; a project with
-  `autoApprove` also hands off to `attemptAutoRebase`, for a `done` task only). A branch behind only by
-  other files is never rebased.
-- **Merging an approved workflow change when the base changed the same file.**
-  A squash merge then writes a new version of the workflow file, which needs
-  `workflows: write`, so GitHub reads the PR `blocked` to the ordinary token
-  and gives no reason. Once the merge sweep has ruled out every other cause
-  (review decision, conversations, red, pending or cancelled checks) and
-  the credential is the App's, `task-merge-workflow.ts` reads the workflow trees
-  through the API (the worktree is gone by then). The case is a workflow file the
-  PR changes that also differs between the merge base and the base branch's tip.
-  A failed read is "unknown": nothing is merged and the fallback message stands.
-  `tasks.workflow_approved_sha` covers the merge when the head is that commit, or
-  when the PR changes the same workflow files at both with the same content.
-  Then an elevated token (`resolveWorkflowWriteToken`, never a PAT) is minted,
-  the PR is read once more with it, and it is merged, pinned to the checked head
-  SHA, only if that reads `clean` (so no required check or review is bypassed).
-  Otherwise `mergeError` names the file and the ways out (or the App's missing
-  permission), with the `workflow-merge` needs-human reason.
+- `reopenForConflict` (`task-reopen-done.ts`) recreates the worktree approve
+  removed and moves the task `done -> reviewing` (`via:
+"post-approve-conflict"`). From there the ordinary
+  [repair round](#repair-rounds-4511-4689) owns it: one worker round with the
+  approval carried, then auto-approve approves it again and it merges, without a
+  new review.
+- The merge request survives: the new approve sets it again with
+  `mergeOnApprove`. Without it, a request is there because a person chose "Merge
+  now", so it stays on the row through the round. Send back, Reject and Retry
+  drop it.
+- It happens only with `projects.autoApprove` on. Otherwise, and for a task whose
+  agent takes no prompt or whose worktree cannot be recreated, the task stays
+  `done` and `mergeError` says "Conflicts with <base> — " and why.
+- **The bound is the conflict round's own** (`isConflictSpent`), and it is on the
+  task row, so it holds across reopens: after a conflict round that made no
+  progress, or `MAX_REBASE_OUTRUNS` (5) that did, the task stays `done` with the
+  `rebase-exhausted` needs-human reason.
+- GitHub can call a pull request mergeable that Mullion's rebase cannot rebase.
+  The reopen then notes the head and the conflicting paths in memory
+  (`noteRebaseConflict`), and the next-step decision reads that as a conflict for
+  as long as the head stays the same. Without it the task would be approved
+  straight back.
+- `reopenDoneTask` in the same file is the one reopen behind this, the red-check
+  case below and a feature build's conflict (`task-feature-conflict.ts`, which
+  does not carry the approval and ignores `autoApprove`). It is a CAS on `done`
+  and unmerged, clears `completedAt`, the merge error and any merge-tied hold,
+  restamps `reviewingAt`, and syncs the linked issue with the `reopened` event.
+
+Two rules bound a conflict round:
+
 - **The rebased branch is checked against the current base** (#4352). The
-  base can move while the worker runs the verification gate, so before the
-  head goes anywhere Mullion fetches the default branch on the worker's host
-  and runs `git merge-tree --write-tree --name-only` on the branch tip
-  (`git-merge-check.ts`; index and worktree are untouched; a remote host
-  answers on `/internal/git-base-ref?merge=1`). The answer is `clean`,
-  `conflicts` with the paths, or `unknown`. `unknown` (failed fetch, a git
-  without `--write-tree`, an unreachable host, an older agent) never blocks.
-  Two places ask (`task-base-conflict.ts`):
-  - `POST /api/sessions/:id/task-push` while an attempt is open
-    (`rebaseSpawnHeadSha` set, task not `in_progress`): `conflicts` answers 409
-    `base-conflict` without pushing, naming the paths.
-  - The `in_progress` → `reviewing` handoff of a conflict round (the `conflict`
-    auto-return below, not a later reject or retry): `conflicts` keeps the task
-    `in_progress` and types a follow-up into the live worker. The turn that
-    follow-up answered is not answered again (if it still reads as finished after
-    `NUDGE_TURN_GRACE_MS`, the task is handed off). A follow-up that starts no
-    turn at all is left to the stall nudge and the budget, as an
-    uncommitted-work nudge is. A session that cannot be typed into (dialog,
-    gone, API error, rate limit) is handed off.
-
-  At most `MAX_BASE_CONFLICT_REPEATS` (2) per attempt or round, counted in
-  `tasks.baseConflictRepeats` before the answer is sent and cleared when a new
-  attempt or auto-return round starts; after that the push and handoff go ahead.
-  The repeats spend no rebase attempt, review round or worker nudge. The
-  [rebase push sweep](#auto-rebase-758) for a worker that already ended its
-  turn does not check.
-
-- **A conflict return that made progress gives the attempts back** (#4353,
-  `task-conflict-return.ts`). Once its round has ended and the worktree's head is
-  the PR's, the base is fetched on the worker's host and the return is judged,
-  once: it made progress when the merge base of the pushed head and the default
-  branch is a strict descendant of the merge base of the round's start head
-  (`tasks.roundStartHeadSha`) and that branch. Then `rebaseAttempts` is set to 0,
+  base can move while the worker runs the verification gate, so at the
+  `in_progress` → `reviewing` handoff of a conflict round (not of a later reject
+  or retry) Mullion fetches the default branch on the worker's host and runs
+  `git merge-tree --write-tree --name-only` on the branch tip
+  (`git-merge-check.ts`, `task-base-conflict.ts`; index and worktree are
+  untouched; a remote host answers on `/internal/git-base-ref?merge=1`).
+  `conflicts` keeps the task `in_progress` and types a follow-up with the paths
+  into the live worker. `unknown` (failed fetch, a git without `--write-tree`, an
+  unreachable host, an older agent) never blocks. The turn that follow-up
+  answered is not answered again (if it still reads as finished after
+  `NUDGE_TURN_GRACE_MS`, the task is handed off). A follow-up that starts no
+  turn at all is left to the stall nudge and the budget, as an uncommitted-work
+  nudge is. A session that cannot be typed into (dialog, gone, API error, rate
+  limit) is handed off. At most `MAX_BASE_CONFLICT_REPEATS` (2) per round,
+  counted in `tasks.baseConflictRepeats` before the answer is sent and cleared
+  when a new auto-return round starts; after that the handoff goes ahead. The
+  repeats spend no review round or worker nudge.
+- **A conflict return that made progress does not count against the next
+  conflict** (#4353, `task-conflict-return.ts`). Once its round has ended and the
+  worktree's head is the PR's, the base is fetched on the worker's host and the
+  return is judged, once: it made progress when the merge base of the pushed head
+  and the default branch is a strict descendant of the merge base of the round's
+  start head (`tasks.roundStartHeadSha`) and that branch. Then
   `rebaseOutrunCount` goes up by one and `tasks.conflictReturnProgress` records
   it, so a later conflict counts as a new one (`lastAutoReturnReason` stays
   `conflict`: the round label and the in-progress grace read it). The next
-  conflict return clears the record. It happens only while
-  `rebaseOutrunCount` is below `MAX_REBASE_OUTRUNS` (5), the cap it shares with
-  the rebase refunds; past that the task is parked, and the message says the
-  base kept moving ahead of the rebases. A return that pushed nothing, whose
-  head has no newer base, or where anything is unreadable changes neither limit;
+  conflict return clears the record. It happens only while `rebaseOutrunCount` is
+  below `MAX_REBASE_OUTRUNS` (5); past that the task is parked, and the message
+  says the base kept moving ahead of the rebases. A return that pushed nothing,
+  whose head has no newer base, or where anything is unreadable changes nothing;
   one whose commits are not on the PR yet is judged on a later tick. The sweep
   runs before the next-step sweep in the reconcile tick. A remote host answers on
   `/internal/git-base-ref?since=`; an older agent reads as no progress.
-- The task's status never changes as a _direct_ result of this function —
-  a `done` task stays `done`. This is a sibling
-  to the merge sweep's own retry loop, not an `autoReturnTask` round:
-  `tasks.rebaseAttempts` is a separate, dedicated counter (default cap: **2**,
-  no per-project override yet, shared across both call sites), and
-  `tasks.rebaseStartedAt` tracks whether an attempt is still in its window
-  (30 minutes) so consecutive sweep ticks don't spawn a second worker into
-  the same worktree — deliberately NOT session-exit detection, since a Task
-  Master worker is told to keep the session running after it finishes.
-- If `resumeTaskWorktree` can't recreate the worktree (branch deleted or
-  checked out elsewhere), or the attempt cap is spent, the sweep falls back to
-  today's plain `dirty` backoff — surfaced in `tasks.mergeError` for a human,
-  same as `mergeOnApprove` without `autoApprove`.
-- **A rebase waits for other work in the worktree.** `attemptAutoRebase` does
-  not spawn while another worker round could push into the same worktree: the
-  task is neither `reviewing` nor `done` (a worker round is in flight; the
-  `reviewing` cases here and below are legacy, as no caller passes such a task), a
-  carried-approval worker is still running (`approvalCarriedAt` set on a
-  `reviewing` task and its worker's `workFinishedAt` still null), or a review post is pending
-  (`tasks.reviewPostPending`, which may still change the verdict). It returns
-  before anything is terminated or counted, records the reason in
-  `tasks.mergeError`, and tries again on a later tick. The wait is bounded by
-  `REBASE_HOLD_MAX_MS` (30 minutes, tracked in memory from the first held
-  tick, so a restart only restarts the clock): after that the rebase proceeds
-  and logs a `warn` naming the task and the blocker. Proceeding first
-  terminates the still-live worker round's session (killing an in-flight
-  review or CI fix turn) and only then recreates the worktree; if the
-  terminate fails nothing is touched and the failure is recorded in
-  `tasks.mergeError`. An unreadable worker
-  status fails open. "A worker round is still running" means the worker's
-  `workFinishedAt` is null, so a round that finished through the `api_error`
-  admission (which sets `errorAt` but never `workFinishedAt`) is held too, up
-  to the same `REBASE_HOLD_MAX_MS`; it is bounded, not released early. It does not wait for CI: a conflicting PR runs none.
-- **An attempt an outage interrupted is not counted** (#4285,
-  `task-rebase-outage.ts`). An outage is `HostUnreachableError` for the
-  worker's host or `GitHubRateLimitError`; no other error counts. While an
-  attempt's 30-minute window is open, the push sweep and the attempt judge
-  record the one they hit in `tasks.rebaseInterruptedBy` (`host-unreachable` or
-  `github-rate-limit`), so it survives a restart. A finished or expired attempt
-  with that record, whose PR head is still `rebaseSpawnHeadSha`, is given back
-  before the attempt cap is applied, the last attempt included. An unreadable PR
-  head leaves it to a later tick, and a moved head leaves it to the other rules
-  here. Each give-back counts in `rebaseAbortedAttempts` against
-  `MAX_RAPID_REBASE_ABORTS` (3), shared with the two cases below; the third
-  leaves the task parked, with the outage named in the message. No new attempt
-  is spawned while the worker's host is unreachable or GitHub's rate limit is in
-  effect: the function returns `waiting` with the reason in `tasks.mergeError`.
-  A finished rebase that was never pushed stays on record and is pushed first.
-- **A worker that exits within seconds is not an attempt.** An agent CLI that
-  dies at once (agy on an exhausted quota, #1363) still reads as a finished
-  worker. `src/services/worker-rapid-exit.ts` holds the one predicate for it:
-  the session ended under `RAPID_EXIT_MS` (60 s) after the spawn and the PR
-  head is still the one read at spawn (the same `getPullRequestByNumber` read
-  the review-stall detector uses; an unreadable head fails open, so the attempt
-  is counted as before). "Ended" is `sessionEndedAt`: `workFinishedAt`, else
-  `lastTurnEndedAt`, else `errorAt`, so a shell-tail death with no turn-end
-  hook (#2772) and an `api_error` death are covered (a rebase worker sitting in
-  `api_error` is judged rapid like an exited one, #2797); a gap within the 5 s clock
-  skew tolerance before the spawn still counts. For the rebase worker,
-  such an attempt is refunded from `rebaseAttempts`, counted in
-  `rebaseAbortedAttempts`, and the next one waits 10 minutes
-  (`rapidExitRetryAfter`). During that backoff neither reviewer starts: the
-  reviewing sweep spawns no CLI reviewer (#2773) and `processHermesDispatch`
-  starts no Hermes run (#2797), since the retry's pre-removal cleanup would
-  terminate a session and stop a run. The third aborted attempt
-  (`MAX_RAPID_REBASE_ABORTS`) is not refunded and sets **no** backoff: the task
-  needs a human and the normal give-up applies, so holding a reviewer for a
-  retry that will not come would only delay it. The
-  backoff stamp is cleared on every `in_progress` → `reviewing` write, so it
-  cannot delay a later rebase. Each rapid exit logs one `warn` with the task id, session id, agent and elapsed
-  seconds.
-- **A rebase worker its provider rate-limited is not an attempt either.** It is
-  held until the quota's reset, like the worker stage's park (#2940).
-  `settleRapidRebaseExit` first reads the session's latest `stop_failure`
-  event (`readSessionRateLimitReset`, `src/services/rate-limit-reset.ts`).
-  If that event was raised after `rebaseStartedAt` and a reset is still
-  ahead, the attempt is refunded from `rebaseAttempts` without waiting for
-  the worker to look finished, and its session is stopped. The reset is
-  Codex's "try again at …", anchored to the event's own time, or agy's
-  "Resets in …". For a MiniMax Token Plan quota on mcode or opencode, which
-  states none, it is the end of the plan's exhausted window, asked of MiniMax
-  (#3726, `src/services/minimax-plan-reset.ts`); a quota raised before
-  `rebaseStartedAt` is never sent there. The next attempt waits for the reset in
-  `rapidExitRetryAfter`, with the provider's text in `rateLimitMessage`. The
-  card reads "the auto-rebase worker hit its provider's rate limit, retrying
-  after <UTC>". The read is durable on purpose. Once `STALE_ERROR_MS`
-  clears the in-memory `api_error`, a Codex worker stuck at its limit reads
-  as `working` again (its last phase was `generating`), so nothing else would
-  ever judge it. That is how two quota-stopped workers spent a task's whole
-  rebase budget. A live `rate_limit` `api_error` that states no reset waits
-  `RATE_LIMIT_UNKNOWN_RESET_BACKOFF_MS` (30 min). A worker that already moved
-  the PR head is not held (the outrun refund judges it). A stated reset that
-  has already passed by the first check (the merge sweep's backoff outlived it)
-  is refunded with no wait, and the next tick retries. Every hold counts in
-  `rebaseAbortedAttempts`, shared with rapid exits. The hold is not taken, and
-  the rebase budget is spent at once, when that count reaches
-  `MAX_RAPID_REBASE_ABORTS` or when the reset is beyond
-  `rateLimitMaxParkHours`; both reviewer gates honour `rapidExitRetryAfter`, so
-  a days-long hold would starve them. The give-up then names the provider's
-  rate limit.
-- **A finished rebase is pushed even after its window (#4260).**
-  `pushFinishedRebases` (`src/services/task-rebase-push.ts`) covers every
-  unmerged `reviewing`/`done` task with `tasks.rebaseSpawnHeadSha` set, whatever
-  the age of `rebaseStartedAt`. The rebase counts as finished when the worktree
-  `HEAD` is the task branch tip, no rebase or merge is stopped mid-way, the tree
-  is clean and the tip has left the starting head. Past the window the push also
-  needs an open PR still on that starting head, a branch that contains the base
-  commit recorded at spawn (`tasks.rebaseSpawnBaseSha`, the PR base branch's
-  tip on GitHub; without one, that branch's current tip), and a worker that is
-  not running a turn (an exited one counts). An attempt spawned while the PR head cannot be read keeps the earlier record, or takes the branch tip; with neither readable, `attemptAutoRebase` waits and spawns nothing. Every push from the sweep is leased against the compared head, so a
-  head someone else moved is never overwritten. A skip or failure is logged once
-  per change of reason. While such a rebase is unpushed the record is kept:
-  `settleRapidRebaseExit` reads undetermined instead of judging, an aborted or
-  rate-limited attempt, a send-back and a post-approve CI fix leave the head in
-  place, and `attemptAutoRebase` pushes it before it would spawn another worker.
-- **A rebase that landed on the default branch's tip is refunded when main outruns it.**
-  On a busy repo each rebase can make the PR mergeable only for the next merge
-  to `main` to re-conflict it, and two such attempts would otherwise exhaust
-  `MAX_REBASE_ATTEMPTS`. When a rebase worker's branch is pushed
-  (`POST /api/sessions/:id/task-push`, and `pushFinishedRebases` when the sweep
-  pushes for a worker that did not), Mullion fetches the default branch on the
-  worker's host and records whether that pushed head contained the tip
-  (`tasks.rebasePushContainedBaseTip`, `src/services/task-rebase-ancestry.ts`).
-  A fetch or ancestry check that cannot run records unknown (`null`), never
-  true. A push that left conflicts unresolved, or whose base moved before the
-  push, records false, and that attempt is counted: it does not fall through
-  to the mergeable read. For a finished, non-rapid attempt whose recorded fact
-  is true, `settleRapidRebaseExit` refunds the attempt (`rebaseAttempts - 1`,
-  `rebaseOutrunCount + 1`) even when the PR now reads conflicting. While the PR
-  head cannot be read at all the attempt is not judged yet, so the refund waits
-  for a readable one. The refund is capped at `MAX_REBASE_OUTRUNS` (5) per task and
-  happens once per attempt: the same write clears `rebaseSpawnHeadSha` and the
-  fact. A push the server did not record (fact unknown, including every row
-  from before the column) keeps the older check: the PR head must have moved
-  off `rebaseSpawnHeadSha` and GitHub must report it `mergeable` and not
-  `dirty`. A head that is still `dirty` with an unknown fact leaves the
-  attempt counted. An unreadable or still-computing (`mergeable === null`)
-  read of an unknown fact is undetermined: the attempt marker is kept and a
-  later tick reads again, so a flaky GET never costs that refund. The fact is
-  cleared when a new attempt is spawned and wherever `rebaseAttempts` is
-  reset. It is judged on the merge sweep (a
-  `done` task, including a tick whose PR read fails or comes back conflicting).
+
+**The workflow-change gate.** A push whose branch changes `.github/workflows/`
+is held until an operator approves its head. The task panel shows that commit's
+`.github/workflows/` patch first (`GET /api/tasks/:id/workflow-diff`, strict
+reads, no external or textconv diff drivers; `/internal/git-workflow-diff` on
+a remote host, where an agent build without it shows an error and approving
+still works). A later head keeps the approval while the
+branch's workflow change against base is verifiably the approved one
+(`git-workflow-approval.ts`, strict history reads: no replace refs, grafts,
+commit-graph or shallow history). On a remote host the agent runs that
+check behind `/internal/git-workflow-covers` (#3717), and the gate trusts a
+host's workflow listing only when `/internal/git-diff` reports
+`strictHistory: true`; an agent build without it leaves every workflow
+check `unverified` ("update the host agent") — never clear, never approved.
+The gate first fetches `origin` (on a remote host, `/internal/git-diff`
+with `fetch=1`; a failed fetch is logged and the cached ref is used). A
+branch with no workflow edit of its own that is behind a default branch
+which changed `.github/workflows/` since their merge-base would be refused by
+GitHub (it compares a new branch's tip with the default branch), so the gate
+answers `behind-workflows` and `preparePromotion` rebases it mechanically
+(`rebaseBranch`) and re-reads the gate, but only a branch with no PR yet and
+not yet on `origin` (the gate asks the remote for that one branch, `branch=` on
+the agent route; an agent that cannot say proposes nothing). A failed fetch or a
+failed branch lookup proposes nothing either: the gate reads the cached ref as before. A conflicting rebase is the
+`rebase-needed` outcome (nothing pushed, no approval hold). A branch behind only by
+other files is never rebased.
+
+**Merging an approved workflow change when the base changed the same file.**
+A squash merge then writes a new version of the workflow file, which needs
+`workflows: write`, so GitHub reads the PR `blocked` to the ordinary token
+and gives no reason. Once the merge sweep has ruled out every other cause
+(review decision, conversations, red, pending or cancelled checks) and
+the credential is the App's, `task-merge-workflow.ts` reads the workflow trees
+through the API (the worktree is gone by then). The case is a workflow file the
+PR changes that also differs between the merge base and the base branch's tip.
+A failed read is "unknown": nothing is merged and the fallback message stands.
+`tasks.workflow_approved_sha` covers the merge when the head is that commit, or
+when the PR changes the same workflow files at both with the same content.
+Then an elevated token (`resolveWorkflowWriteToken`, never a PAT) is minted,
+the PR is read once more with it, and it is merged, pinned to the checked head
+SHA, only if that reads `clean` (so no required check or review is bypassed).
+Otherwise `mergeError` names the file and the ways out (or the App's missing
+permission), with the `workflow-merge` needs-human reason.
 
 **A red non-required check that first ran after approve.** A task's PR stays
 draft until approve, so a check that skips draft PRs (a visual or screenshot
 check) runs for the first time on the un-draft, after the task is `done`, and
 no worker has seen it. When the `unstable` arm finds red checks, it first calls
 `reopenForPostApproveRedCheck` (`task-post-approve-ci-fix.ts`). On an
-auto-approve project it recreates the worktree (approve removed it) and moves
-the task `done -> reviewing` (`via: "post-approve-ci"`, the one edge out of
-`done`). That move clears `completedAt` and `mergeRequestedAt`, restamps
-`reviewingAt` (every path into `reviewing` does), and syncs the linked issue
-with the `reopened` event (see the table below). From there the
+auto-approve project it reopens the task (`reopenDoneTask` above,
+`via: "post-approve-ci"`). From there the
 ordinary [repair round](#repair-rounds-4511-4689) owns it, exactly as for a
 check that ran before approve: one worker round with the approval carried
 (`approvalCarriedAt`; the worker can ask for a re-review), the rerun arm for a
@@ -3497,7 +3333,6 @@ recorded as before, in each of these cases:
 - a human chose "Merge anyway" on this head (`mergeOverrideHeadSha`);
 - the worker already had a CI round for this head while reviewing
   (`ciReturnHeadSha`), so a human approved past that park;
-- an auto-rebase attempt is live;
 - the worktree cannot be recreated.
 
 A reopen that loses its CAS removes the worktree it recreated only when the row
@@ -3537,7 +3372,7 @@ PR `unstable` — and therefore never auto-merging — forever.
 sets or clears it; the frontend reads it as `mergeWaiting` rather than parsing
 the message. It is true only when the check list was read, something is still
 queued or running, nothing is red or cancelled and nothing else holds the merge,
-or while an automatic rebase works on a conflict.
+or the branch was just updated and its checks must run again.
 
 **Exception — PR-title lint self-heals (`#1035`).** A failing **PR-title
 lint** check (e.g. `wagoid/commitlint-github-action` on repos that adopted
@@ -3658,7 +3493,7 @@ both release-please's own run and GitHub's async `mergeable_state`
 recompute), merges the repo's open release-please PR — using the exact same
 decision logic (`resolveReleaseMerge`, `services/release-merge.ts`) as the
 manual Merge button, so "behind"/"dirty" refuse and back off rather than
-update-branch/auto-rebase, for the same reasons that route's own doc comment
+updating the branch, for the same reasons that route's own doc comment
 gives. A burst of several task merges on the same project inside one quiet
 window coalesces into **one** release, not one per task — every armed task
 in the group clears together on success.
@@ -3682,7 +3517,7 @@ Absent (feature off) or malformed (didn't match the pattern, or exceeded the
 length bound) both fall back identically to the raw task title, one
 `app.log.warn` — this never blocks promotion. Both the SEED path (telling a
 worker where to write the file — `task-claim.ts`'s claim/retry spawns,
-`task-reconciler.ts`'s rebase/CI-return/PR-comment-return/review-round
+`task-reconciler.ts`'s repair-round
 re-seeds, and `routes/tasks.ts`'s reject re-seed) and the READ path
 (`task-reconciler.ts`'s `-> reviewing` ingest) are routed through
 `SessionBackend` (`resolveSessionsDirWithFallback`/`readTaskCommitTitle`,

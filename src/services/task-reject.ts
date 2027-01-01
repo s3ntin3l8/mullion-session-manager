@@ -19,14 +19,13 @@
 import { freshBudget } from "./task-budget.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import type { FastifyInstance } from "fastify";
-import { and, eq, isNull, lt, or } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { sessions, tasks as tasksTable } from "../db/schema.js";
 import type { projects, tasks } from "../db/schema.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import { resolveBackend, resolveSessionsDirWithFallback } from "./session-backend.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { resolveRoundStartHeadSha } from "./task-reconciler-auto-return.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { commandSupportsSeed } from "./task-agent-resolve.js";
 import { discardRecreatedWorktree, recreateDoneTaskWorktree } from "./task-reopen-worktree.js";
 import { parkOffBranch } from "./task-off-branch.js";
@@ -167,13 +166,8 @@ async function writeRejectSpell(
       autoReturnCapAnnouncedAt: null,
       ...CLEARED_NEEDS_HUMAN,
       pendingReviewReturn: null,
-      // A human sent it back to a worker that may well rebase this time:
-      // a spent auto-rebase budget must not outlive that, or the next
-      // conflict could never be auto-rebased again.
-      rebaseAttempts: 0,
-      // A fresh budget starts with no push-time ancestry fact.
-      rebasePushContainedBaseTip: null,
-      rebaseInterruptedBy: null,
+      // A merge asked for before a reopen does not cover the new work.
+      mergeRequestedAt: null,
       // A human sent it back: whatever approval a worker round was
       // carrying no longer covers the work, so the next finish re-reviews.
       approvalCarriedAt: null,
@@ -280,7 +274,7 @@ export async function reopenApprovedTaskForReject(
   project: typeof projects.$inferSelect | null,
 ): Promise<SendBackResult> {
   // The caller loaded the row before awaiting the worker's state: re-read it so
-  // the guards below see an auto-rebase or merge that landed in between.
+  // the guards below see a merge that landed in between.
   const task = getTaskById(app, loaded.id) ?? loaded;
   if (task.mergedAt !== null) return { ok: false, reason: "Cannot send back a merged task" };
   if (isMergeCallInFlight(task.id)) return { ok: false, reason: MERGE_RUNNING };
@@ -289,16 +283,6 @@ export async function reopenApprovedTaskForReject(
     return {
       ok: false,
       reason: "The task's agent cannot take a seed prompt, so it cannot be sent back",
-    };
-  }
-  // An auto-rebase worker owns the worktree while its attempt is live.
-  if (
-    task.rebaseStartedAt !== null &&
-    Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-  ) {
-    return {
-      ok: false,
-      reason: "An auto-rebase is running in the task's worktree — wait for it, then send it back",
     };
   }
   const recreated = await recreateDoneTaskWorktree(app, task, project, "task send back");
@@ -329,22 +313,11 @@ export async function reopenApprovedTaskForReject(
       mergeWaiting: false,
       mergeOverrideHeadSha: null,
       staleBaseRefreshes: 0,
-      rebaseStartedAt: null,
       worktreePath: worktree.path,
       branchName: worktree.branch,
     })
     .where(
-      and(
-        eq(tasksTable.id, task.id),
-        eq(tasksTable.status, "done"),
-        isNull(tasksTable.mergedAt),
-        // An auto-rebase whose final CAS landed after the check above owns the
-        // worktree: lose to it rather than clear its marker and race it.
-        or(
-          isNull(tasksTable.rebaseStartedAt),
-          lt(tasksTable.rebaseStartedAt, new Date(Date.now() - REBASE_ATTEMPT_STALE_MS)),
-        ),
-      ),
+      and(eq(tasksTable.id, task.id), eq(tasksTable.status, "done"), isNull(tasksTable.mergedAt)),
     )
     .run();
   if (updated.changes === 0) {

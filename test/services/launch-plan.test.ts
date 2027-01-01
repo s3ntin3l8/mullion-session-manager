@@ -907,6 +907,64 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
       expect(env.PATH?.split(path.delimiter)[0]).toMatch(/hooks\/mic-bin$/);
     });
 
+    // #5009 — a login shell reads the user's profile after the env is set.
+    describe.skipIf(process.platform === "win32")("behind a profile with another gh", () => {
+      const shells = ["zsh", "bash"].flatMap((name) => {
+        const dir = (process.env.PATH ?? "")
+          .split(":")
+          .find((d) => fs.existsSync(path.join(d, name)));
+        return dir ? [path.join(dir, name)] : [];
+      });
+      let dir: string;
+      let other: string;
+
+      beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), "launch-plan-profile-"));
+        other = path.join(dir, "other bin");
+        fs.mkdirSync(other);
+        fs.writeFileSync(path.join(other, "gh"), "#!/bin/sh\n", { mode: 0o755 });
+        for (const file of [".zprofile", ".bash_profile"]) {
+          fs.writeFileSync(path.join(dir, file), `export PATH="${other}:$PATH"\n`);
+        }
+      });
+      afterEach(() => {
+        vi.unstubAllEnvs();
+        fs.rmSync(dir, { recursive: true, force: true });
+      });
+
+      it.each(shells)("%s still runs the wrapper, also in a zsh started inside", async (shell) => {
+        vi.stubEnv("SHELL", shell);
+        const env = (githubAuthMode?: "task") =>
+          buildLaunchPlan(
+            baseSession({
+              githubAuthMode,
+              taskId: 1,
+              sessionsDir: dir,
+              env: { HOME: dir, ZDOTDIR: dir },
+            }),
+          ).env;
+        const run = async (script: string, runEnv: NodeJS.ProcessEnv) =>
+          (await promisify(execFile)(shell, ["-lc", script], { env: runEnv })).stdout;
+        const nested = shells.filter((s) => s.endsWith("zsh"));
+        const script = [
+          "command -v gh",
+          `PATH="${other}:$PATH" ${shell} -e -u -c 'command -v gh'`,
+          ...nested.flatMap((zsh) => [`${zsh} -c 'command -v gh'`, `${zsh} -lc 'command -v gh'`]),
+        ].join("; ");
+
+        const task = env("task");
+        const wrapper = task.PATH!.split(":")[0];
+        const found = (await run(script, task)).trim().split("\n");
+        expect(new Set(found)).toEqual(new Set([`${wrapper}/gh`]));
+
+        const plain = (await run('printf %s "$PATH"', env())).split(":");
+        expect(plain[0]).toBe(other);
+        const kept = (await run('printf %s "$PATH"', task)).split(":");
+        expect(kept[0]).toBe(wrapper);
+        expect(kept.filter((d) => d !== wrapper)).toEqual(plain.filter((d) => d !== wrapper));
+      });
+    });
+
     it("never puts a token in the env, and a caller's env cannot take the helper slots", () => {
       // The session's token sits in the store; nothing in the plan may carry it.
       setSessionGithubAuth("42", { mode: "manual", token: "ghs_SENTINEL_never_in_env" });

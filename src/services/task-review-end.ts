@@ -2,8 +2,8 @@
 //
 // Before this, the only exits from `reviewing` were a human approve/reject/
 // give-up or the linked issue closing. A PR that was merged out of band, closed
-// without merging, or emptied by an auto-rebase (the same fix landed on the
-// base branch another way) left the task polling GitHub forever. This module is
+// without merging, or emptied by a rebase (the same fix landed on the base
+// branch another way) left the task polling GitHub forever. This module is
 // the one place that decides which terminal state such a task gets, shared by
 // the reconciler's sweeps and the `pull_request` webhook.
 import type { FastifyInstance } from "fastify";
@@ -185,27 +185,8 @@ async function remoteBranchHasNothingToMerge(
 }
 
 /**
- * An auto-rebase window that ended with the branch identical to its base: the
- * same change landed another way, so nothing is left to review or merge.
- */
-export async function endIfRebaseEmptied(
-  app: FastifyInstance,
-  task: TaskRow,
-  project: ProjectRow,
-  now: number,
-  staleMs: number,
-): Promise<boolean> {
-  if (task.rebaseStartedAt === null || now - task.rebaseStartedAt.getTime() < staleMs) {
-    return false;
-  }
-  if (!(await branchHasNothingToMerge(app, task))) return false;
-  return endReviewingTask(app, task, project, "superseded");
-}
-
-/**
  * Moves a `reviewing` task to its terminal state. CAS on `reviewing`, so a
- * concurrent approve/reject/give-up wins and this reports `false`. Clears the
- * rebase bookkeeping so nothing keeps polling for the ended task.
+ * concurrent approve/reject/give-up wins and this reports `false`.
  */
 export async function endReviewingTask(
   app: FastifyInstance,
@@ -224,7 +205,6 @@ export async function endReviewingTask(
   const now = new Date();
   const terminal = end === "closed" ? ("failed" as const) : ("done" as const);
   const common = {
-    rebaseStartedAt: null,
     mergeError: null,
     mergeWaiting: false,
     needsHumanReason: sql<

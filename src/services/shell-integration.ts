@@ -11,7 +11,11 @@ import path from "node:path";
 import { hostLoad1m } from "./host-load.js";
 import { computeAdaptiveWorkers, getAvailableHostCores } from "./host-resources.js";
 import { readRegularFileSync, shellPath } from "./session-workers-file.js";
-import { BASH_ENV_CONTENT, ZSH_WORKERS_SNIPPET } from "./shell-workers-snippet.js";
+import {
+  BASH_ENV_CONTENT,
+  PATH_PREPEND_SNIPPET,
+  ZSH_WORKERS_SNIPPET,
+} from "./shell-workers-snippet.js";
 
 // Injects an OSC 7 ("here is my current working directory") announcement
 // into a session's interactive shell — issue: sidebar worktree display.
@@ -60,6 +64,7 @@ function zshrcContent(): string {
   return (
     'export ZDOTDIR="$MULLION_USER_ZDOTDIR"\n' +
     '[ -f "$ZDOTDIR/.zshrc" ] && source "$ZDOTDIR/.zshrc"\n' +
+    PATH_PREPEND_SNIPPET +
     OSC7_ZSH_HOOK
   );
 }
@@ -76,9 +81,10 @@ function zshrcContent(): string {
 const OSC7_BASH_SNIPPET = 'printf \'\\033]7;file://%s%s\\033\\\\\' "$HOSTNAME" "$PWD"';
 
 /** Sources `$MULLION_USER_ZDOTDIR/<file>` if present, guarded so a user with
- * no such dotfile at all doesn't get a "no such file" error on shell start. */
+ * no such dotfile at all doesn't get a "no such file" error on shell start,
+ * then restores the order of Mullion's PATH directories. */
 function sourceUserDotfile(file: string): string {
-  return `[ -f "$MULLION_USER_ZDOTDIR/${file}" ] && source "$MULLION_USER_ZDOTDIR/${file}"\n`;
+  return `[ -f "$MULLION_USER_ZDOTDIR/${file}" ] && source "$MULLION_USER_ZDOTDIR/${file}"\n${PATH_PREPEND_SNIPPET}`;
 }
 
 /**
@@ -224,10 +230,13 @@ export function applyShellIntegrationEnv(
   // path.win32 splits on both separators, and ".exe" is dropped: on Windows
   // the session shell is Git Bash's C:\...\bin\bash.exe (issue #1728).
   const shellName = path.win32.basename(shell).replace(/\.exe$/i, "");
-  if (shellName === "zsh") {
+  // A bash session with PATH directories to keep gets the shim too, for a zsh
+  // started inside it.
+  if (shellName === "zsh" || (shellName === "bash" && env.MULLION_PATH_PREPEND)) {
     env.MULLION_USER_ZDOTDIR = env.ZDOTDIR || env.HOME || "";
     env.ZDOTDIR = ensureShellIntegrationFiles(sessionsDir);
-  } else if (shellName === "bash") {
+  }
+  if (shellName === "bash") {
     env.PROMPT_COMMAND = env.PROMPT_COMMAND
       ? `${env.PROMPT_COMMAND}; ${OSC7_BASH_SNIPPET}`
       : OSC7_BASH_SNIPPET;

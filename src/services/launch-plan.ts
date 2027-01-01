@@ -347,9 +347,14 @@ export interface LaunchPlan {
   hookEmits: readonly HookMessageKind[];
 }
 
-/** Puts `dir` first on the session's PATH. */
+/** Puts `dir` first on the session's PATH, and tells the shell startup files
+ * (PATH_PREPEND_SNIPPET) to put it first again after the user's own. Not on
+ * Windows, where PATH's form in Git Bash differs from this one. */
 function prependPath(env: NodeJS.ProcessEnv, dir: string): void {
-  env.PATH = [dir, env.PATH ?? ""].filter((entry) => entry !== "").join(path.delimiter);
+  const keys = process.platform === "win32" ? ["PATH"] : ["PATH", "MULLION_PATH_PREPEND"];
+  for (const key of keys) {
+    env[key] = [dir, env[key] ?? ""].filter((entry) => entry !== "").join(path.delimiter);
+  }
 }
 
 /**

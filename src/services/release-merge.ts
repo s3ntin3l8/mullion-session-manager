@@ -10,8 +10,8 @@
 // `merge-readiness.ts`'s own stated posture: the route and the sweep want
 // DIFFERENT remedies for the same state. The route refuses "behind" and points
 // the human at the Run button; the sweep just records it and backs off
-// (task-reconciler.ts's own doc comment on why a release PR never gets an
-// auto-rebase or a branch-update attempt applies to both callers equally, so
+// (task-reconciler.ts's own doc comment on why a release PR never gets a
+// conflict round or a branch-update attempt applies to both callers equally, so
 // that reasoning lives here once rather than twice).
 import { and, eq, isNotNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -197,9 +197,8 @@ export async function resolveReleaseMerge(
         // base branch. The correct remedy is re-running release-please
         // (which regenerates the branch off the current default branch with
         // the right bump) — callers refuse/back off and point at that
-        // instead. Same reasoning rules out an auto-rebase attempt on
-        // "dirty": attemptAutoRebase is task-PR-specific and spawns a worker
-        // into the task's own worktree, which a release PR doesn't have.
+        // instead. Same reasoning rules out a conflict round on
+        // "dirty": it needs a task's own worker and worktree, which a release PR doesn't have.
         return { merged: false, reason: readiness };
       }
     }

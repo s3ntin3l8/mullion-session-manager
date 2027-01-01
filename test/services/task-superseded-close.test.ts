@@ -196,17 +196,6 @@ describe("a superseded task's issue (#4338)", () => {
     expect(mockCloseIssue).toHaveBeenCalledTimes(1);
   });
 
-  it("closes through the rebase-emptied route too", async () => {
-    mockGetPr.mockResolvedValue({ state: "open", merged: false, mergedAt: null });
-    const task = insertTask({
-      lastReviewedHeadSha: emptiedBranch(true),
-      rebaseStartedAt: new Date(Date.now() - 24 * 3600_000),
-    });
-    await processReviewingPrState(app);
-    expect(reload(task.id).status).toBe("done");
-    expect(mockCloseIssue).toHaveBeenCalledTimes(1);
-  });
-
   it("leaves it open when the reviewed commit never landed", async () => {
     const task = insertTask({ lastReviewedHeadSha: emptiedBranch(false) });
     await processReviewingPrState(app);

@@ -16,7 +16,7 @@ const pushTaskBranch = {
   name: "push_task_branch",
   description:
     "Push this Task Master task's branch through Mullion. Use it instead of `git push` when " +
-    "your prompt tells you to push (an auto-rebase, a CI fix): Mullion pushes with its own bot " +
+    "your prompt tells you to push (a conflict round, a CI fix): Mullion pushes with its own bot " +
     "identity and holds a change to .github/workflows/ until the operator approves it, and a " +
     "plain `git push` from this session is refused. Only the task's worker session can call it, " +
     "and only once the task has a pull request; for a feature build the call opens the draft " +

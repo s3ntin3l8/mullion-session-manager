@@ -1,46 +1,37 @@
-# Auto-rebase, mergeability and worktree reclaim
+# Reopening a done task, mergeability and worktree reclaim
 
-Read this when a diff touches `attemptAutoRebase`, the rebase hold
-(`rebaseStartedAt`), anything that reads GitHub's `mergeable`, or the code that
-clears and recreates a task's worktree. Verified against `origin/main` baf16a1e;
-code is cited by symbol, not line.
+Read this when a diff touches `task-reopen-done.ts`, `isConflictSpent`, anything
+that reads GitHub's `mergeable`, or the code that clears and recreates a task's
+worktree. Code is cited by symbol, not line.
 
 ## 1. Never put a second agent into a worktree an agent still holds
 
 **Invariant.** `processPendingReviewSpawns` selects tasks that are `reviewing`
-with no `reviewSessionId` and no `reviewRunId`, and it must exclude a task whose
-rebase attempt is in flight (`rebaseStartedAt` younger than
-`REBASE_ATTEMPT_STALE_MS`). Any path that nulls `reviewSessionId` or
-`reviewSpawnClaimedAt`, or gives the task a new worker `sessionId`, while it
-stays `reviewing`, re-arms that pass. `attemptAutoApprove` waits while `rebaseStartedAt` is inside its window and
-starts no repair round. The stale window is an abandon timeout, not proof the
-session exited.
+with no `reviewSessionId` and no `reviewRunId`. Any path that nulls
+`reviewSessionId` or `reviewSpawnClaimedAt`, or gives the task a new worker
+`sessionId`, while it stays `reviewing`, re-arms that pass. A conflict is always
+resolved by the task's own worker in a repair round (`in_progress`), never by a
+second session beside a `reviewing` or `done` task.
 
 **Breaks.** Two agent PTYs write one git tree: corrupt index, clobbered commits,
 duplicate pushes.
 
-**Check.** For any change touching `rebaseStartedAt`, a `reviewSessionId: null`
-write, or a widened CAS status set, re-read the WHERE in
-`processPendingReviewSpawns` and confirm it still excludes the in-flight attempt.
+**Check.** For any change touching a `reviewSessionId: null` write, or a widened
+CAS status set, re-read the WHERE in `processPendingReviewSpawns`.
 
-## 2. `attemptAutoRebase` terminates or bails, and every bail clears the handle
+## 2. A reopened `done` task merges the way it would have, and cannot bounce
 
-**Invariant.** Before the worktree is force-removed and recreated, the active
-worker session and the active review session or run (`stopHermesRunQuietly` plus
-terminate) must be ended; if termination fails, the function bails with a
-`mergeError`. Because the review session dies before the final CAS, every early
-return after that point (worktree not recreated, spawn failed, CAS lost) must
-null `reviewSessionId` and spread `CLEARED_REVIEW_RUN`. The `rebaseAttempts`
-increment and `rebaseStartedAt` live inside that same CAS'd UPDATE.
+**Invariant.** `reopenDoneTask` is the only way a sweep takes a task out of
+`done`. It keeps the merge request unless the next approve sets it again
+(`mergeOnApprove`) or the task is a feature build. `reopenForConflict` refuses
+when `isConflictSpent`, whose columns no reopen resets. A conflict only Mullion's
+own rebase met is noted (`noteRebaseConflict`) and read by `prFacts`.
 
-**Breaks.** A live reviewer loses its directory, or the task keeps a dead review
-session id forever (the spawn pass only refills a null one), or a CAS loser
-burns the rebase budget.
+**Breaks.** A task approved by a person never merges; or a task moves between
+`done` and `reviewing` on every tick with no worker round in between.
 
-**Check.** Read `attemptAutoRebase` top to bottom: guards, terminates,
-`removeWorktree`, `resumeTaskWorktree`, `createSessionRecord`, final CAS. For
-each `return` after the review terminate, confirm the handle is cleared. A new
-entry path must also hit the terminate.
+**Check.** For a new field on the merge path, ask whether the reopen must clear
+it. For a new reopen condition, ask which column bounds it across reopens.
 
 ## 3. `mergeable` is tri-state
 

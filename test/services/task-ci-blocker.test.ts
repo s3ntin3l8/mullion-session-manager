@@ -16,18 +16,14 @@ import {
   setTask,
 } from "../helpers/task-reconciler-harness.js";
 
-const { mockGetIssueClosure, mockAddIssueBlockedBy, mockAttemptAutoRebase } = vi.hoisted(() => ({
+const { mockGetIssueClosure, mockAddIssueBlockedBy } = vi.hoisted(() => ({
   mockGetIssueClosure: vi.fn(),
   mockAddIssueBlockedBy: vi.fn(),
-  mockAttemptAutoRebase: vi.fn(),
 }));
 
 vi.mock("../../src/services/github-issue-blocker.js", () => ({
   getIssueClosure: mockGetIssueClosure,
   addIssueBlockedBy: mockAddIssueBlockedBy,
-}));
-vi.mock("../../src/services/task-auto-rebase.js", () => ({
-  attemptAutoRebase: mockAttemptAutoRebase,
 }));
 vi.mock("../../src/services/push-delivery.js", (io) => h.mockPushDeliveryFactory(io));
 vi.mock("../../src/services/hermes-integration.js", (io) => h.mockHermesIntegrationFactory(io));
@@ -88,7 +84,6 @@ describe("a ci-unfixable declaration that names its root-cause issue", () => {
     resetCiBlockerSweepForTests();
     mockGetIssueClosure.mockReset().mockResolvedValue(open);
     mockAddIssueBlockedBy.mockReset().mockResolvedValue(undefined);
-    mockAttemptAutoRebase.mockReset().mockResolvedValue("spawned");
     reconcilerMocks.mockResolveHostGitStatus.mockResolvedValue({
       ok: true,
       value: { isRepo: false, status: null },
@@ -205,7 +200,6 @@ describe("resuming a task parked on a root-cause issue", () => {
   beforeEach(() => {
     resetCiBlockerSweepForTests();
     mockGetIssueClosure.mockReset();
-    mockAttemptAutoRebase.mockReset().mockResolvedValue("spawned");
     mockResolveRepoRef.mockResolvedValue({ owner: "o", repo: "r" });
     mockResolveGitHubToken.mockResolvedValue("tok");
     mockGetPullRequestByNumber.mockResolvedValue(mockPr({ headSha: HEAD_SHA, mergedAt: null }));
@@ -233,13 +227,12 @@ describe("resuming a task parked on a root-cause issue", () => {
     await resumeCiBlockedTasks(app);
 
     expect(mockUpdatePullRequestBranch).toHaveBeenCalledWith("tok", "o", "r", 9, HEAD_SHA);
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
     // The same head is not updated twice while the poller catches up.
     await resumeCiBlockedTasks(app);
     expect(mockUpdatePullRequestBranch).toHaveBeenCalledTimes(1);
   });
 
-  it("lifts the park on a conflict, for the repair round, and starts no rebase worker", async () => {
+  it("lifts the park on a conflict, for the repair round", async () => {
     const app = await openApp();
     const taskId = await parked(app);
     mockGetIssueClosure.mockResolvedValue(closed("completed"));
@@ -249,7 +242,6 @@ describe("resuming a task parked on a root-cause issue", () => {
 
     await resumeCiBlockedTasks(app);
 
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
     expect(await getTask(app, taskId)).toMatchObject({
       status: "reviewing",
       needsHumanReason: null,
@@ -281,8 +273,6 @@ describe("resuming a task parked on a root-cause issue", () => {
 
     await resumeCiBlockedTasks(app);
     await resumeCiBlockedTasks(app);
-
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
   it("reads the issue with the issues scope and updates the branch with the write scope", async () => {
@@ -311,8 +301,6 @@ describe("resuming a task parked on a root-cause issue", () => {
     );
 
     await resumeCiBlockedTasks(app);
-
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
   it("resumes every task that cited the issue on one close", async () => {
@@ -341,7 +329,6 @@ describe("resuming a task parked on a root-cause issue", () => {
     await resumeCiBlockedTasks(app);
 
     expect(mockUpdatePullRequestBranch).not.toHaveBeenCalled();
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
   it("leaves a task alone once its head moved: the human-push re-arm owns it", async () => {

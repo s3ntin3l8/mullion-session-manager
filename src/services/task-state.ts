@@ -28,7 +28,7 @@ export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = ["in_progress", "revi
  * in_progress -> reviewing, failed, ready  (turn ended / session died / rate-limit park)
  * reviewing   -> done, in_progress, failed  (approve / reject / give up)
  * done        -> reviewing            (a non-required check first red after approve,
- *                                       task-post-approve-ci-fix.ts)
+ *                                       or a conflict, task-reopen-done.ts)
  * cancelled   -> backlog, ready      (Retry, or the label coming back)
  * failed      -> backlog, ready       (explicit human retry, or an
  *                                       automatic relabel-resurrection —
