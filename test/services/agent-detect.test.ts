@@ -26,11 +26,14 @@ const runPathProbe = vi.fn(async (script: string) => ({
   failure: pathFailure,
 }));
 const runVersionProbe = vi.fn(async (script: string) => {
-  peakVersions = Math.max(peakVersions, ++activeVersions);
+  if (script.endsWith(" --version")) peakVersions = Math.max(peakVersions, ++activeVersions);
   await new Promise((r) => setImmediate(r));
+  if (!script.endsWith(" --version")) return signInOutputs[script.split(" ")[0]] ?? null;
   activeVersions--;
   return versionOutputs[script.split(" ")[0]]?.trim() ?? null;
 });
+/** What each CLI prints about its sign-in state; unset = nothing. */
+let signInOutputs: Record<string, string> = {};
 vi.mock("../../src/services/login-shell.js", () => ({
   runLoginShellDetailed: (script: string) => runPathProbe(script),
   runLoginShell: (script: string) => runVersionProbe(script),
@@ -68,7 +71,7 @@ const { detectAgents, getCachedAgents, clearAgentsCacheForTests, KNOWN_AGENTS, p
 beforeEach(() => {
   available = {};
   pathFailure = null;
-  versionOutputs = {};
+  versionOutputs = signInOutputs = {};
   activeVersions = peakVersions = 0;
   userShellEnvStatus = { interactiveResolve: "ok", reason: null };
   resolveUserShellEnvImpl = () => Promise.resolve();
@@ -207,9 +210,33 @@ describe("version detection (issues #1593, #3812)", () => {
     });
     // Never a server start or a session.
     expect(runVersionProbe.mock.calls.map(([script]) => script).sort()).toEqual(
-      KNOWN_AGENTS.map((bin) => `${bin} --version`).sort(),
+      [
+        ...KNOWN_AGENTS.map((bin) => `${bin} --version`),
+        "claude auth status 2>&1",
+        "codex login status 2>&1",
+        "opencode auth list 2>&1",
+        "agy login --status 2>&1",
+        "grok whoami 2>&1",
+      ].sort(),
     );
     expect(peakVersions).toBe(2);
+  });
+
+  it.each([
+    ["claude", '{\n  "loggedIn": true,\n  "email": "a@b.c"\n}', "signed-in"],
+    ["claude", '{ "loggedIn": false }', "signed-out"],
+    ["codex", "Not logged in", "signed-out"],
+    ["opencode", "anthropic   stored", "signed-in"],
+    ["opencode", "No authenticated integrations", "signed-out"],
+    ["agy", "Error: not signed in; run 'agy login' to sign in", "signed-out"],
+    ["grok", "Logged in as a@b.c", "signed-in"],
+    ["grok", "error: unrecognized subcommand 'whoami'", undefined],
+  ])("reads %s's sign-in state from %j, never who it is", async (bin, output, signIn) => {
+    available = { [bin]: `/usr/bin/${bin}` };
+    signInOutputs = { [bin]: output };
+    const agent = await detected(`agent:${bin}`);
+    expect(agent.signIn).toBe(signIn);
+    expect(JSON.stringify(agent)).not.toContain("a@b.c");
   });
 
   it("never version-probes a shell or a CLI that is not installed", async () => {

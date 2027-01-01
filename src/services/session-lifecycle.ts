@@ -22,6 +22,7 @@ import { and, eq } from "drizzle-orm";
 import BetterSqlite3 from "better-sqlite3";
 import { projects, sessionHandoffs, sessions, sessionUsage } from "../db/schema.js";
 import { commandAgentBin } from "./hook-adapters/index.js";
+import { waitForCliJob } from "./cli-jobs.js";
 import { isDockPreviewWorktree, trackPreviewWorktree } from "./git-worktree.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveBackend, warnHostError, type SpawnOpts } from "./session-backend.js";
@@ -430,6 +431,10 @@ async function createSessionRecordInner(
     freshWorktree: rb.cutWorktree === true,
   });
   if (!dockSetup.ok) return { ok: false, reason: "setup-failed", detail: dockSetup.detail };
+
+  // #4994 — before the insert: the reconciler ends a row whose program has not
+  // started. No `await` between this and the insert.
+  await waitForCliJob(app, placementHost, params.command);
 
   // #4628 — decided before the insert, which stores it on the row.
   const githubRole = decideSessionGithubRole(app, {
