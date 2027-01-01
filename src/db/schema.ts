@@ -104,6 +104,10 @@ export const hosts = sqliteTable("hosts", {
   // Issue #4345 — the most of this host's cores they may borrow while the rest
   // is idle, 10-100. Null = the default (90).
   backgroundCpuBorrowPercent: integer("background_cpu_borrow_percent"),
+  // Issue #4988 — what the UI set for this host, `local` included: a JSON
+  // `HostSettings` (src/shared/api-types/hosts.ts). Null, or a missing key =
+  // nothing stored, so the host's own env value applies and is taken over once.
+  settings: text("settings"),
   // Issue #2568 / epic #2230 — the MACHINE CREDENTIAL: a long-lived,
   // renewable secret bound to this row's id, kept apart from the 24 h
   // registration session above. The agent persists {hostId, credential}
@@ -2332,6 +2336,9 @@ export const tasks = sqliteTable(
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(),
   data: text("data").notNull(),
+  // Issue #4986 — when the environment variables that became settings were
+  // copied into `data`, written in the same statement as the copy. Null = not yet.
+  envImportedAt: integer("env_imported_at", { mode: "timestamp" }),
   updatedAt: integer("updated_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),

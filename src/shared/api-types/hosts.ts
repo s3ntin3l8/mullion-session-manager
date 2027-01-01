@@ -9,6 +9,16 @@
 
 export type HostHealthStatus = "pending" | "online" | "degraded" | "offline";
 
+/** What the UI sets per host (`hosts.settings`). A missing key = nothing stored. */
+export interface HostSettings {
+  browserEnabled?: boolean;
+  /** The emulator's `-gpu` mode. */
+  emulatorGpu?: string;
+  projectsRoots?: string[];
+  /** Binaries of the agent CLIs this host updates by itself. */
+  autoUpdateClis?: string[];
+}
+
 export interface HostRecentIdentityReplacement {
   id: number;
   at: string;
