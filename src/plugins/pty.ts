@@ -890,6 +890,8 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
   // Re-armable so a test can tick it faster than RECONCILE_INTERVAL_MS.
   function armReconcileTimer(intervalMs: number) {
     if (reconcileTimer) clearInterval(reconcileTimer);
+    // 0 or NaN would reach setInterval as a ~1ms busy-loop.
+    const safeIntervalMs = intervalMs >= 1000 ? intervalMs : RECONCILE_INTERVAL_MS;
     // unref() so this timer alone never keeps the process (or, in tests, a
     // fastify instance that's about to be closed) alive — reconciliation is
     // opportunistic housekeeping, not core request-serving work.
@@ -978,7 +980,7 @@ export const ptyPlugin = fp(async (app: FastifyInstance) => {
         .catch((err) => {
           app.log.error({ err }, "orphaned session tmp sweep failed");
         });
-    }, intervalMs);
+    }, safeIntervalMs);
     reconcileTimer.unref();
   }
 

@@ -66,7 +66,7 @@ export async function devicesQrPairingRoute(app: FastifyInstance): Promise<void>
         const support = await host.kinds();
         if (!support?.qrPairing) {
           return reply.badRequest(
-            `Host ${hostId} cannot pair by QR code: its phone discovery is off, or its agent needs an update. Use the pairing code instead.`,
+            `Host ${hostId} cannot pair by QR code: it pairs no physical phones, or its agent needs an update. Use the pairing code instead.`,
           );
         }
       } catch (err) {

@@ -197,7 +197,7 @@ export interface DeviceManagerOptions {
    * that doesn't have settings). The plugin passes the resolver so a
    * Settings override wins over this construction-time default. */
   emulatorGpu?: string;
-  /** Headless (`-no-window`) and `-gpu` for the next emulator start.
+  /** `-gpu` for the next emulator start.
    * Called from Device.spawn(), not at construction, so a settings change
    * applies without restarting Mullion. Absent means today's secure
    * default: `emulatorGpu` (or SwiftShader). */

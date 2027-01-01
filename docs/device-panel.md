@@ -318,7 +318,7 @@ every simulator boot because its HID connection goes stale across a reboot.
 
 **The Settings → Devices page** has one section per platform. **Android** holds
 the Android devices (emulators and phones), **Create an emulator** and **Pair a
-phone or tablet**, the emulator window and GPU settings, and **SDK system
+phone or tablet**, the emulator GPU setting, and **SDK system
 images**; **iOS Simulator** holds the simulators and **Add a simulator**. A
 platform no host can run is not shown (an iOS-only Mac has no Android section
 and no SDK images), and a host reports what it runs in `GET /api/devices/hosts`
@@ -666,7 +666,7 @@ to be landscape opens as a grid pane. The store puts a created or paired device 
 as the API returns it, ahead of its follow-up list read: opening its screen at
 once would otherwise find the id missing from a loaded list, which the
 stale-screen rule (`useLeaveStaleDeviceScreen`) takes for a deleted device. Installing SDK system
-images, the emulator window and GPU settings, and iOS simulators stay in
+images, the emulator GPU setting, and iOS simulators stay in
 Settings → Devices: with no system image installed the form says so and links
 there. The demo instance (`MULLION_DEMO`) lists fixed AVD names
 (`DEMO_AVDS`), so the form has something to pick without an Android SDK.

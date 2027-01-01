@@ -206,8 +206,8 @@ returned **exactly once** in `machine_credential`.
   N days" badge when a remote host is offline, has no active session, and its
   persisted last successful contact is older than `hosts.staleAfterDays` (30
   days by default; 0 never flags hosts). This works for outbound-only hosts
-  without matching a replacement identity. The setting is editable beside the
-  health check interval. Successful heartbeats save last-seen time at most once
+  without matching a replacement identity. The setting is in Settings → Hosts →
+  Advanced. Successful heartbeats save last-seen time at most once
   per host per hour, and the API falls back to that saved time after a primary
   restart. Existing remote rows start their age at upgrade time, so upgrading
   does not immediately flag them all. "Remove stale hosts" lists these hosts
@@ -1107,8 +1107,8 @@ overloaded, the task waits as for a free worker slot (see
 [tasks.md](tasks.md#a-queued-task-that-cannot-dispatch)).
 
 A host counts as **not** overloaded when nothing says it is: an older agent that
-does not send the field, or a report older than 2 minutes (or three heartbeats at
-the interval in **Settings → Hosts**, if that is longer). When the last
+does not send the field, or a report older than 2 minutes (or three heartbeats, if
+that is longer). When the last
 background session ends, the check of program starts stops and its results are
 dropped; an overload that had begun still lasts until no rule has held for 60 s.
 
@@ -1751,9 +1751,7 @@ recording leaves behind, so Test can no longer say online while automatic
 placement, which reads the same verdict, says offline. A sweep answer that
 arrives after a newer verdict was recorded (a Test click or a deregister while
 its probe was out) is dropped rather than overwriting it. The Hosts list
-refreshes after a Test, so the row's badge and subtitle follow at once. With
-the heartbeat disabled (interval `0`) nothing is recorded and Test reports only
-whether the host answered.
+refreshes after a Test, so the row's badge and subtitle follow at once.
 
 When automatic placement or a targeted spawn finds no eligible host, the
 refusal names each matching host's actual state and its last successful

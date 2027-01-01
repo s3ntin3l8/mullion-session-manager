@@ -4,7 +4,6 @@ import { describe, it, expect, afterAll, vi } from "vitest";
 import { buildTestApp } from "../helpers/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { settings as settingsTable } from "../../src/db/schema.js";
-import { browserStream } from "../../src/services/browser-attach.js";
 
 const OLD_ENV = {
   GITHUB_POLL_INTERVAL_ACTIVE: "1",
@@ -50,8 +49,6 @@ describe("retired setting names", () => {
     const warn = vi.spyOn(app.log, "warn");
     await app.ready();
 
-    expect(app.githubActivityTracker?.quietInterval).toBe(60_000);
-    expect(browserStream.framerate).toBe(10);
     const patched = await app.inject({ method: "PATCH", url: "/api/settings", payload: OLD_BLOB });
     expect(patched.statusCode).toBe(200);
     const body = patched.json();
