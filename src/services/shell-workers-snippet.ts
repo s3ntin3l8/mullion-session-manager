@@ -44,6 +44,16 @@ function workersSnippet(prelude: string): string {
   );
 }
 
+/**
+ * Puts the directories of `MULLION_PATH_PREPEND` (the `gh` wrapper, `mic-bin`)
+ * first on PATH again: a user's profile may have put another `gh` ahead of
+ * them. Same rules as above; the value is only ever used as directories.
+ */
+export const PATH_PREPEND_SNIPPET =
+  'if [ -n "${MULLION_PATH_PREPEND-}" ]; then\n' +
+  '  case "${PATH-}:" in "$MULLION_PATH_PREPEND:"*) ;; *) PATH="$MULLION_PATH_PREPEND${PATH:+:$PATH}" ;; esac\n' +
+  "fi\n";
+
 /** Appended to the zsh shim's `.zshenv`. */
 export const ZSH_WORKERS_SNIPPET = workersSnippet("\n  emulate -L zsh");
 
@@ -70,4 +80,5 @@ export const BASH_ENV_CONTENT =
   '  if [ -f "$_mullion_env" ]; then . "$_mullion_env"; fi\n' +
   "  unset _mullion_env _mullion_home _mullion_tilde\n" +
   "fi\n" +
+  PATH_PREPEND_SNIPPET +
   workersSnippet("");

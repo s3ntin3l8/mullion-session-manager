@@ -2886,7 +2886,10 @@ How it works:
   only for `https://github.com`, asking the host's Mullion for the token over
   the session's own hook socket (`MULLION_HOOK_SOCKET` / `MULLION_HOOK_TOKEN`) —
   a session can only ever read its own. A `gh` wrapper (`src/hooks/bin/gh`)
-  leads the session's `PATH` and runs the real `gh` with `GH_TOKEN` set for that
+  leads the session's `PATH`, also after the login shell has read a profile that
+  puts another `gh` first: the shell integration puts it first again
+  (`MULLION_PATH_PREPEND`; in zsh, and in the bash command shells of background
+  sessions, not on Windows). It runs the real `gh` with `GH_TOKEN` set for that
   one invocation; a manual session uses the host's own `gh` login when
   `gh auth token` succeeds.
 - **The `gh` wrapper on Windows.** Only Git Bash can run a script without an
