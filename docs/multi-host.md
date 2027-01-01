@@ -2852,11 +2852,15 @@ has none unless someone set it up by hand (a local session works because it runs
 as your Unix user and finds your `gh` login). Mullion supplies them, and
 **GitHub identity follows who is acting**:
 
-| Session                | Token Mullion holds                                                      | Order                                             |
-| ---------------------- | ------------------------------------------------------------------------ | ------------------------------------------------- |
-| One you drive (manual) | Your connected account's token — activity shows as you                   | The host's own credentials first, Mullion's last  |
-| Task Master worker     | The main GitHub App, scoped to the repo: issues write, contents/PRs read | Mullion's first; the host's helper chain is reset |
-| Task Master reviewer   | The reviewer App, read-only; the main App's read token otherwise         | Mullion's first                                   |
+| Session                | Token Mullion holds                                                         | Order                                             |
+| ---------------------- | --------------------------------------------------------------------------- | ------------------------------------------------- |
+| One you drive (manual) | Your connected account's token — activity shows as you                      | The host's own credentials first, Mullion's last  |
+| Task Master worker     | The main GitHub App, scoped to the repo: issues write, contents/PRs/CI read | Mullion's first; the host's helper chain is reset |
+| Task Master reviewer   | The reviewer App, read-only; the main App's read token otherwise            | Mullion's first                                   |
+
+The worker's CI read is Actions, Checks and Commit statuses (read). An
+installation that has not granted all three still gets an App token, without CI
+access.
 
 A child session gets its parent's row of this table
 ([GitHub credentials of a session](sessions.md#github-credentials-of-a-session)).

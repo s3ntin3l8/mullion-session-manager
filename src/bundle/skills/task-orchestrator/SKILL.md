@@ -89,8 +89,21 @@ title>"` (MCP: `push_task_part`). A plain `git push` is refused.
 4. Request a review with `request_review` (or `mullion review`), wait for it
    with `mullion review wait`, fix the findings and push again with
    `mullion task part-push`.
-5. End the turn with a short report: the pull request, the review's result, what
-   was left out.
+5. After the last push, wait for CI on the pull request with
+   `gh pr checks <number> --watch` and fix a failure. Leave review threads
+   alone: they block nothing, and your token cannot close them.
+6. End the turn with a short report: the pull request, the review's and CI's
+   result, whether a review saw the last fixes, what was left out.
+
+Give the child the "Waiting for CI" text below in full.
+
+### Waiting for CI
+
+Wait in the foreground, never as a background job; run the command again if it
+times out. Right after a push the checks may not be listed yet, so look again
+after a minute or two before you conclude there are none. If the repository has
+no checks, or CI cannot be read (a 403), carry on and say so in your report; the
+preview note says it too.
 
 A spawn refused because no worker slot is free is not an error: end your turn,
 and Mullion tells you when one is free.
@@ -102,7 +115,8 @@ second child for it.
 
 ## 3. Merge
 
-When a child reports a reviewed part:
+When a child reports a reviewed part, merge it only when its CI is green (or
+there is none to wait for). If CI is red, tell the child to fix it.
 
 1. `git fetch origin`, then merge the part's branch with a merge commit:
    `git merge --no-ff origin/<part branch>`. Resolve conflicts here.
@@ -125,8 +139,9 @@ open and the epic is not closed.
 
 There is one preview, when every part is merged and the checks have passed:
 after steps 1-3 of section 5, also for an epic without visible changes. An
-earlier one happens only if the approved plan names it: after which part, and
-why it is needed — a design that the following parts build on. A merged
+earlier one, after a push and a CI wait as in step 3 there, happens only if the
+approved plan names it: after which part, and why it is needed — a design that
+the following parts build on. A merged
 part is never a reason to stop, and neither is a changed preview note. After
 Continue, work on until the next stop the plan names, or the end. Before that,
 stop only when you need a decision (`--kind question`), and ask just that.
@@ -136,7 +151,8 @@ The note is short, in this order, with `-` bullets where there is a list:
 1. **What is new** since the person's last look (at the first preview:
    everything), one or two lines for each part.
 2. **What to look at**: what to open, as which user, and what should happen.
-3. **What is not final**, if anything, including what is not built yet.
+3. **What is not final**, if anything, including what is not built yet and the
+   parts whose last fixes no review has seen.
 4. **The question** you want answered.
 
 No commands and no local addresses: the person opens the preview from the task's
@@ -148,8 +164,9 @@ card. Then `mullion task stop --kind preview --note "<the note>"`.
    part. Fix what is missing, through a child when it is more than a few lines.
 2. Record everything left out on a `Deferred:` line in a commit body, naming its
    follow-up issue.
-3. Run the repo's full gate, commit, push with `mullion task push`, and leave
-   the worktree clean.
+3. Run the repo's full gate, commit, push with `mullion task push`, wait for CI
+   on the feature pull request (`gh pr checks --watch`, as in "Waiting for CI")
+   and fix a failure before you stop for the preview. Leave the worktree clean.
 4. After the preview is answered: `mullion task done`, then end your turn. It
    is refused while a child is in a turn.
 
