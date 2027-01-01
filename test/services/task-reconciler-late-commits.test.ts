@@ -39,7 +39,6 @@ vi.mock("../../src/services/git-branch-ops.js", async (importOriginal) => ({
 }));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { MAX_REBASE_ATTEMPTS } = await import("../../src/services/task-auto-rebase.js");
 const { recordTaskPush } = await import("../../src/services/task-push-record.js");
 const { sessions } = await import("../../src/db/schema.js");
 
@@ -131,7 +130,6 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
         reviewFindingsIngestedSessionId: reviewer.id,
         lastReviewVerdict: "approved",
         lastReviewVerdictAt: new Date(),
-        rebaseAttempts: MAX_REBASE_ATTEMPTS,
         lastAutoReturnReason: "conflict",
         ...values,
       });
@@ -175,15 +173,13 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
       const row = await getTask(app, taskId);
       expect(row.needsHumanReason).toBeNull();
       expect(row.lastPushedHeadSha).toBe("sha-rebased");
-      // The verdict was for the old head, and no rebase attempt is given back.
+      // The verdict was for the old head.
       expect(row.reviewFindingsIngestedSessionId).not.toBe(row.reviewSessionId);
-      expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
       expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
     });
 
     it("re-arms a parked review round instead of approving on the old verdict", async () => {
       const { app, taskId } = await handedOff({
-        rebaseAttempts: 0,
         autoReturnCapAnnouncedAt: new Date(),
         needsHumanReason: "ci-still-red",
       });
@@ -201,7 +197,7 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
     });
 
     it("approves a head with nothing newer in the worktree", async () => {
-      const { app } = await handedOff({ rebaseAttempts: 0 });
+      const { app } = await handedOff();
       mockGetPullRequestByNumber.mockImplementation(async () =>
         h.mockPr({ headSha: prHead, mergeable: true, mergeableState: "clean" }),
       );
@@ -211,7 +207,7 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
     });
 
     it("parks for a person when the worker is gone", async () => {
-      const { app, taskId, sessionId } = await handedOff({ rebaseAttempts: 0 });
+      const { app, taskId, sessionId } = await handedOff();
       app.db.update(sessions).set({ status: "exited" }).where(eq(sessions.id, sessionId)).run();
       tip = "sha-rebased";
       await reconcileTasks(app);
@@ -235,7 +231,7 @@ describe("reconcileTasks — work that outlives the handoff (#4570)", () => {
       ],
       ["no turn ended since the push", () => ({ lastTurnEndedAt: Date.now() - 20 * MIN })],
     ])("pushes nothing and does not approve while %s", async (_title, info) => {
-      const { app } = await handedOff({ rebaseAttempts: 0 });
+      const { app } = await handedOff();
       mockSessionInfo(app, info);
       tip = "sha-rebased";
       mockGetPullRequestByNumber.mockImplementation(async () =>

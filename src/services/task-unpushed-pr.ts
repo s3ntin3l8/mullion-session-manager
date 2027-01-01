@@ -35,7 +35,7 @@ import {
   turnEndedOnApiError,
 } from "./session-status.js";
 import { getStoredSettings } from "./settings.js";
-import { CLOCK_SKEW_TOLERANCE_MS } from "./task-auto-rebase.js";
+import { CLOCK_SKEW_TOLERANCE_MS } from "./worker-rapid-exit.js";
 import { afterPush } from "./task-late-commits.js";
 import { isAheadHeld } from "./task-ahead-hold.js";
 import { getPullRequestByNumber } from "./github-write.js";

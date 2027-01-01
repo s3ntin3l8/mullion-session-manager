@@ -221,7 +221,7 @@ function holdNote(prNumber: number, shared: string[]): string {
 /**
  * Rebases the held branch onto the freshly fetched base. A rebase that cannot
  * run, a conflict included, is aborted by the host and the branch is pushed as
- * it is: a conflicting PR gets no review and goes to the existing auto-rebase,
+ * it is: a conflicting PR gets no review and goes to a conflict round,
  * and the pre-merge check covers the rest. True when the branch was rewritten.
  */
 async function rebaseOntoBase(

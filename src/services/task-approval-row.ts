@@ -9,13 +9,11 @@ import {
 import type { AutoApproveHoldReason } from "../shared/types.js";
 import { resolveReviewer } from "./task-agent-resolve.js";
 import { isUnsentRunId } from "./hermes-task-review.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-reconciler.js";
 
 // #2234 — the board's `approvalState`; the derivation lives in
 // services/task-approval-state.ts so the #2252 push shares it.
 export function withApprovalState<
   T extends ApprovalStateRow & {
-    rebaseStartedAt: Date | null;
     rapidExitRetryAfter?: Date | null;
     rateLimitMessage?: string | null;
     worktreePath: string | null;
@@ -58,7 +56,7 @@ export function withApprovalState<
     // Only an approval the sweep will take has a hold to explain.
     autoApproveHold: approvalState === "auto-pending" ? row.autoApproveHold : null,
     reviewRunUnsent: typeof row.reviewRunId === "string" && isUnsentRunId(row.reviewRunId),
-    ...deriveReviewPhase(row, REBASE_ATTEMPT_STALE_MS, {
+    ...deriveReviewPhase(row, {
       taskMasterEnabled,
       // The same resolution the spawn pass uses (processPendingReviewSpawns).
       reviewerConfigured:

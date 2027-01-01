@@ -8,7 +8,7 @@ import { resolveBackend, warnHostError } from "./session-backend.js";
 import { killSession } from "./session-lifecycle.js";
 import { runTaskStep } from "./task-slow-work.js";
 
-// #2804 — a Task Master session (worker, review, rebase worker) is only ever ended
+// #2804 — a Task Master session (worker, review) is only ever ended
 // by the paths that transition the task. A spawn path that replaces or unlinks a
 // session without killing it, and every archive/merge path, leaves a live,
 // promptable session behind. This sweep is the safety net for both, whatever path

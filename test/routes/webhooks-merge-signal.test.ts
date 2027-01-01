@@ -73,8 +73,6 @@ describe("webhook routes", () => {
           title: "abandoned",
           status: "reviewing",
           prNumber: 81,
-          rebaseStartedAt: new Date(),
-          mergeError: "Conflicts with main — an auto-rebase attempt is in progress",
         })
         .returning()
         .all();

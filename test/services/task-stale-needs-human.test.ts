@@ -139,7 +139,7 @@ describe("clearStaleNeedsHumanReasons via reconcileTasks", () => {
       const { taskId, projectId } = makeProjectAndTask(app, {
         status: "done",
         needsHumanReason: "rebase-exhausted",
-        mergeError: "Conflicts with main — auto-rebase gave up",
+        mergeError: "Conflicts with main — already sent back once",
       });
       mockGetPullRequestByNumber.mockResolvedValue({
         ...PR_BASE,

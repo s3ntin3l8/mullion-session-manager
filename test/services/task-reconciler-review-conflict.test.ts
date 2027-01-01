@@ -23,16 +23,11 @@ import {
   openApp,
 } from "../helpers/task-reconciler-harness.js";
 
-const { mockReadBranchTip, mockBaseAdvanced, mockAttemptAutoRebase } = vi.hoisted(() => ({
-  mockAttemptAutoRebase: vi.fn(),
+const { mockReadBranchTip, mockBaseAdvanced } = vi.hoisted(() => ({
   mockReadBranchTip: vi.fn(),
   mockBaseAdvanced: vi.fn(),
 }));
 
-vi.mock("../../src/services/task-auto-rebase.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  attemptAutoRebase: mockAttemptAutoRebase,
-}));
 vi.mock("../../src/services/task-rebase-ancestry.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   readBranchTip: mockReadBranchTip,
@@ -52,7 +47,6 @@ vi.mock("../../src/services/github-write.js", (io) => mockGithubWriteFactory(io)
 vi.mock("../../src/services/github.js", (io) => mockGithubFactory(io));
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
-const { MAX_REBASE_ATTEMPTS } = await import("../../src/services/task-auto-rebase.js");
 const worktreeRepair = await import("../../src/services/task-worktree-repair.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
 const { resetAutoApproveBackoff } = await import("../../src/services/task-reconciler-shared.js");
@@ -175,18 +169,16 @@ describe.each([
     expect(await dispatched(app, taskId)).toBe(true);
   });
 
-  it("starts neither a review nor a worker for a dirty PR", async () => {
+  it("starts no review for a dirty PR", async () => {
     // Past the CI wait deadline, so only the conflict holds the review back.
     const { app, taskId } = await dirtyTask(agent, {
       task: { reviewingAt: new Date(Date.now() - 60 * 60_000) },
     });
-    mockAttemptAutoRebase.mockReset();
 
     const row = await tick(app, taskId);
 
     expect(await dispatched(app, taskId)).toBe(false);
     expect(row.reviewSpawnClaimedAt).toBeNull();
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
   it("sends a dirty PR back in one round that spends none, past the round cap", async () => {
@@ -200,7 +192,6 @@ describe.each([
       lastAutoReturnReason: "conflict",
       autoReturnRounds: 3,
       approvalCarriedAt: null,
-      rebaseAttempts: 0,
     });
     expect(onlyPrompt()).toContain("conflicts with main");
     expect(onlyPrompt()).toContain("origin/main");
@@ -370,7 +361,6 @@ describe("reconcileTasks — the budget after a conflict return that made progre
     resumeRoundReason: "conflict" as const,
     branchName: "mullion/task-1",
     roundStartHeadSha: START,
-    rebaseAttempts: MAX_REBASE_ATTEMPTS,
   };
 
   beforeEach(() => {
@@ -402,7 +392,6 @@ describe("reconcileTasks — the budget after a conflict return that made progre
     expect(row.status).toBe("in_progress");
     expect(row.needsHumanReason).toBeNull();
     expect(row.conflictReturnProgress).toBeNull();
-    expect(row.rebaseAttempts).toBe(0);
     expect(row.rebaseOutrunCount).toBe(1);
     expect(mockReseedTaskIfSessionExited).toHaveBeenCalledTimes(1);
     expect(mockBaseAdvanced).toHaveBeenCalledTimes(1);
@@ -420,7 +409,6 @@ describe("reconcileTasks — the budget after a conflict return that made progre
 
     expect(row.needsHumanReason).toBe("rebase-exhausted");
     expect(row.mergeError).toContain("already sent back once");
-    expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
     expect(row.rebaseOutrunCount).toBe(0);
     expect(row.conflictReturnProgress).toBe(false);
   });
@@ -441,7 +429,6 @@ describe("reconcileTasks — the budget after a conflict return that made progre
     const row = await tick(app, taskId);
 
     expect(mockBaseAdvanced).not.toHaveBeenCalled();
-    expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
     expect(row.conflictReturnProgress).toBeNull();
   });
 
@@ -481,7 +468,6 @@ describe("reconcileTasks — the budget after a conflict return that made progre
       expect(row.needsHumanReason).toBe("rebase-exhausted");
       expect(row.mergeError).toContain("the base branch kept moving ahead of the rebases");
       expect(row.rebaseOutrunCount).toBe(5);
-      expect(row.rebaseAttempts).toBe(MAX_REBASE_ATTEMPTS);
     },
   );
 });

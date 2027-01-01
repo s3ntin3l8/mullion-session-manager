@@ -10,7 +10,7 @@
 // relative path.
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
-import { and, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or } from "drizzle-orm";
 import { projects, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { pruneCheckouts } from "./checkout-removal.js";
@@ -20,7 +20,6 @@ import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { HostRequestError } from "./remote-host-client.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { resolveBackend } from "./session-backend.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { ACTIVE_TASK_STATUSES } from "./task-state.js";
 import { isTaskWorktreeTaken, whileSweepRemoves } from "./task-worktree-busy.js";
 import { sessionsUsingWorktree, type DeadHistoryHint } from "./worktree-usage.js";
@@ -69,14 +68,6 @@ export function stillNeeded(app: FastifyInstance, dir: string, taskId: number | 
             // #4217 — work that continues (a retry, a rate-limit park) keeps
             // its worktree while it waits.
             and(inArray(tasks.status, ["ready", "backlog"]), eq(tasks.resumeQueued, true)),
-            // #758 — a `done` task inside its auto-rebase window has a worktree
-            // again. A worker still busy after the window, with the attempts
-            // spent, is only protected by the session check.
-            and(
-              eq(tasks.status, "done"),
-              isNotNull(tasks.rebaseStartedAt),
-              gt(tasks.rebaseStartedAt, new Date(Date.now() - REBASE_ATTEMPT_STALE_MS)),
-            ),
           ),
         ),
       )

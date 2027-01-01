@@ -1,9 +1,7 @@
 // When a rate-limited session's provider quota returns: read from what the
 // session itself recorded, or for a MiniMax Token Plan quota asked of MiniMax
 // (#3726, minimax-plan-reset.ts). The worker-stage park
-// (task-rate-limit-park.ts) and the auto-rebase hold (task-auto-rebase.ts)
-// both read it, and neither may import the other (an import cycle), so this
-// module imports neither nor anything that does.
+// (task-rate-limit-park.ts) reads it.
 import { and, desc, eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { readCodexRateLimitSignal } from "../hooks/codex-rollout.mjs";
@@ -124,8 +122,7 @@ export interface RateLimitResetRead {
  * signal, does not hide an earlier stated reset. `reset` is null when there is
  * none, or it is already past.
  * Read from `session_events`, so it outlives the session's in-memory error
- * state (which `staleErrorSeconds` clears) — the auto-rebase hold depends on
- * that (task-auto-rebase.ts).
+ * state (which `staleErrorSeconds` clears).
  */
 export function readRateLimitReset(
   app: FastifyInstance,

@@ -1,6 +1,6 @@
 // Judging a finished conflict return (#4353): one that got the branch onto a
-// newer base did its job even if the base has moved again since, so the task
-// gets its rebase attempts back and a later conflict counts as a new one.
+// newer base did its job even if the base has moved again since, so a later
+// conflict counts as a new one.
 // Judged once per return, and counted in `rebaseOutrunCount`, which bounds it.
 import { and, eq, isNull } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
@@ -28,10 +28,9 @@ function awaitsJudgement(task: TaskRow): boolean {
 }
 
 /**
- * Records whether the ended conflict return made progress, and gives the rebase
- * attempts back when it did. Does nothing until the worktree's head is the
- * PR's. Anything unreadable after that counts as no progress. Mutates `task`
- * in memory to match the row.
+ * Records whether the ended conflict return made progress. Does nothing until
+ * the worktree's head is the PR's. Anything unreadable after that counts as no
+ * progress. Mutates `task` in memory to match the row.
  */
 export async function judgeConflictReturn(
   app: FastifyInstance,
@@ -63,7 +62,7 @@ export async function judgeConflictReturn(
   const refund = advanced === true && task.rebaseOutrunCount < MAX_REBASE_OUTRUNS;
   const patch: Partial<TaskRow> = {
     conflictReturnProgress: refund,
-    ...(refund ? { rebaseAttempts: 0, rebaseOutrunCount: task.rebaseOutrunCount + 1 } : {}),
+    ...(refund ? { rebaseOutrunCount: task.rebaseOutrunCount + 1 } : {}),
   };
   const written = app.db
     .update(tasks)
@@ -82,13 +81,13 @@ export async function judgeConflictReturn(
   app.log.info(
     { taskId: task.id, advanced, refund, outruns: task.rebaseOutrunCount },
     refund
-      ? "task conflict return: the branch is on a newer base — rebase attempts reset"
-      : "task conflict return: no rebase attempts given back",
+      ? "task conflict return: the branch is on a newer base — a later conflict counts as a new one"
+      : "task conflict return: no progress on record, or given back too often",
   );
 }
 
 /** The sweep over every reviewing task whose conflict return awaits judgement:
- * it runs before anything could return or rebase the task again. */
+ * it runs before anything could return the task again. */
 export async function processConflictReturns(app: FastifyInstance): Promise<void> {
   const rows = app.db
     .select({ task: tasks, project: projects })

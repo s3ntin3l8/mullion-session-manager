@@ -79,7 +79,6 @@ export async function settleIfLandedElsewhere(
       mergeWaiting: false,
       mergeBlockedThreads: null,
       mergeOverrideHeadSha: null,
-      rebaseStartedAt: null,
       needsHumanReason: sql<
         string | null
       >`CASE WHEN needs_human_reason = ${PR_CLOSED_REASON} THEN NULL ELSE ${clearMergeNeedsHumanReason} END`,

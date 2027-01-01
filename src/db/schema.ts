@@ -880,7 +880,7 @@ export const sessions = sqliteTable(
     // Same JSON-as-text convention as `workspaces.layout`/`settings.data`.
     env: text("env"),
     // #2804 — the Task Master task that spawned this session (worker, review or
-    // rebase worker), set once at creation by createSessionRecord when its caller
+    // a former rebase worker), set once at creation by createSessionRecord when its caller
     // passes `taskId`. Lets the reconciler's sweep tell a task's session from one
     // a human opened in the same worktree. Deliberately no FK: a task can be
     // deleted, and the sweep reads a missing task as "no task links this
@@ -1435,7 +1435,7 @@ export const tasks = sqliteTable(
     // consecutive rounds. Only meaningful while the announce stamp is set (a
     // stale value is harmless and the board ignores it), and cleared wherever
     // that stamp is. Two more reasons are tied to `mergeError` instead and
-    // do NOT need the stamp: `rebase-exhausted` — the auto-rebase budget is
+    // do NOT need the stamp: `rebase-exhausted` — the conflict rounds are
     // spent and the PR still conflicts; `blocked-threads` — the merge is
     // blocked on unresolved review conversations Mullion did not open.
     // `review-post-failed` also needs no stamp: an approving review could not be
@@ -1764,16 +1764,10 @@ export const tasks = sqliteTable(
     // same write that sets `done`; cleared on send-back, on reopen and when a
     // review is ingested. Auto-approve never sets it.
     openThreadsAccepted: integer("open_threads_accepted", { mode: "timestamp" }),
-    // #758 — how many times the merge sweep has spawned a worker to resolve
-    // a real conflict (`dirty` mergeableState) with the base branch. A
-    // deliberately SEPARATE counter/cap from `autoReturnRounds` above: this
-    // never transitions the task out of `done` (there is no outgoing edge
-    // from `done` — task-state.ts), so `autoReturnTask`'s CAS-on-"reviewing"
-    // mechanism doesn't apply here, only the same shape (bounded counter,
-    // give-up once spent). A lifetime count: only a human Reject or Retry,
-    // or a conflict return that made progress (#4353, bounded), resets it to 0;
-    // a merge/rebase-clearing path must not. See `attemptAutoRebase`
-    // (task-reconciler.ts) for the cap.
+    // The state of the former rebase worker: this, `rebaseStartedAt`,
+    // `rebaseSpawnHeadSha`, `rebaseSpawnBaseSha`, `rebaseAbortedAttempts`,
+    // `rebasePushContainedBaseTip` and `rebaseInterruptedBy`. Nothing writes them
+    // any more; a conflict goes to the task's own worker (task-reopen-done.ts).
     rebaseAttempts: integer("rebase_attempts").notNull().default(0),
     // Continuation nudges typed into a worker whose turn ended with no commits,
     // and when the last one was typed (task-nudge.ts). Only meaningful while
@@ -1782,9 +1776,9 @@ export const tasks = sqliteTable(
     nudgeCount: integer("nudge_count").notNull().default(0),
     lastNudgedAt: integer("last_nudged_at", { mode: "timestamp" }),
     lastStallNudgedAt: integer("last_stall_nudged_at", { mode: "timestamp" }),
-    // #4352 — times this rebase attempt or conflict round was sent back
-    // because the branch still conflicted with the freshly fetched base
-    // (task-base-conflict.ts). Cleared when a new attempt or round starts.
+    // #4352 — times this conflict round was sent back because the branch still
+    // conflicted with the freshly fetched base (task-base-conflict.ts). Cleared
+    // when a new round starts.
     baseConflictRepeats: integer("base_conflict_repeats").notNull().default(0),
     // When the last conflict-round follow-up was typed (primary clock), and
     // the `workFinishedAt` of the turn it answered (worker host clock, ms).
@@ -1801,29 +1795,8 @@ export const tasks = sqliteTable(
     connectionRetryPending: integer("connection_retry_pending", { mode: "boolean" })
       .notNull()
       .default(false),
-    // #758 — set when an auto-rebase worker is spawned, read back on the
-    // next merge-sweep tick to decide "is an attempt already in flight" —
-    // NOT session-exited detection, because a Task Master worker is told to
-    // stay running after it finishes (see buildTaskMasterPreamble), so a
-    // still-"active" session is the COMMON case for a finished attempt, not
-    // a signal one is still working. A timestamp older than
-    // REBASE_ATTEMPT_STALE_MS is treated as abandoned, mirroring
-    // REVIEW_SPAWN_CLAIM_STALE_MS's own reclaim reasoning. Cleared once the
-    // merge sweep leaves the `dirty` state (clearMergeState). The review
-    // hold-back it drives ends early, too: once the PR is mergeable again and
-    // the rebase worker's `workFinishedAt` (#1735 — "work done", not "turn
-    // ended") is newer than this stamp with a derived `finished` status, the
-    // reviewing sweep clears it. Session status alone was never safe (a
-    // finished worker stays "active"); `workFinishedAt` is the signal.
     rebaseStartedAt: integer("rebase_started_at", { mode: "timestamp" }),
-    // The PR head when the auto-rebase worker was spawned: the record of that
-    // attempt. The judge (settleRapidRebaseExit) reads it while
-    // `rebaseStartedAt` is set, and task-rebase-push.ts while a finished rebase
-    // may still be unpushed (#4260), so it can outlive the judgement.
     rebaseSpawnHeadSha: text("rebase_spawn_head_sha"),
-    // The tip of the PR's base branch when that worker was spawned. A rebase
-    // pushed after its attempt window must contain it (task-rebase-push.ts, #4260).
-    // Null: unknown, then the current tip is required instead.
     rebaseSpawnBaseSha: text("rebase_spawn_base_sha"),
     // The head Mullion last pushed to the task's branch, and when (every push
     // goes through task-push-record.ts). Null: not pushed since this was added,
@@ -1836,36 +1809,16 @@ export const tasks = sqliteTable(
     // latter still equals lastReviewedHeadSha.
     rebasedFromReviewedSha: text("rebased_from_reviewed_sha"),
     rebasedHeadSha: text("rebased_head_sha"),
-    // Rebase attempts that ended within RAPID_EXIT_MS without moving the PR
-    // head. Refunded from `rebaseAttempts` until the cap, so a dead agent does
-    // not spend the real attempts.
     rebaseAbortedAttempts: integer("rebase_aborted_attempts").notNull().default(0),
-    // Rebase attempts refunded because the worker landed a mergeable head that
-    // main then outran, plus conflict returns that reset the attempts after
-    // making progress (#4353). Capped (MAX_REBASE_OUTRUNS) so neither can loop.
+    // Conflict returns that made progress and so do not count against the next
+    // conflict (#4353). Capped (MAX_REBASE_OUTRUNS) so they cannot loop.
     rebaseOutrunCount: integer("rebase_outrun_count").notNull().default(0),
     // Whether the last `conflict` auto-return got the branch onto a newer base
-    // (#4353, task-conflict-return.ts). Null: not judged yet. True: it did, so
-    // `rebaseAttempts` was reset and a later conflict counts as a new one.
-    // False: it did not, or `rebaseOutrunCount` is spent. Cleared when the next
-    // conflict return starts.
+    // (#4353, task-conflict-return.ts). Null: not judged yet. True: it did, so a
+    // later conflict counts as a new one. False: it did not, or
+    // `rebaseOutrunCount` is spent. Cleared when the next conflict return starts.
     conflictReturnProgress: integer("conflict_return_progress", { mode: "boolean" }),
-    // Whether the head a rebase worker pushed contained the default branch's
-    // tip at that moment: the base is fetched first, then an ancestry check
-    // on the worker's host (task-rebase-ancestry.ts). True: the push was a
-    // clean rebase onto the then-current tip, so settleRapidRebaseExit
-    // refunds the finished attempt even when the PR later reads conflicting
-    // or cannot be read. False: the push did not contain the tip (conflicts
-    // left unresolved, or the base moved before the push). Null: unknown —
-    // every row from before this column, and a fetch or ancestry check that
-    // could not run (fail open: never recorded as true). Cleared when a new
-    // attempt is spawned and wherever rebaseAttempts is reset.
     rebasePushContainedBaseTip: integer("rebase_push_contained_base_tip", { mode: "boolean" }),
-    // The outage that interrupted the current rebase attempt (#4285,
-    // task-rebase-outage.ts): its worker's host was unreachable, or GitHub's
-    // rate limit stopped Mullion. Such an attempt is given back if the PR head
-    // never moved. Cleared like the attempt's other markers; kept when the
-    // give-backs are spent, for the park message.
     rebaseInterruptedBy: text("rebase_interrupted_by", {
       enum: ["host-unreachable", "github-rate-limit"],
     }),
@@ -1902,7 +1855,7 @@ export const tasks = sqliteTable(
     // task-claim-retry.ts), cleared by their final write and `release()`, and
     // read by task-stranded-dispatch.ts after a server stop in between.
     dispatchReservation: text("dispatch_reservation", { enum: ["claim", "retry"] }),
-    // Not before this moment is a rapid-exit rebase worker spawned again.
+    // No reviewer starts before this moment: the worker is to start again then.
     rapidExitRetryAfter: integer("rapid_exit_retry_after", { mode: "timestamp" }),
     // #3809 / #3841 — the prompt of the running auto-return or Reject round:
     // a rate-limit park's resume reads it to replay the interrupted round.
@@ -2074,11 +2027,8 @@ export const tasks = sqliteTable(
     // #3234 — the provider's own message for the latest rate_limit stop_failure
     // (agy: "... Resets in 102h16m12s."), kept beside lastRateLimitAt because the
     // session's in-memory copy is TTL-cleared. Written by parkRateLimitedTask (the
-    // park and the beyond-cap give-up) and shown on the card, and by
-    // holdRateLimitedRebase (task-auto-rebase.ts), where its presence is what words
-    // an auto-rebase hold as a rate limit. Cleared on (re)claim, on an auto-rebase
-    // spawn, and wherever `rapidExitRetryAfter` is cleared (an in_progress -> reviewing
-    // write).
+    // park and the beyond-cap give-up) and shown on the card. Cleared on (re)claim and
+    // wherever `rapidExitRetryAfter` is cleared (an in_progress -> reviewing write).
     rateLimitMessage: text("rate_limit_message"),
     // JSON (shared/provider-switch.ts): why the latest start runs on another
     // provider than its own, and usage limits whose row moved on before the reset.

@@ -1,8 +1,8 @@
 // Putting a `done` task's worktree back. Approve removes it (cleanupTaskWorktree
 // on `-> done`), so every path that sends a `done` task back to a worker — the
-// post-approve red-check reopen (task-post-approve-ci-fix.ts) and a human's
-// "Send back" (POST /api/tasks/:id/reject) — recreates it first, on the host
-// that holds it, the way auto-rebase does. One helper so they cannot drift.
+// sweeps' reopen (task-reopen-done.ts) and a human's "Send back"
+// (POST /api/tasks/:id/reject) — recreates it first, on the host that holds it.
+// One helper so they cannot drift.
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type { projects } from "../db/schema.js";
@@ -12,7 +12,6 @@ import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { holdReopenedTaskWorktree, isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 import { ensureTaskWorktree } from "./task-worktree-repair.js";
 
@@ -105,21 +104,13 @@ export async function discardRecreatedWorktree(
   // A kept worktree was there before: it may hold uncommitted work.
   if (recreated.kept) return;
   const [now] = app.db
-    .select({ status: tasks.status, rebaseStartedAt: tasks.rebaseStartedAt })
+    .select({ status: tasks.status })
     .from(tasks)
     .where(eq(tasks.id, task.id))
     .all();
   // A merge/archive loser is still `done`; a concurrent reopen winner has left
   // `done` (reviewing, or in_progress once a send-back's reject spell began).
   if (now && now.status !== "done") return;
-  // An auto-rebase that claimed the task meanwhile is also `done` and is using
-  // this same derived path: leave it.
-  if (
-    now?.rebaseStartedAt &&
-    Date.now() - now.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-  ) {
-    return;
-  }
   await forceRemoveCheckout(app, project.id, recreated.hostId, recreated.path, recreated.cwd).catch(
     (err) => {
       app.log.warn(

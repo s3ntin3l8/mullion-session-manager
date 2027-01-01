@@ -241,7 +241,7 @@ describe("placement decides where a session runs (issue #1724)", () => {
   });
 
   it("honours a caller-supplied host — the placement policy is not consulted", async () => {
-    // Task Master's reviewer and rebase worker must run where the task's
+    // Task Master's reviewer must run where the task's
     // worktree is, which is not a decision the policy gets to make.
     const { app, projectId, hostId, backend } = await setup({ placement: "auto" });
     app.db

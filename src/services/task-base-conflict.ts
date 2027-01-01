@@ -1,9 +1,8 @@
 // The base-conflict repeats (#4352): a rebased branch is checked against the
-// freshly fetched base before it is pushed (task-push route) or handed to
-// review (the conflict round's handoff), and the worker is asked to rebase
-// again while the answer is still cheap. At most
-// MAX_BASE_CONFLICT_REPEATS per rebase attempt or conflict round, counted on
-// the task row. Separate from the rebase, review-round and nudge budgets.
+// freshly fetched base before it is handed to review (the conflict round's
+// handoff), and the worker is asked to rebase again while the answer is still
+// cheap. At most MAX_BASE_CONFLICT_REPEATS per conflict round, counted on the
+// task row. Separate from the review-round and nudge budgets.
 import { and, eq, lt, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
@@ -23,7 +22,7 @@ type Conflicts = Extract<BaseMergeCheck, { state: "conflicts" }>;
 
 export const MAX_BASE_CONFLICT_REPEATS = 2;
 
-/** Written when a new rebase attempt or auto-return round starts. */
+/** Written when a new auto-return round starts. */
 export const CLEARED_BASE_CONFLICT_REPEATS = {
   baseConflictRepeats: 0,
   baseConflictRepeatAt: null,
@@ -95,7 +94,7 @@ export function baseConflictGuidance(check: Conflicts, then: string, feature = f
  * Counts one repeat, before it is sent. False when they are used up, or
  * `extra` no longer matches the row.
  */
-export function spendBaseConflictRepeat(
+function spendBaseConflictRepeat(
   app: FastifyInstance,
   taskId: number,
   paths: readonly string[],

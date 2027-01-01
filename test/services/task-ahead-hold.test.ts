@@ -12,7 +12,6 @@ import {
   ciRun,
   mockFinishedSessionIds,
   mockPr,
-  mockSessionInfo,
   openApp,
   setTask,
 } from "../helpers/task-reconciler-harness.js";
@@ -68,7 +67,6 @@ const { reconcileTasks, resetDraftPrRetryBackoff } =
   await import("../../src/services/task-reconciler.js");
 const { deriveApprovalState, deriveReviewPhase } =
   await import("../../src/services/task-approval-state.js");
-const { pushFinishedRebases } = await import("../../src/services/task-rebase-push.js");
 const { MAX_AHEAD_HOLD_MS } = await import("../../src/services/task-ahead-hold.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
@@ -403,19 +401,6 @@ describe("hold before the push for an approved task", () => {
       await expectStillHeld(app, taskId);
       expect(mockPromoteTaskToPR).not.toHaveBeenCalled();
     });
-
-    it("does not push its finished rebase", async () => {
-      const { app, taskId } = await heldWithPr();
-      await tick(app, taskId);
-      await setTask(app, taskId, {
-        rebaseSpawnHeadSha: "sha-head",
-        rebaseStartedAt: new Date(Date.now() - 60_000),
-      });
-      mockSessionInfo(app, { workFinishedAt: Date.now() });
-      await pushFinishedRebases(app);
-      expect(pushes(taskId)).toBe(0);
-      expect((await getTask(app, taskId)).aheadHoldNote).toContain("Waiting for #9");
-    });
   });
 
   it("does not start a hold under a review that is already running", async () => {
@@ -444,16 +429,18 @@ describe("hold before the push for an approved task", () => {
       reviewRunIngestedId: null,
       lastReviewVerdict: "clean",
       projectAutoApprove: false,
-      rebaseStartedAt: null,
       worktreePath: "/tmp",
       aheadHoldNote: "Waiting",
     };
     expect(deriveApprovalState(row, true)).toBeNull();
     expect(
-      deriveReviewPhase({ ...row, reviewSessionId: null }, 1, {
-        taskMasterEnabled: true,
-        reviewerConfigured: true,
-      }).reviewPhase,
+      deriveReviewPhase(
+        { ...row, reviewSessionId: null },
+        {
+          taskMasterEnabled: true,
+          reviewerConfigured: true,
+        },
+      ).reviewPhase,
     ).toBeNull();
   });
 });

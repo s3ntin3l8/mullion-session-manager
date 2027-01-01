@@ -30,7 +30,7 @@ index; the same areas are:
 | [`task-verdict-contract.md`](references/task-verdict-contract.md)                     | review verdict parsing, storing, posting, the reviewer App identity        |
 | [`task-review-ingest-and-handle.md`](references/task-review-ingest-and-handle.md)     | review ingestion, the review handle columns, `TASK_ROW_COLUMNS`            |
 | [`task-reconcile-loop.md`](references/task-reconcile-loop.md)                         | `reconcileTasks` sweeps, auto-return and rounds, approval carry            |
-| [`task-rebase-and-worktrees.md`](references/task-rebase-and-worktrees.md)             | auto-rebase, the review-spawn pass, `mergeable`, worktree reclaim          |
+| [`task-rebase-and-worktrees.md`](references/task-rebase-and-worktrees.md)             | reopening a done task, the review-spawn pass, `mergeable`, reclaim         |
 | [`task-merge-and-cleanup.md`](references/task-merge-and-cleanup.md)                   | the merge sweep, retry-state maps, task session cleanup, the workflow gate |
 | [`review-relay.md`](references/review-relay.md)                                       | the Hermes review relay and external-reviewer runs                         |
 | [`boot-auth-and-limits.md`](references/boot-auth-and-limits.md)                       | boot-time auth checks, the credential reader, the origin gate, rate limits |

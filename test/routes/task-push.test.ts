@@ -95,7 +95,7 @@ describe("POST /api/sessions/:id/task-push (#2102)", () => {
     expect(mockOpenDraftPRForTask).toHaveBeenCalledTimes(1);
   });
 
-  it("allows the auto-rebase worker's session on a done or reviewing task", async () => {
+  it("allows the worker of a done or reviewing task", async () => {
     for (const status of ["done", "reviewing"] as const) {
       const sessionId = newSession();
       newTask({ sessionId, status });

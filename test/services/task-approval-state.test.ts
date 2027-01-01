@@ -121,37 +121,18 @@ describe("deriveApprovalState (#2252)", () => {
 });
 
 describe("deriveReviewPhase", () => {
-  const STALE = 30 * 60_000;
   const now = 10_000_000;
   const ctx = { taskMasterEnabled: true, reviewerConfigured: true };
   const row = {
     status: "reviewing",
     reviewSessionId: null as number | null,
-    rebaseStartedAt: null as Date | null,
     worktreePath: "/wt/x" as string | null,
   };
-
-  it("is rebasing, with the re-review time, inside the rebase window", () => {
-    const started = new Date(now - 5 * 60_000);
-    expect(deriveReviewPhase({ ...row, rebaseStartedAt: started }, STALE, ctx, now)).toEqual({
-      reviewPhase: "rebasing",
-      reReviewAt: started.getTime() + STALE,
-    });
-  });
-
-  it("is awaiting-review once the rebase window has aged out", () => {
-    const started = new Date(now - STALE);
-    expect(deriveReviewPhase({ ...row, rebaseStartedAt: started }, STALE, ctx, now)).toEqual({
-      reviewPhase: "awaiting-review",
-      reReviewAt: null,
-    });
-  });
 
   it("is push-failed with no PR and a sync error", () => {
     expect(
       deriveReviewPhase(
         { ...row, prNumber: null, githubSyncError: "! [remote rejected] refusing to allow" },
-        STALE,
         ctx,
         now,
       ),
@@ -160,51 +141,41 @@ describe("deriveReviewPhase", () => {
 
   it("stays awaiting-review with no PR and no sync error", () => {
     expect(
-      deriveReviewPhase({ ...row, prNumber: null, githubSyncError: null }, STALE, ctx, now)
-        .reviewPhase,
+      deriveReviewPhase({ ...row, prNumber: null, githubSyncError: null }, ctx, now).reviewPhase,
     ).toBe("awaiting-review");
   });
 
   it("stays awaiting-review when a PR exists, whatever stale sync error remains", () => {
     expect(
-      deriveReviewPhase({ ...row, prNumber: 7, githubSyncError: "old failure" }, STALE, ctx, now)
+      deriveReviewPhase({ ...row, prNumber: 7, githubSyncError: "old failure" }, ctx, now)
         .reviewPhase,
     ).toBe("awaiting-review");
   });
 
-  it("keeps rebasing and a live review ahead of push-failed", () => {
+  it("keeps a live review ahead of push-failed", () => {
     const failed = { ...row, prNumber: null, githubSyncError: "refused" };
-    const started = new Date(now - 5 * 60_000);
-    expect(
-      deriveReviewPhase({ ...failed, rebaseStartedAt: started }, STALE, ctx, now).reviewPhase,
-    ).toBe("rebasing");
-    expect(deriveReviewPhase({ ...failed, reviewSessionId: 3 }, STALE, ctx, now).reviewPhase).toBe(
-      null,
-    );
-    expect(
-      deriveReviewPhase({ ...failed, reviewRunId: "run-1" }, STALE, ctx, now).reviewPhase,
-    ).toBe(null);
+    expect(deriveReviewPhase({ ...failed, reviewSessionId: 3 }, ctx, now).reviewPhase).toBe(null);
+    expect(deriveReviewPhase({ ...failed, reviewRunId: "run-1" }, ctx, now).reviewPhase).toBe(null);
   });
 
-  it("is rebase-rate-limited, with the retry time, while a rate-limited rebase is held", () => {
+  it("is rebase-rate-limited, with the retry time, while a rate-limit hold lasts", () => {
     const retry = new Date(now + 80 * 60_000);
     const held = { ...row, rapidExitRetryAfter: retry, rateLimitMessage: "usage limit" };
-    expect(deriveReviewPhase(held, STALE, ctx, now)).toEqual({
+    expect(deriveReviewPhase(held, ctx, now)).toEqual({
       reviewPhase: "rebase-rate-limited",
       reReviewAt: retry.getTime(),
     });
     // A rapid-exit backoff (no rate limit) or a passed reset is not a quota hold.
+    expect(deriveReviewPhase({ ...held, rateLimitMessage: null }, ctx, now).reviewPhase).toBe(
+      "awaiting-review",
+    );
     expect(
-      deriveReviewPhase({ ...held, rateLimitMessage: null }, STALE, ctx, now).reviewPhase,
-    ).toBe("awaiting-review");
-    expect(
-      deriveReviewPhase({ ...held, rapidExitRetryAfter: new Date(now - 1) }, STALE, ctx, now)
-        .reviewPhase,
+      deriveReviewPhase({ ...held, rapidExitRetryAfter: new Date(now - 1) }, ctx, now).reviewPhase,
     ).toBe("awaiting-review");
   });
 
-  it("is awaiting-review with no rebase and no review session", () => {
-    expect(deriveReviewPhase(row, STALE, ctx, now)).toEqual({
+  it("is awaiting-review with no review session", () => {
+    expect(deriveReviewPhase(row, ctx, now)).toEqual({
       reviewPhase: "awaiting-review",
       reReviewAt: null,
     });
@@ -212,29 +183,20 @@ describe("deriveReviewPhase", () => {
 
   it("shows a diverged head only while review dispatch is pending", () => {
     const held = { ...row, needsHumanReason: "head-diverged" };
-    expect(deriveReviewPhase(held, STALE, ctx, now).reviewPhase).toBe("head-diverged");
-    expect(
-      deriveReviewPhase({ ...held, status: "in_progress" }, STALE, ctx, now).reviewPhase,
-    ).toBeNull();
-    expect(
-      deriveReviewPhase({ ...held, rebaseStartedAt: new Date(now) }, STALE, ctx, now).reviewPhase,
-    ).toBe("rebasing");
+    expect(deriveReviewPhase(held, ctx, now).reviewPhase).toBe("head-diverged");
+    expect(deriveReviewPhase({ ...held, status: "in_progress" }, ctx, now).reviewPhase).toBeNull();
   });
 
   it("is null while an external reviewer's run is in flight", () => {
-    expect(
-      deriveReviewPhase({ ...row, reviewRunId: "run_1" }, STALE, ctx, now).reviewPhase,
-    ).toBeNull();
+    expect(deriveReviewPhase({ ...row, reviewRunId: "run_1" }, ctx, now).reviewPhase).toBeNull();
   });
 
   it("is null while a review session is live", () => {
-    expect(
-      deriveReviewPhase({ ...row, reviewSessionId: 9 }, STALE, ctx, now).reviewPhase,
-    ).toBeNull();
+    expect(deriveReviewPhase({ ...row, reviewSessionId: 9 }, ctx, now).reviewPhase).toBeNull();
   });
 
   it("is null outside reviewing", () => {
-    expect(deriveReviewPhase({ ...row, status: "done" }, STALE, ctx, now).reviewPhase).toBeNull();
+    expect(deriveReviewPhase({ ...row, status: "done" }, ctx, now).reviewPhase).toBeNull();
   });
 
   // Like deriveApprovalState: no promise the spawn pass will not keep.
@@ -242,32 +204,24 @@ describe("deriveReviewPhase", () => {
     ["Task Master is off", { ...ctx, taskMasterEnabled: false }, row],
     ["the task has no worktree", ctx, { ...row, worktreePath: null }],
   ])("is null when %s — nothing will ever spawn, and there is nothing to explain", (_why, c, r) => {
-    const started = new Date(now - 5 * 60_000);
-    expect(deriveReviewPhase({ ...r, rebaseStartedAt: started }, STALE, c, now)).toEqual({
+    expect(deriveReviewPhase(r, c, now)).toEqual({
       reviewPhase: null,
       reReviewAt: null,
     });
   });
 
   it("is no-reviewer when Task Master is on and there is a worktree but no review agent resolves", () => {
-    const started = new Date(now - 5 * 60_000);
-    expect(
-      deriveReviewPhase(
-        { ...row, rebaseStartedAt: started },
-        STALE,
-        { ...ctx, reviewerConfigured: false },
-        now,
-      ),
-    ).toEqual({ reviewPhase: "no-reviewer", reReviewAt: null });
+    expect(deriveReviewPhase(row, { ...ctx, reviewerConfigured: false }, now)).toEqual({
+      reviewPhase: "no-reviewer",
+      reReviewAt: null,
+    });
   });
 
   it("never reports no-reviewer for a task that is not waiting on a review", () => {
     const noReviewer = { ...ctx, reviewerConfigured: false };
+    expect(deriveReviewPhase({ ...row, status: "done" }, noReviewer, now).reviewPhase).toBeNull();
     expect(
-      deriveReviewPhase({ ...row, status: "done" }, STALE, noReviewer, now).reviewPhase,
-    ).toBeNull();
-    expect(
-      deriveReviewPhase({ ...row, reviewSessionId: 4 }, STALE, noReviewer, now).reviewPhase,
+      deriveReviewPhase({ ...row, reviewSessionId: 4 }, noReviewer, now).reviewPhase,
     ).toBeNull();
   });
 });

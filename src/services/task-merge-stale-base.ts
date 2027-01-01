@@ -10,7 +10,6 @@ import { resolveChecksReadToken, resolveGitHubToken } from "./github-integration
 import type { GitHubRepoRef } from "./git-remote.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { recordMergeError } from "./task-merge-human.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { readBaseChangesSinceChecks } from "./task-pr-base-changes.js";
 
 /** How often one task's branch is refreshed for this before it merges as is. */
@@ -24,12 +23,12 @@ export const STALE_BASE_NOTE_SUFFIX = ": updated the branch, waiting for checks"
 const MAX_NAMED_FILES = 5;
 
 /**
- * What a refresh did: pushed a new head or started a worker that will
- * (`refreshed`), found one under way (`waiting`), could not run or push
- * (`failed`, waited out before merging anyway), or met a conflict the
- * auto-rebase will not take on (`held`: never merged by this sweep), or found
- * nothing left to merge and ended the task, or found its merge no longer
- * pending (`ended`: nothing more is written).
+ * What a refresh did: pushed a new head (`refreshed`), is not over yet
+ * (`waiting`), could not run or push (`failed`, waited out before merging
+ * anyway), or met a conflict only a person can resolve (`held`: never merged by
+ * this sweep), or the task's merge is no longer pending (`ended`: nothing more
+ * is written) because nothing was left to merge, its conflict went back to the
+ * worker, or something else ended it.
  */
 export type RefreshOutcome = "refreshed" | "waiting" | "failed" | "held" | "ended";
 
@@ -101,11 +100,7 @@ export async function holdForStaleBase(
     setFailures(task.id, 0);
     return false;
   }
-  // A rebase worker still at it is the last refresh, not yet landed.
-  const rebasing =
-    task.rebaseStartedAt !== null &&
-    Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS;
-  if (!rebasing && task.staleBaseRefreshes >= MAX_STALE_BASE_REFRESHES) {
+  if (task.staleBaseRefreshes >= MAX_STALE_BASE_REFRESHES) {
     app.log.info(
       { taskId: task.id, prNumber, files: changes.files },
       "task reconcile: the base changed the PR's files again, merging after two refreshes",

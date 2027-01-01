@@ -105,8 +105,7 @@ describe("retryTask task-level model (#2491)", () => {
           agent,
           modelOverride: "claude-opus-4-5",
           model: "stale",
-          rebaseAttempts: 2,
-          rebasePushContainedBaseTip: true,
+          mergeRequestedAt: new Date(),
         })
         .where(eq(tasks.id, row.id))
         .run();
@@ -119,9 +118,8 @@ describe("retryTask task-level model (#2491)", () => {
     expect(load(same)).toMatchObject({
       model: "claude-opus-4-5",
       modelOverride: "claude-opus-4-5",
-      // A human retry gets a fresh auto-rebase budget.
-      rebaseAttempts: 0,
-      rebasePushContainedBaseTip: null,
+      // A merge asked for earlier does not cover the new work.
+      mergeRequestedAt: null,
     });
 
     // A bare retry after the project default agent moved to another family

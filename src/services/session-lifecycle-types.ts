@@ -254,9 +254,8 @@ export type CreateSessionParams = CreateSessionBody & {
   // Issue #1724 / roadmap 8.10 — "this session MUST run on this host",
   // bypassing the placement policy entirely.
   //
-  // For a session that has to be where ANOTHER session is: the reviewer and
-  // the rebase worker read the task's worktree, so they must run on the host
-  // that holds it — the host its worker session was placed on. Scoring them
+  // For a session that has to be where ANOTHER session is: the reviewer
+  // reads the task's worktree, so it must run on the host that holds it — the host its worker session was placed on. Scoring them
   // independently would put the reviewer on a different machine from the
   // diff it is supposed to read.
   //

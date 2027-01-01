@@ -10,12 +10,10 @@ import { projects, tasks } from "../db/schema.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import {
   closedPrGraceTaskIds,
-  endIfRebaseEmptied,
   endReviewingOnPrState,
   pruneClosedPrGrace,
 } from "./task-review-end.js";
 import { mergeRetryBackoff } from "./task-merge-backoff.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { getPullRequestByNumber } from "./github-write.js";
@@ -73,9 +71,8 @@ const reviewingPrStateCheckedAt = new Map<number, number>();
 
 /**
  * #2103 — ends reviewing tasks whose PR was merged or closed without merging,
- * and tasks whose auto-rebase left nothing to merge, in projects that don't
- * run `autoApprove` (where a task can wait for a person for long), plus
- * any task waiting out a closed-PR grace window (#2140).
+ * in projects that don't run `autoApprove` (where a task can wait for a person
+ * for long), plus any task waiting out a closed-PR grace window (#2140).
  */
 async function processReviewingPrState(app: FastifyInstance): Promise<void> {
   if (!resolveTaskMasterConfig(app).enabled) return;
@@ -127,10 +124,6 @@ async function processReviewingPrState(app: FastifyInstance): Promise<void> {
       try {
         const current = await fetchPrLifecycle(app, task, project);
         if (current && (await endReviewingFromPr(app, task, project, current))) {
-          reviewingPrStateCheckedAt.delete(task.id);
-          return;
-        }
-        if (await endIfRebaseEmptied(app, task, project, now, REBASE_ATTEMPT_STALE_MS)) {
           reviewingPrStateCheckedAt.delete(task.id);
         }
       } catch (err) {

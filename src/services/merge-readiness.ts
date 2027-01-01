@@ -4,7 +4,7 @@
 // GitHub-semantics knowledge instead of re-deriving it. Deliberately returns
 // a STATE, not an action: the two callers choose different remedies for the
 // same state. `attemptMerge` updates a task PR's branch on "behind" and
-// spawns an auto-rebase worker on "dirty" — neither is correct for a
+// sends the task back to its worker on "dirty" — neither is correct for a
 // release-please PR, whose branch release-please itself owns and
 // force-pushes on every run (see the release-merge route's own doc comment
 // for why "behind" there means "re-run release-please," not "update the

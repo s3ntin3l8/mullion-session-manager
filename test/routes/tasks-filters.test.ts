@@ -194,7 +194,6 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
       withReviewSession?: boolean;
       prNumber?: number | null;
       taskMasterEnabled?: boolean;
-      rebaseStartedAt?: Date;
       // The spawn pass only starts a reviewer for a task with a worktree and
       // a resolvable review agent; reviewPhase promises nothing otherwise.
       worktreePath?: string | null;
@@ -222,8 +221,6 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
         reviewFindingsIngestedSessionId: opts.ingested && withReview ? session.id : null,
         lastReviewVerdict: opts.verdict,
         prNumber: opts.prNumber === undefined ? 12 : opts.prNumber,
-        rebaseStartedAt: opts.rebaseStartedAt ?? null,
-        rebaseAttempts: opts.rebaseStartedAt ? 1 : 0,
         worktreePath: opts.worktreePath === undefined ? "/tmp/wt-x" : opts.worktreePath,
         reviewAgent: opts.reviewAgent === undefined ? "claude" : opts.reviewAgent,
         reviewRunId: opts.reviewRunId ?? null,
@@ -246,28 +243,6 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
       });
       const res = await getTask(app, taskId);
       expect(res.json().reviewRunUnsent).toBe(want);
-    });
-
-    it("reports reviewPhase=rebasing with a re-review time after an auto-rebase cleared the review", async () => {
-      // the timestamp column stores whole seconds
-      const started = new Date(Math.floor((Date.now() - 5 * 60_000) / 1000) * 1000);
-      const { app, taskId } = await seed({
-        autoApprove: true,
-        verdict: "approved",
-        ingested: false,
-        withReviewSession: false,
-        rebaseStartedAt: started,
-      });
-      const res = await getTask(app, taskId);
-      const body = res.json();
-      expect(body.approvalState).toBeNull();
-      expect(body.reviewPhase).toBe("rebasing");
-      expect(body.reReviewAt).toBe(started.getTime() + 30 * 60_000);
-      expect(body.rebaseAttempts).toBe(1);
-      // rebaseStartedAt stays in the payload (the PR sidebar reads it); the
-      // reviewer-resolution input does not.
-      expect(body.rebaseStartedAt).toBe(started.toISOString());
-      expect(body).not.toHaveProperty("projectDefaultReviewAgent");
     });
 
     it("reports no-reviewer when no review agent resolves, and nothing when Task Master is off", async () => {

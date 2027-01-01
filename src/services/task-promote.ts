@@ -89,7 +89,6 @@ import {
   renderWorkerDecisionsSection,
 } from "./task-decisions.js";
 import { resolveBackend } from "./session-backend.js";
-import { attemptAutoRebase } from "./task-auto-rebase.js";
 import { hasStartedParts } from "./task-parts.js";
 import {
   evaluateWorkflowGate,
@@ -99,7 +98,6 @@ import {
   type WorkflowChange,
   type WorkflowGate,
 } from "./task-workflow-gate.js";
-import { runTaskWork } from "./task-slow-work.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -217,13 +215,11 @@ const REBASE_NEEDED_PREFIX = "Rebase needed: default branch changed workflows";
  * onto the default branch on the host that owns the worktree and re-reads the
  * gate; the push then delivers the rewritten branch (a `mullion/task-*` push is
  * force-with-lease). A rebase that cannot complete (a conflict, a stopped
- * operation) is `rebase-needed`: nothing is pushed, and for a `done` task where the
- * project auto-approves, the agent-driven auto-rebase takes over.
+ * operation) is `rebase-needed`: nothing is pushed.
  */
 async function rebaseBehindWorkflows(
   app: FastifyInstance,
   task: TaskRow,
-  project: ProjectRow,
   hostId: string,
   behind: Extract<WorkflowGate, { kind: "behind-workflows" }>,
 ): Promise<{ ok: true; gate: WorkflowGate } | { ok: false; outcome: PromoteFailure }> {
@@ -250,21 +246,6 @@ async function rebaseBehindWorkflows(
       result.reason === "conflicts"
         ? `rebasing onto ${result.detail ?? behind.base} conflicts${result.conflicts?.length ? ` in ${result.conflicts.slice(0, 5).join(", ")}` : ""}${generatedNote}`
         : `the rebase onto ${behind.base} could not run (${result.reason})`;
-    // Only a `done` task gets a rebase worker; every other one keeps the plain
-    // rebase-needed detail.
-    if (project.autoApprove && task.status === "done") {
-      try {
-        await runTaskWork(app, task.id, async () => {
-          await attemptAutoRebase(app, task, project, behind.base.replace(/^origin\//, ""), {
-            conflicts: result.conflicts?.length
-              ? { paths: result.conflicts, generated: result.generated }
-              : undefined,
-          });
-        });
-      } catch (err) {
-        app.log.warn({ err, taskId: task.id }, "task promote: auto-rebase hand-off failed");
-      }
-    }
     return needed(why);
   }
   app.log.info(
@@ -521,7 +502,7 @@ async function preparePromotion(
     notes.syncError(detail);
     return { ok: false, outcome: { ok: false, reason: "rebase-needed", detail } };
   } else if (gate.kind === "behind-workflows") {
-    const rebased = await rebaseBehindWorkflows(app, task, project, worktreeHostId, gate);
+    const rebased = await rebaseBehindWorkflows(app, task, worktreeHostId, gate);
     if (!rebased.ok) return { ok: false, outcome: rebased.outcome };
     gate = rebased.gate;
   }

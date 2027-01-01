@@ -15,7 +15,7 @@ const sessionBackendModule = await import("../../src/services/session-backend.js
 const { HostUnreachableError, HostRequestError } =
   await import("../../src/services/remote-host-client.js");
 const { createTaskWorktreeSweep } = await import("../../src/services/task-worktree-sweep.js");
-const { whileSweepRemoves, whileTaskRebases } =
+const { holdReopenedTaskWorktree, whileSweepRemoves } =
   await import("../../src/services/task-worktree-busy.js");
 const { holdHost, resetHostHoldsForTests } = await import("../../src/services/host-holds.js");
 const { createWorktree, checkoutBranchWorktree, isCheckoutFailure } =
@@ -141,24 +141,6 @@ describe("task worktree sweep", () => {
     expect(fs.existsSync(active)).toBe(true);
     expect(fs.existsSync(retry)).toBe(true);
     expect(fs.existsSync(preview.path)).toBe(true);
-  });
-
-  it("keeps a done task's worktree inside its rebase window and reaps it after", async () => {
-    const cwd = createGitRepo();
-    const fresh = await worktree(cwd, "mullion/task-fresh");
-    const stale = await worktree(cwd, "mullion/task-stale");
-    const projectId = addProject(app, { cwd });
-    addTask(app, projectId, { status: "done", worktreePath: fresh, rebaseStartedAt: new Date() });
-    addTask(app, projectId, {
-      status: "done",
-      worktreePath: stale,
-      rebaseStartedAt: new Date(Date.now() - 31 * 60_000),
-    });
-
-    await sweep();
-
-    expect(fs.existsSync(fresh)).toBe(true);
-    expect(fs.existsSync(stale)).toBe(false);
   });
 
   it("removes a finished task's worktree through the mapped host's backend, with that host's path", async () => {
@@ -330,10 +312,10 @@ describe("task worktree sweep", () => {
     expect(fs.existsSync(dir)).toBe(true);
   });
 
-  it("keeps the folder of a task whose rebase is running, and marks a task while removing its folder", async () => {
+  it("keeps the folder of a task that is being reopened, and marks a task while removing its folder", async () => {
     addHost(app, "h");
     const dir = "/one/.mullion-worktrees/mullion-task-5-x";
-    const agent = agentBackend([dir]);
+    const agent = agentBackend([dir, "/one/.mullion-worktrees/mullion-task-6-x"]);
     useBackends({ h: agent });
     addProject(app, { cwd: "/one", hostId: "h" });
     const { isSweepRemovingTaskWorktree } =
@@ -341,9 +323,7 @@ describe("task worktree sweep", () => {
     const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
     const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
 
-    await whileTaskRebases(5, sweep);
-    expect(agent.pruneWorktrees).not.toHaveBeenCalled();
-
+    holdReopenedTaskWorktree(6);
     let marked = false;
     agent.pruneWorktrees.mockImplementation(async (_cwd, paths) => {
       marked = isSweepRemovingTaskWorktree(5);
@@ -351,6 +331,7 @@ describe("task worktree sweep", () => {
     });
     await sweep();
     expect(marked).toBe(true);
+    expect(agent.pruneWorktrees.mock.calls.map((c) => c[1])).toEqual([[dir]]);
     expect(isSweepRemovingTaskWorktree(5)).toBe(false);
 
     await whileSweepRemoves(5, async () => {

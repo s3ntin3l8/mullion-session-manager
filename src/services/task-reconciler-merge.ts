@@ -28,11 +28,8 @@ import { mergeRetryBackoff } from "./task-merge-backoff.js";
 import { holdBlockedPullRequest } from "./task-merge-blocked.js";
 import { holdCancelledMergeChecks } from "./task-merge-cancelled.js";
 import { holdForStaleBase, type RefreshOutcome } from "./task-merge-stale-base.js";
-import {
-  attemptAutoRebase,
-  REBASE_ATTEMPT_STALE_MS,
-  settleRapidRebaseExit,
-} from "./task-auto-rebase.js";
+import type { RebaseConflictInfo } from "./task-prompt-git.js";
+import { reopenForConflict } from "./task-reopen-done.js";
 import { pushHostBranch, rebaseRemoteHostBranch, resolveRepoRef } from "./host-git.js";
 import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveTaskWorkerHost, isTaskHostHeld, onTaskHost } from "./session-live-info.js";
@@ -84,12 +81,12 @@ function clearMergeState(
   // Deliberately the winning side only: when the CAS was lost to an earlier
   // writer, that writer may have been the in_progress arm of
   // finishTaskForMergedPr, which never cleans the worktree, so this call is
-  // then the only thing that removes it (the #758 rebased task).
+  // then the only thing that removes it.
   worktreeHandled = false,
 ): void {
   app.db
     .update(tasks)
-    .set({ mergeRequestedAt: null, rebaseStartedAt: null, ...CLEARED_MERGE_ERROR })
+    .set({ mergeRequestedAt: null, ...CLEARED_MERGE_ERROR })
     .where(eq(tasks.id, task.id))
     .run();
   // Hermes review, PR #763 — without this, a resolved task's backoff entry
@@ -100,20 +97,8 @@ function clearMergeState(
   // again" reasoning, which relies on the row dropping out of that sweep's
   // WHERE clause) closes that gap directly.
   mergeRetryBackoff.clear(task.id);
-  // #758, fresh-review fix — a task that went through attemptAutoRebase has
-  // a REAL worktree/session again (worktreePath/sessionId overwritten from
-  // their post-approve null), which nothing else ever cleans up once the
-  // conflict resolves and this merges: the task never leaves `done`, so
-  // approveTask's own cleanupTaskWorktree/cleanupTaskSessions calls (which
-  // only ever fire on a "-> done" transition) never fire again for it. Safe
-  // to call unconditionally on the (far more common) task that never
-  // auto-rebased too — NOT because worktreePath/sessionId are null there
-  // (approveTask never nulls either column; they're stale pointers to
-  // already-removed/killed resources), but because both calls are
-  // independently idempotent on stale-but-non-null values:
-  // removeWorktreeIfClean returns "not-a-repo" on an already-gone
-  // directory, and killSession is a safe no-op on an already-"killed"
-  // session.
+  // Approve already cleaned both up; what it could not remove then (a dirty
+  // tree, a busy host) goes now. Both calls are no-ops on what is already gone.
   if (!worktreeHandled) cleanupTaskWorktree(app, task, project);
   cleanupTaskSessions(app, task);
 }
@@ -218,6 +203,20 @@ async function finishOwnMerge(
   finishMergedDoneTask(app, task, project);
 }
 
+/** True when the task left `done`: its repair round owns the conflict now. */
+async function sendConflictBack(
+  app: FastifyInstance,
+  task: typeof tasks.$inferSelect,
+  project: typeof projects.$inferSelect,
+  baseRef: string,
+  rebase?: { headSha: string; conflicts?: RebaseConflictInfo },
+): Promise<boolean> {
+  const reopened = await reopenForConflict(app, task, project, baseRef, rebase);
+  // The merge after the round must not wait out this one's backoff.
+  if (reopened) mergeRetryBackoff.clear(task.id);
+  return reopened;
+}
+
 async function rebaseBehindPullRequest(
   app: FastifyInstance,
   task: typeof tasks.$inferSelect,
@@ -229,20 +228,6 @@ async function rebaseBehindPullRequest(
 ): Promise<RefreshOutcome> {
   // "ended": this visit is over for the task, and nothing more is written.
   if (!readPendingMerge(app, task.id)) return "ended";
-  if (
-    task.rebaseStartedAt !== null &&
-    Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-  ) {
-    recordMergeError(
-      app,
-      task.id,
-      `Branch was behind ${pr.baseRef} — an auto-rebase attempt is in progress`,
-      undefined,
-      null,
-      true,
-    );
-    return "waiting";
-  }
   if (task.featureMode) {
     // #4621 — a rebase would flatten the merged parts, so the base is merged in.
     const repoRef = await resolveRepoRef(app, project);
@@ -284,15 +269,14 @@ async function rebaseBehindPullRequest(
   const rebased = rebasedRes.value;
   if (!rebased.ok) {
     if (rebased.reason === "conflicts") {
-      const outcome = await attemptAutoRebase(app, task, project, pr.baseRef, {
+      const reopened = await sendConflictBack(app, task, project, pr.baseRef, {
+        headSha: pr.headSha,
         conflicts: rebased.conflicts?.length
           ? { paths: rebased.conflicts, generated: rebased.generated }
           : undefined,
       });
-      if (outcome === "spawned") return "refreshed";
-      // `declined`/`blocked` left a conflict for a human: hold, do not count it
-      // toward the merge-anyway escape.
-      return outcome === "waiting" ? "waiting" : "held";
+      // Left for a human: hold, do not count it toward the merge-anyway escape.
+      return reopened ? "ended" : "held";
     }
     recordMergeError(
       app,
@@ -394,18 +378,6 @@ async function attemptMerge(
     const pr = await getPullRequestByNumber(token, repoRef.owner, repoRef.repo, prNumber);
     if (!readPendingMerge(app, task.id)) return;
     const readiness = classifyMergeReadiness(pr, task.mergeOverrideHeadSha);
-
-    // A finished auto-rebase attempt is judged while the PR reads settled and
-    // not conflicting: on a later tick main may already have outrun it, and a
-    // `dirty` tick reads the post-outrun state (see settleRapidRebaseExit).
-    if (
-      project.autoApprove &&
-      task.rebaseSpawnHeadSha !== null &&
-      readiness !== "dirty" &&
-      readiness !== "already-done"
-    ) {
-      await settleRapidRebaseExit(app, task, project);
-    }
 
     // Asked right before each merge this sweep makes by itself.
     const staleBase = () =>
@@ -534,13 +506,10 @@ async function attemptMerge(
         return;
       }
       case "dirty": {
-        // A real merge conflict with main. Never resolves on its own —
-        // attemptAutoRebase spawns a worker to resolve it (bounded,
-        // opt-in via project.autoApprove); falls back to today's plain
-        // backoff-and-record-error behavior when that's off, exhausted, or
-        // not applicable.
+        // A real merge conflict never resolves on its own: back to the task's
+        // own worker, or held with the reason as the merge error.
         if (readPendingMerge(app, task.id)) {
-          await attemptAutoRebase(app, task, project, pr.baseRef);
+          await sendConflictBack(app, task, project, pr.baseRef);
         }
         return;
       }
@@ -585,17 +554,6 @@ async function attemptMerge(
   } catch (err) {
     // A failure that was not a merge call's, on a task sent back meanwhile.
     if (!isMergeCallInFlight(task.id) && !readPendingMerge(app, task.id)) return;
-    // A failed PR read must still judge a rebase whose push was recorded as
-    // clean: that refund does not depend on GitHub. A throw here must not
-    // hide the merge error below.
-    try {
-      await settleRapidRebaseExit(app, task, project);
-    } catch (settleErr) {
-      app.log.warn(
-        { err: settleErr, taskId: task.id },
-        "task reconcile: could not judge the rebase attempt after a failed merge read",
-      );
-    }
     // Covers a merge/update-branch call itself failing — including a 405
     // ("not mergeable") or 409 (head-SHA moved) racing this same read, both
     // ordinary expected outcomes here, not alarms; err.message already

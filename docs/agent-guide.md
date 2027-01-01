@@ -547,7 +547,7 @@ as an error.
 
 If you are working a Task Master task, do not `git push`: a plain `git push
 origin` from a task session is refused. When your instructions tell you to push
-(an auto-rebase, for example), run `mullion task push` (or the
+(a fix round, for example), run `mullion task push` (or the
 `push_task_branch` MCP tool) once your work is committed. Mullion pushes the
 branch with its own bot identity, holds a change to `.github/workflows/` until
 the operator approves it, and tells you the outcome:
