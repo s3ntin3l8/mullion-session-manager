@@ -42,7 +42,7 @@ describe("upgradeStoredSettings", () => {
   };
 
   it("gives a blob without model keys Claude Code's tiers and the default steps", async () => {
-    expect(await await converted({})).toEqual(DEFAULT_SETTINGS.models);
+    expect(await converted({})).toEqual(DEFAULT_SETTINGS.models);
   });
 
   it("leaves an install on the models it started before, telling no worker anew", async () => {
