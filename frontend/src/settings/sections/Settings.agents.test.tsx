@@ -129,7 +129,9 @@ const show = async (name = "Claude Code") => {
 const line = (id: string) => screen.getByTestId(`agent-host-${id}`);
 
 describe("Settings -> Agents: list and hosts", () => {
-  it("lists every agent and Shell, pi without models and Shell with launch settings only", async () => {
+  it("lists every agent, Shell with launch settings only, and the global launchers last", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await show();
     expect(
       within(list())
@@ -144,6 +146,7 @@ describe("Settings -> Agents: list and hosts", () => {
       "Grok Build",
       "Pi",
       "Shell",
+      "Global launchers",
     ]);
     expect(item("Claude Code")).toHaveTextContent("Up to date");
     expect(line("local")).toHaveTextContent(
@@ -160,6 +163,26 @@ describe("Settings -> Agents: list and hosts", () => {
     pickDropdownOption(screen.getByRole("combobox", { name: "Default shell" }), "bash");
     expect(within(start).getByRole("combobox", { name: "Default shell" })).toBeInTheDocument();
     expect(item("Shell")).toHaveTextContent("bash");
+
+    fireEvent.click(item("Global launchers"));
+    const page = screen.getByRole("region", { name: "Global launchers" });
+    expect(page).toHaveTextContent("Custom commands available in every project.");
+    fireEvent.click(within(page).getByRole("button", { name: "Copy path" }));
+    expect(writeText).toHaveBeenCalledWith("~/.config/crs/actions.json");
+    await within(page).findByRole("button", { name: "Copied" });
+  });
+
+  it("keeps the program path in the host's menu on a phone", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    width = 390;
+    await show();
+    expect(line("local")).not.toHaveTextContent("/usr/bin/claude");
+    expect(line("local")).toHaveTextContent("checked 2m ago");
+    fireEvent.click(within(line("local")).getByRole("button", { name: /^More for/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Copy path.*\/usr\/bin\/claude/ }));
+    expect(writeText).toHaveBeenCalledWith("/usr/bin/claude");
+    await waitFor(() => expect(line("local")).toHaveTextContent("path copied"));
   });
 
   it("saves the launch settings and the defaults", async () => {
@@ -230,9 +253,52 @@ describe("Settings -> Agents: host buttons", () => {
     ];
   });
 
-  it("offers one action per host, and Update all starts each host's own update", async () => {
+  it("puts Sign in first on a host that also needs an update, with Update in its menu", async () => {
+    hosts = [host("both", [cli("claude", { version: "1.0.0", signIn: "signed-out" })])];
+    jobs = { both: job("update", "failed", "npm is not here") };
     await show();
-    expect(item("Claude Code")).toHaveTextContent("Update on 2 hosts");
+    expect(line("both")).toHaveTextContent("Not signed in · Update available (2.0.0)");
+    await waitFor(() => expect(item("Claude Code")).toHaveTextContent("Update failed"));
+    expect(line("both")).toHaveTextContent("Update failed: npm is not here");
+    row("both", /^Sign in Claude Code/);
+    fireEvent.click(row("both", /^More for/));
+    // The job that starts now runs until it is read as ended, with no reload.
+    jobs = { both: job("update", "running") };
+    fireEvent.click(screen.getByRole("menuitem", { name: "Update" }));
+    await waitFor(() => expect(posts).toEqual(["/api/hosts/both/agents/claude/update"]));
+    await waitFor(() => expect(line("both")).toHaveTextContent("Updating…"));
+    expect(row("both", /^Sign in Claude Code/)).toBeEnabled();
+    fireEvent.click(row("both", /^More for/));
+    expect(screen.getByRole("menuitem", { name: "Updating…" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    jobs = {};
+    await waitFor(() => expect(item("Claude Code")).toHaveTextContent("Not signed in"), {
+      timeout: 5_000,
+    });
+  });
+
+  it("keeps a blocked update off in the menu and out of Update all", async () => {
+    const both = cli("claude", { version: "1.0.0", signIn: "signed-out" });
+    hosts = [host("local", [both]), host("box", [both])];
+    jobs = { box: { claude: { job: null, blocked: "Claude Code has 1 open session" } } };
+    await show();
+    await waitFor(() => expect(line("box")).toHaveTextContent("has 1 open session"));
+    expect(row("box", /^Sign in Claude Code/)).toBeEnabled();
+    fireEvent.click(row("box", /^More for/));
+    expect(screen.getByRole("menuitem", { name: /Update.*open session/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
+  });
+
+  it("offers one action per host, and Update all starts each host's own update", async () => {
+    // A host that also needs signing in is still updated.
+    hosts[1] = host("box", [cli("claude", { version: "1.0.0", signIn: "signed-out" })]);
+    await show();
+    expect(item("Claude Code")).toHaveTextContent("Not signed in on 2 hosts");
     row("bare", /^Install Claude Code/);
     row("asleep", /^Check /);
     expect(line("out")).toHaveTextContent("Installed, not signed in");

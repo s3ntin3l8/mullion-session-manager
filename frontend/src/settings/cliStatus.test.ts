@@ -40,6 +40,11 @@ describe("cliStatus", () => {
     ["no published version", host([entry({ version: "1.0.0" })]), "Latest version unknown"],
     ["the published version", host([entry({ version: "2.0.0" })], published), "Up to date"],
     ["a shell", host([entry({ kind: "shell" })]), "Installed"],
+    [
+      "signing in and an update, sign-in first",
+      host([entry({ version: "1.0.0", signIn: "signed-out" })], published),
+      "Not signed in · Update available (2.0.0)",
+    ],
   ])("names %s", (_, h, text) => {
     expect(statusOf(h).text).toBe(text);
   });
@@ -68,7 +73,15 @@ describe("agentState", () => {
   const untrusted = host([entry({ version: "2.0.0", hookTrust: "pending" })], published);
   const asleep = { ...behind, health: "offline" } as Host;
 
-  it.each<[string, string, Host[]]>([
+  const out = host([entry({ version: "1.0.0", signIn: "signed-out" })], published);
+  const current = { ...up, id: "current" };
+  const job = (action: "install" | "update") => ({
+    codex: { job: { action, state: "failed" }, blocked: null },
+  });
+  const jobs = (h: string, action: "install" | "update" = "update") =>
+    ({ [h]: job(action) }) as unknown as Parameters<typeof agentState>[2];
+
+  it.each<[string, string, Host[], Parameters<typeof agentState>[2]?]>([
     ["Up to date", "ok", [up, up]],
     ["Update on 1 host", "warn", [up, behind, absent]],
     ["Update available", "warn", [behind]],
@@ -80,8 +93,16 @@ describe("agentState", () => {
     ["Not checked yet", "dim", []],
     // What an offline host said last is not its state now.
     ["Offline on 1 host", "dim", [up, asleep]],
-  ])("says %s (%s)", (text, tone, hosts) => {
-    expect(agentState(hosts, "codex")).toMatchObject({ text, tone });
+    ["Not signed in", "warn", [out]],
+    ["Not signed in on 1 host", "warn", [out, { ...behind, id: "b" }]],
+    // A failure ranks above both, and above a missing CLI.
+    ["Update failed", "warn", [out], jobs("h")],
+    ["Install failed on 1 host", "warn", [{ ...absent, id: "a" }, out], jobs("a", "install")],
+    // It no longer matters once the host is up to date, or while it is offline.
+    ["Up to date", "ok", [current], jobs("current")],
+    ["Offline", "dim", [asleep], jobs("h")],
+  ])("says %s (%s)", (text, tone, hosts, failed) => {
+    expect(agentState(hosts, "codex", failed)).toMatchObject({ text, tone });
   });
 
   it("gives each host its own line, in order, an offline one with its last answer", () => {
