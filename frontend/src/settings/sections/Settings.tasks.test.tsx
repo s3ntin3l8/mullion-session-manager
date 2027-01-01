@@ -82,23 +82,17 @@ describe("Settings -> Task Master", () => {
     expect(screen.queryByText("Server settings")).toBeNull();
   });
 
-  it("toggles Enable Task Master and PATCHes the effective on/off state, not a boolean", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="tasks" />);
-
-    const row = await screen.findByText("Enable Task Master");
-    const toggle = row.closest(".settings-row")?.querySelector("button") as HTMLElement;
-    await user.click(toggle);
-
-    expect(useDashboardStore.getState().settings.taskMaster.enabled).toBe("on");
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({ taskMaster: { enabled: "on" } }),
-      }),
-    );
+  // Stored as "on" or "off", not as a boolean.
+  it.each([
+    ["Enable Task Master", "enabled"],
+    ["Skip permissions on unattended spawns", "skipPermissions"],
+  ] as const)("'%s' is off until switched on, and off again", async (label, key) => {
+    const toggle = (await rowOf(label)).querySelector("button") as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(toggle);
+    expectPatched({ [key]: "on" });
+    await userEvent.click(toggle);
+    expectPatched({ [key]: "off" });
   });
 
   it("disables Pause auto-claim while Task Master resolves to off, with an explanatory hint", async () => {

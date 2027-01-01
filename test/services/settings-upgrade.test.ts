@@ -214,8 +214,14 @@ describe("the one-time copy of the environment", () => {
     expect(first.hosts.publicUrl).toBe("https://dash.example.com");
     expect(first.taskMaster.trustedLogins).toEqual(["octocat", "Bot"]);
 
-    start();
-    expect(await get()).toEqual(first);
+    // Removed in the UI: the variables are still set, and must not bring it back.
+    const removed = { hosts: { publicUrl: "" }, taskMaster: { trustedLogins: [] } };
+    const res = await app.inject({ method: "PATCH", url: "/api/settings", payload: removed });
+    expect(res.statusCode).toBe(200);
+    const edited = await get();
+    expect(edited).toMatchObject(removed);
+    start(SET);
+    expect(await get()).toEqual(edited);
   });
 
   it("keeps what was set in the UI, and adds the variable's trusted logins", async () => {
