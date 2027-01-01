@@ -2824,6 +2824,16 @@ export const setupStamps = sqliteTable(
   ],
 );
 
+// Issue #4998 — the newest version of each agent CLI the primary has read, and
+// since when it is out: the vendor's date, or for a source without one the time
+// Mullion first saw that version. Stored, so that a restart does not start the
+// 24 hours before an automatic update again.
+export const cliReleases = sqliteTable("cli_releases", {
+  bin: text("bin").primaryKey(),
+  version: text("version").notNull(),
+  releasedAt: integer("released_at", { mode: "timestamp" }).notNull(),
+});
+
 // #4004 — the history block sent under a Hermes idempotency key. Hermes
 // rejects a repeat whose body differs, and this block is part of that body.
 // The in-memory copy (review-history.ts) does not survive a restart or an
