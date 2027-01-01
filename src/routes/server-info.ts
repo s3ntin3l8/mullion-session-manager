@@ -120,8 +120,6 @@ export async function serverInfoRoute(app: FastifyInstance) {
       // the UI can flag a saved value that differs.
       running: {
         browserEnabled: app.browserEnabled,
-        browserMaxInstances: app.bootBrowserMaxInstances,
-        deviceDiscoveryEnabled: app.bootDeviceDiscoveryEnabled,
       },
       features: {
         browser: app.browserEnabled,
@@ -138,7 +136,7 @@ export async function serverInfoRoute(app: FastifyInstance) {
         // panel is off), so the UI never offers iOS where the server refuses it.
         devicePlatforms: app.devicePanelEnabled ? await localDevicePlatforms(app) : [],
         // No Android kind (an iOS-only host, #3436) means no discovery socket either.
-        deviceDiscovery: app.bootDeviceDiscoveryEnabled && localDeviceKinds(app).length > 0,
+        deviceDiscovery: localDeviceKinds(app).length > 0,
       },
     };
   });

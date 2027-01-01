@@ -674,7 +674,7 @@ port — see "Branch previews and `PORT`" above.) Instead, accepting:
 The plain session itself is left completely alone.
 
 This background scan is throttled (a fixed ~10s sweep, independent of
-`sessions.reconcileIntervalSeconds`) and only considers sessions that are
+the reconcile timer) and only considers sessions that are
 NOT dock sessions and whose project has no `devServerUrl` set yet. For the
 life of this Mullion process, each distinct (session, port) pair is only
 ever offered once: dismissing an offer, or a dev server restart that

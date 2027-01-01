@@ -11,7 +11,8 @@ import { TASK_WORKER_STATUSES } from "./task-replay-since.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { isFeaturePaused } from "./task-feature-turn.js";
-import { DEFAULT_SETTINGS, getStoredSettings } from "./settings.js";
+import { RECONCILE_INTERVAL_MS } from "./fixed-timing.js";
+import { getStoredSettings } from "./settings.js";
 
 /** Written with every new `claimedAt`: the new spell has its full budget, and
  * its first check counts from here. */
@@ -28,12 +29,7 @@ export function isBudgetSpent(task: { budgetUsedMs: number }, budgetMinutes: num
 }
 
 /** The most one check can add: two reconcile intervals. */
-function maxCountedGapMs(app: FastifyInstance): number {
-  const seconds = getStoredSettings(app.db).sessions.reconcileIntervalSeconds;
-  // Same floor as the reconcile timer's (plugins/pty.ts).
-  const usable = Number.isFinite(seconds) && seconds >= 1;
-  return 2 * 1000 * (usable ? seconds : DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds);
-}
+const MAX_COUNTED_GAP_MS = 2 * RECONCILE_INTERVAL_MS;
 
 /**
  * Records one successful check of this task's host and returns the time used so
@@ -62,7 +58,7 @@ export function countBudgetTime(app: FastifyInstance, taskId: number, now: Date)
   if (row.checkedAt !== null && elapsed <= 0) return row.used;
   // #4620 — a feature build waiting for a person or a rate limit only moves the
   // stamp, so the wait is not counted once it ends.
-  const used = isFeaturePaused(row) ? row.used : row.used + Math.min(elapsed, maxCountedGapMs(app));
+  const used = isFeaturePaused(row) ? row.used : row.used + Math.min(elapsed, MAX_COUNTED_GAP_MS);
   app.db
     .update(tasks)
     .set({ budgetUsedMs: used, budgetCheckedAt: now })

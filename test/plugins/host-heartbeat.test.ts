@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { buildTestApp } from "../helpers/app.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import { overrideDefaultRequestTimeoutForTests } from "../../src/services/remote-host-client-core.js";
+import { heartbeatTiming } from "../../src/services/fixed-timing.js";
 
 // Exercises the real background timer wiring end-to-end (plugin -> service
 // -> a genuine unreachable-host ping) — test/routes/hosts.test.ts covers
@@ -31,7 +32,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_ROLE = "primary";
-    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.1";
+    heartbeatTiming.intervalSeconds = 0.1;
   });
 
   afterAll(() => {
@@ -39,7 +40,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.MULLION_ROLE;
-    delete process.env.HOST_HEARTBEAT_INTERVAL_SECONDS;
+    heartbeatTiming.intervalSeconds = 0;
   });
 
   // Every test below used to wrap its assertions in try/finally around
@@ -71,7 +72,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
     // A huge interval so the periodic timer alone could never fire within
     // this test's lifetime — isolates the immediate first-sweep behavior
     // from the periodic one entirely.
-    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "3600";
+    heartbeatTiming.intervalSeconds = 3600;
     try {
       const app = await buildTestApp();
       // dbPlugin decorates app.db synchronously during registration, so
@@ -95,7 +96,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
         8000,
       );
     } finally {
-      process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.1";
+      heartbeatTiming.intervalSeconds = 0.1;
     }
   });
 
@@ -126,7 +127,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
     await slowAgent.ready();
     // The ping times out after 2s here and sweeps tick every 0.25s.
     const restoreTimeout = overrideDefaultRequestTimeoutForTests(2000);
-    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.25";
+    heartbeatTiming.intervalSeconds = 0.25;
     try {
       const app = await buildTestApp();
       const created = await seedHostResponse(app, {
@@ -152,7 +153,7 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
       expect(app.hostHeartbeatTracker?.getHealth(id).status).toBe("degraded");
     } finally {
       restoreTimeout();
-      process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.1";
+      heartbeatTiming.intervalSeconds = 0.1;
       await slowAgent.close();
     }
   }, 20000);
@@ -166,17 +167,16 @@ describe("hostHeartbeatPlugin: real sweep wiring (issue #246)", () => {
 // function would not show which timer called it.
 describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #1721)", () => {
   // This block needs its OWN environment: the block above deletes
-  // DATABASE_URL and HOST_HEARTBEAT_INTERVAL_SECONDS in its afterAll, and
-  // test/setup.ts's own file-wide default is "0" (the heartbeat OFF) — so
-  // without this, the sweep would either run at the 30s schema default (and
-  // every waitUntil below would time out) or, worse, with no DATABASE_URL at
+  // DATABASE_URL and turns the heartbeat off again in its afterAll — so without
+  // this, the sweep would not run (every waitUntil below would time out) or,
+  // worse, with no DATABASE_URL at
   // all, the app would fall back to the DEFAULT ./data/app.db and write the
   // test's hosts into the checkout.
   beforeAll(() => {
     fs.rmSync(tmpDb, { force: true });
     process.env.DATABASE_URL = `file:${tmpDb}`;
     process.env.MULLION_ROLE = "primary";
-    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "0.1";
+    heartbeatTiming.intervalSeconds = 0.1;
   });
 
   afterAll(() => {
@@ -184,7 +184,7 @@ describe("hostHeartbeatPlugin: the capacity poll rides the health sweep (issue #
     fs.rmSync(tmpDb, { force: true });
     delete process.env.DATABASE_URL;
     delete process.env.MULLION_ROLE;
-    delete process.env.HOST_HEARTBEAT_INTERVAL_SECONDS;
+    heartbeatTiming.intervalSeconds = 0;
   });
 
   /** A fake agent: answers /health, and /internal/capacity as told. */

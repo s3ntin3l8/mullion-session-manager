@@ -2222,7 +2222,7 @@ required. Each consumer picks it up on its own schedule: the claim/
 approve/reject endpoints re-resolve it per request (immediate), the
 watcher's GitHub ingest + auto-claim on its next poll tick (up to
 `MULLION_TASK_POLL_INTERVAL` seconds), and the task reconciler on its next
-tick of `settings.sessions.reconcileIntervalSeconds` (30s default) — though
+tick (every 30s) — though
 the reconciler's own safety-net work (budget enforcement, progressing
 already-claimed tasks) runs regardless of this toggle either way, see the
 Safety envelope table below.

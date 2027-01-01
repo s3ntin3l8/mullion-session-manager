@@ -405,9 +405,9 @@ describe("DeviceManager", () => {
     expect(argv).toContain("-no-window");
   });
 
-  it("drops -no-window and uses the spawn-time GPU when resolveEmulatorLaunch says so", async () => {
+  it("uses the spawn-time GPU when resolveEmulatorLaunch says so", async () => {
     mockDeviceList = [{ serial: "emulator-5554" }];
-    const resolveEmulatorLaunch = vi.fn(() => ({ headless: false, gpu: "host" }));
+    const resolveEmulatorLaunch = vi.fn(() => ({ gpu: "host" }));
     const manager = new DeviceManager(
       baseOpts({ emulatorGpu: "swiftshader_indirect", resolveEmulatorLaunch }),
     );
@@ -423,7 +423,7 @@ describe("DeviceManager", () => {
 
     const systemdRun = vi.mocked(spawnChildProcess).mock.calls.find((c) => c[0] === "systemd-run");
     const argv = systemdRun?.[1] as string[];
-    expect(argv).not.toContain("-no-window");
+    expect(argv).toContain("-no-window");
     expect(argv).toContain("-no-audio");
     expect(argv[argv.indexOf("-gpu") + 1]).toBe("host");
     expect(resolveEmulatorLaunch).toHaveBeenCalled();

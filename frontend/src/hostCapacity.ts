@@ -27,9 +27,8 @@ import type { Host, HostCapacityReport } from "./api/index.js";
 /**
  * How old a capacity reading may be before it is shown as stale.
  *
- * The heartbeat sweep's interval is configurable server-side
- * (`HOST_HEARTBEAT_INTERVAL_SECONDS`), and the frontend does not know it —
- * so this is a fixed, generous threshold rather than a promise. Two minutes
+ * The heartbeat sweep's interval is the server's, and the frontend does not
+ * know it — so this is a fixed, generous threshold rather than a promise. Two minutes
  * is long enough that a normally-swept host never looks stale, and short
  * enough that a host that went quiet is marked promptly.
  */

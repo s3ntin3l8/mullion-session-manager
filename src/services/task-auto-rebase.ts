@@ -348,7 +348,7 @@ async function stopRebaseWorkerSession(
  * `info === null` is the durable read, run before the live one: a stop_failure
  * this session raised that states a reset still ahead. It does not look at the
  * session's status: once the in-memory error state is cleared
- * (`staleErrorSeconds`), an unattended Codex worker stuck at the limit reads as
+ * (`STALE_ERROR_MS`), an unattended Codex worker stuck at the limit reads as
  * `working` again (its last phase was `generating`), yet the provider refuses
  * every turn until the reset, so there is nothing to wait for. With `info`,
  * the live read: a current `rate_limit` api_error with no stated reset waits

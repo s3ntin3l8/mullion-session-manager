@@ -67,7 +67,7 @@ export interface BrowserManagerOptions {
    * quietly getting no browser. */
   enabled: boolean;
   /** Bounds the browser contexts (targets) held open in the shared Chromium
-   * process — each is real host memory. Fed by BROWSER_MAX_INSTANCES. */
+   * process — each is real host memory. Fed by plugins/browser.ts's MAX_BROWSERS. */
   maxContexts: number;
   /** Where per-project Playwright storage state (cookies/localStorage) is
    * persisted so a project's browser starts already-authenticated across

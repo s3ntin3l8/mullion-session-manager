@@ -207,42 +207,6 @@ export function SessionsSection() {
         <GroupHeading title="Cleanup & history" />
       </div>
       <Row
-        label="Auto-reconcile interval"
-        desc="How often Mullion checks for sessions that have exited."
-      >
-        <NumberField
-          value={s.reconcileIntervalSeconds}
-          {...settingRange("sessions.reconcileIntervalSeconds")}
-          width={46}
-          suffix="seconds"
-          onChange={(v) => updateSettings({ sessions: { reconcileIntervalSeconds: v } })}
-        />
-      </Row>
-      <Row
-        label="Stale error timeout"
-        desc="How long an unresolved error stays on a session before it's cleared."
-      >
-        <NumberField
-          value={s.staleErrorSeconds}
-          {...settingRange("sessions.staleErrorSeconds")}
-          width={46}
-          suffix="seconds"
-          onChange={(v) => updateSettings({ sessions: { staleErrorSeconds: v } })}
-        />
-      </Row>
-      <Row
-        label="Stale busy timeout"
-        desc="How long a busy state (compacting, running subagents, a tool call) stays on a silent session before it's cleared. Keep this longer than the error timeout — this work can legitimately run for a while."
-      >
-        <NumberField
-          value={s.staleBusySeconds}
-          {...settingRange("sessions.staleBusySeconds")}
-          width={46}
-          suffix="seconds"
-          onChange={(v) => updateSettings({ sessions: { staleBusySeconds: v } })}
-        />
-      </Row>
-      <Row
         label="Persist session event history"
         desc="Save session events so the timeline survives a restart. Only events from now on are recorded. Limit events are kept either way, so a task can be parked until the provider reset."
       >

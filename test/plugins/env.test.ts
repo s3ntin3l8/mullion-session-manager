@@ -27,8 +27,6 @@ describe("env plugin", () => {
     delete process.env.RATE_LIMIT_MAX;
     delete process.env.RATE_LIMIT_WINDOW;
     delete process.env.BROWSER_ENABLED;
-    delete process.env.BROWSER_MAX_INSTANCES;
-    delete process.env.BROWSER_FRAMERATE;
     process.env.BROWSER_DATA_DIR = browserDataDir;
     process.env.SESSIONS_DIR = sessionsDir;
   });
@@ -64,8 +62,6 @@ describe("env plugin", () => {
     expect(app.config.MULLION_TASK_LABEL).toBe("mullion-task");
     expect(app.config.MULLION_TASK_POLL_INTERVAL).toBe(60);
     expect(app.config.BROWSER_ENABLED).toBe(false);
-    expect(app.config.BROWSER_MAX_INSTANCES).toBe(4);
-    expect(app.config.BROWSER_FRAMERATE).toBe(10);
     expect(app.config.BROWSER_DATA_DIR).toBe("./data/browsers");
     expect(app.config.MULLION_SOCKET_PATH).toBe("");
     await app.close();
@@ -166,7 +162,6 @@ describe("env plugin", () => {
       "DEVICE_VIDEO_MAX_FPS",
       "DEVICE_VIDEO_BIT_RATE",
       "DEVICE_EMULATOR_GPU",
-      "DEVICE_EMULATOR_HEADLESS",
     ];
     afterEach(() => {
       for (const v of VARS) delete process.env[v];
@@ -178,7 +173,6 @@ describe("env plugin", () => {
       expect(app.config.DEVICE_VIDEO_MAX_FPS).toBe(60);
       expect(app.config.DEVICE_VIDEO_BIT_RATE).toBe(8_000_000);
       expect(app.config.DEVICE_EMULATOR_GPU).toBe("swiftshader_indirect");
-      expect(app.config.DEVICE_EMULATOR_HEADLESS).toBe(true);
       await app.close();
     });
 

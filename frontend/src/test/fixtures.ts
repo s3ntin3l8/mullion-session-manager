@@ -378,7 +378,7 @@ export function makeServerInfo(overrides: Partial<ServerInfo> = {}): ServerInfo 
     taskMasterEnabled: false,
     taskMasterEnv: makeTaskMasterEnv(),
     runtimeEnv: { ...FALLBACK_RUNTIME_ENV },
-    running: { browserEnabled: false, browserMaxInstances: 4, deviceDiscoveryEnabled: true },
+    running: { browserEnabled: false },
     features: { browser: true, devices: true, deviceDiscovery: true },
     ...overrides,
   };

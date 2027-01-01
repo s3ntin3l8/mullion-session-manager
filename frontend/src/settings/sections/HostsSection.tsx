@@ -14,7 +14,7 @@ import { BridgesSection } from "./BridgesSection.js";
 import { HostRow } from "./HostRow.js";
 import { HostPairingDialog, HostPairings } from "./HostPairings.js";
 import { AutomationTokensSection } from "./AutomationTokensSection.js";
-import { HostHeartbeatSetting, HostStaleAfterSetting } from "../RuntimeSettings.js";
+import { HostStaleAfterSetting } from "../RuntimeSettings.js";
 import { HostAddressSettings } from "../HostAddressSettings.js";
 import { Presence } from "../../ui/Presence.js";
 
@@ -308,10 +308,9 @@ export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () =>
       </Presence>
 
       <details className="storage-details">
-        <summary>Advanced: addresses, health checks, automation tokens, SSH bridges</summary>
+        <summary>Advanced: addresses, offline hosts, automation tokens, SSH bridges</summary>
         <div style={{ marginTop: 16 }}>
           <HostAddressSettings />
-          <HostHeartbeatSetting />
           <HostStaleAfterSetting />
         </div>
         <div style={{ marginTop: 28 }}>

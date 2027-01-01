@@ -796,7 +796,7 @@ export const HOOK_HANDLERS: ReadonlyMap<string, HookHandler> = new Map<string, H
       // writeHandshakeAndMessages sends them as separate lines in that
       // array's order — so the "done" handler above always runs and sets
       // lastTurnEndedAt BEFORE this handler runs. Left uncorrected, once
-      // `staleErrorSeconds` (default 30 min — shorter than agy's own
+      // `STALE_ERROR_MS` (default 30 min — shorter than agy's own
       // observed ~55-minute quota reset) TTLs `errorState` back to idle,
       // the session would already read as `finished` from the stale
       // lastTurnEndedAt latch, bypassing the grace window entirely and

@@ -434,7 +434,7 @@ describe("PtyManager", () => {
     // writeHandshakeAndMessages sends them as separate lines, array order).
     // Without stop_failure explicitly clearing it back, the session would
     // read as "finished" (not "in an ongoing error") the moment
-    // staleErrorSeconds later TTLs errorState back to idle — silently
+    // STALE_ERROR_MS later TTLs errorState back to idle — silently
     // defeating the rate-limit grace window's whole reason for existing.
     it("stop_failure clears lastTurnEndedAt even when a same-turn progress:done just latched it (agy's Stop shape)", async () => {
       const session = await spawnSession(manager);

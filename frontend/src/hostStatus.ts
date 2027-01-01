@@ -85,7 +85,7 @@ export function hostOptionLabel(host: Host): string {
 // the preferred source of truth once it has swept a host at least once;
 // the click-driven "Test" button (click) is the fallback for a host the
 // poller hasn't reported on yet (health === "pending" — right after boot,
-// HOST_HEARTBEAT_INTERVAL_SECONDS=0, or a newly paired host whose channel
+// a server with the heartbeat off, or a newly paired host whose channel
 // has not connected yet), always wins outright while a click is in flight, and
 // stays authoritative after completing until a *newer* sweep has landed
 // (host.lastCheckedAt no longer equals the snapshot taken when the click

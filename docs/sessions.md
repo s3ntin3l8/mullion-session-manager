@@ -614,7 +614,7 @@ was closed (absent from an older remote agent):
 
 - `stopped`: its `SubagentStop` arrived.
 - `stale`: no stop arrived within the busy max age
-  (`settings.sessions.staleBusySeconds`).
+  (2 hours).
 - `interrupted`: the parent's turn ended on a `stop_failure` (a rate limit, for
   example), or the session ended. Every open entry is closed and the count is
   reset. A `SubagentStop` that arrives afterwards only adds the final message.
@@ -720,7 +720,7 @@ stays `api_error`. `sessions.wait` and `sessions.children` add `rateLimitResetAt
 `sessions.wait` adds `autoResume` (see [`socket-api.md`](socket-api.md)).
 
 rate_limited is shown while the error latch is live; check `rateLimitResetAt` with
-`list_child_sessions`. When `staleErrorSeconds` (30 min) clears the latch before the
+`list_child_sessions`. When the 30-minute limit clears the latch before the
 reset, the status falls back to `finished` or `idle`.
 
 ## A long tool call reads as working

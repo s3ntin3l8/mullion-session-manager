@@ -174,7 +174,6 @@ class LocalDeviceHost implements DeviceHost {
   }
 
   async discovered(): Promise<DiscoveredDevice[]> {
-    if (!this.app.bootDeviceDiscoveryEnabled) return [];
     return this.app.deviceDiscovery.getDiscovered();
   }
 }

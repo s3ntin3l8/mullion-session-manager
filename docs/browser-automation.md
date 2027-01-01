@@ -21,9 +21,9 @@ The browser pane is fully integrated into the tiled Dockview layout (`BrowserPan
 A browser belongs to an **execution target**: the project plus the **host** and **checkout** (the project directory or a sibling worktree) a session works in. The target comes from the same execution-context resolver the session git routes and previews use (`src/services/browser-target.ts`), so the browser panel (`/ws/browser/:sessionId`), the agent's automation (`POST /api/sessions/:id/browser`, `/find`, and the `use_browser` hook path) and the session's preview all point at the same place.
 
 - **Reuse:** sessions sharing a target share one browser context (cookies, navigation, downloads). There is never a Chromium per coding session or per target.
-- **One Chromium per machine:** the primary runs one Chromium process, and each agent host runs its own; every target on a machine is an isolated `BrowserContext` inside it. The process launches lazily when the first target opens, closes after the last target closes, and relaunches on the next request. `BROWSER_MAX_INSTANCES` (Settings → Browser, "max instances") bounds the number of **contexts** (open targets) per process; exceeding it reports `Browser pool exhausted`.
+- **One Chromium per machine:** the primary runs one Chromium process, and each agent host runs its own; every target on a machine is an isolated `BrowserContext` inside it. The process launches lazily when the first target opens, closes after the last target closes, and relaunches on the next request. At most 4 **contexts** (open targets) exist per process; one more reports `Browser pool exhausted`.
 - **Crash recovery:** if the shared process dies, all of its targets are closed at once and the next request relaunches Chromium with a fresh context for that target. A pooled entry carries a `closed` flag and an `onClosed` hook that fire on a crash and on a deliberate close alike; the browser panel's socket uses it to send `{type:"exited"}` instead of waiting on frames that will not come. An automation call that was mid-flight sees Playwright's own "target closed" error. A single page that crashes (typically out of memory) or closes on its own, with the process still alive, closes only its target: storage state is saved, the pane gets `exited`, and the next request opens a new context and page with the saved cookies. The crashed page is not reloaded. An action that was running during a page crash reports that the page crashed and that the next action starts a new one.
-- **Failed open:** if a step after the context was created fails (`newPage()`, cookie load), the context is closed again before the error is returned, so it neither lingers in the shared process nor counts against `BROWSER_MAX_INSTANCES`.
+- **Failed open:** if a step after the context was created fails (`newPage()`, cookie load), the context is closed again before the error is returned, so it neither lingers in the shared process nor counts against that limit.
 - **Close in flight:** a target being closed (saving storage state, finishing downloads) stays counted against the pool until the close finishes, and a `getOrLaunch` for the same target waits for it, then starts clean — it never wipes the downloads or reads the half-written storage file of the context that is still closing. The shared process is not shut down while any target is still closing.
 - **Isolation:** a different checkout (worktree), endpoint or host gets its own context, with its own cookies, navigation history, downloads and persisted storage state, even when the path or the dev-server port is the same on both.
 - **Endpoint in the key:** the pool key is project + checkout + preview endpoint (the host is the pool itself). Two previews served from one checkout get separate contexts.
@@ -452,17 +452,9 @@ GET /ws/browser/:sessionId
 
 ## 5. Configuration and stream settings
 
-`BROWSER_ENABLED` (default off) gates the whole feature. Settings → Browser
-adds two UI-configurable runtime knobs, each falling back to a server-side
-env default:
-
-- **Browser pool size** (`BROWSER_MAX_INSTANCES`, clamped 1–32) — most
-  browsers running at once, one per project. Marked restart-required: takes
-  effect after the server next restarts.
-- **Stream frame rate** (`BROWSER_FRAMERATE`) — frames per second for the
-  live display above. No restart needed, but only applies to a newly opened
-  pane for a project on this (the primary's own) machine, not one already
-  streaming and not a remote-hosted project's pane.
+`BROWSER_ENABLED` (default off) gates the whole feature, and Settings → Browser
+can override it (a change needs a restart). The pool size (4 open targets per
+process) and the stream frame rate (10 frames per second) are fixed.
 
 See [`configuration.md`](configuration.md) for the full env var reference.
 
