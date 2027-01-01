@@ -10,10 +10,11 @@ import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker
 import { isHostHeld, resetHostHoldsForTests } from "../../src/services/host-holds.js";
 import { hostUpdateTimings } from "../../src/services/host-update-run.js";
 import { getRemoteHostClient } from "../../src/services/remote-host-client.js";
-import type { HostUpdateRun } from "../../src/shared/api-types/hosts.js";
+import type { HostUpdateRun, HostUpdateStatus } from "../../src/shared/api-types/hosts.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
 type App = Awaited<ReturnType<typeof buildApp>>;
+type Host = { id: string; update?: HostUpdateStatus };
 
 // Issue #4351 — the safe update, against a stub agent over its channel.
 describe("POST /api/hosts/:id/update/apply (safe update)", () => {
@@ -159,8 +160,12 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
     app.inject({ method: "POST", url: `/api/hosts/${hostId}/update/apply${query}` });
 
   async function runOf(app: App, hostId: string): Promise<HostUpdateRun | undefined> {
-    const res = await app.inject({ method: "GET", url: `/api/hosts/${hostId}/update` });
-    return res.json().run;
+    return (await updateOf(app, hostId))?.run;
+  }
+
+  async function updateOf(app: App, hostId: string): Promise<HostUpdateStatus | undefined> {
+    const res = await app.inject({ method: "GET", url: "/api/hosts" });
+    return res.json<Host[]>().find((host) => host.id === hostId)?.update;
   }
 
   async function finished(app: App, hostId: string): Promise<HostUpdateRun> {
@@ -220,8 +225,7 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
 
       await vi.waitFor(
         async () => {
-          const res = await app.inject({ method: "GET", url: `/api/hosts/${hostId}/update` });
-          expect(res.json()).toMatchObject({
+          expect(await updateOf(app, hostId)).toMatchObject({
             run: { phase: "updating" },
             status: { phase: "installing", elapsedSeconds: 200 },
           });
@@ -234,8 +238,7 @@ describe("POST /api/hosts/:id/update/apply (safe update)", () => {
       agentState.version = appVersion;
       await vi.waitFor(
         async () => {
-          const res = await app.inject({ method: "GET", url: `/api/hosts/${hostId}/update` });
-          expect(res.json()).toMatchObject({
+          expect(await updateOf(app, hostId)).toMatchObject({
             run: { phase: "checking" },
             status: { phase: "idle" },
           });

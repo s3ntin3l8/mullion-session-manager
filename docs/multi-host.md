@@ -2375,8 +2375,10 @@ build with no matching tag, or a release whose `build-tarball` CI job hasn't
 finished), the row shows no Update button, only why, so nothing is attempted.
 
 A behind agent that cannot be updated shows a short reason in its row; opening
-it (tap, click or keyboard) shows the full text. `GET /api/hosts/:id/update`
-reports it as `unavailableCode` and `unavailableReason`:
+it (tap, click or keyboard) shows the full text. `GET /api/hosts` reports each
+agent host's update state as `update`, from what the primary already knows (an
+offline host keeps its last known version), with the reason as `unavailableCode`
+and `unavailableReason`:
 
 | `unavailableCode`     | The row shows                  | Meaning                                                     |
 | --------------------- | ------------------------------ | ----------------------------------------------------------- |
@@ -2387,7 +2389,7 @@ reports it as `unavailableCode` and `unavailableReason`:
 
 The time is in the viewer's local time zone. A rate limit with no known end
 reads "GitHub limit, retrying soon". The row changes to the Update button by
-itself once a later poll returns `updatable: true`.
+itself once the host list reports `updatable: true`.
 
 When an update to the version on offer fails, a line under the host's row reads
 "Update failed: <reason>" (or "unknown error" when the agent gave none) and the
@@ -2455,11 +2457,13 @@ the 6-hour dispatch give-up. The task and session reconcilers leave its tasks
 and sessions alone until the release, and a session started by hand on it is
 refused. The hold never changes or clears the `drained` setting.
 
-`GET /api/hosts/:id/update` carries the run as `run`: its `phase` (`waiting`,
+The host's `update` carries the run as `run`: its `phase` (`waiting`,
 `updating`, `checking`, `done`, `failed`), the steps it waits for, and the
 sessions that are `lost` (alive before, dead afterwards) or `unchecked`
 (liveness still unknown after 2 minutes; never counted as lost). The Settings
-row shows the same, until dismissed (`DELETE /api/hosts/:id/update/run`).
+row shows the same, until dismissed (`DELETE /api/hosts/:id/update/run`). While
+an update runs and the page is visible, the row reads the host list every 2
+seconds.
 
 If the 2 minutes pass, nothing is updated, and the row lists what is still
 running and offers "Update anyway". `?force=true` skips the wait but still

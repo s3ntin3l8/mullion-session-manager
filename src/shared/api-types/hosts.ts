@@ -192,6 +192,27 @@ export interface UpdateStatus {
   elapsedSeconds?: number;
 }
 
+/** An agent host's Mullion update state, as `GET /api/hosts` reports it (#4990). */
+export interface HostUpdateStatus {
+  /** The last version the agent reported; empty when none was read. */
+  hostVersion: string;
+  primaryVersion: string;
+  upToDate: boolean;
+  // False whenever upToDate, OR the primary's own release has no
+  // downloadable asset yet (see unavailableReason) — never true just
+  // because a version differs.
+  updatable: boolean;
+  unavailableReason: string | null;
+  // Why the update is unavailable, as a code the host row words itself.
+  // Optional: an older backend sends neither field.
+  unavailableCode?: "agent-too-old" | "no-asset" | "github-rate-limited" | "lookup-failed" | null;
+  // When a GitHub rate limit ends (epoch ms); set only for "github-rate-limited".
+  unavailableRetryAt?: number | null;
+  status: UpdateStatus;
+  // Issue #4351 — the safe update under way, or the last one not dismissed.
+  run?: HostUpdateRun;
+}
+
 /** Issue #4351 — a safe update of one agent host, from the hold to its release. */
 export type HostUpdateRunPhase = "waiting" | "updating" | "checking" | "done" | "failed";
 

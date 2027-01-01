@@ -239,9 +239,8 @@ interface ReleaseByTagCacheEntry {
 
 const releaseByTagCache = new Map<string, ReleaseByTagCacheEntry>();
 
-// Independent review — resolveReleaseByTag is polled every
-// LIVE_REFRESH_INTERVAL_MS (4s) per behind-version host from
-// routes/hosts.ts's GET /api/hosts/:id/update, but only the 404 ("no
+// Independent review — resolveReleaseByTag is read on every GET /api/hosts
+// with a behind-version host (host-update-run.ts), but only the 404 ("no
 // release for this tag") and success paths were cached; a network failure
 // or a non-404 GitHub error (e.g. a 429/5xx during an outage) re-threw on
 // every single call with nothing cached. With even one behind-version host
