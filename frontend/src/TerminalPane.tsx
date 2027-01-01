@@ -1957,8 +1957,15 @@ export function TerminalPane(props: {
         state={hostMic.state}
         // Left of the dictation mic and attach buttons, where those are.
         right={isCoarsePointer ? 8 : showVoiceMic ? 68 : 38}
-        onStart={hostMic.start}
-        onStop={hostMic.stop}
+        // Both buttons go away on a click, and the CLI's key must still work.
+        onStart={() => {
+          termRef.current?.focus();
+          void hostMic.start();
+        }}
+        onStop={() => {
+          termRef.current?.focus();
+          hostMic.stop();
+        }}
       />
       {
         // Scrollback find bar (U1) — opened via Ctrl+Shift+F, see

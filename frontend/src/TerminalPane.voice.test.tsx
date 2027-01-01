@@ -374,6 +374,7 @@ describe("TerminalPane lending the microphone to the CLI", () => {
       fireEvent.click(screen.getByRole("button", { name: "Use microphone" }));
     });
 
+    expect(getLatestTermInstance().focus).toHaveBeenCalled();
     expect(indicator()).toBeInTheDocument();
     expect(screen.queryByText(/wants to record/)).not.toBeInTheDocument();
   });

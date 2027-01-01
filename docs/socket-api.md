@@ -985,7 +985,7 @@ starts (`src/hooks/mic-bin/`, setting `terminal.voice.hostMicrophone`).
   Full scope gets `403`, except on a host with auth disabled, where every
   connection is full scope and `sessionId` is required.
 - With no terminal pane open on the session, the reply is `409`. Otherwise the
-  pane typed in last is told a microphone is `wanted`, and only its audio is
+  pane that sent input last is told a microphone is `wanted`, and only its audio is
   taken.
 - There is no stop op: close the connection. The pane is then told `idle`.
 - A reader with more than two seconds unsent loses the new audio. Nothing is

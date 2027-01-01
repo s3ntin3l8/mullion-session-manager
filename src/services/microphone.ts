@@ -14,7 +14,7 @@ const MAX_UNSENT_BYTES = Math.ceil((2 * 16_000 * 2 * 4) / 3);
 const ANSWER_MS = 10_000;
 
 interface SessionMicrophone {
-  /** The one typed in last is the last one. */
+  /** The one that sent terminal input last is the last one. */
   panes: Set<SocketLike>;
   /** The pane asked for its microphone; null while nothing records. */
   sender: SocketLike | null;
