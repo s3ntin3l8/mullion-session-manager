@@ -170,7 +170,7 @@ export function agentState(
 const isOpen = (job: CliJob | null | undefined) =>
   job?.state === "queued" || job?.state === "running";
 
-const reachable = (host: Host) =>
+export const reachable = (host: Host) =>
   host.health !== "offline" && !host.approvalPending && !host.machineIdentityRevoked;
 
 export interface HostMainAction {

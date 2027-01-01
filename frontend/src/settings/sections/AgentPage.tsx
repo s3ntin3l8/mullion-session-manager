@@ -16,7 +16,7 @@ import { ErrorText } from "../../ui/ErrorText.js";
 import { KebabMenu } from "../../ui/KebabMenu.js";
 import type { KebabMenuItem } from "../../ui/KebabMenu.js";
 import { Eyebrow, Row, SecondaryButton, Toggle } from "../../ui/primitives.js";
-import { hostLabel, mainAction, updateOffer } from "../cliStatus.js";
+import { hostLabel, mainAction, reachable, updateOffer } from "../cliStatus.js";
 import type { HostLine } from "../cliStatus.js";
 import { ModelSelect } from "../ModelPicker.js";
 import { useCopy } from "../useCopy.js";
@@ -150,8 +150,6 @@ function AgentHostRow({
   const changes = action.kind === "install" || action.kind === "update";
   const blocked = (changes && !action.busy) || (offer && !offer.busy) ? jobStatus?.blocked : null;
   const { copied, copy } = useCopy();
-  const reachable =
-    host.health !== "offline" && !host.approvalPending && !host.machineIdentityRevoked;
   const checkOff = check?.busy || host.approvalPending;
   const menu: KebabMenuItem[] = [
     ...(offer && action.kind === "sign-in"
@@ -176,7 +174,7 @@ function AgentHostRow({
     ...(action.kind === "check"
       ? []
       : [{ key: "check", label: "Check again", onClick: onCheck, disabled: checkOff }]),
-    ...(action.kind !== "sign-in" && reachable && entry?.available
+    ...(action.kind !== "sign-in" && reachable(host) && entry?.available
       ? [
           {
             key: "sign-in",
