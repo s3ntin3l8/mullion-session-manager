@@ -41,7 +41,6 @@ import {
   stubFakeWebSocket,
   getLatestTermInstance,
   setupTerminalPaneTestLifecycle,
-  enableReconnect,
   closeSocket,
 } from "./test/terminal-pane-harness.js";
 
@@ -234,7 +233,7 @@ describe("TerminalPane voice dictation", () => {
   });
 });
 
-describe("TerminalPane sharing the microphone with the CLI", () => {
+describe("TerminalPane lending the microphone to the CLI", () => {
   const trackStop = vi.fn();
   const contextClose = vi.fn(() => Promise.resolve());
   let trackEnded: () => void;
@@ -279,7 +278,7 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
     setting?: boolean;
   }
 
-  function renderShareable({
+  function renderRecordable({
     command = "claude",
     platform = "linux",
     setting = true,
@@ -296,18 +295,21 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
     return view;
   }
 
-  const shareButton = () => screen.queryByRole("button", { name: /microphone|sending audio/i });
-
-  async function share() {
-    await act(async () => {
-      fireEvent.click(shareButton()!);
-    });
-  }
+  const indicator = () => screen.queryByRole("button", { name: /^The CLI is recording/ });
 
   function serverSays(message: Record<string, unknown>) {
     act(() => {
       for (const handler of fakeSocket._messageHandlers) handler({ data: JSON.stringify(message) });
     });
+  }
+
+  /** The CLI starts recording while the user types in this pane, or does not. */
+  async function record(focused = true) {
+    vi.spyOn(document, "hasFocus").mockReturnValue(focused);
+    const terminal = getLatestTermInstance().open.mock.calls[0]![0] as HTMLElement;
+    terminal.tabIndex = -1;
+    act(() => terminal.focus());
+    await act(async () => serverSays({ type: "microphone", state: "wanted" }));
   }
 
   const audio = () => port.onmessage?.({ data: new Int16Array([1, -1]).buffer });
@@ -317,33 +319,31 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
       .filter((data) => typeof data === "string" && data.includes('"microphone-'))
       .map((data) => JSON.parse(data as string) as Record<string, unknown>);
 
-  it("sends audio only while the server says recording", async () => {
-    renderShareable();
-    await share();
+  it("opens the microphone when the CLI records, and releases it when that ends", async () => {
+    renderRecordable();
+    await record();
+    expect(indicator()).toBeInTheDocument();
     audio();
-    expect(sent()).toEqual([{ type: "microphone-share", on: true }]);
-
-    serverSays({ type: "microphone", state: "recording" });
-    expect(screen.getByRole("button", { name: /^Sending audio/ })).toBeInTheDocument();
-    audio();
-    expect(sent().at(-1)).toEqual({ type: "microphone-audio", b64: "AQD//w==" });
+    expect(sent()).toEqual([{ type: "microphone-audio", b64: "AQD//w==" }]);
 
     serverSays({ type: "microphone", state: "idle" });
     audio();
-    expect(sent()).toHaveLength(2);
-    expect(trackStop).not.toHaveBeenCalled();
+    expect(sent()).toHaveLength(1);
+    expect(trackStop).toHaveBeenCalled();
+    expect(contextClose).toHaveBeenCalled();
+    expect(indicator()).not.toBeInTheDocument();
   });
 
-  it.each<[string, (view: ReturnType<typeof renderShareable>) => void]>([
-    ["a click", () => fireEvent.click(shareButton()!)],
+  it.each<[string, (view: ReturnType<typeof renderRecordable>) => void]>([
+    ["a click", () => fireEvent.click(indicator()!)],
     ["the pane closing", (view) => view.unmount()],
     ["the session ending", () => serverSays({ type: "exited" })],
     ["the track ending", () => act(() => trackEnded())],
     ["the setting turned off", () => setVoice({ hostMicrophone: false })],
+    ["a socket close", () => closeSocket()],
   ])("releases the microphone on %s", async (_, end) => {
-    const view = renderShareable();
-    await share();
-    serverSays({ type: "microphone", state: "recording" });
+    const view = renderRecordable();
+    await record();
 
     end(view);
     audio();
@@ -353,58 +353,37 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
     expect(sent().filter((m) => m.type === "microphone-audio")).toEqual([]);
   });
 
-  it("releases it on a socket close and does not share again after the reconnect", async () => {
-    renderShareable();
-    enableReconnect();
-    await share();
-    serverSays({ type: "microphone", state: "recording" });
-    vi.useFakeTimers();
-    closeSocket();
-    audio();
-    expect(trackStop).toHaveBeenCalled();
-    expect(contextClose).toHaveBeenCalled();
-    expect(sent().at(-1)).toEqual({ type: "microphone-share", on: false });
-    stubFakeWebSocket(true); // the new socket, with its own send mock
-    act(() => vi.advanceTimersByTime(600));
-    act(() => fakeSocket._openHandlers.forEach((h) => h()));
-    vi.useRealTimers();
-    expect(sent()).toEqual([]);
-    expect(shareButton()).toHaveAccessibleName("Share microphone with the CLI");
-  });
-
-  it("releases a microphone granted after the pane closed", async () => {
+  it("releases a microphone granted after the recording ended", async () => {
     let grant!: (value: unknown) => void;
     getUserMedia.mockReturnValue(new Promise((resolve) => (grant = resolve)));
-    const view = renderShareable();
-    await share();
-
-    view.unmount();
+    renderRecordable();
+    await record();
+    serverSays({ type: "microphone", state: "idle" });
     await act(async () => grant(stream));
 
     expect(trackStop).toHaveBeenCalled();
-    expect(sent()).toEqual([]);
+    expect(indicator()).not.toBeInTheDocument();
   });
 
-  it("asks for the microphone only on a click of the 'wanted' message's action", async () => {
-    renderShareable();
-    serverSays({ type: "microphone", state: "wanted" });
-    expect(screen.getByText(/start its dictation again/)).toBeInTheDocument();
+  it("asks for a click first while the user is not in this pane", async () => {
+    renderRecordable();
+    await record(false);
     expect(getUserMedia).not.toHaveBeenCalled();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Share microphone" }));
+      fireEvent.click(screen.getByRole("button", { name: "Use microphone" }));
     });
 
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/start its dictation again/)).not.toBeInTheDocument();
+    expect(indicator()).toBeInTheDocument();
+    expect(screen.queryByText(/wants to record/)).not.toBeInTheDocument();
   });
 
-  it("shows the existing message for a denied permission", async () => {
+  it("shows the existing message for a denied permission, and ends the recording", async () => {
     getUserMedia.mockRejectedValue(new DOMException("no", "NotAllowedError"));
-    renderShareable();
-    await share();
+    renderRecordable();
+    await record();
     expect(screen.getByRole("alert")).toHaveTextContent(voiceErrorMessage("permission-denied"));
-    expect(sent()).toEqual([]);
+    expect(sent()).toEqual([{ type: "microphone-stop" }]);
   });
 
   it.each<[string, Conditions, boolean]>([
@@ -412,9 +391,11 @@ describe("TerminalPane sharing the microphone with the CLI", () => {
     ["another CLI", { command: "codex" }, true],
     ["a host that is not Linux", { platform: "darwin" }, true],
     ["an insecure origin", {}, false],
-  ])("has no share button with %s", (_, conditions, secure) => {
+  ])("declines with %s", async (_, conditions, secure) => {
     vi.stubGlobal("isSecureContext", secure);
-    renderShareable(conditions);
-    expect(shareButton()).not.toBeInTheDocument();
+    renderRecordable(conditions);
+    await record();
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(sent()).toEqual([{ type: "microphone-stop" }]);
   });
 });

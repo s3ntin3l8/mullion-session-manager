@@ -26,7 +26,7 @@ try {
       process.stdout.once("drain", () => client.socket.resume());
     }
   });
-  stream.on("close", () => fail("the browser stopped sharing its microphone"));
+  stream.on("close", () => fail("the browser sent no microphone, or stopped"));
   await stream.opened;
 } catch (err) {
   fail(err.message);

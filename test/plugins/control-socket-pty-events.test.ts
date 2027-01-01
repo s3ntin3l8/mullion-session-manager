@@ -281,9 +281,7 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
       "%s 400s opening a second stream on the same id",
       async (op) => {
         const { app, sessionId, socket } = await caller();
-        const pane = fakePane();
-        joinMicrophonePane(app, sessionId, pane);
-        pane.say({ type: "microphone-share", on: true });
+        joinMicrophonePane(app, sessionId, fakePane());
         const frames = collectFrames(socket);
         for (const id of [5, 5]) socket.write(`${JSON.stringify({ id, op })}\n`);
 
@@ -316,31 +314,18 @@ describe("PTY I/O and notification events ops (Phase 4, #186, #188)", () => {
   });
 
   describe("sessions.microphone (issue #1117)", () => {
-    const NOBODY = "no browser is sharing a microphone with this session";
-
-    it("409s when nobody shares, and asks every open pane for a microphone", async () => {
-      const { app, sessionId, socket } = await caller();
-      const panes = [fakePane(), fakePane()];
-      for (const pane of panes) joinMicrophonePane(app, sessionId, pane);
-
-      expect(await ask(socket, "sessions.microphone")).toMatchObject({
-        status: 409,
-        error: NOBODY,
-      });
-      for (const pane of panes) expect(pane.states).toEqual(["wanted"]);
-      socket.destroy();
-    });
-
     it("never gives one session's token another session's microphone", async () => {
       const { app, socket, otherSessionId } = await pair();
       const pane = fakePane();
       joinMicrophonePane(app, otherSessionId, pane);
-      pane.say({ type: "microphone-share", on: true });
 
       expect(await ask(socket, "sessions.microphone", { sessionId: otherSessionId })).toMatchObject(
         { status: 403 },
       );
-      expect(await ask(socket, "sessions.microphone")).toMatchObject({ error: NOBODY });
+      expect(await ask(socket, "sessions.microphone")).toMatchObject({
+        status: 409,
+        error: "this session is not open in any browser, so there is no microphone",
+      });
       expect(pane.states).toEqual([]);
       socket.destroy();
     });

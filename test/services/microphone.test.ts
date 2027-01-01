@@ -1,7 +1,7 @@
 // Issue #1117 — who gets whose audio (services/microphone.ts), and the real
 // recorder, run as a session's CLI runs it, fed over /ws/terminal. The
 // `sessions.microphone` op's refusals are tested with the control socket.
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
@@ -14,7 +14,7 @@ import {
   useControlSocketApp,
   waitUntil,
 } from "../helpers/control-socket.js";
-import { joinMicrophonePane, microphoneOrAsk } from "../../src/services/microphone.js";
+import { joinMicrophonePane, microphoneOf } from "../../src/services/microphone.js";
 import type { SocketChannel } from "../../src/services/socket-channel.js";
 import { fakePane } from "../helpers/microphone.js";
 
@@ -39,51 +39,58 @@ function fakeRecorder() {
 
 const audioFrame = { type: "microphone-audio", b64: "AAAA" };
 
-/** A sharing pane with a recorder reading from it. */
+afterEach(() => void vi.useRealTimers());
+
+/** Two panes of one session, the first typed in last, and a recording. */
 function recording() {
   const app = { pty: {} } as unknown as FastifyInstance;
-  const first = fakePane();
-  joinMicrophonePane(app, 1, first);
-  first.say({ type: "microphone-share", on: true });
-  const recorder = fakeRecorder();
-  microphoneOrAsk(app, 1)!.record(recorder as unknown as SocketChannel);
-  return { app, first, recorder };
+  const [typedIn, other] = [fakePane(), fakePane()];
+  for (const pane of [typedIn, other]) joinMicrophonePane(app, 1, pane);
+  typedIn.emit("message", Buffer.from(" "), true);
+  const record = () => {
+    const recorder = fakeRecorder();
+    microphoneOf(app, 1)!.record(recorder as unknown as SocketChannel);
+    return recorder;
+  };
+  return { typedIn, other, record, recorder: record() };
 }
 
-describe("microphone sharing", () => {
-  it("hands over to a second sender, whose audio alone is then heard", () => {
-    const { app, first, recorder } = recording();
-    const second = fakePane();
-    joinMicrophonePane(app, 1, second);
-    second.say(audioFrame);
+describe("the microphone of a session's browser", () => {
+  it("asks the pane typed in last, and takes only its audio and its stop", () => {
+    const { typedIn, other, record, recorder } = recording();
+    expect([typedIn.states, other.states]).toEqual([["wanted"], []]);
+    other.say(audioFrame);
+    other.say({ type: "microphone-stop" });
     expect(recorder.send).not.toHaveBeenCalled();
+    typedIn.say(audioFrame);
+    expect(recorder.send).toHaveBeenCalledWith(Buffer.from([0, 0, 0]));
 
-    second.say({ type: "microphone-share", on: true });
-    first.say(audioFrame);
-    first.say({ type: "microphone-share", on: false });
-    second.say(audioFrame);
-    expect(recorder.send).toHaveBeenCalledTimes(1);
-    expect(first.states).toEqual(["recording", "idle"]);
-    expect(second.states).toEqual(["recording"]);
+    typedIn.say({ type: "microphone-stop" });
+    expect(recorder.close).toHaveBeenCalledTimes(1);
+    // The next recording asks again.
+    record();
+    expect(typedIn.states).toEqual(["wanted", "idle", "wanted"]);
   });
 
   it("drops audio for a reader with more than two seconds unsent", () => {
-    const { first, recorder } = recording();
+    const { typedIn, recorder } = recording();
     recorder.bufferedAmount = 90_000;
-    first.say(audioFrame);
+    typedIn.say(audioFrame);
     expect(recorder.send).not.toHaveBeenCalled();
     recorder.bufferedAmount = 80_000;
-    first.say(audioFrame);
-    expect(recorder.send).toHaveBeenCalledWith(Buffer.from([0, 0, 0]));
+    typedIn.say(audioFrame);
+    expect(recorder.send).toHaveBeenCalledTimes(1);
   });
 
-  it("ends the recording when sharing stops, and records nothing after", () => {
-    const { app, first, recorder } = recording();
-    first.say({ type: "microphone-share", on: false });
-    expect(recorder.close).toHaveBeenCalled();
-    expect(first.states).toEqual(["recording", "idle"]);
-    expect(microphoneOrAsk(app, 1)).toBeNull();
-    expect(first.states.at(-1)).toBe("wanted");
+  it.each([
+    ["ends a recording that gets no audio for ten seconds", false],
+    ["keeps one that got some", true],
+  ])("%s", (_, answered) => {
+    vi.useFakeTimers();
+    const { typedIn, recorder } = recording();
+    if (answered) typedIn.say(audioFrame);
+    vi.advanceTimersByTime(10_000);
+    expect(recorder.close).toHaveBeenCalledTimes(answered ? 0 : 1);
   });
 });
 
@@ -108,12 +115,6 @@ describe("the recorder, end to end", () => {
     });
     await new Promise((resolve) => ws.once("open", resolve));
     const say = (message: object) => ws.send(JSON.stringify(message));
-    /** Resolves once the server has read the share. */
-    const share = async () => {
-      say({ type: "microphone-share", on: true });
-      say({ type: "resize", cols: 100, rows: 30 });
-      await waitUntil(() => pty.resizeSpy.mock.calls.length > 0);
-    };
 
     function record() {
       // Windows has no `exec` that replaces the shell, so a signal would stop
@@ -139,15 +140,13 @@ describe("the recorder, end to end", () => {
       return { child, exited, output: () => Buffer.concat(output), errors: () => errors };
     }
 
-    return { ws, pty, states, say, share, record };
+    return { ws, pty, states, say, record };
   }
 
-  it("delivers a shared microphone's bytes to the recorder, and survives its kill", async () => {
+  it("delivers the microphone's bytes to the recorder, and survives its kill", async () => {
     const pane = await openPane();
-    await pane.share();
-
     const recorder = pane.record();
-    await waitUntil(() => pane.states.includes("recording"), 15_000);
+    await waitUntil(() => pane.states.includes("wanted"), 15_000);
     const audio = Buffer.from(Array.from({ length: 3200 }, (_, i) => i % 256));
     pane.say({ type: "microphone-audio", b64: audio.toString("base64") });
     await waitUntil(() => recorder.output().length >= audio.length, 15_000);
@@ -157,23 +156,20 @@ describe("the recorder, end to end", () => {
     recorder.child.kill("SIGINT");
     await recorder.exited;
     await waitUntil(() => pane.states.includes("idle"), 15_000);
-    expect(pane.states).toEqual(["recording", "idle"]);
+    expect(pane.states).toEqual(["wanted", "idle"]);
     pane.ws.close();
   }, 60_000);
 
-  it("fails a recorder when nobody shares, and ends it when sharing stops", async () => {
+  it("ends the recorder when the browser goes away, and refuses one without a browser", async () => {
     const pane = await openPane();
+    const recorder = pane.record();
+    await waitUntil(() => pane.states.includes("wanted"), 15_000);
+    pane.ws.close();
+    expect(await recorder.exited).toBe(1);
+    expect(recorder.errors()).toContain("sent no microphone, or stopped");
 
     const refused = pane.record();
     expect(await refused.exited).toBe(1);
-    expect(refused.errors()).toContain("no browser is sharing a microphone");
-    await waitUntil(() => pane.states.includes("wanted"), 15_000);
-
-    await pane.share();
-    const recorder = pane.record();
-    await waitUntil(() => pane.states.includes("recording"), 15_000);
-    pane.ws.close();
-    expect(await recorder.exited).toBe(1);
-    expect(recorder.errors()).toContain("stopped sharing");
+    expect(refused.errors()).toContain("not open in any browser");
   }, 60_000);
 });

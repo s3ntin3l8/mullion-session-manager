@@ -971,32 +971,31 @@ would get from one WebSocket per session.
 
 ## Microphone stream (`sessions.microphone`)
 
-The audio a browser shares with a session, for the recorder that session's CLI
+The microphone of a browser showing a session, for the recorder that session's CLI
 starts (`src/hooks/mic-bin/`, setting `terminal.voice.hostMicrophone`).
 
 ```jsonc
 { "id": 3, "op": "sessions.microphone" }
 { "id": 3, "ok": true, "status": 200 }
 { "id": 3, "type": "data", "b64": "AAD/fw…" }  // server→client, 16 kHz, 16 bit, mono
-{ "id": 3, "type": "closed" }                   // the browser stopped sharing
+{ "id": 3, "type": "closed" }                   // the browser stopped, or sent nothing for 10 s
 ```
 
 - Own session only: a session-scoped connection may omit `body.sessionId`.
   Full scope gets `403`, except on a host with auth disabled, where every
   connection is full scope and `sessionId` is required.
-- With no browser sharing, the reply is `409` and every open terminal pane of
-  the session is told a microphone is `wanted`.
-- There is no stop op: close the connection. While a stream is open the sharing
-  pane is told `recording`, then `idle`.
+- With no terminal pane open on the session, the reply is `409`. Otherwise the
+  pane typed in last is told a microphone is `wanted`, and only its audio is
+  taken.
+- There is no stop op: close the connection. The pane is then told `idle`.
 - A reader with more than two seconds unsent loses the new audio. Nothing is
   stored or logged.
 
 The browser side is JSON text frames on the session's `/ws/terminal` socket
 (`src/shared/ws-protocol.ts`), handled on the primary and never forwarded to an
-agent host: `{"type":"microphone-share","on":true}` and
-`{"type":"microphone-audio","b64":"…"}` from the browser (one sharing pane per
-session, the latest wins), `{"type":"microphone","state":"idle"|"recording"|"wanted"}`
-back.
+agent host: `{"type":"microphone-audio","b64":"…"}` and
+`{"type":"microphone-stop"}` from the browser,
+`{"type":"microphone","state":"idle"|"wanted"}` back.
 
 ## Notification events stream (`events.subscribe`/`seen`/`unsubscribe`)
 

@@ -5,7 +5,7 @@
 import { resolveAndAttach } from "../routes/terminal.js";
 import { SPAWN_REQUEST_ID_MAX, spawnRequestLedger } from "../services/spawn-request-ledger.js";
 import { isAuthEnabled } from "../services/auth.js";
-import { microphoneOrAsk } from "../services/microphone.js";
+import { microphoneOf } from "../services/microphone.js";
 import { parseChildrenQuery } from "../services/session-children-view.js";
 import { and, eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
@@ -879,9 +879,9 @@ export const sessionOps: Record<string, OpSpec> = {
       }
       const channel = newStreamChannel(conn, id, reply);
       if (!channel) return;
-      const microphone = microphoneOrAsk(app, Number(target.id));
+      const microphone = microphoneOf(app, Number(target.id));
       if (!microphone) {
-        reply(bad(409, "no browser is sharing a microphone with this session"));
+        reply(bad(409, "this session is not open in any browser, so there is no microphone"));
         return;
       }
       trackStreamChannel(conn, id, channel);

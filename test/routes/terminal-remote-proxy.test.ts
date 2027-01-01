@@ -95,7 +95,7 @@ describe("proxyToRemoteAttach (issue #26, Hermes review PR #34)", () => {
     const say = (message: object) =>
       browserSocket.emit("message", Buffer.from(JSON.stringify(message)), false);
 
-    say({ type: "microphone-share", on: true });
+    say({ type: "microphone-stop" });
     upstream.open();
     say({ type: "microphone-audio", b64: "AAAA" });
     say({ type: "resize", cols: 90, rows: 30 });

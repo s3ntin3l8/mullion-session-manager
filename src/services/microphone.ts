@@ -1,7 +1,8 @@
 // Issue #1117 — carries a browser's microphone to the recorder a session's own
-// CLI starts (src/hooks/mic-bin/). One browser pane per session may share; its
-// audio goes to that session's open `sessions.microphone` streams and nowhere
-// else. Nothing here stores, logs or buffers audio.
+// CLI starts (src/hooks/mic-bin/). A recording asks one browser pane of the
+// session for its microphone; only that pane's audio is taken, and it goes to
+// the session's open `sessions.microphone` streams and nowhere else. Nothing
+// here stores, logs or buffers audio.
 import type { FastifyInstance } from "fastify";
 import type { SocketChannel, SocketData, SocketLike } from "./socket-channel.js";
 import type { MicrophoneStateMessage, TerminalWSMessage } from "../shared/ws-protocol.js";
@@ -9,10 +10,16 @@ import type { MicrophoneStateMessage, TerminalWSMessage } from "../shared/ws-pro
 /** Two seconds of 16 kHz 16-bit mono, as the base64 that is queued on a stream. */
 const MAX_UNSENT_BYTES = Math.ceil((2 * 16_000 * 2 * 4) / 3);
 
+/** How long a recording waits for the first audio. */
+const ANSWER_MS = 10_000;
+
 interface SessionMicrophone {
+  /** The one typed in last is the last one. */
   panes: Set<SocketLike>;
+  /** The pane asked for its microphone; null while nothing records. */
   sender: SocketLike | null;
   recorders: Set<SocketChannel>;
+  unanswered?: NodeJS.Timeout;
 }
 
 // Keyed on app.pty, which every encapsulated plugin instance shares.
@@ -39,19 +46,13 @@ export function parseMicrophoneFrame(data: SocketData, isBinary: boolean) {
   } catch {
     return null;
   }
-  return message?.type === "microphone-share" || message?.type === "microphone-audio"
+  return message?.type === "microphone-stop" || message?.type === "microphone-audio"
     ? message
     : null;
 }
 
-/** Hands the microphone to `next` (null: nobody), telling a live recording. */
-function setSender(mic: SessionMicrophone, next: SocketLike | null): void {
-  const previous = mic.sender;
-  mic.sender = next;
-  if (mic.recorders.size === 0 || previous === next) return;
-  if (previous) sendState(previous, "idle");
-  if (next) sendState(next, "recording");
-  else for (const recorder of mic.recorders) recorder.close();
+function endRecording(mic: SessionMicrophone): void {
+  for (const recorder of [...mic.recorders]) recorder.close();
 }
 
 /** Registers one browser terminal pane of `sessionId` and reads its frames. */
@@ -69,12 +70,16 @@ export function joinMicrophonePane(
   microphones.set(sessionId, mic);
   mic.panes.add(socket);
   socket.on("message", (data, isBinary) => {
+    if (isBinary) {
+      mic.panes.delete(socket);
+      mic.panes.add(socket);
+      return;
+    }
     const frame = parseMicrophoneFrame(data, isBinary);
-    if (!frame) return;
-    if (frame.type === "microphone-share") {
-      if (frame.on) setSender(mic, socket);
-      else if (mic.sender === socket) setSender(mic, null);
-    } else if (mic.sender === socket && typeof frame.b64 === "string") {
+    if (!frame || mic.sender !== socket) return;
+    if (frame.type === "microphone-stop") endRecording(mic);
+    else if (typeof frame.b64 === "string") {
+      clearTimeout(mic.unanswered);
       const pcm = Buffer.from(frame.b64, "base64");
       for (const recorder of mic.recorders) {
         // A slow reader loses audio rather than growing a queue.
@@ -84,30 +89,32 @@ export function joinMicrophonePane(
   });
   socket.on("close", () => {
     mic.panes.delete(socket);
-    if (mic.sender === socket) setSender(mic, null);
+    if (mic.sender === socket) endRecording(mic);
     if (mic.panes.size === 0) microphones.delete(sessionId);
   });
 }
 
-/** The pane sharing with `sessionId`, or null after asking every open pane
- * for one. */
-export function microphoneOrAsk(
+/** Records `sessionId`'s microphone, or null if no browser shows the session. */
+export function microphoneOf(
   app: FastifyInstance,
   sessionId: number,
 ): { record: (recorder: SocketChannel) => void } | null {
   const mic = microphonesOf(app).get(sessionId);
-  if (!mic?.sender) {
-    for (const pane of mic?.panes ?? []) sendState(pane, "wanted");
-    return null;
-  }
+  if (!mic) return null;
   return {
     record: (recorder) => {
       mic.recorders.add(recorder);
       recorder.on("close", () => {
         mic.recorders.delete(recorder);
-        if (mic.recorders.size === 0 && mic.sender) sendState(mic.sender, "idle");
+        if (mic.recorders.size > 0 || !mic.sender) return;
+        clearTimeout(mic.unanswered);
+        sendState(mic.sender, "idle");
+        mic.sender = null;
       });
-      sendState(mic.sender!, "recording");
+      if (mic.sender) return;
+      mic.sender = [...mic.panes].at(-1)!;
+      mic.unanswered = setTimeout(endRecording, ANSWER_MS, mic);
+      sendState(mic.sender, "wanted");
     },
   };
 }
