@@ -1,14 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { deepMerge, isPlainObject } from "./settingsMerge.js";
+import { deepMerge, WORKFLOW_CONVENTION_QUESTION_IDS } from "../../src/shared/settings-defaults.js";
+import { WORKFLOW_CONVENTION_QUESTIONS } from "../../src/services/workflow-conventions.js";
 
 describe("deepMerge", () => {
   it("never writes a property name sourced from the patch, so __proto__ can't pollute", () => {
-    // JSON.parse builds "__proto__" as an ordinary own-enumerable key (it
-    // bypasses the accessor) — a GET /api/settings response merged with a
-    // patch-key-iterated deepMerge would be able to reach it. This mirrors
-    // src/services/settings.ts's hardened backend copy: deepMerge only ever
-    // writes keys drawn from `base`, so "__proto__" (absent from base) is
-    // never touched.
+    // JSON.parse builds "__proto__" as an ordinary own-enumerable key
+    // (it bypasses the accessor), so a PATCH body reaching deepMerge is an
+    // attacker-controlled source — this is the shape a prototype-pollution
+    // payload takes. deepMerge only ever writes keys drawn from `base`, so
+    // "__proto__" (absent from base) is never touched.
     const patch = JSON.parse('{"__proto__":{"polluted":"yes"},"theme":"light"}') as unknown;
 
     const result = deepMerge({ theme: "dark" }, patch) as Record<string, unknown>;
@@ -23,18 +23,6 @@ describe("deepMerge", () => {
     expect(result).toEqual({ theme: "light" });
   });
 
-  it("ignores a type-mismatched leaf value instead of persisting it", () => {
-    const base = { fontSize: 14 };
-    const result = deepMerge(base, { fontSize: "huge" });
-    expect(result.fontSize).toBe(14);
-  });
-
-  it("ignores a wrong-shape subtree instead of collapsing it to a scalar", () => {
-    const base = { terminal: { fontSize: 14 } };
-    const result = deepMerge(base, { terminal: 5 });
-    expect(result).toEqual({ terminal: { fontSize: 14 } });
-  });
-
   it("merges nested plain objects while leaving unrelated sibling keys untouched", () => {
     const base = { a: { x: 1, y: 2 }, b: "unchanged" };
     const result = deepMerge(base, { a: { x: 9 } });
@@ -47,14 +35,37 @@ describe("deepMerge", () => {
     expect(result.list).toEqual([]);
   });
 
+  it("ignores a type-mismatched leaf value instead of persisting it", () => {
+    // A string where the base has a number (e.g. Settings.tsx's fontSize
+    // slider paired with a hand-crafted PATCH body) must not corrupt the
+    // field — getStoredSettings re-merges the same stored blob over
+    // DEFAULT_SETTINGS on every read, so a wrong-typed value, once written,
+    // would otherwise never self-heal.
+    const base = { fontSize: 14 };
+    const result = deepMerge(base, { fontSize: "huge" });
+    expect(result.fontSize).toBe(14);
+  });
+
+  it("ignores a wrong-shape subtree instead of collapsing it to a scalar", () => {
+    const base = { terminal: { fontSize: 14 } };
+    const result = deepMerge(base, { terminal: 5 });
+    expect(result).toEqual({ terminal: { fontSize: 14 } });
+  });
+
+  it("ignores a null patch value for a field that is never null", () => {
+    const base = { terminal: { fontSize: 14 } };
+    const result = deepMerge(base, { terminal: null });
+    expect(result).toEqual({ terminal: { fontSize: 14 } });
+  });
+
   // Regression (issue #957/#958): opencode.implementerModel and friends are
   // this schema's first fields whose default is `null`. Before the
-  // `defaults` param existed, a null-defaulted field could never receive a
-  // value (sameType(null, "x") was always false) NOR be cleared back to
-  // null once set (sameType("x", null) was also always false) — a value
-  // picked in Settings -> Models silently never persisted. These pin both
-  // directions, using the explicit third `defaults` argument the way every
-  // real call site (routes/settings.ts, store/slices/ui.ts) does.
+  // `defaults` param existed, `sameType(base, value)` unconditionally
+  // rejected the patch whenever EITHER side was null — so a null-defaulted
+  // field could never receive its first value (null -> string) NOR be
+  // cleared back to null once set (string -> null). A value picked in
+  // Settings -> Models would silently never persist through
+  // PATCH /api/settings.
   describe("a field whose declared default is null", () => {
     it("accepts a first-ever value (null -> string)", () => {
       const defaults = { model: null as string | null };
@@ -80,11 +91,12 @@ describe("deepMerge", () => {
     // Code review on the first version of this fix caught that a
     // null-defaulted field accepted ANY scalar type (string/number/boolean),
     // not just the field's actual `string | null` type — a
-    // `{opencode:{implementerModel: 42}}` patch would have silently
-    // corrupted a string field. `defaultValue === null` proves nullability
-    // but nothing about the non-null type, so the check is narrowed to
-    // `string` specifically (every current null-defaulted field's real
-    // type), not "any JSON scalar."
+    // `{opencode:{implementerModel: 42}}` PATCH would have silently
+    // corrupted a string field (sanitizeSettings doesn't touch
+    // settings.opencode, so nothing would repair it). `defaultValue === null`
+    // proves nullability but nothing about the non-null type, so the check
+    // is narrowed to `string` specifically (every current null-defaulted
+    // field's real type), not "any JSON scalar."
     it("rejects a number or boolean patch for a null-defaulted (string-typed) field", () => {
       const defaults = { model: null as unknown };
       const base = { model: null as unknown };
@@ -94,32 +106,19 @@ describe("deepMerge", () => {
   });
 
   it("a field whose default is non-null still rejects null (no unintended relaxation)", () => {
-    // Confirms the null-defaulted branch above is scoped to fields that are
-    // ACTUALLY declared nullable — a field with a normal non-null default
-    // (e.g. theme: "dark") must not start accepting `null` patches just
-    // because the nullability check now exists elsewhere in the schema.
     const defaults = { theme: "dark" };
     const base = { theme: "dark" };
     const result = deepMerge(base, { theme: null }, defaults);
     expect(result.theme).toBe("dark");
   });
 
-  it("without an explicit `defaults` argument, falls back to `base` (existing call-site behavior)", () => {
-    // getStoredSettings' own `deepMerge(DEFAULT_SETTINGS, stored)` call
-    // relies on this default — base IS the defaults tree at that call site,
-    // so omitting the third argument must remain equivalent to passing it.
+  it("falls back to `base` as the defaults when none are passed", () => {
     const base = { model: null as string | null };
     const result = deepMerge(base, { model: "anthropic/claude-sonnet-4-5" });
     expect(result.model).toBe("anthropic/claude-sonnet-4-5");
   });
 });
 
-describe("isPlainObject", () => {
-  it("distinguishes plain objects from arrays, null, and primitives", () => {
-    expect(isPlainObject({})).toBe(true);
-    expect(isPlainObject([])).toBe(false);
-    expect(isPlainObject(null)).toBe(false);
-    expect(isPlainObject("x")).toBe(false);
-    expect(isPlainObject(5)).toBe(false);
-  });
+it("lists exactly the wizard's question ids", () => {
+  expect(WORKFLOW_CONVENTION_QUESTION_IDS).toEqual(WORKFLOW_CONVENTION_QUESTIONS.map((q) => q.id));
 });

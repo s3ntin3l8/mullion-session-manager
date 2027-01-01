@@ -2,11 +2,11 @@ import type { StateCreator } from "zustand";
 import { api, DEFAULT_SETTINGS } from "../../api/index.js";
 import type { AppSettings, SettingsPatch } from "../../api/index.js";
 import {
-  deepMerge,
   mergePartialPatch,
   withWholeMcpServers,
   withWholeProviderMap,
 } from "../../settingsMerge.js";
+import { deepMerge } from "../../../../src/shared/settings-defaults.js";
 import { resolveTaskMaster } from "../../taskConfig.js";
 import { withWholeModelTiers } from "../../../../src/shared/model-tiers.js";
 import {
@@ -298,7 +298,7 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     // DEFAULT_SETTINGS passed explicitly (not the default `defaults = base`
     // param) — `base` has already drifted from the defaults once one patch is
     // on it, so deepMerge can't infer a field's nullability from it alone. See
-    // deepMerge's own doc comment (settingsMerge.ts) for the null <-> value
+    // the doc comments in src/shared/settings-defaults.ts for the null <-> value
     // transition bug this fixes.
     return withWholeModelTiers(
       withWholeMcpServers(
