@@ -9,7 +9,7 @@
         --bg: #0a0a0a;
         --sidebar: #161617;
         --surface: #1e1e21;
-        --hover: #2a2a2d;
+        --hover: #242427;
         --border: #3b3b41;
         --soft: #2b2b30;
         --fg: #ededed;
@@ -19,6 +19,22 @@
         --ok: #5ec27a;
         --warn: #d7b06a;
         --bad: #e76366;
+      }
+      .light {
+        --bg: #fafafa;
+        --sidebar: #f4f4f2;
+        --surface: #ffffff;
+        --hover: #f0f0ed;
+        --border: #c9c9c4;
+        --soft: #dcdcd8;
+        --fg: #171717;
+        --muted: #484848;
+        --dim: #585858;
+        --fill: #0b6e4b;
+        --ok: #1a7f37;
+        --warn: #825700;
+        --bad: #c1202b;
+        color: var(--fg);
       }
       * {
         box-sizing: border-box;
@@ -435,6 +451,59 @@
       </div>
       <div class="main">
         <div class="h"><strong>Claude Code</strong></div>
+        <div class="g">Hosts</div>
+        <div class="r">
+          <div>This machine<small class="warn">2.1.351, 2.1.355 available</small></div>
+          <span class="b">Update</span>
+        </div>
+        <div class="r">
+          <div>MacBook<small class="ok">2.1.355, up to date</small></div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>Windows PC<small class="bad">Update failed: a file is in use</small></div>
+          <span class="b">Try again</span>
+        </div>
+        <div class="g">Models</div>
+        <div class="t">
+          <div><small>Max</small>fable ▾</div>
+          <div><small>High</small>opus ▾</div>
+          <div><small>Medium</small>Default ▾</div>
+          <div><small>Low</small>haiku ▾</div>
+        </div>
+        <div class="g">Starting sessions</div>
+        <div class="r">
+          <div>Show in the launcher</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Skip permission prompts</div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Light theme</h3>
+    <div class="fr desktop light" id="agents-desktop-light">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="on">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="list">
+        <div class="on">Claude Code<small class="warn">Update on 1 host</small></div>
+        <div class="">Codex<small class="">Missing on 1 host</small></div>
+        <div class="">opencode<small class="ok">Up to date</small></div>
+        <div class="">Antigravity<small class="ok">Up to date</small></div>
+        <div class="">MiniMax Code<small class="ok">Up to date</small></div>
+        <div class="">Grok Build<small class="">Not installed</small></div>
+        <div class="">Shell<small class="">zsh</small></div>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Claude Code</strong><span class="b">Check all hosts</span></div>
         <div class="g">Hosts</div>
         <div class="r">
           <div>This machine<small class="warn">2.1.351, 2.1.355 available</small></div>

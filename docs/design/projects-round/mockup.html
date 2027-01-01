@@ -9,7 +9,7 @@
         --bg: #0a0a0a;
         --sidebar: #161617;
         --surface: #1e1e21;
-        --hover: #2a2a2d;
+        --hover: #242427;
         --border: #3b3b41;
         --soft: #2b2b30;
         --fg: #ededed;
@@ -19,6 +19,22 @@
         --ok: #5ec27a;
         --warn: #d7b06a;
         --bad: #e76366;
+      }
+      .light {
+        --bg: #fafafa;
+        --sidebar: #f4f4f2;
+        --surface: #ffffff;
+        --hover: #f0f0ed;
+        --border: #c9c9c4;
+        --soft: #dcdcd8;
+        --fg: #171717;
+        --muted: #484848;
+        --dim: #585858;
+        --fill: #0b6e4b;
+        --ok: #1a7f37;
+        --warn: #825700;
+        --bad: #c1202b;
+        color: var(--fg);
       }
       * {
         box-sizing: border-box;
@@ -406,6 +422,46 @@
     </div>
     <h3>Hosts, unfolded foldable</h3>
     <div class="fr fold" id="project-hosts-fold">
+      <div class="nav">
+        <b>webshop</b><span class="">General</span><span class="on">Hosts</span
+        ><span class="">Agents</span><span class="">Task Master</span><span class="">Dock</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Hosts</strong><span class="b p">Pull</span></div>
+        <div class="r">
+          <div>
+            This machine<small class="ok">Ready. main, up to date. ~/projects/webshop</small>
+          </div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>
+            MacBook<small class="warn">Ready. main, 4 commits behind. ~/code/webshop</small>
+          </div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>
+            Windows PC<small class="">Cloning, 62%</small>
+            <div class="bar"><i></i></div>
+          </div>
+          <span class="b">Cancel</span>
+        </div>
+        <div class="g">Settings</div>
+        <div class="r">
+          <div>
+            Run sessions on<small class="">Automatic: Mullion picks a host for each session</small>
+          </div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="r">
+          <div>Add to another host</div>
+          <span class="b">Add</span>
+        </div>
+      </div>
+    </div>
+    <h3>Light theme</h3>
+    <div class="fr desktop light" id="project-hosts-desktop-light">
       <div class="nav">
         <b>webshop</b><span class="">General</span><span class="on">Hosts</span
         ><span class="">Agents</span><span class="">Task Master</span><span class="">Dock</span>
