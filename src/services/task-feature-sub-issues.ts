@@ -8,6 +8,7 @@ import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { createComment } from "./github-write.js";
 import { listIssueComments } from "./github.js";
+import { createKeyedLock } from "./keyed-lock.js";
 import { fetchEpicSubIssues } from "./task-feature-context.js";
 import { isIssueUrl } from "./task-feature-hold.js";
 import { queueSubIssueStatus } from "./task-issue-status.js";
@@ -57,7 +58,7 @@ function builtIssues(parts: TaskPart[]): number[] {
 }
 
 // One write at a time per feature build, so a stop cannot overtake a merge.
-const lanes = new Map<number, Promise<void>>();
+const inTurn = createKeyedLock();
 
 const mergedNote = (epic: number | null) => `Merged into the feature branch of #${epic} in `;
 const stoppedNote = (epic: number | null) =>
@@ -98,11 +99,7 @@ function forSubIssues(
       await write(epic, s.number).catch(failed);
     }
   };
-  const next = (lanes.get(task.id) ?? Promise.resolve()).then(work).catch(failed);
-  lanes.set(task.id, next);
-  void next.then(() => {
-    if (lanes.get(task.id) === next) lanes.delete(task.id);
-  });
+  void inTurn(String(task.id), work).catch(failed);
 }
 
 /**

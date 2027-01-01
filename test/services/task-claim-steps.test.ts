@@ -197,7 +197,11 @@ describe.each(["claim", "retry"] as const)("the reservation's refusals (%s)", (f
 
   it("the host limit", async () => {
     const { t, outcome, row } = await refused(() => {
-      vi.spyOn(workerSlotModule, "hostSlotRefusal").mockReturnValue({ hostId: "local", limit: 1 });
+      vi.spyOn(workerSlotModule, "hostSlotRefusal").mockReturnValue({
+        hostId: "local",
+        name: "local",
+        limit: 1,
+      });
       return {};
     });
     expect(outcome).toMatchObject({ ok: false, reason: "host-cap", hostId: "local", limit: 1 });

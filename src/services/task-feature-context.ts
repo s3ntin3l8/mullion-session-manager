@@ -30,6 +30,12 @@ export interface EpicSubIssue {
 }
 
 /** The epic's direct sub-issues, open and closed. GitHub allows 100 per issue. */
+export function readSubIssues(token: string, ref: { owner: string; repo: string }, epic: number) {
+  const path = `/issues/${epic}/sub_issues?per_page=100`;
+  return githubRequest<EpicSubIssue[]>(token, ref.owner, ref.repo, "GET", path);
+}
+
+/** The same for a task's epic, with the repository and token it was read with. */
 export async function fetchEpicSubIssues(
   app: FastifyInstance,
   task: Pick<typeof tasks.$inferSelect, "issueNumber">,
@@ -39,13 +45,7 @@ export async function fetchEpicSubIssues(
   const ref = await resolveRepoRef(app, project);
   const token = ref && (await resolveGitHubToken(app, ref));
   if (!ref || !token) throw new Error("No GitHub repository or token for the feature build");
-  const subIssues = await githubRequest<EpicSubIssue[]>(
-    token,
-    ref.owner,
-    ref.repo,
-    "GET",
-    `/issues/${task.issueNumber}/sub_issues?per_page=100`,
-  );
+  const subIssues = await readSubIssues(token, ref, task.issueNumber);
   return { repo: `${ref.owner}/${ref.repo}`, token, ref, subIssues };
 }
 

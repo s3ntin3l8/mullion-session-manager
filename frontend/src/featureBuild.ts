@@ -1,6 +1,7 @@
 // #4623 — what the board reads off a feature build (an epic built as one task)
 // and off the sub-issues it holds. The card, the task detail, the filter and
 // the bell all take their wording from here.
+import { hasOpenSubIssues, isQueuedResume, isUnstarted } from "../../src/shared/epic-rules.js";
 import {
   DEFAULT_MODEL_SETTINGS,
   tierOf,
@@ -44,11 +45,9 @@ const openSubCount = (t: Omit<EpicCounts, "featureMode">) =>
 
 type QueueState = Pick<Task, "status" | "resumeQueued">;
 
-const isQueuedResume = (t: Partial<QueueState>) => !!t.resumeQueued && t.status === "ready";
-
 /** An epic with open sub-issues and no build: never run as one ordinary task. */
 const isUnbuiltEpic = (t: EpicCounts & Partial<QueueState>) =>
-  !t.featureMode && !isQueuedResume(t) && openSubCount(t) > 0;
+  !t.featureMode && !isQueuedResume(t) && hasOpenSubIssues(t);
 
 /** Not claimed or retried by itself: a sub-issue a feature build holds, or an unbuilt epic. */
 export const isFeatureHeld = (t: Pick<Task, "featureBuildOf"> & EpicCounts & Partial<QueueState>) =>
@@ -59,9 +58,6 @@ export const heldText = (epic: number) => `Waits for the feature build of #${epi
 /** Why a held task offers no claim. */
 export const heldReason = (t: Pick<Task, "featureBuildOf">) =>
   t.featureBuildOf != null ? heldText(t.featureBuildOf) : "Start it with Build as one feature";
-
-const isUnstarted = (t: QueueState) =>
-  !isQueuedResume(t) && (t.status === "backlog" || t.status === "ready");
 
 /** Cancelled or failed: it can be built while it has no branch (task-feature-mode.ts). */
 export const isEnded = (t: Pick<Task, "status">) =>
