@@ -2053,7 +2053,7 @@ export const tasks = sqliteTable(
     // #1015 follow-up (PR #1027, Hermes review) — durable record of the
     // most recent `rate_limit` stop_failure observed for this task. Lives
     // on the task row so it survives `PtyManager.clearStaleErrorIfOlderThan`
-    // (pty-manager.ts:3274, default `staleErrorSeconds` = 1800s/30min),
+    // (pty-manager.ts:3274, default `STALE_ERROR_MS` = 1800s/30min),
     // which TTL-clears the session's in-memory `errorState`/`errorAt`/
     // `errorDetail` — a stop_failure never sets `lastTurnEndedAt`, so a
     // cleared session derives to a non-`api_error`/non-`finished` status
@@ -2061,7 +2061,7 @@ export const tasks = sqliteTable(
     // in task-reconciler.ts, stranding the task in_progress even with
     // `rateLimitGraceMinutes` set high. With this column, the grace
     // window is anchored to the task itself and works for any value up
-    // to its 1440-min cap regardless of `staleErrorSeconds`.
+    // to its 1440-min cap regardless of `STALE_ERROR_MS`.
     //
     // Set by task-rate-limit-grace.ts's `recordRateLimitEvent` from both
     // the worker and review-agent reconcile paths the moment they observe
