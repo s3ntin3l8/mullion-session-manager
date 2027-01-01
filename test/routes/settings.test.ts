@@ -50,12 +50,15 @@ describe("settings route", () => {
     await app.close();
   });
 
-  it("returns DEFAULT_SETTINGS before any row exists", async () => {
+  it("returns the recorded default JSON on an empty database", async () => {
     const app = await buildApp();
+    app.db.delete(settingsTable).run();
     const res = await getSettings(app);
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
-    expect(res.json()).toEqual(DEFAULT_SETTINGS);
+    await expect(`${JSON.stringify(res.json(), null, 2)}\n`).toMatchFileSnapshot(
+      "./__snapshots__/default-settings.json.snap",
+    );
     await app.close();
   });
 
