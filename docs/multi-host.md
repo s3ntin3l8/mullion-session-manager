@@ -594,9 +594,11 @@ pass (`/internal/agents`) that finds the binary. **Settings → Agents** lists
 every agent Mullion knows with its worst state over all hosts ("Update on 1
 host"). An agent's page lists every registered host with the version, the path,
 when it was checked and a **Check** button, and one of: `Can't launch`,
-`Couldn't check`, `Update available`, `Up to date`, `Latest version unknown`,
+`Couldn't check`, `Not signed in`, `Update available`, `Up to date`, `Latest version unknown`,
 `Not checked yet` (the host's list is unknown), `Not reported` (its list lacks
-the CLI, which is never shown as not installed) or `Not installed`. An offline
+the CLI, which is never shown as not installed) or `Not installed`. A failed
+install or update ranks above `Not signed in`, which ranks above an update; a
+host that needs both says both. On a phone the path is in the host's ⋯ menu. An offline
 host reads `Offline` with the answer of its last check. **Check all hosts** re-checks every reachable
 host and the published versions; the refresh route's limit counts per host.
 The primary reads the latest version of each CLI about once a day, sending
