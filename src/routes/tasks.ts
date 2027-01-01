@@ -242,10 +242,12 @@ const claimAtSchema = {
  * import backend source, so mirroring the gate table client-side would risk
  * the two drifting. The raw `blockedBy` JSON column is replaced with a
  * parsed `blockers` array; `unresolved`'s blockers are irrelevant (the UI
- * shows "checking…" instead) so `?? []` is a safe fallback either way.
+ * shows "checking…" instead) so `?? []` is a safe fallback either way. A
+ * finished task waits for nothing, whatever its stored blockers last said.
  */
 function withBlockedState<
   T extends {
+    status: string;
     issueNumber: number | null;
     dependencyCount: number | null;
     blockedBy: string | null;
@@ -257,10 +259,11 @@ function withBlockedState<
   blockers: ReturnType<typeof parseBlockedBy>;
 } {
   const { blockedBy, ...rest } = row;
+  const over = row.status === "done" || row.status === "cancelled";
   return {
     ...rest,
-    blockedState: dependencyGate(row),
-    blockers: parseBlockedBy(blockedBy) ?? [],
+    blockedState: over ? "clear" : dependencyGate(row),
+    blockers: over ? [] : (parseBlockedBy(blockedBy) ?? []),
   };
 }
 

@@ -46,6 +46,7 @@ function finishSubIssueTasks(app: FastifyInstance, repo: string, number: number)
       .set({
         status: "done",
         completedAt: new Date(),
+        archivedAt: new Date(),
         failureReason: null,
         failureDiagnostics: null,
       })

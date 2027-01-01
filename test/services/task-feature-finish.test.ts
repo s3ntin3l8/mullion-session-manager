@@ -177,6 +177,8 @@ describe("processFeatureFinishes", () => {
     expect(comments.get(8)![0].body).toContain("https://github.com/o/r/pull/40");
     expect(t.first().status).toBe("done");
     expect(t.second().status).toBe("done");
+    expect(t.first().archivedAt).not.toBeNull();
+    expect(t.second().archivedAt).not.toBeNull();
     expect(t.epic().featureFinishedAt).not.toBeNull();
     expect(featureBuildHold(app.db, t.first())).toBeNull();
   });
@@ -188,6 +190,7 @@ describe("processFeatureFinishes", () => {
     expect([...closed]).toEqual([8]);
     expect(t.first().status).toBe("done");
     expect(t.second().status).toBe("backlog");
+    expect(t.second().archivedAt).toBeNull();
     expect(featureBuildHold(app.db, t.second())).toBeNull();
     await closeIssueOnMerge(app, t.epic(), { cwd: "/srv/p", hostId: "local" });
     expect(closed.has(7)).toBe(false);

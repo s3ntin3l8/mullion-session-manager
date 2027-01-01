@@ -101,6 +101,32 @@ describe("tasks route: waitKind", () => {
     await app.close();
   });
 
+  it("reports no blockers for a finished task, whatever is still stored", async () => {
+    const app = await buildTestApp();
+    const projectId = await createTaskProject(app, "/tmp/demo-wait-done", "demo-wait-done");
+    for (const [issueNumber, status] of [
+      [1, "done"],
+      [2, "cancelled"],
+      [3, "ready"],
+    ] as const) {
+      const values = { ...open, issueNumber, status };
+      await insertTaskRow(app, { projectId, title: status, ...values });
+    }
+
+    const list = (await GET(app, `/api/tasks?projectId=${projectId}`)).json() as Array<{
+      title: string;
+      blockedState: string;
+      blockers: unknown[];
+    }>;
+    const seen = list.map((t) => [t.title, t.blockedState, t.blockers.length]);
+    expect(seen.sort()).toEqual([
+      ["cancelled", "clear", 0],
+      ["done", "clear", 0],
+      ["ready", "blocked", 1],
+    ]);
+    await app.close();
+  });
+
   it("reads an automatically queued task as waiting for a slot when all are taken", async () => {
     const app = await buildTestApp();
     const config = app.config as {
