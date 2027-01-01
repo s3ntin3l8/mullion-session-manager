@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.108](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.107...v0.3.108) (2027-01-01)
+
+
+### Features
+
+* **tasks:** use the next provider when one reaches its usage limit ([d3edc6a](https://github.com/s3ntin3l8/mullion-session-manager/commit/d3edc6ae8439bd6416d1407a6a2be979ee3126e2))
+* **voice:** open the microphone when the CLI's dictation starts ([#4974](https://github.com/s3ntin3l8/mullion-session-manager/issues/4974)) ([e9580ae](https://github.com/s3ntin3l8/mullion-session-manager/commit/e9580ae8f2949acb519901338e3f29074fbfa35f))
+
+
+### Bug Fixes
+
+* **previews:** a feature build's preview starts fresh at each preview stop ([8826111](https://github.com/s3ntin3l8/mullion-session-manager/commit/88261113d56992143dbf18900c621d1ff60c788c))
+* **tasks:** a feature build checks CI before it merges a part or shows a preview ([fe38755](https://github.com/s3ntin3l8/mullion-session-manager/commit/fe3875541a91fbbd13a580ba1d4471f7acb776f6))
+* **tasks:** a finished feature build leaves its sub-issues on the board ([9a88e3e](https://github.com/s3ntin3l8/mullion-session-manager/commit/9a88e3ea4b19760c7809bb50f37514c85976f389))
+* **tasks:** the tasks-claim-prerequisites visual scene finds no Claim button ([d959dd4](https://github.com/s3ntin3l8/mullion-session-manager/commit/d959dd4a6c2a4224eea06596dae38bd5d34529f4))
+
 ## [0.3.107](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.106...v0.3.107) (2026-12-31)
 
 
