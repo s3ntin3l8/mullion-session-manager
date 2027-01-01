@@ -5,18 +5,20 @@ import { useDashboardStore } from "../../store/index.js";
 import { api, LOCAL_HOST_ID } from "../../api/index.js";
 import { resolveAgentLogo } from "../../cliLogos.js";
 import { ErrorText } from "../../ui/ErrorText.js";
-import { RefreshIcon, TerminalPromptIcon } from "../../ui/icons.js";
+import { FileTextIcon, RefreshIcon, TerminalPromptIcon } from "../../ui/icons.js";
 import { Dropdown, Eyebrow, Row, SecondaryButton } from "../../ui/primitives.js";
 import { MANAGED_CLIS } from "../../../../src/shared/agent-clis.js";
 import { AGENT_OPTIONS } from "../agentOptions.js";
 import { agentState } from "../cliStatus.js";
 import { ListPage } from "../ListPage.js";
 import { useCliJobs } from "../useCliJobs.js";
+import { useCopy } from "../useCopy.js";
 import type { ListPageProps } from "../ListPage.js";
 import { AgentPage } from "./AgentPage.js";
 import type { Checks } from "./AgentPage.js";
 
 const SHELL = "shell";
+const LAUNCHERS = "global-launchers";
 const SHELL_OPTIONS = [
   { value: "zsh", label: "zsh" },
   { value: "bash", label: "bash" },
@@ -41,24 +43,6 @@ function DefaultShell() {
 
 function Defaults({ shell }: { shell: boolean }) {
   const { settings, updateSettings } = useDashboardStore();
-  const [copied, setCopied] = useState(false);
-  const [configDir, setConfigDir] = useState("~/.config/crs");
-  useEffect(() => {
-    api
-      .getServerInfo()
-      .then((info) => info.crsConfigDir && setConfigDir(info.crsConfigDir))
-      .catch(() => {});
-  }, []);
-  // The browser cannot open the file, so its path is copied.
-  const copyPath = () => {
-    void navigator.clipboard
-      ?.writeText(`${configDir}/actions.json`)
-      .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      })
-      .catch(() => {});
-  };
   return (
     <section aria-label="Defaults">
       <Eyebrow title="Defaults" />
@@ -70,11 +54,28 @@ function Defaults({ shell }: { shell: boolean }) {
         />
       </Row>
       {shell && <DefaultShell />}
+    </section>
+  );
+}
+
+function GlobalLaunchers() {
+  const { copied, copy } = useCopy();
+  const [configDir, setConfigDir] = useState("~/.config/crs");
+  useEffect(() => {
+    api
+      .getServerInfo()
+      .then((info) => info.crsConfigDir && setConfigDir(info.crsConfigDir))
+      .catch(() => {});
+  }, []);
+  return (
+    <section aria-label="Global launchers">
       <Row
-        label="Global launchers"
+        label="actions.json"
         desc="Custom commands available in every project. Copy the file path to edit it."
       >
-        <SecondaryButton onClick={copyPath}>{copied ? "Copied" : "Copy path"}</SecondaryButton>
+        <SecondaryButton onClick={() => copy(`${configDir}/actions.json`)}>
+          {copied ? "Copied" : "Copy path"}
+        </SecondaryButton>
       </Row>
     </section>
   );
@@ -151,7 +152,7 @@ export function AgentsSection({ onClose, ...page }: ListPageProps & { onClose: (
       id,
       title,
       icon: logo && <img src={logo} alt="" width={16} height={16} />,
-      state: agentState(hosts, id),
+      state: agentState(hosts, id, cliJobs.jobs),
     };
   });
 
@@ -166,6 +167,12 @@ export function AgentsSection({ onClose, ...page }: ListPageProps & { onClose: (
           title: "Shell",
           icon: <TerminalPromptIcon size={16} />,
           state: { text: settings.launchers.defaultShell, tone: "dim" },
+        },
+        {
+          id: LAUNCHERS,
+          title: "Global launchers",
+          icon: <FileTextIcon size={16} />,
+          state: { text: "actions.json", tone: "dim" },
         },
       ]}
       action={
@@ -184,7 +191,9 @@ export function AgentsSection({ onClose, ...page }: ListPageProps & { onClose: (
       footer={<Defaults shell={page.open?.id !== SHELL} />}
     >
       {(id) =>
-        id === SHELL ? (
+        id === LAUNCHERS ? (
+          <GlobalLaunchers />
+        ) : id === SHELL ? (
           <section aria-label="Starting sessions">
             <Eyebrow title="Starting sessions" />
             <DefaultShell />
@@ -192,6 +201,7 @@ export function AgentsSection({ onClose, ...page }: ListPageProps & { onClose: (
         ) : (
           <AgentPage
             bin={id}
+            phone={page.layout === "stack"}
             lines={entries.find((e) => e.id === id)!.state.lines}
             skipFlag={skipFlags[id]}
             checks={checks}

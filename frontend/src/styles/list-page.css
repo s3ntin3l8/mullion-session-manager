@@ -152,6 +152,7 @@
   font-size: 0.75rem;
   color: var(--muted);
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 .agent-tiers {
   display: grid;
