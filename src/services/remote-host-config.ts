@@ -29,6 +29,9 @@ import type { ComposeService } from "./docker-service-detect.js";
 // still outlast the request, in which case the primary retains its answer.
 export const AGENTS_REQUEST_TIMEOUT_MS = 40_000;
 
+// Past the agent's own 10s cap on a CLI's model list.
+const MODELS_REQUEST_TIMEOUT_MS = 15_000;
+
 // A forced read can wait out one already running on the agent, then does all of
 // the above again.
 export const AGENTS_REFRESH_REQUEST_TIMEOUT_MS = 2 * AGENTS_REQUEST_TIMEOUT_MS;
@@ -323,6 +326,14 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
         "/internal/agents/refresh",
         { method: "POST" },
         AGENTS_REFRESH_REQUEST_TIMEOUT_MS,
+      );
+    },
+
+    models(cli: string): Promise<string[]> {
+      return request(
+        `/internal/models/${encodeURIComponent(cli)}`,
+        undefined,
+        MODELS_REQUEST_TIMEOUT_MS,
       );
     },
 

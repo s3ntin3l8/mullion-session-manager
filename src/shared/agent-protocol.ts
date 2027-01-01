@@ -55,6 +55,8 @@ export const AGENT_OPERATIONS = [
   "agent-detect",
   // Issue #4881: `POST /internal/agents/refresh`, a forced CLI detection.
   "agent-refresh",
+  // Issue #4992: `GET /internal/models/:cli`.
+  "model-lists",
   "setup",
   "scaffold",
   // Issue #4422: `POST /internal/git-setup-worktree/retire`, the check made
@@ -172,6 +174,7 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "file-mtime-check",
   "setup-retire",
   "agent-refresh",
+  "model-lists",
 ]);
 
 /**

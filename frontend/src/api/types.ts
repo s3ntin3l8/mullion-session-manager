@@ -85,6 +85,7 @@ import type { ClearDoneBranchResult } from "./clearDoneTypes.js";
 import type { UpdateStatus } from "../../../src/shared/types.js";
 import type { HostUpdateRun } from "../../../src/shared/api-types/hosts.js";
 export type { HostUpdateRun } from "../../../src/shared/api-types/hosts.js";
+export type { ModelList } from "../../../src/shared/api-types/agents.js";
 import type { DevicePlatform } from "./deviceTypes.js";
 import type { PlacementMode, TaskStatus } from "../../../src/shared/constants.js";
 export type {

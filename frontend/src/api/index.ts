@@ -143,6 +143,7 @@ export type {
   HostConfig,
   HostUpdateStatus,
   HostUpdateRun,
+  ModelList,
   SshAuthSockSource,
   BridgeSummary,
   BridgePairingResponse,

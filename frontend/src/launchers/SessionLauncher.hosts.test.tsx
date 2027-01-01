@@ -52,7 +52,7 @@ function setup(hosts: Host[] = [LOCAL, MAC, PI_BOX], project = PROJECT, stored =
     "GET /api/projects/:id/actions": () => jsonResponse(200, actions),
     "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
     "GET /api/projects/discover": empty,
-    "GET /api/mcode/models": empty,
+    "GET /api/models/mcode": empty,
     "GET /api/sessions": empty,
     "GET /api/groups": empty,
     "GET /api/hosts": () => jsonResponse(200, hosts),

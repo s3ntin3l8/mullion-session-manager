@@ -8,7 +8,7 @@ import { filterSettingsSections, SECTIONS } from "../settingsSections.js";
 import { useDashboardStore } from "../../store/index.js";
 import { __flushPendingSettingsPatchForTests } from "../../store/slices/ui.js";
 import { DEFAULT_SETTINGS } from "../../api/index.js";
-import { jsonResponse } from "../../test/jsonResponse.js";
+import { jsonResponse, modelList } from "../../test/jsonResponse.js";
 import { dropdownOptions, dropdownValue, pickDropdownOption } from "../../test/dropdown.js";
 
 // Ergonomics coverage for ModelsSection — NOT the regression test for the
@@ -21,6 +21,14 @@ const AGY_MODELS = ["gemini-3.1-pro-high", "claude-sonnet-4-6"];
 const CODEX_MODELS = ["gpt-6-astra", "gpt-5.6-sol"];
 // Issue #1784 — mcode's catalog is `provider/model` ids.
 const MCODE_MODELS = ["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"];
+
+const CATALOGS: Record<string, string[]> = {
+  opencode: MODELS,
+  agy: AGY_MODELS,
+  codex: CODEX_MODELS,
+  mcode: MCODE_MODELS,
+  grok: ["grok-4.6"],
+};
 
 const DETECTED_AGENTS = ["claude", "codex", "opencode", "agy", "mcode", "grok"].map((id) => ({
   id: `agent:${id}`,
@@ -40,21 +48,8 @@ describe("Settings -> Models", () => {
       const url = String(input);
       const method = init?.method ?? "GET";
       if (method === "GET" && overrides[url]) return Promise.resolve(overrides[url]());
-      if (url === "/api/opencode/models" && method === "GET") {
-        return Promise.resolve(jsonResponse(200, MODELS));
-      }
-      if (url === "/api/agy/models" && method === "GET") {
-        return Promise.resolve(jsonResponse(200, AGY_MODELS));
-      }
-      if (url === "/api/codex/models" && method === "GET") {
-        return Promise.resolve(jsonResponse(200, CODEX_MODELS));
-      }
-      if (url === "/api/mcode/models" && method === "GET") {
-        return Promise.resolve(jsonResponse(200, MCODE_MODELS));
-      }
-      if (url === "/api/grok/models" && method === "GET") {
-        return Promise.resolve(jsonResponse(200, ["grok-4.6"]));
-      }
+      const catalog = method === "GET" && CATALOGS[url.replace("/api/models/", "")];
+      if (catalog) return Promise.resolve(jsonResponse(200, modelList(catalog)));
       if (url === "/api/agents" && method === "GET") {
         return Promise.resolve(jsonResponse(200, DETECTED_AGENTS));
       }
@@ -248,7 +243,7 @@ describe("Settings -> Models", () => {
     );
     first.unmount();
 
-    routeFetch({ "/api/codex/models": () => jsonResponse(200, []) });
+    routeFetch({ "/api/models/codex": () => jsonResponse(200, modelList([])) });
     show({});
     await waitFor(() =>
       expect(dropdownOptions(cell("Codex Medium")).map((o) => o.label)).toContain("gpt-6-astra"),
@@ -256,29 +251,59 @@ describe("Settings -> Models", () => {
   });
 
   it('labels grok\'s default entry "Auto"', async () => {
-    routeFetch({ "/api/grok/models": () => jsonResponse(200, ["default"]) });
+    routeFetch({ "/api/models/grok": () => jsonResponse(200, modelList(["default"])) });
     show({});
     await waitFor(() =>
       expect(dropdownOptions(cell("Grok Build Medium")).map((o) => o.label)).toContain("Auto"),
     );
   });
 
+  it("marks a model that not every host offers", async () => {
+    const both = {
+      hosts: [
+        { id: "local", name: "This machine" },
+        { id: "mac", name: "MacBook" },
+      ],
+      models: [
+        { id: "gpt-6-astra", hosts: ["mac"] },
+        { id: "gpt-5.6-sol", hosts: ["local", "mac"] },
+      ],
+    };
+    routeFetch({ "/api/models/codex": () => jsonResponse(200, both) });
+    show({ codex: { high: "gpt-6-astra" } });
+
+    expect(await screen.findByText("Only on MacBook")).toBeInTheDocument();
+    // In the list where it is not chosen; under the field where it is.
+    const labels = (name: string) => dropdownOptions(cell(name)).map((o) => o.label);
+    expect(labels("Codex Medium")).toContain("gpt-6-astra · Only on MacBook");
+    expect(labels("Codex Medium")).toContain("gpt-5.6-sol");
+    expect(labels("Codex High")).toContain("gpt-6-astra");
+  });
+
   // The backend's listOpenCodeModels() swallows every exec failure (including
   // "opencode not installed") into a 200 `[]`, so that is the empty case.
   it.each([
     ["opencode", 500, { message: "boom" }, /couldn't load the model list/i],
-    ["opencode", 200, [], /No models found.*opencode is installed.*provider configured/i],
+    [
+      "opencode",
+      200,
+      modelList([]),
+      /No models found.*opencode is installed.*provider configured/i,
+    ],
     ["agy", 500, { message: "boom" }, /couldn't load the agy model list/i],
-    ["agy", 200, [], /agy is installed and signed in/i],
+    ["agy", 200, modelList([]), /agy is installed and signed in/i],
     ["agy", 200, { models: AGY_MODELS }, /agy is installed and signed in/i],
   ])("notes what is wrong with the %s catalog (%s)", async (cli, status, payload, note) => {
-    routeFetch({ [`/api/${cli}/models`]: () => jsonResponse(status, payload) });
+    routeFetch({ [`/api/models/${cli}`]: () => jsonResponse(status, payload) });
     show({});
     expect(await screen.findByText(note)).toBeInTheDocument();
   });
 
   it("opens a narrow pane on the worker's CLI and notes a CLI missing on this host", async () => {
-    routeFetch({ "/api/agents": () => jsonResponse(200, DETECTED_AGENTS.slice(0, 1)) });
+    routeFetch({
+      "/api/agents": () => jsonResponse(200, DETECTED_AGENTS.slice(0, 1)),
+      "/api/models/codex": () => jsonResponse(200, modelList([])),
+    });
     show({}, { taskMaster: { ...DEFAULT_SETTINGS.taskMaster, providers: ["codex"] } });
     const picker = screen.getByRole("radiogroup", { name: "Agent CLI" });
     const row = (name: string) => screen.getByRole("group", { name });
@@ -287,6 +312,8 @@ describe("Settings -> Models", () => {
     expect(row("Codex")).toHaveClass("is-picked");
     expect(await within(row("Codex")).findByText("Not detected on this host.")).toBeInTheDocument();
     expect(within(row("Claude Code")).queryByText("Not detected on this host.")).toBeNull();
+    // Missing here too, but some host lists models for it.
+    expect(within(row("opencode")).queryByText("Not detected on this host.")).toBeNull();
 
     fireEvent.click(within(picker).getByRole("radio", { name: "opencode" }));
     expect(row("opencode")).toHaveClass("is-picked");
