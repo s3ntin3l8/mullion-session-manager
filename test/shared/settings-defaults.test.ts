@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { deepMerge } from "../../src/shared/settings-defaults.js";
+import { deepMerge, WORKFLOW_CONVENTION_QUESTION_IDS } from "../../src/shared/settings-defaults.js";
+import { WORKFLOW_CONVENTION_QUESTIONS } from "../../src/services/workflow-conventions.js";
 
 describe("deepMerge", () => {
   it("never writes a property name sourced from the patch, so __proto__ can't pollute", () => {
@@ -116,4 +117,8 @@ describe("deepMerge", () => {
     const result = deepMerge(base, { model: "anthropic/claude-sonnet-4-5" });
     expect(result.model).toBe("anthropic/claude-sonnet-4-5");
   });
+});
+
+it("lists exactly the wizard's question ids", () => {
+  expect(WORKFLOW_CONVENTION_QUESTION_IDS).toEqual(WORKFLOW_CONVENTION_QUESTIONS.map((q) => q.id));
 });

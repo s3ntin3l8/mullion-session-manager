@@ -149,7 +149,7 @@
       "docs/configuration.md",
       "src/services/pty-manager.ts"
     ],
-    "summary": "threading a new per-project field or setting through every layer, independent bound copies, env keys that land in three places"
+    "summary": "threading a new per-project field or setting through every layer, bounds and env fallbacks kept as independent copies, env keys that land in three places"
   },
   {
     "ref": ".claude/skills/mullion-review-invariants/references/api-route-contracts.md",

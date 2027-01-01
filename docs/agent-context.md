@@ -557,7 +557,7 @@ text field would only duplicate what the file already does well. The only
 per-project knob is a boolean: inject the global text, or don't.
 
 - **The global text** lives at `settings.sessions.workflowConventionsText`
-  (`src/services/settings.ts`), authored in **Settings → Agent context & skills**. Empty
+  (default in `src/shared/settings-defaults.ts`), authored in **Settings → Agent context & skills**. Empty
   by default — a fresh install has no opinion yet — and an empty value is
   its own independent "nothing to inject" gate, not just an uninteresting
   default.

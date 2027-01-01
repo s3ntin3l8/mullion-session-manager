@@ -1976,8 +1976,7 @@ throws to its caller.
 opt-in twice: **Settings → Review relay → "Task Master
 reviews"** (`reviewRelay.taskMasterReviewer`) plus a stored Hermes URL and
 key. `reviewRelay.taskMasterReviewer` is off by default (its default is `false`
-in `frontend/src/api/settings.ts` and in the `reviewRelay` defaults of
-`src/services/settings.ts`).
+in the `reviewRelay` defaults of `src/shared/settings-defaults.ts`).
 It does **not** depend on `reviewRelay.provider`, which only switches the
 GitHub-side relay. `hermesTaskReviewerUsable` (`hermes-integration.ts`) is the
 one predicate; the write routes refuse `hermes` with a 400 while it is false,
