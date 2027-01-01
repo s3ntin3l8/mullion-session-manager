@@ -11,17 +11,30 @@ import { __flushPendingSettingsPatchForTests } from "../../store/slices/ui.js";
 import { DEFAULT_SETTINGS } from "../../api/index.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 
-const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
-  // Anything else is the agent context page's bundle status.
-  Promise.resolve(jsonResponse(200, init?.method === "PATCH" ? DEFAULT_SETTINGS : { clis: [] })),
-);
+const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+  const request = `${init?.method ?? "GET"} ${String(input)}`;
+  if (request === "PATCH /api/settings") {
+    return Promise.resolve(jsonResponse(200, DEFAULT_SETTINGS));
+  }
+  // The agent context page's bundle status.
+  if (request === "GET /api/bundle-sync/status") {
+    return Promise.resolve(jsonResponse(200, { clis: [] }));
+  }
+  // The page's skills list, which no test here reads.
+  if (request === "GET /api/skills") return new Promise<Response>(() => {});
+  unexpected.push(request);
+  return Promise.reject(new Error(`unhandled fetch in test: ${request}`));
+});
+let unexpected: string[] = [];
 
 beforeEach(() => {
   fetchMock.mockClear();
+  unexpected = [];
   vi.stubGlobal("fetch", fetchMock);
   useDashboardStore.setState({ settings: DEFAULT_SETTINGS, settingsLoaded: true });
 });
 afterEach(() => {
+  expect(unexpected).toEqual([]);
   vi.unstubAllGlobals();
 });
 

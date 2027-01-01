@@ -75,6 +75,8 @@ describe("Settings -> Task Master", () => {
 
     const maxRow = screen.getByText("Max concurrent claims").closest(".settings-row");
     expect(maxRow).toHaveTextContent("set its Max task workers in Settings → Hosts");
+    const reviewRow = screen.getByText("Max tasks in review").closest(".settings-row");
+    expect(reviewRow).toHaveTextContent("Fix rounds and retries are never held.");
 
     expect(screen.queryByText(/server default/i)).toBeNull();
     expect(screen.queryByText("Server settings")).toBeNull();

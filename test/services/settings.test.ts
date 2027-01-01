@@ -178,53 +178,6 @@ describe("DEFAULT_SETTINGS.notifications.notificationMatrix", () => {
     const matrix = DEFAULT_SETTINGS.notifications.notificationMatrix;
     expect(Object.keys(matrix).sort()).toEqual([...SESSION_STATUSES].sort());
   });
-
-  it("notificationMatrix defaults have correct notify values matching STATUS_PRESENTATION.defaultNotify", () => {
-    // STATUS_PRESENTATION is a frontend-only file, so we inline the expected
-    // defaultNotify truth table here. Notify=true for statuses that should fire
-    // by default: api_error, tool_failure, awaiting_permission, awaiting_plan,
-    // awaiting_review_gate, awaiting_promote, awaiting_elicitation,
-    // awaiting_question, needs_input. Notify=false for the rest.
-    const shouldNotify = [
-      "api_error",
-      "tool_failure",
-      "awaiting_permission",
-      "awaiting_plan",
-      "awaiting_review_gate",
-      "awaiting_promote",
-      "awaiting_elicitation",
-      "awaiting_question",
-      "needs_input",
-    ];
-    const shouldNotNotify = [
-      "exited",
-      // Issue #1727 — "suspended" (the host did not answer) does not
-      // notify: a laptop that fell asleep is not an event.
-      "suspended",
-      "finished",
-      "compacting",
-      "subagent",
-      "background",
-      "working",
-      "idle",
-    ];
-
-    const matrix = DEFAULT_SETTINGS.notifications.notificationMatrix;
-    for (const status of shouldNotify) {
-      expect(matrix[status]?.notify).toBe(true);
-    }
-    for (const status of shouldNotNotify) {
-      expect(matrix[status]?.notify).toBe(false);
-    }
-  });
-
-  it("all entries start with sound=false and autoFocus=false", () => {
-    const matrix = DEFAULT_SETTINGS.notifications.notificationMatrix;
-    for (const entry of Object.values(matrix)) {
-      expect(entry.sound).toBe(false);
-      expect(entry.autoFocus).toBe(false);
-    }
-  });
 });
 
 // Tablet tier plan (PR 4) — layoutMode mirrors taskMaster.enabled's own

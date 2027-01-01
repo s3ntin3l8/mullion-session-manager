@@ -246,9 +246,10 @@ describe("settings route", () => {
     await app.close();
   });
 
-  it("does not persist an out-of-range value", async () => {
+  it.each([0, "soon"])("accepts a PATCH of %s but does not persist it", async (value) => {
     const app = await buildApp();
-    await patchSettings(app, { notifications: { idleThresholdSeconds: 0 } });
+    const res = await patchSettings(app, { notifications: { idleThresholdSeconds: value } });
+    expect(res.statusCode).toBe(200);
     const fetched = await getSettings(app);
     expect(fetched.json().notifications.idleThresholdSeconds).toBe(
       DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
