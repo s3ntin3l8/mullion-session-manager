@@ -218,13 +218,9 @@ describe("dispatch and an overloaded host (#4348)", () => {
     await app.close();
   });
 
-  it("keeps a report for three heartbeats of the interval set in Settings", async () => {
+  it("keeps a report for three heartbeats of the sweep interval", async () => {
     const { app, ids } = await setup(["desktop"]);
-    await app.inject({
-      method: "PATCH",
-      url: "/api/settings",
-      payload: { hosts: { heartbeatSeconds: 180 } },
-    });
+    app.hostCapacityTracker!.heartbeatSeconds = 180;
     report(app, ids[0]!, true);
     const entry = app.hostCapacityTracker!.get(ids[0]!)!;
     entry.receivedAt = Date.now() - 150_000;

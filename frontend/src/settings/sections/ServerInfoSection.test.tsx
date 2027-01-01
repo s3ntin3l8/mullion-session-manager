@@ -24,7 +24,7 @@ const info = {
   previewAuthRequired: false,
   taskMasterEnabled: false,
   taskMasterEnv: {},
-  running: { browserEnabled: false, browserMaxInstances: 4, deviceDiscoveryEnabled: true },
+  running: { browserEnabled: false },
   features: { browser: true, devices: false, deviceDiscovery: false },
 } as ServerInfo;
 

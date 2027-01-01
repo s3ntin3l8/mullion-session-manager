@@ -24,14 +24,14 @@ import type { FastifyInstance } from "fastify";
  * ## Why lastRateLimitAt and not errorAt
  *
  * Session-level `errorState`/`errorAt`/`errorDetail` are TTL-cleared by
- * `PtyManager.clearStaleErrorIfOlderThan` at `staleErrorSeconds` (default
+ * `PtyManager.clearStaleErrorIfOlderThan` at `STALE_ERROR_MS` (default
  * 1800s/30min). A `stop_failure` never sets `lastTurnEndedAt`, so once
  * cleared, the session derives to a non-`api_error`/non-`finished` status
  * that fails the outer `(finished || api_error)` gate in
  * `task-reconciler.ts` and strands the task in_progress even with a high
  * `rateLimitGraceMinutes`. The task-level `lastRateLimitAt` column is
  * durable (no TTL, no in-memory sweep), so the grace window works for any
- * value up to its 1440-min cap regardless of `staleErrorSeconds`.
+ * value up to its 1440-min cap regardless of `STALE_ERROR_MS`.
  */
 
 /**

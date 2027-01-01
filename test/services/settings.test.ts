@@ -151,16 +151,6 @@ describe("sanitizeSettings", () => {
     expect(DEFAULT_SETTINGS.sessions.eventRetentionPerSession).toBe(0);
   });
 
-  it("directly rejects a non-finite value passed straight to sanitizeSettings", () => {
-    const dirty = { ...DEFAULT_SETTINGS, sessions: { ...DEFAULT_SETTINGS.sessions } };
-    // Simulates a value that bypassed deepMerge's type guard entirely.
-    dirty.sessions.reconcileIntervalSeconds = NaN;
-    const result = sanitizeSettings(dirty);
-    expect(result.sessions.reconcileIntervalSeconds).toBe(
-      DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds,
-    );
-  });
-
   // Task Master Settings UI follow-up — settings.taskMaster's four
   // overridable fields each use a same-typed sentinel (-1 / "inherit") to
   // mean "no override, fall through to the env default" (see
@@ -294,16 +284,9 @@ describe("DEFAULT_SETTINGS.layoutMode (tablet tier)", () => {
 });
 
 describe("sanitizeSettings: runtime env overrides", () => {
-  it("keeps emulator launch overrides and drops a GPU value that is not one token", () => {
-    const on = mergeSettings({
-      devices: { emulatorHeadless: "off", emulatorGpu: "host" },
-    });
-    expect(on.devices.emulatorHeadless).toBe("off");
-    expect(on.devices.emulatorGpu).toBe("host");
-    const dropped = mergeSettings({
-      devices: { emulatorHeadless: "sometimes" as never, emulatorGpu: "host swiftshader" },
-    });
-    expect(dropped.devices.emulatorHeadless).toBe("inherit");
+  it("keeps an emulator GPU override and drops a value that is not one token", () => {
+    expect(mergeSettings({ devices: { emulatorGpu: "host" } }).devices.emulatorGpu).toBe("host");
+    const dropped = mergeSettings({ devices: { emulatorGpu: "host swiftshader" } });
     expect(dropped.devices.emulatorGpu).toBeNull();
     expect(mergeSettings({ devices: { emulatorGpu: "inherit" } }).devices.emulatorGpu).toBeNull();
     expect(mergeSettings({ devices: { emulatorGpu: "INHERIT" } }).devices.emulatorGpu).toBeNull();

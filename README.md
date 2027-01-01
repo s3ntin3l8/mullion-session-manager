@@ -58,9 +58,8 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   a launcher that passes its own `--model` or a task's own `Model:` line wins.
 - **Settings, reorganized.** Settings is grouped into Personal/Sessions &
   agents/Workspace/Connections/System sections, and several values that used
-  to be env-var-only are now editable from the UI at runtime (GitHub polling
-  intervals, host health-check interval, browser pool size/frame rate,
-  logging) — each still shows the server's own configured default and marks
+  to be env-var-only are now editable from the UI at runtime (for
+  example logging and turning the browser on) — each still shows the server's own configured default and marks
   itself when a change needs a server restart to take effect.
 - **Push notifications (mobile/background).** Install Mullion as a home-screen
   PWA and enable the Push toggle in Settings to get attention alerts even

@@ -197,11 +197,11 @@ export interface DeviceManagerOptions {
    * that doesn't have settings). The plugin passes the resolver so a
    * Settings override wins over this construction-time default. */
   emulatorGpu?: string;
-  /** Headless (`-no-window`) and `-gpu` for the next emulator start.
+  /** `-gpu` for the next emulator start.
    * Called from Device.spawn(), not at construction, so a settings change
    * applies without restarting Mullion. Absent means today's secure
-   * default: headless, and `emulatorGpu` (or SwiftShader). */
-  resolveEmulatorLaunch?: () => { headless: boolean; gpu: string };
+   * default: `emulatorGpu` (or SwiftShader). */
+  resolveEmulatorLaunch?: () => { gpu: string };
   /** Same directory PtyManager's own scopes are namespaced against
    * (src/plugins/pty.ts's `ensureSessionsDir` output) — passed in rather
    * than read from app.config directly so this manager always agrees with
@@ -677,21 +677,19 @@ export class Device {
     try {
       this.status = "starting";
       touchDeviceMarker(this.manager.sessionsDir, this.id);
-      const launch = this.manager.resolveEmulatorLaunch?.() ?? {
-        headless: true,
-        gpu: this.manager.emulatorGpu ?? DEFAULT_DEVICE_EMULATOR_GPU,
-      };
-      const gpu = launch.gpu || this.manager.emulatorGpu || DEFAULT_DEVICE_EMULATOR_GPU;
+      const gpu =
+        this.manager.resolveEmulatorLaunch?.().gpu ||
+        this.manager.emulatorGpu ||
+        DEFAULT_DEVICE_EMULATOR_GPU;
       const program = [
         this.manager.emulatorPath,
         "-avd",
         avdName,
         "-port",
         String(port),
-        // A host window is opt-in. Headless is the default because the
-        // panel already shows the guest through scrcpy, and `-no-window`
-        // is what lets a display-less service boot at all.
-        ...(launch.headless ? ["-no-window"] : []),
+        // No host window: the panel already shows the guest through scrcpy,
+        // and `-no-window` is what lets a display-less service boot at all.
+        "-no-window",
         "-no-audio",
         "-gpu",
         gpu,

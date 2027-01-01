@@ -243,14 +243,10 @@ export interface LocalDeviceSupport {
 }
 
 /** Whether this host can run a QR pairing session (#3745): the device panel is
- * on, it pairs physical phones, and the mDNS scanner that sees the scanning
+ * on and it pairs physical phones, so the mDNS scanner that sees the scanning
  * phone was started at boot. */
 export function localQrPairingAvailable(app: FastifyInstance): boolean {
-  return (
-    app.devicePanelEnabled &&
-    app.bootDeviceDiscoveryEnabled &&
-    localDeviceKinds(app).includes("physical")
-  );
+  return app.devicePanelEnabled && localDeviceKinds(app).includes("physical");
 }
 
 export async function localDeviceSupport(app: FastifyInstance): Promise<LocalDeviceSupport> {

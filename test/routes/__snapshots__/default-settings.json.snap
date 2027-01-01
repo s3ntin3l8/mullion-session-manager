@@ -53,14 +53,7 @@
     "hiddenAgents": [],
     "skipPermissionsAgents": []
   },
-  "github": {
-    "pollActiveSeconds": -1,
-    "pollQuietSeconds": -1,
-    "pollQuietWebhookSeconds": -1,
-    "pollStaleThresholdSeconds": -1
-  },
   "hosts": {
-    "heartbeatSeconds": -1,
     "staleAfterDays": 30,
     "publicUrl": "",
     "agentUrl": ""
@@ -93,13 +86,9 @@
     "headroomPercent": 0
   },
   "browser": {
-    "enabled": "inherit",
-    "framerate": -1,
-    "maxInstances": -1
+    "enabled": "inherit"
   },
   "devices": {
-    "discoveryEnabled": "inherit",
-    "emulatorHeadless": "inherit",
     "emulatorGpu": null
   },
   "server": {
@@ -234,9 +223,6 @@
     "confirmBeforeKill": true,
     "hideEndedSessions": false,
     "showTaskSessions": false,
-    "reconcileIntervalSeconds": 30,
-    "staleErrorSeconds": 1800,
-    "staleBusySeconds": 7200,
     "gitAutoFetchIntervalSeconds": 300,
     "eventPersistence": false,
     "eventRetentionDays": 30,

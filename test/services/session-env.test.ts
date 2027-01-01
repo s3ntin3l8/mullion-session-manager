@@ -64,7 +64,7 @@ describe("session-env", () => {
         "MULLION_SERVICE_UNIT",
         "BROWSER_DATA_DIR",
         "DEVICE_ADB_PATH",
-        "GITHUB_POLL_INTERVAL_ACTIVE",
+        "GITHUB_OAUTH_CLIENT_ID",
         "PREVIEW_AUTH_REQUIRED",
       ];
       const base: NodeJS.ProcessEnv = Object.fromEntries(leaked.map((k) => [k, "leaked"]));

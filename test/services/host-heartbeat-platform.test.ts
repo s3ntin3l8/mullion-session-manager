@@ -68,7 +68,7 @@ describe("heartbeat sweep fills a host's platform from its capacity report", () 
    * to have been polled, i.e. for the capacity cache to hold its report. */
   async function sweep(hostId: string): Promise<void> {
     stop = startHostHeartbeat(app);
-    // The test env turns the heartbeat off (HOST_HEARTBEAT_INTERVAL_SECONDS=0);
+    // The test env turns the heartbeat off (test/setup.ts);
     // arming it through the same hook Settings uses runs the first sweep now.
     app.reconfigureHostHeartbeat?.(30);
     for (let i = 0; i < 200 && !app.hostCapacityTracker?.get(hostId); i++) {

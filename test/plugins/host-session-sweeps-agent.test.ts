@@ -162,7 +162,7 @@ describe("per-host sweeps on an agent host (#4609)", () => {
       await vi.advanceTimersByTimeAsync(TICK_MS * 2);
     };
 
-    // Past the default staleErrorSeconds (30 min), not yet staleBusySeconds.
+    // Past the default STALE_ERROR_MS (30 min), not yet STALE_BUSY_MS.
     await jump(31 * 60_000);
     expect(failed.toInfo().errorState).toBe("idle");
     expect(busy.toInfo().subagentCount).toBe(1);

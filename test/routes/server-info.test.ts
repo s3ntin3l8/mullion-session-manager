@@ -53,23 +53,12 @@ describe("server-info route", () => {
         pollIntervalSeconds: expect.any(Number),
       },
       runtimeEnv: {
-        githubPollActiveSeconds: expect.any(Number),
-        githubPollQuietSeconds: expect.any(Number),
-        githubPollQuietWebhookSeconds: expect.any(Number),
-        githubPollStaleThresholdSeconds: expect.any(Number),
-        hostHeartbeatSeconds: expect.any(Number),
-        browserFramerate: expect.any(Number),
-        browserMaxInstances: expect.any(Number),
         browserEnabled: false,
-        deviceDiscoveryEnabled: expect.any(Boolean),
-        deviceEmulatorHeadless: expect.any(Boolean),
         deviceEmulatorGpu: expect.any(String),
         logLevel: expect.any(String),
       },
       running: {
         browserEnabled: false,
-        browserMaxInstances: expect.any(Number),
-        deviceDiscoveryEnabled: expect.any(Boolean),
       },
       features: { browser: false, devices: false, deviceDiscovery: expect.any(Boolean) },
     });

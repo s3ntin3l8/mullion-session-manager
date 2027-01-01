@@ -15,7 +15,6 @@ import {
 } from "../../ui/primitives.js";
 import { ConfirmButton } from "../../ui/ConfirmButton.js";
 import { ErrorText } from "../../ui/ErrorText.js";
-import { GitHubPollingSettings } from "../RuntimeSettings.js";
 import { SettingsForm, SettingsGroup } from "../SettingsForm.js";
 import { Presence } from "../../ui/Presence.js";
 
@@ -221,8 +220,6 @@ export function GitHubSection() {
             .catch(() => {})
         }
       />
-
-      <GitHubPollingSettings />
     </SettingsForm>
   );
 }

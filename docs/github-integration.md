@@ -701,7 +701,7 @@ never overlap.
 | Repository                                                      | Interval (default)     |
 | --------------------------------------------------------------- | ---------------------- |
 | active: an open PR, or activity in the last 2 minutes           | 15s                    |
-| active, but no webhook for `GITHUB_POLL_STALE_THRESHOLD`        | twice the active (30s) |
+| active, but no webhook for 5 minutes                            | twice the active (30s) |
 | quiet, and a webhook has been received since the server started | 5 minutes              |
 | quiet, no webhook seen                                          | 60s                    |
 
@@ -988,17 +988,12 @@ failure does. Same posture as `POST /api/projects/:id/git-pull` (see
 ## Configuration reference
 
 See [`configuration.md`](configuration.md)'s "GitHub integration" section
-for `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_POLL_INTERVAL_ACTIVE`,
-`GITHUB_POLL_INTERVAL_QUIET`, `GITHUB_POLL_INTERVAL_QUIET_WEBHOOK`,
-`GITHUB_POLL_STALE_THRESHOLD`,
+for `GITHUB_OAUTH_CLIENT_ID`,
 `MULLION_WEBHOOK_BASE_URL`, and `MULLION_WEBHOOK_SECRET` — that's the single
 copy of this table now, so it doesn't drift from `.env.example` the way it
 once did.
 
-The poll intervals above are also UI-configurable at runtime:
-Settings → GitHub → **Update checks** shows "Active
-repositories," "Quiet repositories," "Quiet, with webhooks," and "Webhook
-silence limit" (each a live override of its env default, no restart needed).
+The poll intervals above are fixed.
 
 ## Security
 

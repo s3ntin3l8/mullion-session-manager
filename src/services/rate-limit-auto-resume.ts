@@ -12,7 +12,7 @@
 //   receives genuine human input, or exits (`exited`/`session_end`).
 // - Re-checked before delivery (via `cancelAutoResumeIfStale` in control-socket-support.ts):
 //   if the setting was turned off, the session is gone or became a task session, or the
-//   human typed after scheduling (even after `staleErrorSeconds` cleared `errorState`),
+//   human typed after scheduling (even after `STALE_ERROR_MS` cleared `errorState`),
 //   the message is cancelled instead of delivered.
 // - After 3 consecutive automatic continues delivered with no completed turn (or genuine
 //   human input) in between, stop scheduling for that session. The streak is persisted on

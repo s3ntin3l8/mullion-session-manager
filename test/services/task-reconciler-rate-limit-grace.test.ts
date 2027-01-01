@@ -114,7 +114,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // Hermes review, round 2 (PR #1027) — the rate_limit classification
     // now lives on the task row (`lastRateLimitAt`), not just the
     // session's in-memory `errorState`/`errorDetail` (which is TTL-cleared
-    // by `PtyManager.clearStaleErrorIfOlderThan` at `staleErrorSeconds`,
+    // by `PtyManager.clearStaleErrorIfOlderThan` at `STALE_ERROR_MS`,
     // default 30min). The reconciler's `recordRateLimitEvent` capture
     // happens the moment a `rate_limit` is observed persists across
     // the TTL — the only way the long-grace case (multi-day quota
@@ -197,7 +197,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // Hermes review, round 2 (PR #1027) — TTL-clear regression guard.
     // The rate_limit signal lives on the task row, not just the session's
     // in-memory errorState. Once `PtyManager.clearStaleErrorIfOlderThan`
-    // clears the session's errorState at `staleErrorSeconds` (default
+    // clears the session's errorState at `STALE_ERROR_MS` (default
     // 30min), the durable lastRateLimitAt must still keep the task in
     // the grace branch — the outer gate widens to include
     // `(finished || api_error || in_grace)` to make this work.
@@ -489,7 +489,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
     // `rateLimitGraceMinutes > 30` (the documented 1440 cap for
     // weekly/monthly cooldowns) would fall through to the
     // `isUsableSignal` inconclusive path once the session's
-    // `errorState` TTLs at `staleErrorSeconds` (default 30 min). The
+    // `errorState` TTLs at `STALE_ERROR_MS` (default 30 min). The
     // durable `lastRateLimitAt` is the only signal that survives the
     // TTL — this test pre-seeds it and confirms the review task stays
     // in grace (no inconclusive comment, no auto-return) even though
@@ -503,7 +503,7 @@ describe("reconcileTasks — rate-limit grace (#1015)", () => {
       // signal.
       await setTask(app, taskId, { lastRateLimitAt: new Date(Date.now() - 60_000) });
       // Review session now reports idle (post-TTL-clear state) — what
-      // a session looks like after `staleErrorSeconds` cleared its
+      // a session looks like after `STALE_ERROR_MS` cleared its
       // `errorState`/`errorDetail`. `derived.status` will be `idle`,
       // NOT `api_error`. Without the durable fallback the
       // reconciler would have posted an inconclusive verdict.

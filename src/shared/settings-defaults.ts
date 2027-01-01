@@ -92,14 +92,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     hiddenAgents: [],
     skipPermissionsAgents: [],
   },
-  github: {
-    pollActiveSeconds: -1,
-    pollQuietSeconds: -1,
-    pollQuietWebhookSeconds: -1,
-    pollStaleThresholdSeconds: -1,
-  },
   hosts: {
-    heartbeatSeconds: -1,
     staleAfterDays: 30,
     publicUrl: "",
     agentUrl: "",
@@ -175,12 +168,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   browser: {
     enabled: "inherit",
-    framerate: -1,
-    maxInstances: -1,
   },
   devices: {
-    discoveryEnabled: "inherit",
-    emulatorHeadless: "inherit",
     emulatorGpu: null,
   },
   server: {
@@ -233,16 +222,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
     confirmBeforeKill: true,
     hideEndedSessions: false,
     showTaskSessions: false,
-    reconcileIntervalSeconds: 30,
-    // Raised from 600 (fix: status-clearing-semantics) — now that a mere
-    // glance/tab-switch no longer clears a stale error (that was this TTL's
-    // only companion release path; see write()'s genuine-input clear in
-    // pty-manager.ts for the replacement), 10 minutes was short enough to
-    // erase an error the user had simply stepped away from for a bit.
-    staleErrorSeconds: 1800,
-    // 4x staleErrorSeconds — a compaction, subagent run or tool call can
-    // legitimately take much longer than an unresolved error should ever sit unnoticed.
-    staleBusySeconds: 7200,
     gitAutoFetchIntervalSeconds: 300,
     eventPersistence: false,
     // 30 days — a generous but bounded default once persistence is turned

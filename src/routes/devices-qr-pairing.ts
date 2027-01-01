@@ -56,7 +56,7 @@ export async function devicesQrPairingRoute(app: FastifyInstance): Promise<void>
       // the QR tab can be seen (visual/scenes.json's devices-pair-qr).
       if (!localQrPairingAvailable(app) && !app.config.MULLION_DEMO) {
         return reply.badRequest(
-          "QR pairing needs the device panel and phone discovery on this host (DEVICE_DISCOVERY_ENABLED, or Settings → Devices → Find phones on the network). Use the pairing code instead.",
+          "QR pairing needs the device panel with physical phones on this host. Use the pairing code instead.",
         );
       }
       // The scanner itself was started at boot (plugins/device.ts):
@@ -66,7 +66,7 @@ export async function devicesQrPairingRoute(app: FastifyInstance): Promise<void>
         const support = await host.kinds();
         if (!support?.qrPairing) {
           return reply.badRequest(
-            `Host ${hostId} cannot pair by QR code: its phone discovery is off, or its agent needs an update. Use the pairing code instead.`,
+            `Host ${hostId} cannot pair by QR code: it pairs no physical phones, or its agent needs an update. Use the pairing code instead.`,
           );
         }
       } catch (err) {

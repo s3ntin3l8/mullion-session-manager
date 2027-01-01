@@ -33,8 +33,6 @@ import {
   type WatchTransition,
 } from "./pr-watch-notifier.js";
 import { broadcastToProject } from "./github-ws-broadcast.js";
-import { resolveGitHubPoll, toActivityIntervals } from "./runtime-config.js";
-import { getStoredSettings } from "./settings.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
 import { runAsGitHubCaller } from "./github-request-stats.js";
@@ -112,12 +110,7 @@ interface RepoPoll {
 }
 
 export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTracker): () => void {
-  // Env defaults, overridable from Settings → Integrations (see
-  // runtime-config.ts). A later settings change retunes the tracker in place
-  // via ActivityTracker.setIntervals (settings.ts's applySettingsPatch).
-  const activityTracker =
-    tracker ??
-    new ActivityTracker(toActivityIntervals(resolveGitHubPoll(getStoredSettings(app.db), app)));
+  const activityTracker = tracker ?? new ActivityTracker();
   app.githubActivityTracker = activityTracker;
 
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -503,20 +496,7 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
     arm();
   }
 
-  // Settings changed: re-time every repo from its last refresh.
-  function retune(): void {
-    for (const [key, state] of repos) {
-      const interval = activityTracker.getIntervalFor(key) * state.slowdown;
-      setRepoPollInterval(state.repoRef.owner, state.repoRef.repo, interval);
-      if (state.lastPolledAt === null || state.dueAt === Infinity) continue;
-      if (!activityTracker.isDirty(key)) state.dueAt = state.lastPolledAt + interval;
-    }
-    discoverAt = Math.min(discoverAt, Date.now() + activityTracker.quietInterval);
-    arm();
-  }
-
   activityTracker.onPullForward(pullForward);
-  activityTracker.onRetune(retune);
   const stopWriteListener = onGitHubPrWrite((owner, repo) =>
     activityTracker.markDirty(`${owner}/${repo}`),
   );
@@ -531,7 +511,6 @@ export function startGitHubPRPoller(app: FastifyInstance, tracker?: ActivityTrac
   return () => {
     cleanupCalled = true;
     activityTracker.onPullForward(null);
-    activityTracker.onRetune(null);
     stopWriteListener();
     if (pollTimer) clearTimeout(pollTimer);
     app.githubActivityTracker = undefined;

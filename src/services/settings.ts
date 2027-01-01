@@ -17,12 +17,7 @@ import type { getDb } from "../db/client.js";
 // backend/frontend type divergence, not cosmetic drift).
 import type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode } from "../shared/types.js";
 import { buildWorkflowConventionsText } from "./workflow-conventions.js";
-import {
-  resolveGitHubPoll,
-  resolveHeartbeatSeconds,
-  resolveLogLevel,
-  toActivityIntervals,
-} from "./runtime-config.js";
+import { resolveLogLevel } from "./runtime-config.js";
 
 export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 
@@ -416,11 +411,6 @@ export function applySettingsPatch(
     broadcastTaskEvent({ taskId: 0, projectId: 0, kind: "settings", ts: Date.now() });
   }
 
-  // Live-reconfigure the reconciler timer (see plugins/pty.ts) rather than
-  // only picking up the new interval on next process restart.
-  if (next.sessions.reconcileIntervalSeconds !== previous.sessions.reconcileIntervalSeconds) {
-    app.reconfigureReconciler(next.sessions.reconcileIntervalSeconds);
-  }
   // Live-reconfigure the git fetcher (see plugins/git-fetcher.ts) when its
   // interval changes — same immediate-effect pattern.
   if (next.sessions.gitAutoFetchIntervalSeconds !== previous.sessions.gitAutoFetchIntervalSeconds) {
@@ -441,17 +431,6 @@ export function applySettingsPatch(
     next.sessions.eventPersistence !== previous.sessions.eventPersistence
   ) {
     app.reconfigureEventRetention();
-  }
-  if (
-    next.github.pollActiveSeconds !== previous.github.pollActiveSeconds ||
-    next.github.pollQuietSeconds !== previous.github.pollQuietSeconds ||
-    next.github.pollQuietWebhookSeconds !== previous.github.pollQuietWebhookSeconds ||
-    next.github.pollStaleThresholdSeconds !== previous.github.pollStaleThresholdSeconds
-  ) {
-    app.githubActivityTracker?.setIntervals(toActivityIntervals(resolveGitHubPoll(next, app)));
-  }
-  if (next.hosts.heartbeatSeconds !== previous.hosts.heartbeatSeconds) {
-    app.reconfigureHostHeartbeat?.(resolveHeartbeatSeconds(next, app));
   }
   if (next.server.logLevel !== previous.server.logLevel) {
     app.log.level = resolveLogLevel(next, app);

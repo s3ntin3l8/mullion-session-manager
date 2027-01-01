@@ -3413,7 +3413,7 @@ the task's branch to fix the conflict instead of just backing off:
   `rebaseStartedAt` is never sent there. The next attempt waits for the reset in
   `rapidExitRetryAfter`, with the provider's text in `rateLimitMessage`. The
   card reads "the auto-rebase worker hit its provider's rate limit, retrying
-  after <UTC>". The read is durable on purpose. Once `staleErrorSeconds`
+  after <UTC>". The read is durable on purpose. Once `STALE_ERROR_MS`
   clears the in-memory `api_error`, a Codex worker stuck at its limit reads
   as `working` again (its last phase was `generating`), so nothing else would
   ever judge it. That is how two quota-stopped workers spent a task's whole
@@ -4289,7 +4289,7 @@ quota gets an inconclusive verdict and strands the task in `reviewing`
 The grace state lives on the task row (`tasks.lastRateLimitAt`, captured by
 `recordRateLimitEvent` in `task-rate-limit-grace.ts`) so it survives the
 session's in-memory `errorState` TTL clearing at
-`settings.sessions.staleErrorSeconds` (default 30 min) — this is the only
+`STALE_ERROR_MS` (30 min) — this is the only
 way the multi-day cooldown case (Claude Code's weekly limit, opencode go's
 monthly cap) actually works, since the session's hook-driven `errorDetail`
 is gone by then. The outer reconciler gate widens to include `finished` OR
@@ -4319,9 +4319,8 @@ stream.
 
 The host sweep is `runHostSessionSweeps` (`host-session-sweeps.ts`), called by
 the primary's reconcile timer and by an agent host's own 30-second timer. It also
-runs the stale-error and stale-state sweeps; an agent host uses the default
-`sessions.staleErrorSeconds` and `sessions.staleBusySeconds`, the primary the
-stored ones. A new file-based check belongs there. The reported turn is latched
+runs the stale-error and stale-state sweeps; both roles use the same
+fixed limits. A new file-based check belongs there. The reported turn is latched
 in the session's state file, so a restart does not report it twice.
 
 Codex prints the reset as a wall-clock time without a zone, so the host that
@@ -4367,7 +4366,7 @@ the stored prompt. With no marker, the dispatch builds the retry prompt and
 clears `approvalCarriedAt`. A resume re-placed onto another host takes that
 path if the stored prompt names the old worktree, as the Reject preamble does.
 
-Independent of `staleErrorSeconds` —
+Independent of `STALE_ERROR_MS` —
 the durable task-row anchor decouples the grace window from the session's
 TTL.
 
