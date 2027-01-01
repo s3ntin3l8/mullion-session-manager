@@ -782,7 +782,7 @@ project that has it on. Its description only refers to the epic (`Refs #N`), so 
 merge closes nothing by itself. After the merge Mullion:
 
 - closes every sub-issue whose part merged, with a comment that links the pull
-  request, and sets its task to `done`;
+  request, and sets its task to `done` and archives it;
 - closes the epic only if nothing is missing: no part was dropped or left
   unmerged and no sub-issue is still open. A part that was dropped and planned
   again under a new key, for the same sub-issue, does not count as missing;
@@ -874,7 +874,8 @@ The strip is on every layout, phone included.
   Tasks sidebar (`needsYouReason` / `taskBucket` in `github/taskMasterSummary.ts`,
   `isAwaitingMerge`), so the board and the sidebar agree; "Not blocked" is the
   exact complement of "Blocked" (every task whose `blockedState` is not
-  `"blocked"`, i.e. `"clear"` and `"unresolved"`). "Can start now" is narrower:
+  `"blocked"`, i.e. `"clear"` and `"unresolved"`; a done or cancelled task is
+  always `"clear"`). "Can start now" is narrower:
   `ready`, blockers checked and clear (continued work does not ask for them),
   not archived, not a proposal waiting for approval and not held or parked by a
   usage limit. Those are the tasks of the Ready column's Queue and Not queued
