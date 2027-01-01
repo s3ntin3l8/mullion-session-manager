@@ -105,7 +105,7 @@ export function TaskMasterSection({ onOpenAgents }: { onOpenAgents: () => void }
         <TaskMasterProviders />
         <Row
           label="Default review agent"
-          desc="Agent that reviews a finished task when neither the task nor its project names one. None leaves the review to a person. Hermes (offered once Task Master reviews are on in Review relay) runs the review on your Hermes server instead of a local CLI."
+          desc="Agent that reviews a finished task when neither the task nor its project names one. None leaves the review to a person. Hermes (offered once Task Master reviews are on in GitHub & reviews) runs the review on your Hermes server instead of a local CLI."
         >
           <Dropdown
             value={tm.defaultReviewAgent}

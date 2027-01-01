@@ -250,7 +250,7 @@ function ProjectFolders({
           ? "Not known yet"
           : roots.length === 0
             ? "None configured"
-            : `${roots[0]}${more} · new clones go to the first`
+            : `${roots[0]}${more} · new clones go ${more ? "to the first" : "here"}`
       }
     >
       <div role="group" aria-label="Projects roots">

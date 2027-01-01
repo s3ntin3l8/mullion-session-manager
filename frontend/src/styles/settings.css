@@ -62,6 +62,9 @@
   max-width: 100%;
   box-sizing: border-box;
 }
+.settings-form .settings-dropdown .ui-dropdown-field {
+  width: 100%;
+}
 .settings-form .settings-row-control .ui-dropdown-field,
 .settings-form .settings-row-control input {
   min-height: 36px;
