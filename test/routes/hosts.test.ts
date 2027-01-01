@@ -929,6 +929,8 @@ describe("hosts route (issue #26)", () => {
       const { app, id } = await hostWithAgent("already-current-agent", {
         "/internal/config": agentConfig(appVersion),
       });
+      // What an earlier read saw, before the host was updated by other means.
+      app.hostAgentTracker?.record(id, { clis: null, capabilities: null, mullionVersion: "0.0.1" });
       const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
       expect(res.statusCode).toBe(400);
       expect(githubCallCount).toBe(0);

@@ -54,6 +54,10 @@ describe("per-host update probe, gated on negotiated support (issue #2569)", () 
       projectsRoots: [],
       sessionsDir: "/x",
     }));
+    // Read an unread protocol as unread (test/helpers/default-host-protocol.ts),
+    // and keep a background read from replacing what is recorded below.
+    vi.stubEnv("MULLION_TEST_REAL_PROTOCOL", "1");
+    agent.get("/internal/protocol", async (_req, reply) => reply.code(500).send({}));
     agent.addHook("onRequest", async (req) => {
       hits.push(req.url);
     });
