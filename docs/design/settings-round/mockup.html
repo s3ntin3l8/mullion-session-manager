@@ -1,0 +1,1637 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Settings: 13 pages and one page per agent</title>
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --sidebar: #161617;
+        --surface: #1e1e21;
+        --hover: #2a2a2d;
+        --border: #3b3b41;
+        --soft: #2b2b30;
+        --fg: #ededed;
+        --muted: #b0b0ba;
+        --dim: #a0a0ab;
+        --fill: #0a7a53;
+        --ok: #5ec27a;
+        --warn: #d7b06a;
+        --bad: #e76366;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #050505;
+        color: var(--fg);
+        font:
+          13px/1.45 system-ui,
+          sans-serif;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 4px;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 44px 0 4px;
+      }
+      h3 {
+        font-size: 13px;
+        margin: 20px 0 8px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+      .note {
+        color: var(--muted);
+        margin: 0 0 10px;
+        max-width: 780px;
+      }
+      .row {
+        display: flex;
+        gap: 24px;
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .fr {
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+        background: var(--bg);
+        display: flex;
+        flex: none;
+      }
+      .desktop {
+        width: 1040px;
+        min-height: 420px;
+      }
+      .tablet {
+        width: 820px;
+        min-height: 380px;
+      }
+      .fold {
+        width: 720px;
+        min-height: 380px;
+      }
+      .phone {
+        width: 390px;
+        min-height: 480px;
+      }
+      .nav {
+        width: 190px;
+        flex: none;
+        background: var(--sidebar);
+        border-right: 1px solid var(--soft);
+        padding: 12px 8px;
+      }
+      .fold .nav {
+        width: 160px;
+      }
+      .nav b {
+        display: block;
+        font-size: 11px;
+        color: var(--dim);
+        font-weight: 500;
+        padding: 10px 10px 3px;
+      }
+      .nav span {
+        display: block;
+        padding: 6px 10px;
+        border-radius: 7px;
+        color: var(--muted);
+      }
+      .nav .on,
+      .list .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .list {
+        width: 210px;
+        flex: none;
+        border-right: 1px solid var(--soft);
+        padding: 12px 8px;
+      }
+      .list > div {
+        padding: 8px 10px;
+        border-radius: 7px;
+      }
+      .main {
+        flex: 1;
+        min-width: 0;
+        padding: 18px 22px 22px;
+      }
+      .phone .main {
+        padding: 14px 16px 20px;
+      }
+      .h {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 32px;
+        margin-bottom: 6px;
+      }
+      .h strong {
+        flex: 1;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .g {
+        font-size: 12px;
+        color: var(--dim);
+        margin: 20px 0 4px;
+        font-weight: 600;
+      }
+      .r {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 0;
+        border-top: 1px solid var(--soft);
+      }
+      .r > div {
+        flex: 1;
+        min-width: 0;
+      }
+      small {
+        display: block;
+        color: var(--dim);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .b {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 5px 11px;
+        font-size: 12.5px;
+        white-space: nowrap;
+        display: inline-block;
+      }
+      .p {
+        background: var(--fill);
+        border-color: var(--fill);
+        color: #fff;
+      }
+      .full {
+        display: block;
+        text-align: center;
+        margin-top: 14px;
+      }
+      .sw {
+        width: 34px;
+        height: 20px;
+        border-radius: 10px;
+        background: var(--border);
+        flex: none;
+        position: relative;
+      }
+      .sw:after {
+        content: "";
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #fff;
+        top: 2px;
+        left: 2px;
+      }
+      .sw.on {
+        background: var(--fill);
+      }
+      .sw.on:after {
+        left: 16px;
+      }
+      .ck {
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        flex: none;
+        text-align: center;
+        font-size: 12px;
+        line-height: 16px;
+        color: #fff;
+      }
+      .ck.on {
+        background: var(--fill);
+        border-color: var(--fill);
+      }
+      .in {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 8px 10px;
+        color: var(--dim);
+        margin: 4px 0 10px;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .bad {
+        color: var(--bad);
+      }
+      .bar {
+        height: 4px;
+        border-radius: 2px;
+        background: var(--soft);
+        margin-top: 6px;
+      }
+      .bar i {
+        display: block;
+        height: 4px;
+        width: 62%;
+        border-radius: 2px;
+        background: #34d399;
+      }
+      .t {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+        margin-top: 6px;
+      }
+      .phone .t,
+      .fold .t {
+        grid-template-columns: 1fr 1fr;
+      }
+      .t div {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 7px 10px;
+      }
+      .tabs {
+        display: flex;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+        margin: 6px 0 10px;
+      }
+      .tabs span {
+        flex: 1;
+        text-align: center;
+        padding: 8px 4px;
+        color: var(--muted);
+      }
+      .tabs .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .dlg {
+        width: 520px;
+        min-height: 0;
+      }
+      .ft {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .tablet .b,
+      .fold .b,
+      .phone .b {
+        padding: 12px 14px;
+        font-size: 13px;
+      }
+      .tablet .r,
+      .fold .r,
+      .phone .r {
+        min-height: 54px;
+      }
+      .tablet .nav span,
+      .fold .nav span,
+      .phone .tabs span {
+        padding-top: 11px;
+        padding-bottom: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Settings: 13 pages and one page per agent</h1>
+    <p class="note">
+      Design record with invented example data. The issue text wins where it differs. Use
+      Mullion&#x27;s existing components, icons, tokens and light theme, not the exact pixels here.
+    </p>
+    <h2>Agents</h2>
+    <p class="note">
+      One page per agent. The list shows the worst state over all hosts. Desktop: pages, agents, one
+      agent. Tablet: the agent is picked from a menu. Unfolded foldable: the page list is behind
+      Back. Phone: one level at a time.
+    </p>
+    <h3>Desktop, from 1100 px</h3>
+    <div class="fr desktop" id="agents-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="on">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="list">
+        <div class="on">Claude Code<small class="warn">Update on 1 host</small></div>
+        <div class="">Codex<small class="">Missing on 1 host</small></div>
+        <div class="">opencode<small class="ok">Up to date</small></div>
+        <div class="">Antigravity<small class="ok">Up to date</small></div>
+        <div class="">MiniMax Code<small class="ok">Up to date</small></div>
+        <div class="">Grok Build<small class="">Not installed</small></div>
+        <div class="">Shell<small class="">zsh</small></div>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Claude Code</strong><span class="b">Check all hosts</span></div>
+        <div class="g">Hosts</div>
+        <div class="r">
+          <div>This machine<small class="warn">2.1.351, 2.1.355 available</small></div>
+          <span class="b">Update</span>
+        </div>
+        <div class="r">
+          <div>MacBook<small class="ok">2.1.355, up to date</small></div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>Windows PC<small class="bad">Update failed: a file is in use</small></div>
+          <span class="b">Try again</span>
+        </div>
+        <div class="g">Models</div>
+        <div class="t">
+          <div><small>Max</small>fable ▾</div>
+          <div><small>High</small>opus ▾</div>
+          <div><small>Medium</small>Default ▾</div>
+          <div><small>Low</small>haiku ▾</div>
+        </div>
+        <div class="g">Starting sessions</div>
+        <div class="r">
+          <div>Show in the launcher</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Skip permission prompts</div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Tablet, 800 to 1100 px</h3>
+    <div class="fr tablet" id="agents-tablet">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="on">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Claude Code ▾</strong><span class="b">Check all hosts</span></div>
+        <div class="g">Hosts</div>
+        <div class="r">
+          <div>This machine<small class="warn">2.1.351, 2.1.355 available</small></div>
+          <span class="b">Update</span>
+        </div>
+        <div class="r">
+          <div>MacBook<small class="ok">2.1.355, up to date</small></div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>Windows PC<small class="bad">Update failed: a file is in use</small></div>
+          <span class="b">Try again</span>
+        </div>
+        <div class="g">Models</div>
+        <div class="t">
+          <div><small>Max</small>fable ▾</div>
+          <div><small>High</small>opus ▾</div>
+          <div><small>Medium</small>Default ▾</div>
+          <div><small>Low</small>haiku ▾</div>
+        </div>
+        <div class="g">Starting sessions</div>
+        <div class="r">
+          <div>Show in the launcher</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Skip permission prompts</div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Unfolded foldable, 700 to 800 px</h3>
+    <div class="fr fold" id="agents-fold">
+      <div class="list">
+        <div>‹ Settings</div>
+        <div class="on">Claude Code<small class="warn">Update on 1 host</small></div>
+        <div class="">Codex<small class="">Missing on 1 host</small></div>
+        <div class="">opencode<small class="ok">Up to date</small></div>
+        <div class="">Antigravity<small class="ok">Up to date</small></div>
+        <div class="">MiniMax Code<small class="ok">Up to date</small></div>
+        <div class="">Grok Build<small class="">Not installed</small></div>
+        <div class="">Shell<small class="">zsh</small></div>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Claude Code</strong></div>
+        <div class="g">Hosts</div>
+        <div class="r">
+          <div>This machine<small class="warn">2.1.351, 2.1.355 available</small></div>
+          <span class="b">Update</span>
+        </div>
+        <div class="r">
+          <div>MacBook<small class="ok">2.1.355, up to date</small></div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>Windows PC<small class="bad">Update failed: a file is in use</small></div>
+          <span class="b">Try again</span>
+        </div>
+        <div class="g">Models</div>
+        <div class="t">
+          <div><small>Max</small>fable ▾</div>
+          <div><small>High</small>opus ▾</div>
+          <div><small>Medium</small>Default ▾</div>
+          <div><small>Low</small>haiku ▾</div>
+        </div>
+        <div class="g">Starting sessions</div>
+        <div class="r">
+          <div>Show in the launcher</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Skip permission prompts</div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: list</h3>
+        <div class="fr phone" id="agents-phone-list">
+          <div class="main">
+            <div class="h"><strong>‹ Agents</strong><span class="b">Check</span></div>
+            <div class="r">
+              <div>Claude Code<small class="warn">Update on 1 host</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Codex<small class="">Missing on 1 host</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>opencode<small class="ok">Up to date</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Antigravity<small class="ok">Up to date</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>MiniMax Code<small class="ok">Up to date</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Grok Build<small class="">Not installed</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Shell<small class="">zsh</small></div>
+              <span>›</span>
+            </div>
+            <div class="g">Defaults</div>
+            <div class="r">
+              <div>Default agent</div>
+              <span class="b">Claude Code ▾</span>
+            </div>
+            <div class="r">
+              <div>Default shell</div>
+              <span class="b">zsh ▾</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: one agent</h3>
+        <div class="fr phone" id="agents-phone">
+          <div class="main">
+            <div class="h"><strong>‹ Claude Code</strong></div>
+            <div class="g">Hosts</div>
+            <div class="r">
+              <div>This machine<small class="warn">2.1.351, 2.1.355 available</small></div>
+              <span class="b">Update</span>
+            </div>
+            <div class="r">
+              <div>MacBook<small class="ok">2.1.355, up to date</small></div>
+              <span class="b">⋯</span>
+            </div>
+            <div class="r">
+              <div>Windows PC<small class="bad">Update failed: a file is in use</small></div>
+              <span class="b">Try again</span>
+            </div>
+            <div class="g">Models</div>
+            <div class="t">
+              <div><small>Max</small>fable ▾</div>
+              <div><small>High</small>opus ▾</div>
+              <div><small>Medium</small>Default ▾</div>
+              <div><small>Low</small>haiku ▾</div>
+            </div>
+            <div class="g">Starting sessions</div>
+            <div class="r">
+              <div>Show in the launcher</div>
+              <span class="sw on"></span>
+            </div>
+            <div class="r">
+              <div>Skip permission prompts</div>
+              <span class="sw"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Install, update and sign in</h2>
+    <p class="note">
+      Each host has its own button, progress and error. Install runs the vendor&#x27;s command built
+      into Mullion; Sign in opens a terminal on that host. MiniMax Code has no status command, so it
+      never shows a sign-in state.
+    </p>
+    <h3>Desktop</h3>
+    <div class="fr desktop" id="install-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="on">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="list">
+        <div class="">Claude Code<small class="warn">Update on 1 host</small></div>
+        <div class="on">Codex<small class="">Missing on 1 host</small></div>
+        <div class="">opencode<small class="ok">Up to date</small></div>
+        <div class="">Antigravity<small class="ok">Up to date</small></div>
+        <div class="">MiniMax Code<small class="ok">Up to date</small></div>
+        <div class="">Grok Build<small class="">Not installed</small></div>
+        <div class="">Shell<small class="">zsh</small></div>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Codex</strong><span class="b">Check all hosts</span></div>
+        <div class="g">Hosts</div>
+        <div class="r">
+          <div>This machine<small class="ok">0.145.0, up to date</small></div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>MacBook<small class="warn">Installed, not signed in</small></div>
+          <span class="b">Sign in</span>
+        </div>
+        <div class="r">
+          <div>Windows PC<small class="">Not installed</small></div>
+          <span class="b p">Install</span>
+        </div>
+        <div class="g">Models</div>
+        <div class="t">
+          <div><small>Max</small>Default ▾</div>
+          <div><small>High</small>Default ▾</div>
+          <div><small>Medium</small>Default ▾</div>
+          <div><small>Low</small>Default ▾</div>
+        </div>
+        <div class="g">Starting sessions</div>
+        <div class="r">
+          <div>Show in the launcher</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Skip permission prompts</div>
+          <span class="sw"></span>
+        </div>
+        <div class="g">⋯ menu of a host</div>
+        <div class="r">
+          <div>
+            Update automatically<small class=""
+              >Installs a new release when no Codex session is working on this host</small
+            >
+          </div>
+          <span class="sw"></span>
+        </div>
+        <div class="r"><div>Check again</div></div>
+        <div class="r"><div>Sign in again</div></div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone</h3>
+        <div class="fr phone" id="install-phone">
+          <div class="main">
+            <div class="h"><strong>‹ Codex</strong></div>
+            <div class="g">Hosts</div>
+            <div class="r">
+              <div>This machine<small class="ok">0.145.0, up to date</small></div>
+              <span class="b">⋯</span>
+            </div>
+            <div class="r">
+              <div>MacBook<small class="warn">Installed, not signed in</small></div>
+              <span class="b">Sign in</span>
+            </div>
+            <div class="r">
+              <div>Windows PC<small class="">Not installed</small></div>
+              <span class="b p">Install</span>
+            </div>
+            <div class="g">Models</div>
+            <div class="t">
+              <div><small>Max</small>Default ▾</div>
+              <div><small>High</small>Default ▾</div>
+              <div><small>Medium</small>Default ▾</div>
+              <div><small>Low</small>Default ▾</div>
+            </div>
+            <div class="g">Starting sessions</div>
+            <div class="r">
+              <div>Show in the launcher</div>
+              <span class="sw on"></span>
+            </div>
+            <div class="r">
+              <div>Skip permission prompts</div>
+              <span class="sw"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: menu of a host, as a sheet</h3>
+        <div class="fr phone" id="install-phone-menu">
+          <div class="main">
+            <div class="h"><strong>MacBook</strong></div>
+            <div class="r">
+              <div>
+                Update automatically<small class=""
+                  >Installs a new release when no Codex session is working on this host</small
+                >
+              </div>
+              <span class="sw"></span>
+            </div>
+            <div class="r"><div>Check again</div></div>
+            <div class="r"><div>Sign in again</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Hosts</h2>
+    <p class="note">
+      Everything that differs per host is here. Update state comes with the host list.
+    </p>
+    <h3>Desktop</h3>
+    <div class="fr desktop" id="hosts-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="on">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="list">
+        <div class="">This machine<small>Online, Mullion up to date</small></div>
+        <div class="on">MacBook<small>Online, Mullion update available</small></div>
+        <div class="">Windows PC<small>Offline for 2 hours</small></div>
+      </div>
+      <div class="main">
+        <div class="h"><strong>MacBook</strong></div>
+        <div class="g">Mullion</div>
+        <div class="r">
+          <div>Version<small class="warn">0.3.106, 0.3.107 available</small></div>
+          <span class="b">Update</span>
+        </div>
+        <div class="g">Projects</div>
+        <div class="r">
+          <div>Project folder<small class="">New clones go here</small></div>
+          <span class="b">~/code</span>
+        </div>
+        <div class="g">Agents</div>
+        <div class="r">
+          <div>6 of 7 installed<small class="">Codex is not signed in</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">Features on this host</div>
+        <div class="r">
+          <div>Browser panes</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Android emulator graphics</div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="g">Connection</div>
+        <div class="r">
+          <div>SSH agent bridge<small class="">Connected</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Rename or remove</div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+    <h3>Tablet</h3>
+    <div class="fr tablet" id="hosts-tablet">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="on">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>MacBook ▾</strong></div>
+        <div class="g">Mullion</div>
+        <div class="r">
+          <div>Version<small class="warn">0.3.106, 0.3.107 available</small></div>
+          <span class="b">Update</span>
+        </div>
+        <div class="g">Projects</div>
+        <div class="r">
+          <div>Project folder<small class="">New clones go here</small></div>
+          <span class="b">~/code</span>
+        </div>
+        <div class="g">Agents</div>
+        <div class="r">
+          <div>6 of 7 installed<small class="">Codex is not signed in</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">Features on this host</div>
+        <div class="r">
+          <div>Browser panes</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Android emulator graphics</div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="g">Connection</div>
+        <div class="r">
+          <div>SSH agent bridge<small class="">Connected</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Rename or remove</div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+    <h3>Unfolded foldable</h3>
+    <div class="fr fold" id="hosts-fold">
+      <div class="list">
+        <div>‹ Settings</div>
+        <div class="">This machine<small>Online, Mullion up to date</small></div>
+        <div class="on">MacBook<small>Online, Mullion update available</small></div>
+        <div class="">Windows PC<small>Offline for 2 hours</small></div>
+      </div>
+      <div class="main">
+        <div class="h"><strong>MacBook</strong></div>
+        <div class="g">Mullion</div>
+        <div class="r">
+          <div>Version<small class="warn">0.3.106, 0.3.107 available</small></div>
+          <span class="b">Update</span>
+        </div>
+        <div class="g">Projects</div>
+        <div class="r">
+          <div>Project folder<small class="">New clones go here</small></div>
+          <span class="b">~/code</span>
+        </div>
+        <div class="g">Agents</div>
+        <div class="r">
+          <div>6 of 7 installed<small class="">Codex is not signed in</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">Features on this host</div>
+        <div class="r">
+          <div>Browser panes</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Android emulator graphics</div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="g">Connection</div>
+        <div class="r">
+          <div>SSH agent bridge<small class="">Connected</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Rename or remove</div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: list</h3>
+        <div class="fr phone" id="hosts-phone-list">
+          <div class="main">
+            <div class="h"><strong>‹ Hosts</strong></div>
+            <div class="r">
+              <div>This machine<small class="ok">Online, Mullion up to date</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>MacBook<small class="warn">Online, Mullion update available</small></div>
+              <span class="b">Update</span>
+            </div>
+            <div class="r">
+              <div>Windows PC<small class="">Offline for 2 hours</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Add a host</div>
+              <span class="b p">Add</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: one host</h3>
+        <div class="fr phone" id="hosts-phone">
+          <div class="main">
+            <div class="h"><strong>‹ MacBook</strong></div>
+            <div class="g">Mullion</div>
+            <div class="r">
+              <div>Version<small class="warn">0.3.106, 0.3.107 available</small></div>
+              <span class="b">Update</span>
+            </div>
+            <div class="g">Projects</div>
+            <div class="r">
+              <div>Project folder<small class="">New clones go here</small></div>
+              <span class="b">~/code</span>
+            </div>
+            <div class="g">Agents</div>
+            <div class="r">
+              <div>6 of 7 installed<small class="">Codex is not signed in</small></div>
+              <span>›</span>
+            </div>
+            <div class="g">Features on this host</div>
+            <div class="r">
+              <div>Browser panes</div>
+              <span class="sw on"></span>
+            </div>
+            <div class="r">
+              <div>Android emulator graphics</div>
+              <span class="b">Automatic ▾</span>
+            </div>
+            <div class="g">Connection</div>
+            <div class="r">
+              <div>SSH agent bridge<small class="">Connected</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Rename or remove</div>
+              <span>›</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>All other pages</h2>
+    <p class="note">
+      Simple pages follow one pattern: desktop, tablet and unfolded foldable show the page list on
+      the left; the phone shows the list first.
+    </p>
+    <h3>Tablet, example</h3>
+    <div class="fr tablet" id="general-tablet">
+      <div class="nav">
+        <b>Personal</b><span class="on">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>General</strong></div>
+        <div class="g">Account</div>
+        <div class="r">
+          <div>Signed in as alex<small class="">Single sign-on</small></div>
+          <span class="b">Sign out</span>
+        </div>
+        <div class="g">Appearance</div>
+        <div class="r">
+          <div>Theme</div>
+          <span class="b">Dark ▾</span>
+        </div>
+        <div class="r">
+          <div>Sidebar density</div>
+          <span class="b">Comfortable ▾</span>
+        </div>
+        <div class="r">
+          <div>Layout<small class="">Automatic follows the size of the window</small></div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="r">
+          <div>Balance panes after dragging</div>
+          <span class="sw on"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Unfolded foldable, example</h3>
+    <div class="fr fold" id="general-fold">
+      <div class="nav">
+        <b>Personal</b><span class="on">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>General</strong></div>
+        <div class="g">Account</div>
+        <div class="r">
+          <div>Signed in as alex<small class="">Single sign-on</small></div>
+          <span class="b">Sign out</span>
+        </div>
+        <div class="g">Appearance</div>
+        <div class="r">
+          <div>Theme</div>
+          <span class="b">Dark ▾</span>
+        </div>
+        <div class="r">
+          <div>Sidebar density</div>
+          <span class="b">Comfortable ▾</span>
+        </div>
+        <div class="r">
+          <div>Layout<small class="">Automatic follows the size of the window</small></div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="r">
+          <div>Balance panes after dragging</div>
+          <span class="sw on"></span>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: page list</h3>
+        <div class="fr phone" id="nav-phone">
+          <div class="main">
+            <div class="h"><strong>Settings</strong></div>
+            <div class="in">Search settings</div>
+            <div class="g">Personal</div>
+            <div class="r">
+              <div>General</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Terminal &amp; input</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Notifications</div>
+              <span>›</span>
+            </div>
+            <div class="g">Agents</div>
+            <div class="r">
+              <div>Agents</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Context &amp; tools</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Sessions</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Task Master</div>
+              <span>›</span>
+            </div>
+            <div class="g">Work</div>
+            <div class="r">
+              <div>Projects &amp; previews</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Devices</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Hosts</div>
+              <span>›</span>
+            </div>
+            <div class="g">Connections</div>
+            <div class="r">
+              <div>GitHub &amp; reviews</div>
+              <span>›</span>
+            </div>
+            <div class="g">System</div>
+            <div class="r">
+              <div>Storage</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Server</div>
+              <span>›</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: one page</h3>
+        <div class="fr phone" id="general-phone">
+          <div class="main">
+            <div class="h"><strong>‹ General</strong></div>
+            <div class="g">Account</div>
+            <div class="r">
+              <div>Signed in as alex<small class="">Single sign-on</small></div>
+              <span class="b">Sign out</span>
+            </div>
+            <div class="g">Appearance</div>
+            <div class="r">
+              <div>Theme</div>
+              <span class="b">Dark ▾</span>
+            </div>
+            <div class="r">
+              <div>Sidebar density</div>
+              <span class="b">Comfortable ▾</span>
+            </div>
+            <div class="r">
+              <div>Layout<small class="">Automatic follows the size of the window</small></div>
+              <span class="b">Automatic ▾</span>
+            </div>
+            <div class="r">
+              <div>Balance panes after dragging</div>
+              <span class="sw on"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h3>General</h3>
+    <div class="fr desktop" id="general-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="on">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>General</strong></div>
+        <div class="g">Account</div>
+        <div class="r">
+          <div>Signed in as alex<small class="">Single sign-on</small></div>
+          <span class="b">Sign out</span>
+        </div>
+        <div class="g">Appearance</div>
+        <div class="r">
+          <div>Theme</div>
+          <span class="b">Dark ▾</span>
+        </div>
+        <div class="r">
+          <div>Sidebar density</div>
+          <span class="b">Comfortable ▾</span>
+        </div>
+        <div class="r">
+          <div>Layout<small class="">Automatic follows the size of the window</small></div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="r">
+          <div>Balance panes after dragging</div>
+          <span class="sw on"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Terminal &amp; input</h3>
+    <div class="fr desktop" id="terminal-input-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="on">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Terminal &amp; input</strong></div>
+        <div class="g">Look</div>
+        <div class="r">
+          <div>Font</div>
+          <span class="b">Geist Mono ▾</span>
+        </div>
+        <div class="r">
+          <div>Font size</div>
+          <span class="b">14</span>
+        </div>
+        <div class="r">
+          <div>Pane padding</div>
+          <span class="b">4</span>
+        </div>
+        <div class="r">
+          <div>Color scheme</div>
+          <span class="b">Default ▾</span>
+        </div>
+        <div class="r">
+          <div>Cursor</div>
+          <span class="b">Block, blinking ▾</span>
+        </div>
+        <div class="g">Behavior</div>
+        <div class="r">
+          <div>Scrollback</div>
+          <span class="b">5000 lines</span>
+        </div>
+        <div class="r">
+          <div>Reconnect automatically</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="g">Clipboard and keys</div>
+        <div class="r">
+          <div>Copy on select</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Paste on right-click</div>
+          <span class="sw"></span>
+        </div>
+        <div class="r">
+          <div>Programs may set the clipboard</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Clipboard shortcuts</div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Key conflicts</div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Keyboard shortcuts</div>
+          <span>›</span>
+        </div>
+        <div class="g">Voice dictation</div>
+        <div class="r">
+          <div>Enable dictation</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Hotkey</div>
+          <span class="b">Ctrl+Shift+Space</span>
+        </div>
+        <div class="r">
+          <div>Language</div>
+          <span class="b">Browser language ▾</span>
+        </div>
+        <div class="r">
+          <div>Share the microphone with agents</div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Notifications</h3>
+    <div class="fr desktop" id="notifications-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="on">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Notifications</strong></div>
+        <div class="g">Delivery</div>
+        <div class="r">
+          <div>Browser notification<small class="ok">Allowed by the browser</small></div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Sound</div>
+          <span class="sw"></span>
+        </div>
+        <div class="r">
+          <div>Push notification</div>
+          <span class="sw"></span>
+        </div>
+        <div class="g">When</div>
+        <div class="r">
+          <div>Status notifications<small class="">Choose what each status does</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Idle after</div>
+          <span class="b">30 seconds</span>
+        </div>
+        <div class="r">
+          <div>Open the session that needs you</div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Context &amp; tools</h3>
+    <div class="fr desktop" id="context-tools-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="on">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Context &amp; tools</strong></div>
+        <div class="g">Added to every session</div>
+        <div class="r">
+          <div>Agent guide</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Project briefing</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Mullion tools and skills</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>
+            Workflow conventions<small class="">Branching, reviews, merging and cleanup</small>
+          </div>
+          <span>›</span>
+        </div>
+        <div class="g">Skills</div>
+        <div class="r">
+          <div>Installed skills<small class="">24 skills</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">MCP servers</div>
+        <div class="r">
+          <div>docs-search<small class="">Added to new sessions</small></div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Add a server</div>
+          <span class="b">Add</span>
+        </div>
+      </div>
+    </div>
+    <h3>Sessions</h3>
+    <div class="fr desktop" id="sessions-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="on">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Sessions</strong></div>
+        <div class="g">Starting and ending</div>
+        <div class="r">
+          <div>Name of a new session</div>
+          <span class="b">{agent} · {project}</span>
+        </div>
+        <div class="r">
+          <div>Confirm before kill</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Agents ask before irreversible actions</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Disable Claude in Chrome</div>
+          <span class="sw"></span>
+        </div>
+        <div class="r">
+          <div>Git identity<small class="">Used for commits in new sessions</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">Session list</div>
+        <div class="r">
+          <div>Show ended sessions</div>
+          <span class="sw"></span>
+        </div>
+        <div class="r">
+          <div>Show task sessions</div>
+          <span class="sw"></span>
+        </div>
+        <div class="g">Child sessions</div>
+        <div class="r">
+          <div>Most child sessions per parent</div>
+          <span class="b">5</span>
+        </div>
+        <div class="r">
+          <div>Warn at this provider usage</div>
+          <span class="b">70 %</span>
+        </div>
+        <div class="r">
+          <div>Open their panels automatically</div>
+          <span class="sw"></span>
+        </div>
+        <div class="r">
+          <div>Tell the parent when a child finishes</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="g">Usage limits and history</div>
+        <div class="r">
+          <div>Continue after a usage limit resets</div>
+          <span class="sw"></span>
+        </div>
+        <div class="r">
+          <div>Keep event history<small class="">30 days</small></div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Projects &amp; previews</h3>
+    <div class="fr desktop" id="projects-previews-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="on">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Projects &amp; previews</strong></div>
+        <div class="g">Projects</div>
+        <div class="r">
+          <div>webshop<small class="">On 3 hosts</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>photo-tools<small class="">On 1 host</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Add a project</div>
+          <span class="b p">Add</span>
+        </div>
+        <div class="g">Repositories</div>
+        <div class="r">
+          <div>Fetch from the remote every</div>
+          <span class="b">5 minutes ▾</span>
+        </div>
+        <div class="r">
+          <div>Folders agents&#x27; files may be opened from<small class="">2 folders</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">Previews</div>
+        <div class="r">
+          <div>Refresh a preview worktree on new commits</div>
+          <span class="sw"></span>
+        </div>
+        <div class="r">
+          <div>Detect dev servers in plain sessions</div>
+          <span class="b">Ask ▾</span>
+        </div>
+        <div class="r">
+          <div>Docker Compose services</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Open Docker logs automatically</div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <h3>GitHub &amp; reviews</h3>
+    <div class="fr desktop" id="github-reviews-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="on">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>GitHub &amp; reviews</strong></div>
+        <div class="g">GitHub</div>
+        <div class="r">
+          <div>Account<small class="ok">Connected as alex</small></div>
+          <span class="b">Disconnect</span>
+        </div>
+        <div class="r">
+          <div>GitHub App<small class="ok">Installed on 12 repositories</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Reviewer App<small class="">Reviews are posted as comments</small></div>
+          <span class="b">Set up</span>
+        </div>
+        <div class="r">
+          <div>Webhooks<small class="ok">Receiving events</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">Reviews</div>
+        <div class="r">
+          <div>Reviewer</div>
+          <span class="b">Hermes ▾</span>
+        </div>
+        <div class="r">
+          <div>Connection<small class="ok">Connected</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Prompts</div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Policy<small class="">After an approval: no new review</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Recent reviews</div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+    <h3>Storage</h3>
+    <div class="fr desktop" id="storage-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="on">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Storage</strong></div>
+        <div class="g">Disk usage</div>
+        <div class="r">
+          <div>This machine<small class="">212 GB of 500 GB used</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Where the space is</div>
+          <span>›</span>
+        </div>
+        <div class="g">Cleanup</div>
+        <div class="r">
+          <div>Safe cleanup<small class="">Frees about 8 GB</small></div>
+          <span class="b">Clean up</span>
+        </div>
+        <div class="r">
+          <div>Aggressive cleanup<small class="">You choose what is removed</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Left for you to decide<small class="">3 worktrees</small></div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+    <h3>Server</h3>
+    <div class="fr desktop" id="server-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="on">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Server</strong></div>
+        <div class="g">Mullion</div>
+        <div class="r">
+          <div>Version<small class="ok">0.3.107, up to date</small></div>
+          <span class="b">Check</span>
+        </div>
+        <div class="r">
+          <div>Log level</div>
+          <span class="b">Info ▾</span>
+        </div>
+        <div class="r">
+          <div>Diagnostics</div>
+          <span>›</span>
+        </div>
+        <div class="g">Access</div>
+        <div class="r">
+          <div>Public address<small class="">https://mullion.example.com</small></div>
+          <span class="b">Edit</span>
+        </div>
+        <div class="r">
+          <div>Automation tokens<small class="">2 tokens</small></div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+    <h3>Devices</h3>
+    <div class="fr desktop" id="devices-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="on">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Devices</strong></div>
+        <div class="g">Devices</div>
+        <div class="r">
+          <div>Pixel 9<small class="ok">Connected to this machine</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Pair a device</div>
+          <span class="b">Pair</span>
+        </div>
+        <div class="g">Android</div>
+        <div class="r">
+          <div>Tools on this machine<small class="ok">Ready</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">iOS</div>
+        <div class="r">
+          <div>Simulator on MacBook<small class="ok">Ready</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Physical iPhones<small class="">Not set up</small></div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+    <h3>Task Master</h3>
+    <div class="fr desktop" id="task-master-desktop">
+      <div class="nav">
+        <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+        ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+        ><span class="">Context &amp; tools</span><span class="">Sessions</span
+        ><span class="on">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+        ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+        ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+        ><span class="">Server</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Task Master</strong></div>
+        <div class="g">Claiming</div>
+        <div class="r">
+          <div>Task Master</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Pause automatic starts</div>
+          <span class="sw"></span>
+        </div>
+        <div class="r">
+          <div>Tasks at once</div>
+          <span class="b">3</span>
+        </div>
+        <div class="r">
+          <div>Time per task</div>
+          <span class="b">60 minutes</span>
+        </div>
+        <div class="r">
+          <div>Time per feature build</div>
+          <span class="b">24 hours</span>
+        </div>
+        <div class="g">Defaults for every project</div>
+        <div class="r">
+          <div>After a clean review</div>
+          <span class="b">Wait for me ▾</span>
+        </div>
+        <div class="r">
+          <div>Review agent</div>
+          <span class="b">Codex ▾</span>
+        </div>
+        <div class="r">
+          <div>Automatic fix-up rounds</div>
+          <span class="b">10</span>
+        </div>
+        <div class="g">Models</div>
+        <div class="r">
+          <div>Model tier per step<small class="">Work, review, fix-up</small></div>
+          <span>›</span>
+        </div>
+        <div class="g">Advanced</div>
+        <div class="r">
+          <div>Slowing down, file overlap, nit sweep, trusted logins</div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

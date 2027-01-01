@@ -1,0 +1,1041 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Projects across hosts, project settings, Add project</title>
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --sidebar: #161617;
+        --surface: #1e1e21;
+        --hover: #2a2a2d;
+        --border: #3b3b41;
+        --soft: #2b2b30;
+        --fg: #ededed;
+        --muted: #b0b0ba;
+        --dim: #a0a0ab;
+        --fill: #0a7a53;
+        --ok: #5ec27a;
+        --warn: #d7b06a;
+        --bad: #e76366;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #050505;
+        color: var(--fg);
+        font:
+          13px/1.45 system-ui,
+          sans-serif;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 4px;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 44px 0 4px;
+      }
+      h3 {
+        font-size: 13px;
+        margin: 20px 0 8px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+      .note {
+        color: var(--muted);
+        margin: 0 0 10px;
+        max-width: 780px;
+      }
+      .row {
+        display: flex;
+        gap: 24px;
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .fr {
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+        background: var(--bg);
+        display: flex;
+        flex: none;
+      }
+      .desktop {
+        width: 1040px;
+        min-height: 420px;
+      }
+      .tablet {
+        width: 820px;
+        min-height: 380px;
+      }
+      .fold {
+        width: 720px;
+        min-height: 380px;
+      }
+      .phone {
+        width: 390px;
+        min-height: 480px;
+      }
+      .nav {
+        width: 190px;
+        flex: none;
+        background: var(--sidebar);
+        border-right: 1px solid var(--soft);
+        padding: 12px 8px;
+      }
+      .fold .nav {
+        width: 160px;
+      }
+      .nav b {
+        display: block;
+        font-size: 11px;
+        color: var(--dim);
+        font-weight: 500;
+        padding: 10px 10px 3px;
+      }
+      .nav span {
+        display: block;
+        padding: 6px 10px;
+        border-radius: 7px;
+        color: var(--muted);
+      }
+      .nav .on,
+      .list .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .list {
+        width: 210px;
+        flex: none;
+        border-right: 1px solid var(--soft);
+        padding: 12px 8px;
+      }
+      .list > div {
+        padding: 8px 10px;
+        border-radius: 7px;
+      }
+      .main {
+        flex: 1;
+        min-width: 0;
+        padding: 18px 22px 22px;
+      }
+      .phone .main {
+        padding: 14px 16px 20px;
+      }
+      .h {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 32px;
+        margin-bottom: 6px;
+      }
+      .h strong {
+        flex: 1;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .g {
+        font-size: 12px;
+        color: var(--dim);
+        margin: 20px 0 4px;
+        font-weight: 600;
+      }
+      .r {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 0;
+        border-top: 1px solid var(--soft);
+      }
+      .r > div {
+        flex: 1;
+        min-width: 0;
+      }
+      small {
+        display: block;
+        color: var(--dim);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .b {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 5px 11px;
+        font-size: 12.5px;
+        white-space: nowrap;
+        display: inline-block;
+      }
+      .p {
+        background: var(--fill);
+        border-color: var(--fill);
+        color: #fff;
+      }
+      .full {
+        display: block;
+        text-align: center;
+        margin-top: 14px;
+      }
+      .sw {
+        width: 34px;
+        height: 20px;
+        border-radius: 10px;
+        background: var(--border);
+        flex: none;
+        position: relative;
+      }
+      .sw:after {
+        content: "";
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #fff;
+        top: 2px;
+        left: 2px;
+      }
+      .sw.on {
+        background: var(--fill);
+      }
+      .sw.on:after {
+        left: 16px;
+      }
+      .ck {
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        flex: none;
+        text-align: center;
+        font-size: 12px;
+        line-height: 16px;
+        color: #fff;
+      }
+      .ck.on {
+        background: var(--fill);
+        border-color: var(--fill);
+      }
+      .in {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 8px 10px;
+        color: var(--dim);
+        margin: 4px 0 10px;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .bad {
+        color: var(--bad);
+      }
+      .bar {
+        height: 4px;
+        border-radius: 2px;
+        background: var(--soft);
+        margin-top: 6px;
+      }
+      .bar i {
+        display: block;
+        height: 4px;
+        width: 62%;
+        border-radius: 2px;
+        background: #34d399;
+      }
+      .t {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+        margin-top: 6px;
+      }
+      .phone .t,
+      .fold .t {
+        grid-template-columns: 1fr 1fr;
+      }
+      .t div {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 7px 10px;
+      }
+      .tabs {
+        display: flex;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+        margin: 6px 0 10px;
+      }
+      .tabs span {
+        flex: 1;
+        text-align: center;
+        padding: 8px 4px;
+        color: var(--muted);
+      }
+      .tabs .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .dlg {
+        width: 520px;
+        min-height: 0;
+      }
+      .ft {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .tablet .b,
+      .fold .b,
+      .phone .b {
+        padding: 12px 14px;
+        font-size: 13px;
+      }
+      .tablet .r,
+      .fold .r,
+      .phone .r {
+        min-height: 54px;
+      }
+      .tablet .nav span,
+      .fold .nav span,
+      .phone .tabs span {
+        padding-top: 11px;
+        padding-bottom: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Projects across hosts, project settings, Add project</h1>
+    <p class="note">
+      Design record with invented example data. The issue text wins where it differs. Use
+      Mullion&#x27;s existing components, icons, tokens and light theme, not the exact pixels here.
+    </p>
+    <h2>Project settings</h2>
+    <p class="note">
+      Opened with Project settings (today Edit) in the project menu, and from Settings → Projects
+      &amp; previews. Same window as Settings. Replaces the Edit dialog, the old Project settings
+      dialog and the Project view in the right sidebar.
+    </p>
+    <h3>Hosts, desktop</h3>
+    <div class="fr desktop" id="project-hosts-desktop">
+      <div class="nav">
+        <b>webshop</b><span class="">General</span><span class="on">Hosts</span
+        ><span class="">Agents</span><span class="">Task Master</span><span class="">Dock</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Hosts</strong><span class="b p">Pull</span></div>
+        <div class="r">
+          <div>
+            This machine<small class="ok">Ready. main, up to date. ~/projects/webshop</small>
+          </div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>
+            MacBook<small class="warn">Ready. main, 4 commits behind. ~/code/webshop</small>
+          </div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>
+            Windows PC<small class="">Cloning, 62%</small>
+            <div class="bar"><i></i></div>
+          </div>
+          <span class="b">Cancel</span>
+        </div>
+        <div class="g">Settings</div>
+        <div class="r">
+          <div>
+            Run sessions on<small class="">Automatic: Mullion picks a host for each session</small>
+          </div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="r">
+          <div>Add to another host</div>
+          <span class="b">Add</span>
+        </div>
+      </div>
+    </div>
+    <h3>Hosts, tablet</h3>
+    <div class="fr tablet" id="project-hosts-tablet">
+      <div class="nav">
+        <b>webshop</b><span class="">General</span><span class="on">Hosts</span
+        ><span class="">Agents</span><span class="">Task Master</span><span class="">Dock</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Hosts</strong><span class="b p">Pull</span></div>
+        <div class="r">
+          <div>
+            This machine<small class="ok">Ready. main, up to date. ~/projects/webshop</small>
+          </div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>
+            MacBook<small class="warn">Ready. main, 4 commits behind. ~/code/webshop</small>
+          </div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>
+            Windows PC<small class="">Cloning, 62%</small>
+            <div class="bar"><i></i></div>
+          </div>
+          <span class="b">Cancel</span>
+        </div>
+        <div class="g">Settings</div>
+        <div class="r">
+          <div>
+            Run sessions on<small class="">Automatic: Mullion picks a host for each session</small>
+          </div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="r">
+          <div>Add to another host</div>
+          <span class="b">Add</span>
+        </div>
+      </div>
+    </div>
+    <h3>Hosts, unfolded foldable</h3>
+    <div class="fr fold" id="project-hosts-fold">
+      <div class="nav">
+        <b>webshop</b><span class="">General</span><span class="on">Hosts</span
+        ><span class="">Agents</span><span class="">Task Master</span><span class="">Dock</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Hosts</strong><span class="b p">Pull</span></div>
+        <div class="r">
+          <div>
+            This machine<small class="ok">Ready. main, up to date. ~/projects/webshop</small>
+          </div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>
+            MacBook<small class="warn">Ready. main, 4 commits behind. ~/code/webshop</small>
+          </div>
+          <span class="b">⋯</span>
+        </div>
+        <div class="r">
+          <div>
+            Windows PC<small class="">Cloning, 62%</small>
+            <div class="bar"><i></i></div>
+          </div>
+          <span class="b">Cancel</span>
+        </div>
+        <div class="g">Settings</div>
+        <div class="r">
+          <div>
+            Run sessions on<small class="">Automatic: Mullion picks a host for each session</small>
+          </div>
+          <span class="b">Automatic ▾</span>
+        </div>
+        <div class="r">
+          <div>Add to another host</div>
+          <span class="b">Add</span>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: pages</h3>
+        <div class="fr phone" id="project-phone">
+          <div class="main">
+            <div class="h"><strong>webshop</strong><span class="b p">Pull</span></div>
+            <div class="r">
+              <div>General<small class="">Name, dev server, git identity, cookies</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Hosts<small class="warn">On 3 hosts, 1 is behind</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Agents<small class="">Default agent, rules, briefing, skills</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Task Master<small class="">Starts tasks itself</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Dock<small class="">2 controls</small></div>
+              <span>›</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: Hosts</h3>
+        <div class="fr phone" id="project-hosts-phone">
+          <div class="main">
+            <div class="h"><strong>‹ Hosts</strong><span class="b p">Pull</span></div>
+            <div class="r">
+              <div>
+                This machine<small class="ok">Ready. main, up to date. ~/projects/webshop</small>
+              </div>
+              <span class="b">⋯</span>
+            </div>
+            <div class="r">
+              <div>
+                MacBook<small class="warn">Ready. main, 4 commits behind. ~/code/webshop</small>
+              </div>
+              <span class="b">⋯</span>
+            </div>
+            <div class="r">
+              <div>
+                Windows PC<small class="">Cloning, 62%</small>
+                <div class="bar"><i></i></div>
+              </div>
+              <span class="b">Cancel</span>
+            </div>
+            <div class="g">Settings</div>
+            <div class="r">
+              <div>
+                Run sessions on<small class=""
+                  >Automatic: Mullion picks a host for each session</small
+                >
+              </div>
+              <span class="b">Automatic ▾</span>
+            </div>
+            <div class="r">
+              <div>Add to another host</div>
+              <span class="b">Add</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="note" style="margin-top: 16px">
+      One Pull pulls every host. A host whose pull fails shows why and a Try again button:
+    </p>
+    <div class="fr phone" id="project-hosts-problems">
+      <div class="main">
+        <div class="h"><strong>‹ Hosts</strong><span class="b p">Pull</span></div>
+        <div class="r">
+          <div>This machine<small class="ok">Up to date</small></div>
+        </div>
+        <div class="r">
+          <div>MacBook<small class="bad">Not pulled: uncommitted changes</small></div>
+          <span class="b">Try again</span>
+        </div>
+        <div class="r">
+          <div>Windows PC<small class="warn">.env is missing</small></div>
+          <span class="b">Send</span>
+        </div>
+      </div>
+    </div>
+    <h3>General</h3>
+    <div class="fr desktop" id="project-general-desktop">
+      <div class="nav">
+        <b>webshop</b><span class="on">General</span><span class="">Hosts</span
+        ><span class="">Agents</span><span class="">Task Master</span><span class="">Dock</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>General</strong></div>
+        <div class="r">
+          <div>Name</div>
+          <span class="b">webshop</span>
+        </div>
+        <div class="r">
+          <div>Folder<small class="warn">/projects/webshop on this machine</small></div>
+        </div>
+        <div class="r">
+          <div>Dev server address</div>
+          <span class="b">Port 5173, detected</span>
+        </div>
+        <div class="r">
+          <div>Git identity<small class="">Default: Alex</small></div>
+          <span class="b">Change</span>
+        </div>
+        <div class="r">
+          <div>Browser cookies<small class="">Used by this project&#x27;s browser pane</small></div>
+          <span class="b">None ▾</span>
+        </div>
+        <div class="g">Remove</div>
+        <div class="r">
+          <div>Delete project<small class="">Files stay on every host</small></div>
+          <span class="b">Delete</span>
+        </div>
+      </div>
+    </div>
+    <h3>Agents</h3>
+    <div class="fr desktop" id="project-agents-desktop">
+      <div class="nav">
+        <b>webshop</b><span class="">General</span><span class="">Hosts</span
+        ><span class="on">Agents</span><span class="">Task Master</span><span class="">Dock</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Agents</strong></div>
+        <div class="g">Agents</div>
+        <div class="r">
+          <div>Default agent</div>
+          <span class="b">Default: Claude Code ▾</span>
+        </div>
+        <div class="r">
+          <div>Review agent</div>
+          <span class="b">Default: Codex ▾</span>
+        </div>
+        <div class="r">
+          <div>
+            Work with other projects<small class=""
+              >Sessions here may start and message sessions in other projects</small
+            >
+          </div>
+          <span class="sw"></span>
+        </div>
+        <div class="g">What agents know</div>
+        <div class="r">
+          <div>Agent rules<small class="">AGENTS.md and CLAUDE.md</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Briefing</div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Mullion setup files<small class="">Up to date</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Skills<small class="">6 in this project</small></div>
+          <span>›</span>
+        </div>
+      </div>
+    </div>
+    <h3>Task Master</h3>
+    <div class="fr desktop" id="project-task-master-desktop">
+      <div class="nav">
+        <b>webshop</b><span class="">General</span><span class="">Hosts</span
+        ><span class="">Agents</span><span class="on">Task Master</span><span class="">Dock</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Task Master</strong></div>
+        <div class="r">
+          <div>Start tasks automatically</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Tasks at once</div>
+          <span class="b">Default: 3 ▾</span>
+        </div>
+        <div class="r">
+          <div>Priority</div>
+          <span class="b">Normal ▾</span>
+        </div>
+        <div class="r">
+          <div>After a clean review<small class="">Also waits for green CI</small></div>
+          <span class="b">Approve and merge ▾</span>
+        </div>
+        <div class="g">Advanced</div>
+        <div class="r">
+          <div>Automatic fix-up rounds</div>
+          <span class="b">Default: 10 ▾</span>
+        </div>
+        <div class="r">
+          <div>Conventional Commits PR titles</div>
+          <span class="sw on"></span>
+        </div>
+        <div class="r">
+          <div>Tag a release automatically</div>
+          <span class="sw"></span>
+        </div>
+      </div>
+    </div>
+    <h3>Dock</h3>
+    <div class="fr desktop" id="project-dock-desktop">
+      <div class="nav">
+        <b>webshop</b><span class="">General</span><span class="">Hosts</span
+        ><span class="">Agents</span><span class="">Task Master</span><span class="on">Dock</span>
+      </div>
+      <div class="main">
+        <div class="h"><strong>Dock</strong></div>
+        <div class="g">Controls</div>
+        <div class="r">
+          <div>web<small class="">npm run dev</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>api<small class="">npm run dev:api</small></div>
+          <span>›</span>
+        </div>
+        <div class="r">
+          <div>Add a control</div>
+          <span class="b">Add</span>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: Agents</h3>
+        <div class="fr phone" id="project-agents-phone">
+          <div class="main">
+            <div class="h"><strong>‹ Agents</strong></div>
+            <div class="g">Agents</div>
+            <div class="r">
+              <div>Default agent</div>
+              <span class="b">Default: Claude Code ▾</span>
+            </div>
+            <div class="r">
+              <div>Review agent</div>
+              <span class="b">Default: Codex ▾</span>
+            </div>
+            <div class="r">
+              <div>
+                Work with other projects<small class=""
+                  >Sessions here may start and message sessions in other projects</small
+                >
+              </div>
+              <span class="sw"></span>
+            </div>
+            <div class="g">What agents know</div>
+            <div class="r">
+              <div>Agent rules<small class="">AGENTS.md and CLAUDE.md</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Briefing</div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Mullion setup files<small class="">Up to date</small></div>
+              <span>›</span>
+            </div>
+            <div class="r">
+              <div>Skills<small class="">6 in this project</small></div>
+              <span>›</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: Task Master</h3>
+        <div class="fr phone" id="project-task-master-phone">
+          <div class="main">
+            <div class="h"><strong>‹ Task Master</strong></div>
+            <div class="r">
+              <div>Start tasks automatically</div>
+              <span class="sw on"></span>
+            </div>
+            <div class="r">
+              <div>Tasks at once</div>
+              <span class="b">Default: 3 ▾</span>
+            </div>
+            <div class="r">
+              <div>Priority</div>
+              <span class="b">Normal ▾</span>
+            </div>
+            <div class="r">
+              <div>After a clean review<small class="">Also waits for green CI</small></div>
+              <span class="b">Approve and merge ▾</span>
+            </div>
+            <div class="g">Advanced</div>
+            <div class="r">
+              <div>Automatic fix-up rounds</div>
+              <span class="b">Default: 10 ▾</span>
+            </div>
+            <div class="r">
+              <div>Conventional Commits PR titles</div>
+              <span class="sw on"></span>
+            </div>
+            <div class="r">
+              <div>Tag a release automatically</div>
+              <span class="sw"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Add a project</h2>
+    <p class="note">
+      One dialog. Centred on desktop, tablet and unfolded foldable; full screen on the phone.
+    </p>
+    <div class="row">
+      <div>
+        <h3>1. On my hosts</h3>
+        <div class="fr dlg" id="add-hosts">
+          <div class="main">
+            <div class="h"><strong>Add project</strong></div>
+            <div class="tabs">
+              <span class="on">On my hosts</span><span class="">From GitHub</span
+              ><span class="">New</span>
+            </div>
+            <div class="in">Search repositories</div>
+            <div class="r">
+              <div>webshop<small class="">On this machine and MacBook</small></div>
+              <span class="b">Add</span>
+            </div>
+            <div class="r">
+              <div>photo-tools<small class="">On Windows PC</small></div>
+              <span class="b">Add</span>
+            </div>
+            <div class="r">
+              <div>notes<small class="">On this machine, no remote</small></div>
+              <span class="b">Add</span>
+            </div>
+            <div class="r">
+              <div>Another folder<small class="">Type or browse to a path</small></div>
+              <span>›</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>1. From GitHub</h3>
+        <div class="fr dlg" id="add-github">
+          <div class="main">
+            <div class="h"><strong>Add project</strong></div>
+            <div class="tabs">
+              <span class="">On my hosts</span><span class="on">From GitHub</span
+              ><span class="">New</span>
+            </div>
+            <div class="in">owner/name or address</div>
+            <div class="r">
+              <div>alex/webshop-api<small class="">Private</small></div>
+              <span class="b">Add</span>
+            </div>
+            <div class="r">
+              <div>alex/landing-page<small class="">Public</small></div>
+              <span class="b">Add</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>1. New</h3>
+        <div class="fr dlg" id="add-new">
+          <div class="main">
+            <div class="h"><strong>Add project</strong></div>
+            <div class="tabs">
+              <span class="">On my hosts</span><span class="">From GitHub</span
+              ><span class="on">New</span>
+            </div>
+            <div class="g">Name</div>
+            <div class="in">my-project</div>
+            <div class="r">
+              <div>
+                On GitHub<small class=""
+                  >Opens GitHub with the name filled in. Needed for several hosts.</small
+                >
+              </div>
+              <span class="b">Create on GitHub ↗</span>
+            </div>
+            <div class="r">
+              <div>
+                Only in a folder<small class=""
+                  >Creates the folder on one host and starts git</small
+                >
+              </div>
+              <span class="b">Create folder</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>2. Choose hosts</h3>
+        <div class="fr dlg" id="add-choose">
+          <div class="main">
+            <div class="h"><strong>‹ webshop</strong></div>
+            <div class="g">Hosts</div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>This machine<small class="ok">Already there</small></div>
+            </div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>MacBook<small class="ok">Already there</small></div>
+            </div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>Windows PC<small class="">Clone to C:\projects\webshop</small></div>
+              <span class="b">Change</span>
+            </div>
+            <div class="g">Files git does not track</div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>.env<small class="">Copy to Windows PC. May contain secrets.</small></div>
+            </div>
+            <div class="ft"><span class="b">Cancel</span><span class="b p">Add project</span></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>3. Progress</h3>
+        <div class="fr dlg" id="add-progress">
+          <div class="main">
+            <div class="h"><strong>webshop</strong></div>
+            <div class="r">
+              <div>This machine<small class="ok">Ready</small></div>
+            </div>
+            <div class="r">
+              <div>MacBook<small class="warn">.env is missing</small></div>
+              <span class="b">Send</span>
+            </div>
+            <div class="r">
+              <div>
+                Windows PC<small class="">Cloning, 62%</small>
+                <div class="bar"><i></i></div>
+              </div>
+              <span class="b">Cancel</span>
+            </div>
+            <div class="r">
+              <div>
+                Agent rules and skills<small class="">Optional, opens a pull request</small>
+              </div>
+              <span class="b">Set up</span>
+            </div>
+            <div class="ft"><span class="b p">Start a session</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: 1</h3>
+        <div class="fr phone" id="add-hosts-phone">
+          <div class="main">
+            <div class="h"><strong>Add project</strong></div>
+            <div class="tabs">
+              <span class="on">On my hosts</span><span class="">From GitHub</span
+              ><span class="">New</span>
+            </div>
+            <div class="in">Search repositories</div>
+            <div class="r">
+              <div>webshop<small class="">On this machine and MacBook</small></div>
+              <span class="b">Add</span>
+            </div>
+            <div class="r">
+              <div>photo-tools<small class="">On Windows PC</small></div>
+              <span class="b">Add</span>
+            </div>
+            <div class="r">
+              <div>notes<small class="">On this machine, no remote</small></div>
+              <span class="b">Add</span>
+            </div>
+            <div class="r">
+              <div>Another folder<small class="">Type or browse to a path</small></div>
+              <span>›</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: 2</h3>
+        <div class="fr phone" id="add-choose-phone">
+          <div class="main">
+            <div class="h"><strong>‹ webshop</strong></div>
+            <div class="g">Hosts</div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>This machine<small class="ok">Already there</small></div>
+            </div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>MacBook<small class="ok">Already there</small></div>
+            </div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>Windows PC<small class="">Clone to C:\projects\webshop</small></div>
+              <span class="b">Change</span>
+            </div>
+            <div class="g">Files git does not track</div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>.env<small class="">Copy to Windows PC. May contain secrets.</small></div>
+            </div>
+            <span class="b p full">Add project</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: 3</h3>
+        <div class="fr phone" id="add-progress-phone">
+          <div class="main">
+            <div class="h"><strong>webshop</strong></div>
+            <div class="r">
+              <div>This machine<small class="ok">Ready</small></div>
+            </div>
+            <div class="r">
+              <div>MacBook<small class="warn">.env is missing</small></div>
+              <span class="b">Send</span>
+            </div>
+            <div class="r">
+              <div>
+                Windows PC<small class="">Cloning, 62%</small>
+                <div class="bar"><i></i></div>
+              </div>
+              <span class="b">Cancel</span>
+            </div>
+            <div class="r">
+              <div>
+                Agent rules and skills<small class="">Optional, opens a pull request</small>
+              </div>
+              <span class="b">Set up</span>
+            </div>
+            <span class="b p full">Start a session</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Add to another host</h2>
+    <p class="note">Opened from the Hosts page.</p>
+    <div class="row">
+      <div>
+        <h3>Dialog</h3>
+        <div class="fr dlg" id="addhost">
+          <div class="main">
+            <div class="h"><strong>Add webshop to a host</strong></div>
+            <div class="g">Host</div>
+            <div class="in">Windows PC ▾</div>
+            <div class="g">Folder</div>
+            <div class="in">C:\projects\webshop</div>
+            <div class="g">Files git does not track</div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>.env<small class="">Listed in .worktreeinclude</small></div>
+            </div>
+            <div class="r">
+              <span class="ck"></span>
+              <div>.env.test</div>
+            </div>
+            <small>Files may contain secrets. They go only to this host.</small>
+            <div class="ft">
+              <span class="b">Cancel</span><span class="b p">Clone and copy 1 file</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: bottom sheet</h3>
+        <div class="fr phone" id="addhost-phone">
+          <div class="main">
+            <div class="h"><strong>Add webshop to a host</strong></div>
+            <div class="g">Host</div>
+            <div class="in">Windows PC ▾</div>
+            <div class="g">Folder</div>
+            <div class="in">C:\projects\webshop</div>
+            <div class="g">Files git does not track</div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>.env<small class="">Listed in .worktreeinclude</small></div>
+            </div>
+            <div class="r">
+              <span class="ck"></span>
+              <div>.env.test</div>
+            </div>
+            <small>Files may contain secrets. They go only to this host.</small
+            ><span class="b p full">Clone and copy 1 file</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
