@@ -30,7 +30,7 @@ export interface MountConnectionDeps {
   props: { params: { sessionId: number } };
   isGeometryMessage: (value: unknown) => value is GeometryMessage;
   onMicrophoneState: (state: MicrophoneStateMessage["state"]) => void;
-  /** The session exited or the socket closed: sharing the microphone ends. */
+  /** The session exited or the socket closed: the CLI no longer records. */
   stopMicrophone: () => void;
 }
 

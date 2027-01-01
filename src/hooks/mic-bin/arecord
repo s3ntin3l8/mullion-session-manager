@@ -1,7 +1,7 @@
 #!/bin/sh
 # Mullion's stand-in for `arecord` and `pw-record` (issue #1117): the recorder
 # Claude Code's and agy's own dictation start, fed by the microphone of the
-# browser that is sharing it with this session. It answers exactly the calls
+# browser this session is open in. It answers exactly the calls
 # those two CLIs make; only a recording call contacts Mullion.
 case "$*" in
   --version) echo "arecord: version 1.2 (Mullion)" ;;

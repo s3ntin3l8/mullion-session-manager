@@ -43,7 +43,7 @@ import { TerminalToasts } from "./terminal-pane/TerminalToasts.js";
 import { quotePastedPath } from "./terminal-pane/quote-paste-path.js";
 import { TerminalLinkTooltip, type LinkTooltipState } from "./terminal-pane/TerminalLinkTooltip.js";
 import { TerminalLinkMenu, type LinkChoice } from "./terminal-pane/TerminalLinkMenu.js";
-import { ShareMicButton, VoiceMicButton } from "./terminal-pane/VoiceMicButton.js";
+import { HostMicIndicator, VoiceMicButton } from "./terminal-pane/VoiceMicButton.js";
 import { droppedFiles } from "./lib/dropped-files.js";
 import { hasFileDrag, readFileDrag } from "./lib/fileDrag.js";
 import { droppedPathTarget, resolveDroppedPath } from "./terminal-pane/resolve-dropped-path.js";
@@ -480,7 +480,7 @@ export function TerminalPane(props: {
     onInsert: (text) => voiceInsertRef.current(text),
   });
   // The CLI's own dictation recording from this browser (useHostMicrophone.ts).
-  const hostMic = useHostMicrophone(props.params.sessionId, wsRef, inputAffordances);
+  const hostMic = useHostMicrophone(props.params.sessionId, wsRef, containerRef, inputAffordances);
   // Exposes the latest press/release/cancel to the mount effect's hotkey
   // keydown/keyup wiring below, which is attached once ([sessionId]-only
   // deps, same as the rest of that effect) and would otherwise close over
@@ -1953,16 +1953,20 @@ export function TerminalPane(props: {
       {showVoiceMic && !isCoarsePointer && (
         <VoiceMicButton voice={voiceController} variant="overlay" />
       )}
-      {hostMic.available && (
-        <ShareMicButton
-          state={hostMic.state}
-          wanted={hostMic.wanted}
-          // Left of the dictation mic and attach buttons, where those are.
-          right={isCoarsePointer ? 8 : showVoiceMic ? 68 : 38}
-          onShare={hostMic.share}
-          onStop={hostMic.stop}
-        />
-      )}
+      <HostMicIndicator
+        state={hostMic.state}
+        // Left of the dictation mic and attach buttons, where those are.
+        right={isCoarsePointer ? 8 : showVoiceMic ? 68 : 38}
+        // Both buttons go away on a click, and the CLI's key must still work.
+        onStart={() => {
+          termRef.current?.focus();
+          void hostMic.start();
+        }}
+        onStop={() => {
+          termRef.current?.focus();
+          hostMic.stop();
+        }}
+      />
       {
         // Scrollback find bar (U1) — opened via Ctrl+Shift+F, see
         // attachKeyConflictHandler (lib/terminalKeys.ts) for why that chord.

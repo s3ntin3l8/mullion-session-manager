@@ -253,21 +253,14 @@
   opacity: 0.4;
   cursor: default;
 }
-/* Sharing the microphone with the CLI's own dictation: a ring sets it apart
-   from the dictation mic beside it. */
-.terminal-share-mic-btn {
+/* The CLI's own dictation is using the microphone: a ring sets it apart from
+   the dictation mic beside it. */
+.terminal-host-mic-btn {
   position: absolute;
   top: 8px;
   z-index: 10;
-  border: 1px dashed var(--border);
-}
-.terminal-share-mic-btn.shared {
-  border: 1px solid var(--g);
-  color: var(--g);
-}
-.terminal-share-mic-btn.sending {
-  border: 1px solid var(--r);
-  color: var(--r);
+  border: 1px solid var(--ring);
+  color: var(--ring);
   animation: cmuxAttn 1.4s ease-out infinite;
 }
 .terminal-mic-wanted {

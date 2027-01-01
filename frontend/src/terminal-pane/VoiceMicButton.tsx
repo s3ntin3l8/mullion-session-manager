@@ -117,48 +117,42 @@ export function VoiceMicButton({ voice, variant }: VoiceMicButtonProps) {
   );
 }
 
-const SHARE_MIC_TITLES: Record<HostMicrophoneState, string> = {
-  off: "Share microphone with the CLI",
-  shared: "Microphone shared — click to stop",
-  sending: "Sending audio to the CLI — click to stop",
-};
+const HOST_MIC_STOP = "The CLI is recording from your microphone — click to stop";
 
-/** Lends the browser's microphone to the CLI's own dictation
- * (voice/useHostMicrophone.ts), and says so when the CLI asks for it. */
-export function ShareMicButton({
+/** Shown while the CLI's own dictation uses the browser's microphone
+ * (voice/useHostMicrophone.ts), or asks for it in a pane without the focus. */
+export function HostMicIndicator({
   state,
-  wanted,
   right,
-  onShare,
+  onStart,
   onStop,
 }: {
   state: HostMicrophoneState;
-  wanted: boolean;
   right: number;
-  onShare: () => void;
+  onStart: () => void;
   onStop: () => void;
 }) {
+  if (state === "off") return null;
+  if (state === "wanted") {
+    return (
+      <div className="terminal-mic-wanted" role="alert">
+        The CLI in this pane wants to record.
+        <button type="button" onClick={onStart}>
+          Use microphone
+        </button>
+      </div>
+    );
+  }
   return (
-    <>
-      <button
-        type="button"
-        className={`pane-tab-btn terminal-share-mic-btn ${state}`}
-        style={{ right }}
-        title={SHARE_MIC_TITLES[state]}
-        aria-label={SHARE_MIC_TITLES[state]}
-        aria-pressed={state !== "off"}
-        onClick={state === "off" ? onShare : onStop}
-      >
-        <MicIcon size={14} />
-      </button>
-      {wanted && (
-        <div className="terminal-mic-wanted" role="alert">
-          The CLI wants to record. Share your microphone, then start its dictation again.
-          <button type="button" onClick={onShare}>
-            Share microphone
-          </button>
-        </div>
-      )}
-    </>
+    <button
+      type="button"
+      className="pane-tab-btn terminal-host-mic-btn"
+      style={{ right }}
+      title={HOST_MIC_STOP}
+      aria-label={HOST_MIC_STOP}
+      onClick={onStop}
+    >
+      <MicIcon size={14} />
+    </button>
   );
 }

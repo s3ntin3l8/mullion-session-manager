@@ -92,16 +92,16 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   setting `terminal.voice.hostMicrophone` on (off by default; Settings →
   Keyboard & input → "Share microphone with CLIs"),
   new sessions on Linux hosts get an `arecord`/`pw-record` stand-in on `PATH`
-  that records from the browser sharing its microphone with that session. It
+  that records from the browser you use the session in. It
   needs no packages, sound server or root; each CLI still needs its own login
   with voice dictation available (a Claude.ai account for Claude Code, a Google
   account for Antigravity). Other CLIs, and `rec`/`parec`, are not supported.
-  To share, click "Share microphone" at the top right of the session's pane
-  (shown on https or localhost only); the browser asks for permission then.
-  Audio is sent only while the CLI records. Click again to stop; sharing also
-  ends with the pane, the session or its connection, and is never restored. If
-  the CLI tries to record while nothing is shared, the pane says so: share, then
-  start the CLI's dictation again. Firefox needs version 148 or later.
+  There is nothing to click: when the CLI starts recording, the focused pane
+  opens the microphone (https or localhost only), and closes it when the CLI
+  stops. The browser asks for permission the first time. Any program in the
+  session you are working in can start a recording this way; a green microphone
+  in the pane shows it, and a click stops it. A pane without the focus asks
+  first. Firefox needs version 148 or later.
   **Default hotkey collision:** Ctrl+Shift+Space is 1Password's factory
   Quick Access shortcut on Windows and Linux — if pressing it opens
   1Password instead of starting dictation, rebind either side (Settings →

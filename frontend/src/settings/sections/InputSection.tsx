@@ -149,7 +149,7 @@ export function InputSection() {
       </Row>
       <Row
         label="Share microphone with CLIs"
-        desc="Lets Claude Code's and agy's own dictation record from this browser, on Linux hosts over HTTPS or localhost. Applies to newly started sessions."
+        desc="Lets Claude Code's and agy's own dictation use the microphone of the browser you work in, on Linux hosts over HTTPS or localhost. Applies to newly started sessions."
       >
         <Toggle
           on={t.voice.hostMicrophone}

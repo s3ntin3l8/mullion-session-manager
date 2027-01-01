@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { ShareMicButton, VoiceMicButton } from "./VoiceMicButton.js";
+import { VoiceMicButton } from "./VoiceMicButton.js";
 import { fakeVoiceController } from "../test/voiceController.js";
 import type { VoiceDictationController } from "../voice/useVoiceDictation.js";
 
@@ -105,21 +105,6 @@ describe("VoiceMicButton", () => {
     const btn = screen.getByRole("button", { name: "Start dictation" });
     expect(btn).toHaveClass("mobile-key-bar-btn");
     expect(btn).not.toHaveClass("terminal-voice-btn");
-  });
-});
-
-describe("ShareMicButton", () => {
-  it.each([
-    ["off", "Share microphone with the CLI", "onShare"],
-    ["shared", "Microphone shared — click to stop", "onStop"],
-    ["sending", "Sending audio to the CLI — click to stop", "onStop"],
-  ] as const)("shows the %s state and clicks through to %s", (state, name, called) => {
-    const props = { onShare: vi.fn(), onStop: vi.fn() };
-    render(<ShareMicButton state={state} wanted={false} right={8} {...props} />);
-    const button = screen.getByRole("button", { name });
-    expect(button).toHaveClass(state);
-    fireEvent.click(button);
-    expect(props[called]).toHaveBeenCalledTimes(1);
   });
 });
 
