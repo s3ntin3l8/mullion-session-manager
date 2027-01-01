@@ -361,14 +361,14 @@ export interface HostConfig {
   browserEnabled: boolean;
   // #819/#822 SSH-agent follow-up. Optional (not just nullable): absent
   // entirely means the responding host predates this field, which
-  // HostConfigModal.tsx renders as "unknown" rather than "not configured"
+  // HostPage.tsx renders as "unknown" rather than "not configured"
   // (null) or "socket missing" ({ present: false }) — those are three
   // distinct states, not one.
   //
   // PR7a/PR7c: `source` is itself optional within the object, one level
   // down from the field's own optionality — a host on a build between PR5d
   // (this field's introduction) and PR7a (the source tag) reports
-  // `{path, present}` with no `source` key, which HostConfigModal.tsx
+  // `{path, present}` with no `source` key, which HostPage.tsx
   // renders as a fourth "unknown which tier" state rather than guessing.
   sshAuthSock?: { path: string; present: boolean; source?: SshAuthSockSource } | null;
 }

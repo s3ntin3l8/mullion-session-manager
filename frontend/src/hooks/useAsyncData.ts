@@ -3,7 +3,7 @@ import type { DependencyList } from "react";
 
 // Shared version of the `let cancelled = false` idiom hand-rolled at ~6
 // plain "fetch once on mount / when deps change" effects across the
-// frontend (GitHubPanel, CreateProjectModal, HostConfigModal, Sidebar's
+// frontend (GitHubPanel, CreateProjectModal, HostPage, Sidebar's
 // SessionFileDiff, SourceControlSection's ProjectFileDiff — see each call
 // site for its own `onSuccess`/`onError` shape, which this hook
 // deliberately leaves untouched rather than forcing a common `{data,

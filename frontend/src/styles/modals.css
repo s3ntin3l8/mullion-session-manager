@@ -558,16 +558,6 @@
   font-size: 0.84375rem;
   font-weight: 500;
 }
-.settings-inline-link {
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--c);
-  font: inherit;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .settings-row-desc {
   font-size: 0.75rem;
   color: var(--muted);

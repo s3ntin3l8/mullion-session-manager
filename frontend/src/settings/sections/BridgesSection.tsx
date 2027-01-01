@@ -50,8 +50,8 @@ function reorderedBridgeIds(
 // Issue #820 PR7c — same "these change rarely, poll on a live interval
 // while the section is open, own local state rather than the dashboard
 // store" shape as BrowserCookiesSection.tsx: bridges aren't referenced
-// anywhere outside Settings (unlike `hosts`, which Sidebar/HostConfigModal
-// also read), so there's no cross-component staleness to guard against by
+// anywhere outside Settings (unlike `hosts`, which the Sidebar
+// also reads), so there's no cross-component staleness to guard against by
 // threading this through useDashboardStore.
 export const BRIDGES_POLL_MS = 4000;
 

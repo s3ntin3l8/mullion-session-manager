@@ -185,8 +185,7 @@
     height: 44px;
   }
   :is(.list-page, .settings-steps)
-    :is(.settings-secondary-btn, .settings-segmented-btn, .ui-dropdown-field, .ui-input),
-  .settings-readonly-value > .settings-inline-link {
+    :is(.settings-secondary-btn, .settings-segmented-btn, .ui-dropdown-field, .ui-input) {
     min-height: 44px;
   }
   .list-page .settings-toggle::after {

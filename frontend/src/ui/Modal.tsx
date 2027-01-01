@@ -16,7 +16,7 @@ import { ChevronLeftIcon, CloseIcon } from "./icons.js";
 
 // PR 24 pilot — the shared shell behind the `create-modal-*` family
 // (`CreateGroupModal`, `CreateProjectModal`, `CreateHostModal`,
-// `HostConfigModal`, `GitHubDeviceFlowModal`, `PromoteDialog`; `SavedUrlModal`
+// `GitHubDeviceFlowModal`, `PromoteDialog`; `SavedUrlModal`
 // hand-rolls a different class family entirely, hence `backdropClassName`/
 // `modalClassName` below rather than hardcoding `create-modal-*`). Every one
 // of those seven hand-rolls the same backdrop + `stopPropagation` + close
@@ -68,13 +68,13 @@ export interface ModalProps {
   subtitle?: ReactNode;
   // The dialog body — rendered inside `.create-modal-body`.
   children: ReactNode;
-  // Rendered inside `.create-modal-footer`, only when provided — `HostConfigModal`
-  // has no submit action, only a single close/cancel button, so this stays optional
+  // Rendered inside `.create-modal-footer`, only when provided: a dialog that
+  // has no submit action may need only a single close/cancel button, so this stays optional
   // rather than forcing every caller to always supply one.
   footer?: ReactNode;
   // Defaults to `title` when `title` is a plain string (true for all seven
   // target modals' static titles); pass explicitly when `title` is a
-  // JSX fragment (e.g. HostConfigModal's `{hostName} — config`).
+  // JSX fragment.
   ariaLabel?: string;
   // See `useFocusTrap`'s own doc comment on why callers sometimes need
   // something more specific than "first focusable descendant" — none of
