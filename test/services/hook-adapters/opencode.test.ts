@@ -27,6 +27,7 @@ const {
   openCodeAdapter,
   buildOpenCodeMcpConfig,
   opencodeStandaloneTransform,
+  opencodeUsesSharedServer,
   OPENCODE_EMITS,
   OPENCODE_MIN_VERSION,
   opencodeVersionWarning,
@@ -225,6 +226,17 @@ describe("openCodeAdapter.prepareLaunch (issue #175)", () => {
     const plan = openCodeAdapter.prepareLaunch(ctx);
     expect(JSON.parse(plan.envAdditions!.OPENCODE_CONFIG_CONTENT)).toEqual(expectedBase(ctx));
   });
+});
+
+it.each([
+  ["opencode", false],
+  ["/usr/local/bin/opencode --continue", false],
+  ["opencode --standalone --continue", false],
+  ["opencode run 'fix it'", true],
+  ["opencode --server=http://x", true],
+  ["env opencode auth login", true],
+])("knows whether %j may use the shared server", (command, shared) => {
+  expect(opencodeUsesSharedServer(command)).toBe(shared);
 });
 
 describe("opencodeStandaloneTransform", () => {

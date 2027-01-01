@@ -16,7 +16,8 @@ import { hostUpdatingReason, startBackgroundHostStep } from "./host-holds.js";
 import { LOCAL_HOST_ID, getHostRow } from "./host-registry.js";
 import { getRemoteHostClient, HostRequestError } from "./remote-host-client.js";
 import { HostOutcomeUnknownError, hostUnreachableText } from "./remote-host-errors.js";
-import { readSessionLiveInfo } from "./session-live-info.js";
+import type { SessionInfo } from "./pty-manager.js";
+import { resolveBackend } from "./session-backend.js";
 import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
 import { getStoredSettings } from "./settings.js";
 
@@ -84,32 +85,38 @@ export function openCliSessions(app: FastifyInstance, hostId: string, cli: Agent
     .filter((session) => session.command === signIn || commandCliBin(session.command) === cli.bin);
 }
 
-/** How many of these sessions are in a turn, and of how many that is not known. */
+/** How many of these sessions are in a turn, and of how many that is not known.
+ * One request per host; `fresh` is for a decision, not for what a screen polls. */
 export async function sessionsInTurn(
   app: FastifyInstance,
   hostId: string,
   rows: ReturnType<typeof openCliSessions>,
+  fresh = true,
 ): Promise<{ working: number; unknown: number }> {
-  const idleMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
   const found = { working: 0, unknown: 0 };
-  await Promise.all(
-    rows.map(async (row) => {
-      const live = await readSessionLiveInfo(app, row, idleMs, hostId, { fresh: true });
-      const { info, hostReachable } = live;
-      if (!hostReachable || !info?.alive) return void found.unknown++;
-      // An older agent host leaves fields out.
-      const input = { dbStatus: row.status, hostReachable, info: defaultDeriveStatusInfo(info) };
-      const { status } = deriveSessionStatus(input);
-      if (
-        IN_TURN.has(status) ||
-        info.agentTurnInFlight ||
-        info.toolInFlight ||
-        info.turnMayBeOpen
-      ) {
-        found.working++;
-      }
-    }),
-  );
+  if (rows.length === 0) return found;
+  const idleMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
+  const ids = rows.map((row) => String(row.id));
+  let live: Record<string, SessionInfo | null> = {};
+  try {
+    live = await resolveBackend(app, hostId).liveStatus(ids, idleMs, undefined, { fresh });
+  } catch (err) {
+    app.log.debug({ err, hostId }, "could not ask a host whether its sessions are in a turn");
+  }
+  for (const row of rows) {
+    const info = live[String(row.id)];
+    // An older agent host leaves fields out.
+    const input = { dbStatus: row.status, info: defaultDeriveStatusInfo(info) };
+    if (!info?.alive) found.unknown++;
+    else if (
+      IN_TURN.has(deriveSessionStatus(input).status) ||
+      info.agentTurnInFlight ||
+      info.toolInFlight ||
+      info.turnMayBeOpen
+    ) {
+      found.working++;
+    } else if (info.turnMayBeOpen === undefined) found.unknown++;
+  }
   return found;
 }
 
@@ -120,13 +127,14 @@ async function sessionsInTheWay(
   app: FastifyInstance,
   hostId: string,
   cli: AgentCli,
+  fresh: boolean,
 ): Promise<string | null> {
   const open = openCliSessions(app, hostId, cli);
   const linuxRisk = platformOf(app, hostId) === "linux" ? cli.linuxRisk : undefined;
   if (linuxRisk === "in-turn") {
     const signIn = signInSessionCommand(cli);
     if (open.some((s) => s.command === signIn)) return "has an open sign-in session on this host";
-    const { working, unknown } = await sessionsInTurn(app, hostId, open);
+    const { working, unknown } = await sessionsInTurn(app, hostId, open, fresh);
     if (working > 0) return `is working in ${counted(working, "session")} on this host`;
     return unknown > 0
       ? `may be working in ${counted(unknown, "session")} that can't be checked on this host`
@@ -146,6 +154,7 @@ export async function cliChangeBlocker(
   app: FastifyInstance,
   hostId: string,
   cli: AgentCli,
+  fresh = true,
 ): Promise<string | null> {
   if (app.config.MULLION_DEMO) return "A demo installs nothing";
   const risk =
@@ -154,7 +163,7 @@ export async function cliChangeBlocker(
       ? null
       : "only on Linux is it known that open sessions keep working through an update");
   if (risk === null) return null;
-  const inTheWay = await sessionsInTheWay(app, hostId, cli);
+  const inTheWay = await sessionsInTheWay(app, hostId, cli, fresh);
   return inTheWay && `${cli.label} ${inTheWay}, and ${risk}`;
 }
 
@@ -166,7 +175,7 @@ export async function cliJobStatuses(
   return Object.fromEntries(
     await Promise.all(
       MANAGED_CLIS.map(async (cli) => {
-        const blocked = await cliChangeBlocker(app, hostId, cli);
+        const blocked = await cliChangeBlocker(app, hostId, cli, false);
         return [
           cli.bin,
           {

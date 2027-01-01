@@ -10,6 +10,7 @@ import { registerCliChangeRoute } from "../../src/routes/internal-cli-change.js"
 import { refreshHostClis } from "../../src/services/host-agents.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
 import { registerHookToken } from "../../src/services/hook-token-registry.js";
+import type * as SessionBackendModule from "../../src/services/session-backend.js";
 import type { CliJobStatus, DetectedAgent } from "../../src/shared/types.js";
 import { detectedClis } from "../helpers/detected-clis.js";
 import { GET, POST } from "../helpers/inject.js";
@@ -38,15 +39,21 @@ vi.mock("../../src/services/agent-detect.js", async (orig) => ({
   getCachedAgents: () => detect(),
 }));
 let live: Record<string, unknown> | null = null;
-/** What the next reads answer instead, one each. */
+/** What the next reads for a decision answer instead, one each. */
 let reads: Record<string, unknown>[] = [];
-vi.mock("../../src/services/session-live-info.js", async (orig) => ({
-  ...(await orig<Record<string, unknown>>()),
-  readSessionLiveInfo: async () => ({
-    info: reads.length > 0 ? reads.shift() : live,
-    hostReachable: true,
-  }),
-}));
+const liveStatus = async (ids: string[], _idleMs: number, _projects: unknown, opts?: object) => {
+  const decides = (opts as { fresh?: boolean } | undefined)?.fresh;
+  const info = decides && reads.length > 0 ? reads.shift() : live;
+  return Object.fromEntries(ids.map((id) => [id, info]));
+};
+vi.mock("../../src/services/session-backend.js", async (orig) => {
+  const real = await orig<typeof SessionBackendModule>();
+  return {
+    ...real,
+    resolveBackend: (...args: Parameters<typeof real.resolveBackend>) =>
+      Object.assign(Object.create(real.resolveBackend(...args)), { liveStatus: liveStatus }),
+  };
+});
 
 const HOUR = 60 * 60 * 1000;
 
@@ -118,7 +125,7 @@ describe("automatic CLI updates and sign-in", () => {
     }
     expect(runCliCommand).not.toHaveBeenCalled();
 
-    live = { alive: true, activity: "idle", subagentCount: 0 };
+    live = { alive: true, activity: "idle", subagentCount: 0, turnMayBeOpen: false };
     await cliAutomationTick(app);
     await ended(app);
     expect(runCliCommand.mock.calls).toEqual([["claude update"]]);
@@ -146,7 +153,7 @@ describe("automatic CLI updates and sign-in", () => {
     await auto(app, true, {}, "local", "codex");
     const projectId = await createProject(app);
     await insertSessionRow(app, { projectId, command: "codex", status: "active" });
-    const idle = { alive: true, activity: "idle" };
+    const idle = { alive: true, activity: "idle", turnMayBeOpen: false };
     for (let i = 0; i < 3; i++) {
       // Idle when the tick looks and when the job is made; in a turn after that.
       live = { ...idle, turnMayBeOpen: true };

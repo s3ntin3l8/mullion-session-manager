@@ -9,6 +9,7 @@ import { registerCliChangeRoute } from "../../src/routes/internal-cli-change.js"
 import { registerHookToken } from "../../src/services/hook-token-registry.js";
 import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
 import { MANAGED_CLIS } from "../../src/shared/agent-clis.js";
+import type * as SessionBackendModule from "../../src/services/session-backend.js";
 import type { CliJob, DetectedAgent } from "../../src/shared/types.js";
 import { detectedClis } from "../helpers/detected-clis.js";
 import { GET, POST } from "../helpers/inject.js";
@@ -40,10 +41,18 @@ const idle = { alive: true, activity: "idle", turnMayBeOpen: false };
 const inTurn = { ...idle, turnMayBeOpen: true };
 /** Every session's live state; null: its host does not answer. */
 let live: object | null = idle;
-vi.mock("../../src/services/session-live-info.js", async (orig) => ({
-  ...(await orig<Record<string, unknown>>()),
-  readSessionLiveInfo: async () => ({ info: live, hostReachable: live !== null }),
-}));
+const liveStatus = vi.fn(async (ids: string[], ..._rest: unknown[]) => {
+  if (!live) throw new Error("host is unreachable");
+  return Object.fromEntries(ids.map((id) => [id, live]));
+});
+vi.mock("../../src/services/session-backend.js", async (orig) => {
+  const real = await orig<typeof SessionBackendModule>();
+  return {
+    ...real,
+    resolveBackend: (...args: Parameters<typeof real.resolveBackend>) =>
+      Object.assign(Object.create(real.resolveBackend(...args)), { liveStatus: liveStatus }),
+  };
+});
 
 const has = (versions: Record<string, string>) =>
   (installed = detectedClis(Object.keys(versions), versions));
@@ -220,20 +229,27 @@ describe("installing and updating a CLI on a host", () => {
 
   it.each([
     ["an idle session", idle, null],
-    ["a turn that prints nothing", inTurn, /^Codex is working in 1 session on this host, and the/],
-    ["a running tool", { ...idle, toolInFlight: { tool: "x", startedAt: 1 } }, /is working in 1/],
-    ["a program that is not attached", { ...idle, alive: false }, /may be working in 1 session/],
-    ["a host that does not answer", null, /may be working in 1 session that can't be checked/],
+    ["a turn that prints nothing", inTurn, /^Codex is working in 2 sessions on this host, and the/],
+    ["a running tool", { ...idle, toolInFlight: { tool: "x", startedAt: 1 } }, /is working in 2/],
+    ["an agent host that does not say", { alive: true, activity: "idle" }, /may be working in 2/],
+    ["a program that is not attached", { ...idle, alive: false }, /may be working in 2 sessions/],
+    ["a host that does not answer", null, /may be working in 2 sessions that can't be checked/],
   ])("lets only a turn block Codex on Linux: %s", async (_name, state, reason) => {
     const app = await open();
     app.db.delete(sessions).run();
     const projectId = await createProject(app);
     await insertSessionRow(app, { projectId, command: "codex --model x", status: "active" });
+    await insertSessionRow(app, { projectId, command: "codex", status: "active" });
     live = state;
+    liveStatus.mockClear();
     const { blocked } = await status(app, "codex");
     if (reason) expect(blocked).toMatch(reason);
     else expect(blocked).toBeNull();
+    // One request for all sessions; only a decision goes past the host's cache.
+    const fresh = () => liveStatus.mock.calls.map(([ids, , , opts]) => [ids.length, opts]);
+    expect(fresh()).toEqual([[2, { fresh: false }]]);
     expect((await change(app, "codex")).statusCode).toBe(reason ? 409 : 202);
+    expect(fresh()[1]).toEqual([2, { fresh: true }]);
   });
 
   it("checks for a turn again when a waiting job starts, here and on a remote host", async () => {
