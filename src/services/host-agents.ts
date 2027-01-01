@@ -173,7 +173,17 @@ export class HostAgentTracker {
    */
   patch(
     hostId: string,
-    fields: Partial<Omit<HostAgentEntry, "clis" | "protocol" | "checkedAt">>,
+    fields: Partial<
+      Pick<
+        HostAgentEntry,
+        | "capabilities"
+        | "mullionVersion"
+        | "updateStatus"
+        | "projectsRoots"
+        | "config"
+        | "settingsRefused"
+      >
+    >,
   ): void {
     const entry = this.entries.get(hostId);
     if (entry) this.entries.set(hostId, { ...entry, ...fields });
@@ -327,7 +337,7 @@ async function readRemoteHostAgents(
   // A failed read keeps the last known version: the Hosts row goes on showing it.
   let mullionVersion: string | null = tracker.get(hostId)?.mullionVersion ?? null;
   let projectsRoots: string[] | null = tracker.get(hostId)?.projectsRoots ?? null;
-  let config = tracker.get(hostId)?.config;
+  let config: AgentConfig | undefined;
   try {
     config = await client.config.read();
     mullionVersion = config.version ?? null;
@@ -384,7 +394,7 @@ async function readRemoteHostAgents(
     mullionVersion,
     updateStatus,
     projectsRoots,
-    config,
+    config: config ?? tracker.get(hostId)?.config,
     settingsRefused: tracker.get(hostId)?.settingsRefused,
     protocol,
     protocolStale,
@@ -392,7 +402,7 @@ async function readRemoteHostAgents(
   // Every connect reads the host's status, so a host that was offline, updated
   // or approved meanwhile gets its stored settings here.
   if (!protocolStale && requireOperation(app, hostId, "host-settings").ok) {
-    void syncHostSettings(app, hostId);
+    void syncHostSettings(app, hostId, config);
   }
 }
 

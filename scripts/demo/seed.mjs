@@ -360,10 +360,6 @@ export async function seedDemo({
   }
   await api("/api/workspaces", { method: "POST", body: JSON.stringify({ name: "Scratchpad" }) });
 
-  await api("/api/hosts/local/settings", {
-    method: "PUT",
-    body: JSON.stringify({ projectsRoots: [scratchRoot] }),
-  });
   await api("/api/settings", {
     method: "PATCH",
     body: JSON.stringify({

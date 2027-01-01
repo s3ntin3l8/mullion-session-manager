@@ -262,5 +262,9 @@ describe("an agent host's settings", () => {
       restartNeeded: true,
     });
     expect(readHostSettings(secured, "local")).toEqual({ autoUpdateClis: ["claude"], ...change });
+    // The old screen's word for "use the variable" is no graphics mode.
+    change.emulatorGpu = "inherit";
+    expect((await as("test-auth-token-0123456789")).statusCode).toBe(400);
+    expect(ownHostSettings(secured).emulatorGpu).toBe("swiftshader_indirect");
   });
 });

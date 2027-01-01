@@ -48,7 +48,7 @@ import {
   HOST_AWAITING_APPROVAL_MESSAGE,
   hostUnreachableText,
 } from "../services/remote-host-errors.js";
-import { DEVICE_EMULATOR_GPU_PATTERN } from "../services/device-defaults.js";
+import { cleanEmulatorGpu, DEVICE_EMULATOR_GPU_PATTERN } from "../services/device-defaults.js";
 import { hostSettingsState, writeHostSettings } from "../services/host-settings.js";
 import { changeHostSettings } from "../services/host-settings-sync.js";
 import type { HostValues } from "../shared/types.js";
@@ -621,7 +621,13 @@ export async function hostsRoute(app: FastifyInstance) {
     },
     async (request, reply) => {
       const { id } = request.params;
+      const { emulatorGpu } = request.body;
+      if (emulatorGpu !== undefined && !cleanEmulatorGpu(emulatorGpu)) {
+        return reply.badRequest("emulatorGpu is not a graphics mode");
+      }
       if (id === LOCAL_HOST_ID) {
+        // The folders are not checked here, as before: on this machine they say
+        // where to look for projects, and the person may use any (#4988).
         writeHostSettings(app, id, request.body);
         return hostSettingsState(app, id);
       }

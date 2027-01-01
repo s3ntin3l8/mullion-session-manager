@@ -9,6 +9,7 @@ import type { HostSettingsState, HostValues } from "../shared/types.js";
 import { getHostRow, isHostApproved } from "./host-registry.js";
 import { readHostSettings, reportedValues, writeHostSettings } from "./host-settings.js";
 import { perHostQueue } from "./per-host-queue.js";
+import type { AgentConfig } from "./remote-host-client-types.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 import { HostAwaitingApprovalError, HostUnreachableError } from "./remote-host-errors.js";
 
@@ -29,6 +30,7 @@ async function exchange(
   app: FastifyInstance,
   hostId: string,
   change: HostValues,
+  justRead?: AgentConfig,
 ): Promise<Refused> {
   const tracker = app.hostAgentTracker;
   const epoch = tracker?.epoch(hostId);
@@ -40,7 +42,10 @@ async function exchange(
   };
   assertTrusted();
   const client = getRemoteHostClient(app, hostId).config;
-  let config = await client.read();
+  // Only while it is still what the tracker holds: a change or a new identity
+  // since then replaces or drops it.
+  const current = justRead !== undefined && tracker?.get(hostId)?.config === justRead;
+  let config = current ? justRead : await client.read();
   assertTrusted();
   const has = reportedValues(config);
   const stored = readHostSettings(app, hostId);
@@ -76,11 +81,16 @@ async function exchange(
   return settingsRefused;
 }
 
-/** Brings a host up to date. Never rejects: the next status read tries again. */
-export async function syncHostSettings(app: FastifyInstance, hostId: string): Promise<void> {
+/** Brings a host up to date, from the configuration a status read just recorded
+ * if given. Never rejects: the next status read tries again. */
+export async function syncHostSettings(
+  app: FastifyInstance,
+  hostId: string,
+  justRead?: AgentConfig,
+): Promise<void> {
   try {
     const before = app.hostAgentTracker?.get(hostId)?.settingsRefused;
-    const refused = await queue(app, hostId, () => exchange(app, hostId, {}));
+    const refused = await queue(app, hostId, () => exchange(app, hostId, {}, justRead));
     if (Object.keys(refused).length > 0 && !isDeepStrictEqual(refused, before)) {
       app.log.warn({ hostId, refused }, "host refused some of its stored settings");
     }
