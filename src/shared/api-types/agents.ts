@@ -41,11 +41,47 @@ export interface DetectedAgent {
   /** Set (opencode only) when `version` is older than the adapter's minimum,
    * so the UI can say why a hosted session would fail to launch. */
   versionWarning?: string;
+  /** Whether the CLI is signed in. Omitted: unknown. Never says who. */
+  signIn?: "signed-in" | "signed-out";
   /** The hook-protocol `kind`s this agent's launch can ever produce (the
    * adapter's own `emits`), so the UI can hide status legend entries and
    * filters it can never reach. Empty for shells and for an agent with no hook
    * adapter (pi), which reach only the states derived from PTY output. */
   emits: readonly string[];
+}
+
+export type CliAction = "install" | "update";
+
+/** One install or update of a CLI (its binary, `cli`) on one host. */
+export interface CliJob {
+  hostId: string;
+  cli: string;
+  action: CliAction;
+  /** `queued`: another CLI is being changed on the same host. */
+  state: "queued" | "running" | "done" | "failed";
+  /** Why it failed, for a person. */
+  reason: string | null;
+  /** The version found afterwards. */
+  version: string | null;
+  finishedAt: string | null;
+}
+
+/** What the host that ran a job answers the primary. */
+export interface CliChange {
+  before: string | null;
+  after: string | null;
+  /** Why the command failed; null when it ended well. */
+  failure: string | null;
+  /** What detection found afterwards. */
+  clis: DetectedAgent[];
+}
+
+/** What `GET /api/hosts/:id/agents/jobs` says of each CLI. */
+export interface CliJobStatus {
+  /** The last job since the server started. */
+  job: CliJob | null;
+  /** Why the CLI can't be changed now; null when it can. */
+  blocked: string | null;
 }
 
 export interface BrowserDestination {

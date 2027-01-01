@@ -8,6 +8,7 @@ export const INTERNAL_RATE_LIMIT = { config: { rateLimit: { max: 1000, timeWindo
 
 // Issue #4881 — a forced CLI detection runs a login shell and version probes,
 // so it gets the limit of the primary's own POST /api/hosts/:id/agents/refresh.
+// Issue #4994: an install or update of a CLI gets the same.
 export const AGENTS_REFRESH_RATE_LIMIT = {
   config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
 };

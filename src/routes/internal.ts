@@ -38,6 +38,7 @@ import { registerBrowserRoutes } from "./internal-browser.js";
 import { registerAvdRoutes } from "./internal-avds.js";
 import { registerDeviceRoutes } from "./internal-devices.js";
 export { buildAgentConfig } from "./internal-config.js";
+import { registerCliChangeRoute } from "./internal-cli-change.js";
 import { registerConfigRoutes } from "./internal-config.js";
 import { registerGitRoutes } from "./internal-git.js";
 import { registerProjectFilesRoutes } from "./internal-project-files.js";
@@ -88,6 +89,7 @@ export async function internalRoutes(app: FastifyInstance) {
   });
 
   registerConfigRoutes(app);
+  registerCliChangeRoute(app);
 
   // #2306 capabilities and the #2248 protocol handshake (inside this plugin's
   // auth hook, hence registered from here).
