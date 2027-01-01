@@ -2,11 +2,10 @@ import { useState } from "react";
 import { useDashboardStore, LIVE_REFRESH_INTERVAL_MS } from "../../store/index.js";
 import { api, ApiError, LOCAL_HOST_ID } from "../../api/index.js";
 import { hasRemoteHosts } from "../../lib/hostBadge.js";
-import type { Host, HostUpdateStatus } from "../../api/index.js";
+import type { Host } from "../../api/index.js";
 import { HostConfigModal } from "../../HostConfigModal.js";
 import { isHostUpdateRunFinished } from "../hostUpdateRunState.js";
 import { deriveHostStatus, type PingState } from "../../hostStatus.js";
-import { HOST_UPDATE_POLL_MS, useHostUpdateStatusPoll } from "../useHostUpdateStatusPoll.js";
 import { usePolling } from "../../hooks/usePolling.js";
 import { PlusIcon } from "../../ui/icons.js";
 import { GroupHeading, SecondaryButton, StyledList } from "../../ui/primitives.js";
@@ -19,18 +18,23 @@ import { HostHeartbeatSetting, HostStaleAfterSetting } from "../RuntimeSettings.
 import { HostAddressSettings } from "../HostAddressSettings.js";
 import { Presence } from "../../ui/Presence.js";
 
+/** The host list's refresh interval while an update runs. */
+export const HOST_UPDATE_POLL_MS = 2000;
+
 const NOT_TESTED: PingState = { status: "unknown", lastCheckedAtSnapshot: null };
 
-// Mirrors the backend's IN_FLIGHT_PHASES (src/services/update-apply.ts) —
-// used only to recognize "an update is already running on this host" from a
-// freshly-fetched status (e.g. after a page reload mid-update), not to
-// duplicate any backend logic.
+// Mirrors the backend's IN_FLIGHT_PHASES (src/services/update-apply.ts).
 const HOST_UPDATE_IN_FLIGHT_PHASES = new Set([
   "downloading",
   "installing",
   "verifying",
   "restarting",
 ]);
+
+const isUpdating = ({ update }: Host) =>
+  !!update &&
+  ((!!update.run && !isHostUpdateRunFinished(update.run)) ||
+    HOST_UPDATE_IN_FLIGHT_PHASES.has(update.status.phase));
 
 export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () => void }) {
   const { hosts, refreshHosts, updateHost, deleteHost, pingHost } = useDashboardStore();
@@ -65,79 +69,18 @@ export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () =>
       .finally(() => setBusyIds((ids) => ids.filter((_, i) => i !== ids.indexOf(host.id))));
   };
 
-  // Issue #647 / roadmap 7.8 — per-host update state, keyed like pingStatus.
-  const [updateInfo, setUpdateInfo] = useState<Record<string, HostUpdateStatus>>({});
+  // The hosts whose Update request is on its way: the list does not say yet.
   const [applyingUpdate, setApplyingUpdate] = useState<Record<string, boolean>>({});
-
-  // Issue #3574 — the update-status poll is its own hook, with a cadence
-  // that follows what each host can answer: a host awaiting approval (409)
-  // or with no connected agent (503) is not asked at all, or is asked with
-  // a backoff, instead of every couple of seconds forever. The server's
-  // answers are unchanged.
-  useHostUpdateStatusPoll({
-    hosts,
-    applying: applyingUpdate,
-    onStatus: (hostId, status) => {
-      setUpdateInfo((prev) => ({ ...prev, [hostId]: status }));
-      // Recognizes an update already in flight on this host (e.g. this
-      // tab reloaded mid-update, or a different tab started it) so the
-      // in-flight poll below picks it up instead of the row looking idle.
-      if (
-        (status.run && !isHostUpdateRunFinished(status.run)) ||
-        HOST_UPDATE_IN_FLIGHT_PHASES.has(status.status.phase)
-      ) {
-        setApplyingUpdate((prev) => (prev[hostId] ? prev : { ...prev, [hostId]: true }));
-      }
-    },
-  });
-
-  // Polls only the hosts with an update actually running — same
-  // poll-until-terminal-state shape as ServerInfoSection's own update-apply
-  // poll, just fanned out per host. A transient poll failure (expected
-  // during the agent's own restart step — see self-update.sh's last step)
-  // is swallowed on purpose: the row keeps showing its last known phase
-  // ("restarting…") rather than flashing an error for a connectivity gap
-  // that's part of a normal update.
-  const applyingHostIds = Object.keys(applyingUpdate).filter((id) => applyingUpdate[id]);
-  usePolling(
-    () => {
-      for (const id of applyingHostIds) {
-        api
-          .getHostUpdateStatus(id)
-          .then((info) => {
-            setUpdateInfo((prev) => ({ ...prev, [id]: info }));
-            const finished = info.run
-              ? isHostUpdateRunFinished(info.run)
-              : info.status.phase === "done" || info.status.phase === "failed";
-            if (finished) {
-              setApplyingUpdate((prev) => ({ ...prev, [id]: false }));
-            }
-          })
-          .catch(() => {
-            // See comment above — a mid-restart connectivity gap is
-            // expected, not a failure.
-          });
-      }
-    },
-    HOST_UPDATE_POLL_MS,
-    { enabled: applyingHostIds.length > 0, immediate: false },
-  );
-
-  const setUpdateRun = (hostId: string, run: HostUpdateStatus["run"]) =>
-    setUpdateInfo((prev) =>
-      prev[hostId] ? { ...prev, [hostId]: { ...prev[hostId], run } } : prev,
-    );
+  const anyUpdating = hosts.some((host) => applyingUpdate[host.id] || isUpdating(host));
 
   const applyHostUpdate = (host: Host, force = false) => {
     clearError(host);
     setApplyingUpdate((prev) => ({ ...prev, [host.id]: true }));
     api
       .applyHostUpdate(host.id, force ? { force: true } : undefined)
-      .then((started) => setUpdateRun(host.id, started))
-      .catch((err: unknown) => {
-        setApplyingUpdate((prev) => ({ ...prev, [host.id]: false }));
-        fail(host, err);
-      });
+      .then(refreshHosts)
+      .catch((err: unknown) => fail(host, err))
+      .finally(() => setApplyingUpdate((prev) => ({ ...prev, [host.id]: false })));
   };
 
   // Sidebar.tsx's own mount effect already fetches `hosts` in practice
@@ -152,13 +95,14 @@ export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () =>
   // live-status effect uses) so the heartbeat-driven health dot (issue
   // #246) actually updates while this section stays open, instead of only
   // on mount/after a host mutation — matching #246's "continuously-updated
-  // indicator" ask, not just a one-shot fetch.
+  // indicator" ask, not just a one-shot fetch. Faster while an update runs
+  // (#4990); a failed fetch keeps the last list.
   usePolling(
     () => {
       setNow(Date.now());
-      void refreshHosts();
+      void refreshHosts().catch(() => {});
     },
-    LIVE_REFRESH_INTERVAL_MS,
+    anyUpdating ? HOST_UPDATE_POLL_MS : LIVE_REFRESH_INTERVAL_MS,
     { pauseWhenHidden: true, deps: [refreshHosts] },
   );
 
@@ -250,16 +194,11 @@ export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () =>
             now={now}
             click={pingStatus[host.id] ?? NOT_TESTED}
             busy={busyIds.includes(host.id)}
-            update={updateInfo[host.id]}
-            updating={applyingUpdate[host.id] ?? false}
+            update={host.update}
+            updating={(applyingUpdate[host.id] ?? false) || isUpdating(host)}
             run={(action) => run(host, action)}
             onUpdate={(force) => applyHostUpdate(host, force)}
-            onDismissUpdate={() =>
-              run(
-                host,
-                api.dismissHostUpdateRun(host.id).then(() => setUpdateRun(host.id, undefined)),
-              )
-            }
+            onDismissUpdate={() => run(host, api.dismissHostUpdateRun(host.id).then(refreshHosts))}
             onSettings={() => setSettingsId(host.id)}
             onRepair={() => setPairing({ host })}
             onDelete={() => void handleDelete(host)}

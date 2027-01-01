@@ -12,6 +12,9 @@ import {
 } from "../../src/routes/hosts.js";
 import { createPairedHost, getHostRow } from "../../src/services/host-registry.js";
 import { clearUpdateCheckCacheForTests } from "../../src/services/update-checker.js";
+import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
+import { refreshRemoteHostAgents } from "../../src/services/host-agents.js";
+import type { HostUpdateStatus } from "../../src/shared/api-types/hosts.js";
 import {
   githubApiFetch,
   isGitHubRateLimited,
@@ -637,7 +640,7 @@ describe("hosts route (issue #26)", () => {
   // /internal/config and /internal/updates/status; `updatable`/apply
   // scenarios also need MULLION_UPDATE_REPO's GitHub lookup
   // (resolveReleaseByTag) mocked via global fetch.
-  describe("GET /api/hosts/:id/update and POST /api/hosts/:id/update/apply", () => {
+  describe("an agent host's update state and POST /api/hosts/:id/update/apply", () => {
     // A plain vi.stubGlobal("fetch", ...) here would ALSO intercept
     // RemoteHostClient's own calls to the real stub agent server below —
     // both go through the global fetch. Routed by URL instead: only a
@@ -690,6 +693,8 @@ describe("hosts route (issue #26)", () => {
     /** An agent stub answering each path in `routes`, and 404 elsewhere. */
     function stubAgent(routes: Record<string, { status: number; body: unknown }>) {
       const agent = Fastify();
+      // A current build's handshake, so the "updates" operation is negotiated.
+      agent.get("/internal/protocol", async () => localProtocolInfo());
       for (const [p, route] of Object.entries(routes)) {
         agent.all(p, async (_req, reply) => reply.code(route.status).send(route.body));
       }
@@ -728,58 +733,84 @@ describe("hosts route (issue #26)", () => {
     ) => connectedHost(name, stubAgent(routes), "http://127.0.0.1:1");
 
     it.each([
-      ["400s the local host for both routes", "local", 400],
-      ["404s an unknown host for both routes", "does-not-exist", 404],
-    ])("%s", async (_title, id, code) => {
+      ["400s the local host", "local", 400],
+      ["404s an unknown host", "does-not-exist", 404],
+    ])("apply %s", async (_title, id, code) => {
       const app = await open();
-      const status = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
       const apply = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
-      expect(status.statusCode).toBe(code);
       expect(apply.statusCode).toBe(code);
+    });
+
+    /** The host's update state once its agent was read and the release looked up. */
+    const updateOf = async (app: App, id: string): Promise<HostUpdateStatus> =>
+      vi.waitFor(async () => {
+        await refreshRemoteHostAgents(app, id);
+        const update = (await listedHost(app, id))?.update as HostUpdateStatus;
+        expect(update?.upToDate || update?.updatable || update?.unavailableCode).toBeTruthy();
+        return update;
+      });
+
+    const behindAgent = (status: unknown = { phase: "idle" }) => ({
+      "/internal/config": agentConfig("0.0.1"),
+      "/internal/updates/status": { status: 200, body: status },
     });
 
     it("reports upToDate when the agent is already on the primary's version, skipping the release lookup", async () => {
       const { app, id } = await hostWithAgent("same-version-agent", {
         "/internal/config": agentConfig(appVersion),
-        "/internal/updates/status": { status: 200, body: { phase: "idle" } },
       });
-      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({
+      expect(await updateOf(app, id)).toEqual({
         hostVersion: appVersion,
         primaryVersion: appVersion,
         upToDate: true,
         updatable: false,
         unavailableReason: null,
         unavailableCode: null,
-        unavailableRetryAt: null,
-        assetUrl: null,
-        checksumUrl: null,
         status: { phase: "idle" },
       });
       // upToDate short-circuits the GitHub release lookup entirely.
       expect(githubCallCount).toBe(0);
     });
 
-    it("reports updatable: true with resolved release assets when the agent is behind", async () => {
+    it("reports updatable: true, and why the agent's last update failed, when it is behind", async () => {
       githubResponses.push(releaseWithAssets("https://github.com/x/y/releases/tag/vX"));
-      const { app, id } = await hostWithAgent("behind-agent", {
-        "/internal/config": agentConfig("0.0.1"),
-        "/internal/updates/status": { status: 200, body: { phase: "idle" } },
-      });
-      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
+      const failed = { phase: "failed", version: appVersion, error: "npm ci failed" };
+      const { app, id } = await hostWithAgent("behind-agent", behindAgent(failed));
 
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({
+      expect(await updateOf(app, id)).toMatchObject({
         hostVersion: "0.0.1",
         primaryVersion: appVersion,
         upToDate: false,
         updatable: true,
         unavailableReason: null,
-        assetUrl: "https://github.com/x/y/a.tgz",
-        checksumUrl: "https://github.com/x/y/a.tgz.sha256",
+        status: failed,
       });
+    });
+
+    it("shows an offline host's last known version, and nothing for one never read", async () => {
+      const routes = behindAgent();
+      githubResponses.push(releaseWithAssets("https://x"));
+      const { app, id } = await hostWithAgent("going-away-agent", routes);
+      await updateOf(app, id);
+      routes["/internal/config"].status = 500;
+
+      expect(await updateOf(app, id)).toMatchObject({ hostVersion: "0.0.1" });
+      const unread = await remoteHostId(app, "unreachable-agent");
+      expect((await listedHost(app, unread))?.update).toBeUndefined();
+    });
+
+    it("re-reads a host whose own update is still running", async () => {
+      githubResponses.push(releaseWithAssets("https://x"));
+      const routes = behindAgent({ phase: "installing" });
+      const { app, id } = await hostWithAgent("self-updating-agent", routes);
+      expect((await updateOf(app, id)).status.phase).toBe("installing");
+      routes["/internal/updates/status"].body = { phase: "idle" };
+
+      // No refresh here: listing the host is what asks it again.
+      await vi.waitFor(async () =>
+        expect((await listedHost(app, id))?.update).toMatchObject({ status: { phase: "idle" } }),
+      );
     });
 
     it.each<[string, Record<string, string>]>([
@@ -813,29 +844,17 @@ describe("hosts route (issue #26)", () => {
       githubResponses.push(
         jsonResponse(200, { tag_name: `v${appVersion}`, html_url: "https://x", assets: [] }),
       );
-      const { app, id } = await hostWithAgent("no-asset-agent", {
-        "/internal/config": agentConfig("0.0.1"),
-        "/internal/updates/status": { status: 200, body: { phase: "idle" } },
+      expect(await statusOfBehindAgent("no-asset-agent")).toMatchObject({
+        updatable: false,
+        unavailableReason: expect.any(String),
+        unavailableCode: "no-asset",
+        unavailableRetryAt: null,
       });
-      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-
-      expect(res.statusCode).toBe(200);
-      const body = res.json();
-      expect(body.updatable).toBe(false);
-      expect(body.unavailableReason).toEqual(expect.any(String));
-      expect(body.unavailableCode).toBe("no-asset");
-      expect(body.unavailableRetryAt).toBeNull();
-      expect(body.assetUrl).toBeNull();
     });
 
     const statusOfBehindAgent = async (name: string) => {
-      const { app, id } = await hostWithAgent(name, {
-        "/internal/config": agentConfig("0.0.1"),
-        "/internal/updates/status": { status: 200, body: { phase: "idle" } },
-      });
-      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-      expect(res.statusCode).toBe(200);
-      return res.json();
+      const { app, id } = await hostWithAgent(name, behindAgent());
+      return updateOf(app, id);
     };
 
     it("reports no-asset when the tarball exists but its checksum does not", async () => {
@@ -861,13 +880,9 @@ describe("hosts route (issue #26)", () => {
           new Response("{}", { status: 429, headers: { "retry-after": "600" } }),
         );
         const before = Date.now();
-        const { app, id } = await hostWithAgent("rate-limited-agent", {
-          "/internal/config": agentConfig("0.0.1"),
-          "/internal/updates/status": { status: 200, body: { phase: "idle" } },
-        });
-        const url = `/api/hosts/${id}/update`;
-        const first = (await app.inject({ method: "GET", url })).json();
-        const second = (await app.inject({ method: "GET", url })).json();
+        const { app, id } = await hostWithAgent("rate-limited-agent", behindAgent());
+        const first = await updateOf(app, id);
+        const second = await updateOf(app, id);
 
         expect(first).toMatchObject({
           updatable: false,
@@ -885,50 +900,50 @@ describe("hosts route (issue #26)", () => {
 
     it("reports lookup-failed, with no retry time, for any other GitHub failure", async () => {
       githubResponses.push(jsonResponse(500, {}));
-      expect(await statusOfBehindAgent("lookup-failed-agent")).toMatchObject({
+      const { app, id } = await hostWithAgent("lookup-failed-agent", behindAgent());
+      const warn = vi.spyOn(app.log, "warn");
+      expect(await updateOf(app, id)).toMatchObject({
         updatable: false,
         unavailableCode: "lookup-failed",
         unavailableReason: expect.any(String),
         unavailableRetryAt: null,
       });
+      // The cached failure is read again, but logged once.
+      await updateOf(app, id);
+      const logged = warn.mock.calls.filter((call) =>
+        call.includes("release lookup unavailable" as never),
+      );
+      expect(logged).toHaveLength(1);
     });
 
     // The #647 "old agent build" signal — a 404 specifically from
     // /internal/updates/status (not /internal/config, which this agent DOES
     // have — it just predates the update routes) must read as "update this
-    // agent by hand once," never "unreachable" (host-git.ts's own
-    // statusCode === 404 discipline, applied here).
-    it("surfaces a 404 from /internal/updates/status as updatable: false, not unreachable", async () => {
+    // agent by hand once".
+    it("surfaces a 404 from /internal/updates/status as updatable: false", async () => {
       const { app, id } = await hostWithAgent("old-build-agent", {
         "/internal/config": agentConfig("0.0.1"),
       });
-      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
 
-      expect(res.statusCode).toBe(200);
-      expect(res.json()).toMatchObject({
+      expect(await updateOf(app, id)).toMatchObject({
         hostVersion: "0.0.1",
         updatable: false,
         unavailableCode: "agent-too-old",
-        unavailableRetryAt: null,
       });
       expect(githubCallCount).toBe(0);
-    });
-
-    it("503s when the agent is unreachable", async () => {
-      const app = await open();
-      const id = await remoteHostId(app, "unreachable-agent");
-
-      const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-      expect(res.statusCode).toBe(503);
     });
 
     it("apply 400s when the host is already on the primary's version, without spending a GitHub call", async () => {
       const { app, id } = await hostWithAgent("already-current-agent", {
         "/internal/config": agentConfig(appVersion),
       });
+      // What an earlier read saw, before the host was updated by other means.
+      app.hostAgentTracker?.record(id, { clis: null, capabilities: null, mullionVersion: "0.0.1" });
       const res = await app.inject({ method: "POST", url: `/api/hosts/${id}/update/apply` });
       expect(res.statusCode).toBe(400);
       expect(githubCallCount).toBe(0);
+      // The refusal also corrects a row that still offered the update.
+      expect((await listedHost(app, id))?.update).toMatchObject({ upToDate: true });
     });
 
     it("apply 400s when the primary's own release has no downloadable asset yet", async () => {
@@ -971,8 +986,9 @@ describe("hosts route (issue #26)", () => {
 
       expect(res.statusCode).toBe(202);
       await vi.waitFor(async () => {
-        const status = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-        expect(status.json().run).toMatchObject({ phase: "failed", error: "no such route" });
+        expect((await listedHost(app, id))?.update).toMatchObject({ run: expect.anything() });
+        const update = (await listedHost(app, id))!.update as HostUpdateStatus;
+        expect(update.run).toMatchObject({ phase: "failed", error: "no such route" });
       });
     });
   });
@@ -1017,7 +1033,6 @@ describe("hosts route (issue #26)", () => {
       for (const [method, url] of [
         ["POST", `/api/hosts/${created.id}/ping`],
         ["GET", `/api/hosts/${created.id}/config`],
-        ["GET", `/api/hosts/${created.id}/update`],
         ["POST", `/api/hosts/${created.id}/update/apply`],
       ] as const) {
         const res = await app.inject({ method, url });

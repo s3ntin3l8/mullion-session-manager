@@ -35,6 +35,7 @@ vi.mock("../../src/services/remote-host-client.js", () => ({
       // Issue #2240 — the agent-CLI list rides on the same client.
       agents: detectAgentsMock,
       read: resolveConfigMock,
+      updateStatus: async () => ({ phase: "idle" }),
     },
   }),
   HostRequestError: class HostRequestError extends Error {

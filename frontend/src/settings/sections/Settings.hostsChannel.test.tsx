@@ -52,8 +52,6 @@ describe("Settings -> Hosts outbound channel status & unbind", () => {
       "GET /api/host-pairings": () => jsonResponse(200, []),
       "GET /api/automation-tokens": () => jsonResponse(200, []),
       "GET /api/settings/addresses": () => jsonResponse(200, null),
-      "GET /api/hosts/:id/update": () =>
-        jsonResponse(200, { upToDate: true, status: { phase: "idle" } }),
       "POST /api/hosts/:id/unbind": ({ params }) => {
         const host = hostsDb.find((h) => h.id === params.id);
         if (host && host.channel) {

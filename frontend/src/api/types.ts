@@ -82,9 +82,7 @@ import type {
 } from "../../../src/shared/types.js";
 import type { NeedsHumanReason } from "../needsHuman.js";
 import type { ClearDoneBranchResult } from "./clearDoneTypes.js";
-import type { UpdateStatus } from "../../../src/shared/types.js";
-import type { HostUpdateRun } from "../../../src/shared/api-types/hosts.js";
-export type { HostUpdateRun } from "../../../src/shared/api-types/hosts.js";
+export type { HostUpdateRun, HostUpdateStatus } from "../../../src/shared/api-types/hosts.js";
 export type { ModelList } from "../../../src/shared/api-types/agents.js";
 import type { DevicePlatform } from "./deviceTypes.js";
 import type { PlacementMode, TaskStatus } from "../../../src/shared/constants.js";
@@ -388,32 +386,6 @@ export interface BridgePairingResponse {
   /** The full one-paste payload a user pastes into the Mullion desktop app. */
   pairing_payload: string;
   expires_at: string;
-}
-
-// Mirrors GET /api/hosts/:id/update's response (src/routes/hosts.ts) —
-// issue #647 / roadmap 7.8. `status` reuses the shared UpdateStatus (the
-// same shape self-update.sh's own
-// .update-status.json already produces on the primary), proxied from the
-// agent's own /internal/updates/status.
-export interface HostUpdateStatus {
-  hostVersion: string;
-  primaryVersion: string;
-  upToDate: boolean;
-  // False whenever upToDate, OR the primary's own release has no
-  // downloadable asset yet (see unavailableReason) — never true just
-  // because a version differs.
-  updatable: boolean;
-  unavailableReason: string | null;
-  // Why the update is unavailable, as a code the host row words itself.
-  // Optional: an older backend sends neither field.
-  unavailableCode?: "agent-too-old" | "no-asset" | "github-rate-limited" | "lookup-failed" | null;
-  // When a GitHub rate limit ends (epoch ms); set only for "github-rate-limited".
-  unavailableRetryAt?: number | null;
-  assetUrl: string | null;
-  checksumUrl: string | null;
-  status: UpdateStatus;
-  // Issue #4351 — the safe update under way, or the last one not dismissed.
-  run?: HostUpdateRun;
 }
 
 // #514 — PUT /api/integrations/github/app's response: it now verifies the
