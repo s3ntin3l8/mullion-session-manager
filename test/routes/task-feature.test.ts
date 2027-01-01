@@ -5,12 +5,14 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vites
 import type * as TaskReseed from "../../src/services/task-reseed.js";
 import type * as FeatureWorker from "../../src/services/task-feature-worker.js";
 import type * as HostGit from "../../src/services/host-git.js";
+import type * as SessionKill from "../../src/services/session-lifecycle-kill.js";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { eq } from "drizzle-orm";
 
-const { mockPrompt, mockBusy, mockStatus, mockCommits } = vi.hoisted(() => ({
+const { mockPrompt, mockBusy, mockStatus, mockCommits, mockKill } = vi.hoisted(() => ({
+  mockKill: vi.fn(),
   mockCommits: vi.fn(),
   mockPrompt: vi.fn(),
   mockBusy: vi.fn(),
@@ -27,6 +29,10 @@ vi.mock("../../src/services/task-feature-worker.js", async (io) => ({
 vi.mock("../../src/services/commits-past-base.js", () => ({
   resolveCommitsPastBase: mockCommits,
 }));
+vi.mock("../../src/services/session-lifecycle-kill.js", async (io) => ({
+  ...(await io<typeof SessionKill>()),
+  killSession: mockKill,
+}));
 vi.mock("../../src/services/host-git.js", async (io) => ({
   ...(await io<typeof HostGit>()),
   resolveHostGitStatus: mockStatus,
@@ -36,6 +42,8 @@ const tmpDb = path.join(os.tmpdir(), `task-feature-route-test-${process.pid}.db`
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { sessions, tasks } = await import("../../src/db/schema.js");
+const { bindBranchPreview, upsertBranchPreview } =
+  await import("../../src/services/preview-registry.js");
 
 const git = (isClean: boolean) => ({
   ok: true,
@@ -73,6 +81,7 @@ describe("feature build routes (#4620)", () => {
     mockBusy.mockReset().mockResolvedValue(false);
     mockStatus.mockReset().mockResolvedValue(git(true));
     mockCommits.mockReset().mockResolvedValue({ state: "ahead" });
+    mockKill.mockReset().mockResolvedValue(null);
   });
 
   const newTask = (over: Partial<typeof tasks.$inferInsert> = {}) => {
@@ -130,28 +139,37 @@ describe("feature build routes (#4620)", () => {
     expect(row.needsHumanReason).toBeNull();
   });
 
-  it("refuses done while a child is in a turn", async () => {
-    const task = newTask();
-    mockBusy.mockResolvedValue(true);
-    const res = await done(task.sessionId!);
-    expect(res.statusCode).toBe(409);
-    expect(res.json().message).toContain("child session");
-    expect(read(task.id).featureDoneAt).toBeNull();
+  const withPreview = (branchName: string) => {
+    const task = newTask({ branchName });
+    const { slug } = upsertBranchPreview(app, projectId, branchName);
+    // Any session row will do: killSession is mocked.
+    bindBranchPreview(app, slug, { sessionId: task.sessionId!, upstreamPort: 4000 });
+    return task;
+  };
+
+  it("ends the branch's preview at a preview stop only, and stores the stop if that fails", async () => {
+    mockKill.mockRejectedValue(new Error("host offline"));
+    withPreview("feat/other");
+    const task = withPreview("feat/mine");
+    for (const kind of ["plan", "question"]) {
+      await post(`/api/sessions/${task.sessionId}/task-stop`, { kind, note: "n" });
+    }
+    expect(mockKill).not.toHaveBeenCalled();
+    expect((await stop(task.sessionId!)).json()).toMatchObject({ ok: true });
+    expect(mockKill.mock.calls.map(([, id]) => id)).toEqual([task.sessionId]);
+    expect(read(task.id).featureStopKind).toBe("preview");
   });
 
-  it("refuses done with a dirty worktree", async () => {
+  it.each([
+    ["a child in a turn", () => mockBusy.mockResolvedValue(true), "child session"],
+    ["a dirty worktree", () => mockStatus.mockResolvedValue(git(false)), "uncommitted"],
+    ["nothing committed", () => mockCommits.mockResolvedValue({ state: "none" }), ""],
+  ])("refuses done with %s", async (_name, arrange, message) => {
     const task = newTask();
-    mockStatus.mockResolvedValue(git(false));
+    arrange();
     const res = await done(task.sessionId!);
     expect(res.statusCode).toBe(409);
-    expect(res.json().message).toContain("uncommitted");
-    expect(read(task.id).featureDoneAt).toBeNull();
-  });
-
-  it("refuses done with nothing committed", async () => {
-    const task = newTask();
-    mockCommits.mockResolvedValue({ state: "none" });
-    expect((await done(task.sessionId!)).statusCode).toBe(409);
+    expect(res.json().message).toContain(message);
     expect(read(task.id).featureDoneAt).toBeNull();
   });
 

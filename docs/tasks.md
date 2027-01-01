@@ -706,7 +706,8 @@ and **Continue** (with or without text), so no terminal is needed. At a preview
 stop it also has **Open preview**: the same branch preview as "Preview this PR", of the feature pull
 request, or of the feature branch while there is none. It opens in the browser
 pane and needs a dock control that serves previews; without one, the card says so
-and links to the project's Dock settings. A held sub-issue reads "Waits for the feature build of
+and links to the project's Dock settings. Each preview stop starts that preview fresh, so what was
+entered in the old one may be gone. A held sub-issue reads "Waits for the feature build of
 #N" and offers neither Claim nor "Do next".
 
 ### The model of a part
