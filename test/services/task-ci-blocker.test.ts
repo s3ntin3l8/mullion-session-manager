@@ -239,7 +239,7 @@ describe("resuming a task parked on a root-cause issue", () => {
     expect(mockUpdatePullRequestBranch).toHaveBeenCalledTimes(1);
   });
 
-  it("hands a conflict or refusal to the auto-rebase", async () => {
+  it("lifts the park on a conflict, for the repair round, and starts no rebase worker", async () => {
     const app = await openApp();
     const taskId = await parked(app);
     mockGetIssueClosure.mockResolvedValue(closed("completed"));
@@ -249,24 +249,27 @@ describe("resuming a task parked on a root-cause issue", () => {
 
     await resumeCiBlockedTasks(app);
 
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    expect(mockAttemptAutoRebase.mock.calls[0][1].id).toBe(taskId);
-    expect(mockAttemptAutoRebase.mock.calls[0][3]).toBe("main");
+    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
+    expect(await getTask(app, taskId)).toMatchObject({
+      status: "reviewing",
+      needsHumanReason: null,
+      ciBlockerIssue: null,
+    });
   });
 
   it.each([
     ["a rate limit", new GitHubApiError("rate limited", 429)],
     ["a server error", new GitHubApiError("bad gateway", 502)],
     ["a network error", new Error("fetch failed")],
-  ])("does not rebase on %s: the next tick retries the update", async (_n, err) => {
+  ])("stays parked on %s: the next tick retries the update", async (_n, err) => {
     const app = await openApp();
-    await parked(app);
+    const taskId = await parked(app);
     mockGetIssueClosure.mockResolvedValue(closed("completed"));
     mockUpdatePullRequestBranch.mockRejectedValue(err);
 
     await resumeCiBlockedTasks(app);
 
-    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
+    expect((await getTask(app, taskId)).needsHumanReason).toBe("ci-unfixable");
   });
 
   it("does not rebase on a write-scope refusal either", async () => {

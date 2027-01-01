@@ -213,10 +213,7 @@ export async function startRepairRound(
   // any less approved. Any other point is work the approval never covered, and
   // so is what a feature build merges in.
   const carryApproval =
-    !points.review &&
-    !points.prComments &&
-    !(points.conflict && task.featureMode) &&
-    hasCurrentApproval(task);
+    !points.review && !points.prComments && !task.featureMode && hasCurrentApproval(task);
   // Built only when the attempt goes ahead (#4488): it asks the worker's host.
   const seedPrompt = async () => {
     const hostId = resolveTaskWorkerHost(app, task);

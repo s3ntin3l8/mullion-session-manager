@@ -23,11 +23,16 @@ import {
   openApp,
 } from "../helpers/task-reconciler-harness.js";
 
-const { mockReadBranchTip, mockBaseAdvanced } = vi.hoisted(() => ({
+const { mockReadBranchTip, mockBaseAdvanced, mockAttemptAutoRebase } = vi.hoisted(() => ({
+  mockAttemptAutoRebase: vi.fn(),
   mockReadBranchTip: vi.fn(),
   mockBaseAdvanced: vi.fn(),
 }));
 
+vi.mock("../../src/services/task-auto-rebase.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  attemptAutoRebase: mockAttemptAutoRebase,
+}));
 vi.mock("../../src/services/task-rebase-ancestry.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   readBranchTip: mockReadBranchTip,
@@ -171,17 +176,17 @@ describe.each([
   });
 
   it("starts neither a review nor a worker for a dirty PR", async () => {
-    // A rebase worker in the worktree keeps the repair round out of this tick.
+    // Past the CI wait deadline, so only the conflict holds the review back.
     const { app, taskId } = await dirtyTask(agent, {
-      task: { reviewingAt: new Date(Date.now() - 60 * 60_000), rebaseStartedAt: new Date() },
+      task: { reviewingAt: new Date(Date.now() - 60 * 60_000) },
     });
+    mockAttemptAutoRebase.mockReset();
 
     const row = await tick(app, taskId);
 
     expect(await dispatched(app, taskId)).toBe(false);
     expect(row.reviewSpawnClaimedAt).toBeNull();
-    expect(row.rebaseAttempts).toBe(0);
-    expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
+    expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
   it("sends a dirty PR back in one round that spends none, past the round cap", async () => {
@@ -319,6 +324,20 @@ describe("reconcileTasks — a conflict as a point of the repair round", () => {
 
     expect(row).toMatchObject({ status: "reviewing", needsHumanReason: "review-return-failed" });
     expect(mockReseedTaskIfSessionExited).not.toHaveBeenCalled();
+  });
+
+  it("never carries a feature build's approval, even over a red check alone", async () => {
+    mockFetchRunsForHead.mockResolvedValue(ciRun("failure"));
+    const app = await openApp();
+    const taskId = await createReviewingTask(app, "codex", {
+      task: { ...approved, featureMode: true },
+    });
+
+    expect(await tick(app, taskId)).toMatchObject({
+      status: "in_progress",
+      lastAutoReturnReason: "ci",
+      approvalCarriedAt: null,
+    });
   });
 
   it("waits, unparked, while the worktree folder is still in use (#4643)", async () => {

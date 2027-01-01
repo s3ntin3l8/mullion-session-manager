@@ -148,18 +148,24 @@ describe("openDraftPRForTask: a branch behind the default branch's workflow chan
     expect(mockAttemptAutoRebase).not.toHaveBeenCalled();
   });
 
-  it("hands a conflicting rebase to the auto-rebase when the project auto-approves", async () => {
+  it.each([
+    ["done" as const, 1],
+    ["reviewing" as const, 0],
+  ])("hands a %s task's conflicting rebase to %i auto-rebase", async (status, calls) => {
     commit(cwd, "a.txt", "task side\n");
     git(other, ["pull", "origin", "main"]);
     commit(other, "a.txt", "main side\n");
     commit(other, ".github/workflows/ci.yml", "name: ci\n");
     git(other, ["push", "origin", "main"]);
 
-    const result = await open(baseProject({ cwd, autoApprove: true }));
+    const result = await openDraftPRForTask(
+      app,
+      baseTask({ worktreePath: cwd, branchName: BRANCH, status }),
+      baseProject({ cwd, autoApprove: true }),
+    );
 
     expect(result).toMatchObject({ ok: false, reason: "rebase-needed" });
-    expect(mockAttemptAutoRebase).toHaveBeenCalledTimes(1);
-    expect(mockAttemptAutoRebase.mock.calls[0][3]).toBe("main");
+    expect(mockAttemptAutoRebase.mock.calls.map((c) => c[3])).toEqual(Array(calls).fill("main"));
   });
 
   it("does not rebase a branch that is behind only by changes outside .github/workflows/", async () => {

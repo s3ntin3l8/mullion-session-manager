@@ -493,10 +493,10 @@ export type RebaseOutcome = "spawned" | "waiting" | "blocked" | "declined";
 
 /**
  * Spawns a worker to resolve a real merge conflict (`dirty` mergeableState)
- * found on a `done` or `reviewing` task's PR — attemptMerge's `case "dirty"` and
- * attemptAutoApprove call this instead of only recording the error. Never
- * transitions the task's status: it stays in its current status (`done` or
- * `reviewing`) throughout, with rebaseStartedAt bounding attempt staleness.
+ * found on a `done` task's PR — attemptMerge's `case "dirty"` calls this
+ * instead of only recording the error (a `reviewing` task's conflict is a point
+ * of its repair round). Never transitions the task's status, with
+ * rebaseStartedAt bounding attempt staleness.
  *
  * Gated on `project.autoApprove`, the same "nobody is watching" opt-in
  * `attemptAutoApprove` uses to approve — spawning an

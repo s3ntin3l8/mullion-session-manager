@@ -3214,7 +3214,7 @@ Turning that on has consequences worth knowing before you do it:
 real conflict with the base branch never resolves on its own. `attemptAutoRebase`
 (`task-auto-rebase.ts`) acts on `done` tasks only: the merge sweep's `dirty`
 row above (already approved, its worktree removed by `approveTask` at approve
-time), `task-ci-blocker.ts` and `task-promote.ts`. A `reviewing` task's
+time) and `task-promote.ts`. A `reviewing` task's
 conflict is a point of its repair round (see review dispatch gating, #3339).
 With `projects.autoApprove` on (the same "nobody is watching" opt-in `#755`'s
 red-CI-return and `#757`'s PR-comment-ingest use), the sweep spawns a worker into
@@ -3271,7 +3271,7 @@ the task's branch to fix the conflict instead of just backing off:
   the agent route; an agent that cannot say proposes nothing). A failed fetch or a
   failed branch lookup proposes nothing either: the gate reads the cached ref as before. A conflicting rebase is the
   `rebase-needed` outcome (nothing pushed, no approval hold; a project with
-  `autoApprove` also hands off to `attemptAutoRebase`). A branch behind only by
+  `autoApprove` also hands off to `attemptAutoRebase`, for a `done` task only). A branch behind only by
   other files is never rebased.
 - **Merging an approved workflow change when the base changed the same file.**
   A squash merge then writes a new version of the workflow file, which needs
@@ -3335,30 +3335,18 @@ the task's branch to fix the conflict instead of just backing off:
   runs before the next-step sweep in the reconcile tick. A remote host answers on
   `/internal/git-base-ref?since=`; an older agent reads as no progress.
 - The task's status never changes as a _direct_ result of this function —
-  a `done` task stays `done` throughout its own call site; a `reviewing`
-  task stays `reviewing` throughout its own (the rebase worker's eventual
-  commits still have to clear the ordinary `in_progress → reviewing` gate
-  if the task ever gets re-seeded back through the normal pipeline — in
-  practice a rebase worker is told to push directly and keep running, the
-  same "stay running" contract every other re-seed uses). This is a sibling
+  a `done` task stays `done`. This is a sibling
   to the merge sweep's own retry loop, not an `autoReturnTask` round:
   `tasks.rebaseAttempts` is a separate, dedicated counter (default cap: **2**,
-  no per-project override yet, shared across all three call sites), and
+  no per-project override yet, shared across both call sites), and
   `tasks.rebaseStartedAt` tracks whether an attempt is still in its window
   (30 minutes) so consecutive sweep ticks don't spawn a second worker into
   the same worktree — deliberately NOT session-exit detection, since a Task
   Master worker is told to keep the session running after it finishes.
-  The fresh reviewer of a `reviewing` task waits out that window too, but the
-  wait ends earlier: once the PR is mergeable again and the rebase worker's
-  `workFinishedAt` (#1735) is newer than `rebaseStartedAt` with a derived
-  `finished` status (or a stuck shell tail), the reviewing sweep clears
-  `rebaseStartedAt`. No signal (host unreachable, no `workFinishedAt`) keeps
-  the 30-minute fallback.
 - If `resumeTaskWorktree` can't recreate the worktree (branch deleted or
   checked out elsewhere), or the attempt cap is spent, the sweep falls back to
   today's plain `dirty` backoff — surfaced in `tasks.mergeError` for a human,
-  same as `mergeOnApprove` without `autoApprove`. The review dispatch gate
-  instead sends the task back to its worker (the function returns `declined`).
+  same as `mergeOnApprove` without `autoApprove`.
 - **A rebase waits for other work in the worktree.** `attemptAutoRebase` does
   not spawn while another worker round could push into the same worktree: the
   task is neither `reviewing` nor `done` (a worker round is in flight), a
@@ -4217,8 +4205,8 @@ webhook (which does not wait for the poll, and does not depend on the `blocked_b
 edge having been added) look at every `reviewing` task parked `ci-unfixable` with
 a `ciBlockerIssue`. An issue closed as `completed` resumes it: when the PR head is
 still the parked one, `updatePullRequestBranch` is called with that head as the
-expected SHA. A conflict or any other refusal falls back to `attemptAutoRebase`
-(#758), under its own `autoApprove` opt-in and attempt cap; a head that moved
+expected SHA. A conflict (409/422) lifts the park, and the next-step sweep sends
+the task back to its worker in a repair round (#3339); a head that moved
 between the read and the call just waits for the next tick. The new head re-arms
 the task through `reannounceCappedTasksAfterHumanPush`, CI re-runs, and a check
 that is still red follows the normal red-CI loop with no special case. An issue
