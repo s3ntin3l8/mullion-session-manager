@@ -1,6 +1,11 @@
-// Settings stored before tiers and steps (#4948), converted to `models` when
-// read. Nothing else reads the old keys.
+// One-time upgrade of a stored settings blob from its old shapes, run at start-up
+// after the migrations and before anything reads the settings. Primary only.
 
+import { eq } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
+import type { FastifyBaseLogger } from "fastify";
+import type { getDb } from "../db/client.js";
+import { settings as settingsTable } from "../db/schema.js";
 import { AGENT_CLIS, modelSettingsKey, type AgentCliId } from "../shared/agent-clis.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
 import {
@@ -13,14 +18,7 @@ import {
   type ModelTier,
 } from "../shared/model-tiers.js";
 import { claudeTaskModelAlias } from "./hook-adapters/delegation.js";
-
-const logged = new Set<string>();
-
-function dropped(what: string): void {
-  if (logged.has(what)) return;
-  logged.add(what);
-  console.warn(`[settings] converting to model tiers dropped ${what}`);
-}
+import { SETTINGS_ROW_ID } from "./settings.js";
 
 const object = (value: unknown): Record<string, unknown> => (isPlainObject(value) ? value : {});
 
@@ -41,7 +39,7 @@ function wasOffered(cli: AgentCliId, worker: string | null, delegate: string): b
   return w < 0 || d < 0 || d < w;
 }
 
-export function convertModelSettings(stored: unknown): ModelSettings {
+function convertModelSettings(stored: unknown, dropped: (what: string) => void): ModelSettings {
   const root = object(stored);
   const taskMaster = object(root.taskMaster);
   const rounds = object(taskMaster.roundModels);
@@ -126,4 +124,58 @@ export function convertModelSettings(stored: unknown): ModelSettings {
     if (!kept(steps.review, review)) dropped(`${review.label}'s Reviewer model ${review.model}`);
   }
   return { tiers, steps };
+}
+
+/** The blob with every old shape converted and the keys only they used removed. */
+function upgradeSettings(stored: unknown, dropped: (what: string) => void): unknown {
+  if (!isPlainObject(stored)) return stored;
+  const next: Record<string, unknown> = { ...stored };
+  // Settings from before the tiers and steps (#4948).
+  if (!isPlainObject(next.models)) next.models = convertModelSettings(stored, dropped);
+  for (const { id } of AGENT_CLIS) delete next[id === "opencode" ? id : modelSettingsKey(id)];
+  if (isPlainObject(next.taskMaster)) {
+    // A `defaultAgent` (before #4952) becomes the only provider.
+    const { defaultAgent, roundModels: _, ...taskMaster } = next.taskMaster;
+    if (taskMaster.providers === undefined && typeof defaultAgent === "string") {
+      taskMaster.providers = [defaultAgent];
+    }
+    next.taskMaster = taskMaster;
+  }
+  // Relay settings saved before `provider` existed were Hermes-only.
+  const relay = next.reviewRelay;
+  if (isPlainObject(relay) && relay.provider === undefined) {
+    if (typeof relay.apiUrl === "string" && relay.apiUrl.trim()) {
+      next.reviewRelay = { ...relay, provider: "hermes" };
+    }
+  }
+  return next;
+}
+
+/** Converts the stored row in one statement; on any failure it stays as it was. */
+export function upgradeStoredSettings(
+  db: ReturnType<typeof getDb>,
+  log: Pick<FastifyBaseLogger, "warn" | "error">,
+): void {
+  try {
+    const [row] = db
+      .select()
+      .from(settingsTable)
+      .where(eq(settingsTable.id, SETTINGS_ROW_ID))
+      .all();
+    if (!row) return;
+    const stored: unknown = JSON.parse(row.data);
+    const drops: string[] = [];
+    const next = upgradeSettings(stored, (what) => drops.push(what));
+    if (isDeepStrictEqual(next, stored)) return;
+    db.update(settingsTable)
+      .set({ data: JSON.stringify(next), updatedAt: new Date() })
+      .where(eq(settingsTable.id, SETTINGS_ROW_ID))
+      .run();
+    for (const what of drops) log.warn(`[settings] converting to model tiers dropped ${what}`);
+  } catch (err) {
+    // The error's message can quote the stored JSON, so only its name is logged.
+    log.error(
+      `[settings] could not upgrade the stored settings (${(err as Error).name}); left unchanged`,
+    );
+  }
 }

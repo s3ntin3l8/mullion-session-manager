@@ -2023,8 +2023,8 @@ Low → Medium); an empty Medium is the CLI's own default. The small model
 (claude-code and opencode) uses the Low cell itself, so an empty one leaves the
 CLI's own; for claude-code a Low alias is not exported either. A new install
 has Claude Code's Max `fable`, High `opus` and Low `haiku`. Settings saved
-before tiers are converted when read (`legacy-model-settings.ts`), and each
-value with no place in the table is logged.
+before tiers are converted and stored once at start-up (`settings-upgrade.ts`),
+and each value with no place in the table is logged.
 
 **Priority.** The choice on the card wins, then the `Model:` line, then the
 step's tier. A tier with an empty cell for the CLI uses the next one towards
