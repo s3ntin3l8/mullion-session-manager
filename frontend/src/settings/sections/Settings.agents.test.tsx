@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { Settings } from "../../Settings.js";
 import type { SettingsSectionLink } from "../settingsSections.js";
+import { CLI_BLOCKED_POLL_MS } from "../useCliJobs.js";
 import { filterSettingsSections, SECTIONS } from "../settingsSections.js";
 import { DEFAULT_SETTINGS } from "../../api/index.js";
 import type { Agent, Host } from "../../api/index.js";
@@ -327,6 +328,29 @@ describe("Settings -> Agents: host buttons", () => {
     expect(row("local", /^Update Claude Code/)).toBeDisabled();
     expect(line("local")).toHaveTextContent(/has 1 open session.*keep their version/);
     expect(screen.queryByRole("button", { name: "Update all" })).toBeNull();
+  });
+
+  it("reads only a blocked host again, until its session is idle", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval", "clearInterval"] });
+    try {
+      const blocked = "Claude Code is working in 1 session on this host";
+      jobs = { local: { claude: { job: null, blocked } } };
+      await show();
+      await waitFor(() => expect(row("local", /^Update Claude Code/)).toBeDisabled());
+      const reads = () =>
+        vi
+          .mocked(fetch)
+          .mock.calls.map(([url]) => String(url))
+          .filter((url) => url.endsWith("/agents/jobs"));
+      const before = reads().length;
+      jobs = {};
+      await act(() => vi.advanceTimersByTimeAsync(CLI_BLOCKED_POLL_MS));
+      await waitFor(() => expect(row("local", /^Update Claude Code/)).toBeEnabled());
+      await act(() => vi.advanceTimersByTimeAsync(3 * CLI_BLOCKED_POLL_MS));
+      expect(reads().slice(before)).toEqual(["/api/hosts/local/agents/jobs"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("switches automatic updates on from the host's menu", async () => {

@@ -66,6 +66,7 @@ type LiveInfoKey = Exclude<
   | "hookEmits"
   | "eventSeqHead"
   | "agentTurnInFlight"
+  | "turnMayBeOpen"
 >;
 
 // Live-only (in-memory PtyManager state on whichever host owns this session,

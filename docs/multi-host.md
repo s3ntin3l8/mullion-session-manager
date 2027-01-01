@@ -631,7 +631,9 @@ An agent without the `agent-change` operation is refused with "update this host"
 (501), an unreachable one with 503. Jobs are in memory: a restart of the primary
 forgets them, though a command already running on a host may still finish. A new
 session of a CLI that is being changed on its host waits for the job, also when
-it fails; open sessions are not stopped.
+it fails; open sessions are not stopped. `blocked` is asked again right before the
+command runs, so a turn that began while the job waited ends it as `failed`, with
+that reason.
 
 **Buttons, sign-in and automatic updates** (Settings → Agents). Sign in opens a
 terminal session on that host with the CLI's own sign-in command and checks the
@@ -639,22 +641,30 @@ host again when it ends; it needs a project on that host, since a session belong
 to one. "Update automatically" is set per host and CLI, off by default. It runs
 only for a release at least 24 hours old, while no session of that CLI is in a
 turn on that host, and under the same refusals as the button. It never installs a
-missing CLI, and tries a release twice; the count is in memory, so a restart of
-the primary allows two more tries.
+missing CLI, and tries a release twice; a try that a new turn stopped does not
+count. The count is in memory, so a restart of the primary allows two more tries.
 
 A CLI whose open sessions may not survive an update is refused (409) while one is
 open on that host. This was tested on Linux in an isolated home with a fake model
-server, without signing in (January 2027):
+server, without signing in (January 2027; opencode with the sessions Mullion
+starts, `--standalone`, which have a private server each):
 
-| CLI          | Versions          | An open session after the update                                         | While a session is open |
-| ------------ | ----------------- | ------------------------------------------------------------------------ | ----------------------- |
-| Claude Code  | 2.1.351 → 2.1.358 | Keeps working, also during a tool call; npm and native install           | Allowed                 |
-| Grok Build   | 2.0.30 → 2.0.31   | Keeps working, also during a tool call                                   | Allowed                 |
-| Codex        | 0.177.0 → 0.180.0 | Kept working, but the update may restart its background server           | Refused                 |
-| opencode     | 2.6.0 → 2.7.0     | The next launch replaces the shared server and interrupts a running turn | Refused                 |
-| Pi           | 1.8.0 → 1.12.0    | Fails until restarted when it had not had a turn yet                     | Refused                 |
-| MiniMax Code | 0.9.0 → 0.9.4     | The next turn fails until restarted                                      | Refused                 |
-| Antigravity  | not testable      | Only the newest version can be installed, so there was no update to test | Refused                 |
+| CLI          | Versions          | An open session after the update                                                                                                   | While a session is open               |
+| ------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Claude Code  | 2.1.351 → 2.1.358 | Keeps working, also during a tool call; npm and native install                                                                     | Allowed                               |
+| Grok Build   | 2.0.30 → 2.0.31   | Keeps working, also during a tool call                                                                                             | Allowed                               |
+| Codex        | 0.177.0 → 0.180.0 | Kept working, but the update may restart its background server                                                                     | Refused during a turn                 |
+| opencode     | 2.6.0 → 2.7.0     | Keeps working, also during a reply or a tool call, and after a new session has changed the shared database; npm and native install | Allowed, but not on the shared server |
+| Pi           | 1.8.0 → 1.12.0    | Fails until restarted when it had not had a turn yet                                                                               | Refused                               |
+| MiniMax Code | 0.9.0 → 0.9.4     | The next turn fails until restarted                                                                                                | Refused                               |
+| Antigravity  | not testable      | Only the newest version can be installed, so there was no update to test                                                           | Refused                               |
+
+A Codex session whose state is not known (its host does not answer, or it was
+not attached again after a restart) counts as in a turn, and an open sign-in
+session of Codex refuses the update too. An opencode command that names a server
+(`--server`) or a subcommand (`opencode run`, the sign-in) gets no `--standalone`
+and may use the user's shared server, which the next launch after an update
+replaces, interrupting a running turn: it still refuses the update.
 
 macOS and Windows are untested (Windows also locks files in use), so there every
 CLI is refused while one of its sessions is open. `mcode update` needs a terminal,

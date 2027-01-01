@@ -24,6 +24,8 @@ export interface AgentCli {
    * open session was seen to keep working through an update, on Linux
    * (docs/multi-host.md, "Installing and updating a CLI"). */
   openSessionRisk?: string;
+  /** The open sessions that carry the risk on Linux. Absent: all of them. */
+  linuxRisk?: "in-turn" | "shared-server";
 }
 
 interface CliInstall {
@@ -72,6 +74,7 @@ export const AGENT_CLIS = [
     signIn: "codex login --device-auth",
     signInState: { args: "login status", signedIn: /^Logged in/m, signedOut: /^Not logged in/m },
     openSessionRisk: "the update may restart the background server that open sessions use",
+    linuxRisk: "in-turn",
   },
   {
     id: "opencode",
@@ -87,6 +90,7 @@ export const AGENT_CLIS = [
       signedOut: /^No authenticated integrations/m,
     },
     openSessionRisk: "the first launch after an update interrupts what open sessions are doing",
+    linuxRisk: "shared-server",
   },
   {
     id: "agy",

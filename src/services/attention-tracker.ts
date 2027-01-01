@@ -55,8 +55,15 @@ export class AttentionTracker {
   // it against the time of a failure.
   turnResumedAt: number | null = null;
   // Whether that loop is still running (#4344): set with `turnResumedAt`, cleared by whatever
-  // ends or cancels the turn.
-  turnOpen = false;
+  // ends or cancels the turn. Not restored after a restart; `turnMayBeOpen` is.
+  private open = false;
+  turnMayBeOpen = false;
+  get turnOpen(): boolean {
+    return this.open;
+  }
+  set turnOpen(open: boolean) {
+    this.open = this.turnMayBeOpen = open;
+  }
   // Whether the main agent's current turn already ended, so a late `idle_prompt` does
   // not end it again. Released only by a new turn: unlike `turnOpen`, a background
   // subagent's `tool_done` does not touch it, and unlike `lastTurnEndedAt`, neither

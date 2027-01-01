@@ -5,33 +5,17 @@
 
 import type { FastifyInstance } from "fastify";
 import { hosts } from "../db/schema.js";
-import { managedCli, type AgentCli } from "../shared/agent-clis.js";
+import { MANAGED_CLIS, managedCli, type AgentCli } from "../shared/agent-clis.js";
 import { isOlderVersion } from "../shared/agent-versions.js";
-import { cliChangeBlocker, cliJobStatuses, openCliSessions, startCliJob } from "./cli-jobs.js";
+import { isCliChanging, openCliSessions, sessionsInTurn, startCliJob } from "./cli-jobs.js";
 import { cliRelease, latestCliVersions } from "./cli-latest-versions.js";
 import { gateOperation, refreshLocalAgents } from "./host-agents.js";
 import { isHostHeld } from "./host-holds.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { readHostSettings } from "./host-settings.js";
-import { readSessionLiveInfo } from "./session-live-info.js";
-import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
-import { getStoredSettings } from "./settings.js";
 
 export const AUTO_UPDATE_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_TRIES = 2;
-
-/** Statuses in which a turn has begun and not ended. */
-const IN_TURN = new Set([
-  "working",
-  "compacting",
-  "subagent",
-  "awaiting_permission",
-  "awaiting_plan",
-  "awaiting_review_gate",
-  "awaiting_promote",
-  "awaiting_question",
-  "awaiting_elicitation",
-]);
 
 // Keyed by the server, like cli-jobs.ts; then by "<host> <bin>".
 const states = new WeakMap<
@@ -69,23 +53,6 @@ export function autoUpdateStates(app: FastifyInstance, hostId: string) {
   };
 }
 
-/** Whether any session of the CLI on this host is in a turn. Unknown counts. */
-async function inTurn(app: FastifyInstance, hostId: string, cli: AgentCli): Promise<boolean> {
-  const idleMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
-  for (const row of openCliSessions(app, hostId, cli)) {
-    const { info, hostReachable } = await readSessionLiveInfo(app, row, idleMs, hostId);
-    if (!hostReachable || !info) return true;
-    const { status } = deriveSessionStatus({
-      dbStatus: row.status,
-      hostReachable,
-      // An older agent host leaves fields out.
-      info: defaultDeriveStatusInfo(info),
-    });
-    if (IN_TURN.has(status) || info.agentTurnInFlight || info.toolInFlight) return true;
-  }
-  return false;
-}
-
 async function consider(app: FastifyInstance, hostId: string, cli: AgentCli, now: number) {
   const release = pendingRelease(app, hostId, cli.bin);
   if (!release || now - release.releasedAt.getTime() < AUTO_UPDATE_MIN_AGE_MS) return;
@@ -100,14 +67,15 @@ async function consider(app: FastifyInstance, hostId: string, cli: AgentCli, now
   }
   // Any open job on the host: behind it, this one would start at a time when
   // nobody has checked for a turn.
-  const held = () =>
-    Object.values(cliJobStatuses(app, hostId)).some(({ job }) => job && !job.finishedAt) ||
-    !!cliChangeBlocker(app, hostId, cli);
-  // Asked first, as it is cheap, and again after the `await`: the button may
-  // have started a job meanwhile.
-  if (held() || (await inTurn(app, hostId, cli)) || held()) return;
-  triesOf(app).set(key, { version: release.version, tries: tries + 1 });
-  startCliJob(app, hostId, cli, "update");
+  const held = () => MANAGED_CLIS.some(({ bin }) => isCliChanging(app, hostId, bin));
+  if (held()) return;
+  const { working, unknown } = await sessionsInTurn(app, hostId, openCliSessions(app, hostId, cli));
+  // Again after the `await`: the button may have started a job meanwhile.
+  if (working + unknown > 0 || held()) return;
+  // Counted when the command runs, so a job that a new turn stops costs no try.
+  await startCliJob(app, hostId, cli, "update", () =>
+    triesOf(app).set(key, { version: release.version, tries: tries + 1 }),
+  );
 }
 
 export async function autoUpdateClis(app: FastifyInstance, now = Date.now()): Promise<void> {
