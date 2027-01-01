@@ -598,9 +598,8 @@ export const schema = {
     // MULLION_TASK_MASTER_ENABLED above.
     // Distinct from settings.launchers.skipPermissionsAgents, which only
     // drives the frontend's manual-launch CommandPalette and never reaches
-    // task-claim.ts's spawns. Overridable at runtime via
-    // settings.taskMaster.skipPermissions, same two-layer contract as the
-    // rest of this envelope (see task-config.ts).
+    // task-claim.ts's spawns. Like the rest of this
+    // envelope it is copied into the settings once (settings-upgrade.ts).
     MULLION_TASK_SKIP_PERMISSIONS: {
       type: "boolean",
       default: false,
@@ -608,8 +607,8 @@ export const schema = {
     // Comma-separated GitHub logins (e.g. bot accounts, whose
     // author_association is never OWNER/MEMBER/COLLABORATOR) whose issues and
     // comments Task Master trusts in addition to repo owners/members/
-    // collaborators. Unioned with settings.taskMaster.trustedLogins — see
-    // task-trust.ts.
+    // collaborators. Copied into settings.taskMaster.trustedLogins
+    // once (settings-upgrade.ts).
     MULLION_TASK_TRUSTED_LOGINS: {
       type: "string",
       default: "",
@@ -626,8 +625,8 @@ export const schema = {
     },
     // Issue #2597 — the primary's public origin (e.g. https://mullion.example.com),
     // used for the pairing link instead of the request's Host header, which a
-    // reverse proxy may rewrite. Empty = derive from the request. The stored
-    // hosts.publicUrl / hosts.agentUrl settings override it.
+    // reverse proxy may rewrite. Empty = derive from the request. Copied
+    // into hosts.publicUrl once (settings-upgrade.ts).
     MULLION_PUBLIC_URL: {
       type: "string",
       default: "",

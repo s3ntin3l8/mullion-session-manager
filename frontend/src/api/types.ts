@@ -1412,34 +1412,15 @@ export interface ServerInfo {
   // Phase 2.5 Task Master (Thin Slice) — the single source of truth for
   // whether autonomous behavior (claim/approve/reject) is available; the
   // Tasks panel and local board always render regardless (see
-  // src/routes/tasks.ts's own doc comment). Settings UI follow-up: this is
-  // now the *resolved* value (env default, overridable via
-  // settings.taskMaster.enabled — see taskConfig.ts), not the raw env var,
-  // so it changes without a page reload once settings hydrate.
+  // src/routes/tasks.ts's own doc comment).
   taskMasterEnabled: boolean;
-  // Read-only Task Master deploy-time env values, mirroring
-  // src/routes/server-info.ts's taskMasterEnv 1:1 — used by Settings' Task
-  // Master section for its "Environment default: N" hints and by
-  // taskConfig.ts's resolver. issueLabel/pollIntervalSeconds are shown
-  // read-only in the section (see settings.ts's taskMaster doc comment for
-  // why they're not settings-overridable).
-  taskMasterEnv: {
-    enabled: boolean;
-    maxConcurrent: number;
-    budgetMinutes: number;
-    progressCommentMinutes: number;
-    rateLimitGraceMinutes: number;
-    rateLimitMaxParkHours: number;
-    skipPermissions: boolean;
-    issueLabel: string;
-    pollIntervalSeconds: number;
-  };
+  // The label a task issue needs (MULLION_TASK_LABEL).
+  taskMasterEnv: { issueLabel: string };
   // Env defaults for the settings below that override them at runtime
   // (src/services/runtime-config.ts), shown as "Server default: N".
   runtimeEnv: {
     browserEnabled: boolean;
     deviceEmulatorGpu: string;
-    logLevel: LogLevel;
   };
   // What this process booted with for the restart-required settings; a saved
   // value that differs takes effect after a restart.
@@ -1886,7 +1867,6 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
 
 // LOG_LEVELS is a runtime value, so it is shared through
 // src/shared/constants.ts rather than the type-only src/shared/types.ts.
-import type { LogLevel } from "../../../src/shared/constants.js";
 export { LOG_LEVELS, type LogLevel } from "../../../src/shared/constants.js";
 
 // A recursive partial — every level of AppSettings is independently

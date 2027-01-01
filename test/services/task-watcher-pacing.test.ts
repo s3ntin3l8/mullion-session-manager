@@ -12,6 +12,7 @@ import type * as GitHubIntegrationModule from "../../src/services/github-integra
 import type * as HostCapacityModule from "../../src/services/host-capacity.js";
 import type * as HostLoadModule from "../../src/services/host-load.js";
 import type * as RunwayQuarantineModule from "../../src/services/runway-quarantine.js";
+import { resetSettings } from "../helpers/stored-settings.js";
 
 const load = vi.hoisted(() => ({ perCore: 0, measured: false, container: false }));
 // test/setup.ts pins both off for every other suite.
@@ -75,7 +76,7 @@ vi.mock("../../src/services/github-integration.js", async (importOriginal) => {
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks, projects, settings } = await import("../../src/db/schema.js");
+const { tasks, projects } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { applyRunwaySnapshot, resetRunwayQuarantine } =
   await import("../../src/services/runway-quarantine.js");
@@ -109,7 +110,7 @@ describe("auto-claim pacing (#4159)", () => {
     delete process.env.MULLION_TASK_POLL_INTERVAL;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup?.();
     cleanup = null;
     vi.useRealTimers();
@@ -120,7 +121,7 @@ describe("auto-claim pacing (#4159)", () => {
     resetRunwayQuarantine();
     app.db.delete(tasks).run();
     app.db.delete(projects).run();
-    app.db.delete(settings).run();
+    await resetSettings(app);
   });
 
   /** A project with `count` ready tasks. */

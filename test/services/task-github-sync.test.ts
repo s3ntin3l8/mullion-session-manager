@@ -188,37 +188,14 @@ describe("task-github-sync", () => {
       expect(mockCreateComment).toHaveBeenCalledTimes(1);
     });
 
-    it("in_progress: throttles a second comment within MULLION_TASK_PROGRESS_COMMENT_MINUTES", async () => {
+    it("in_progress: throttles a second comment within progressCommentMinutes", async () => {
       const task = baseTask({ status: "in_progress" });
       await syncTaskTransition(app, task, project, "in_progress");
       await syncTaskTransition(app, task, project, "in_progress");
       expect(mockCreateComment).toHaveBeenCalledTimes(1);
     });
 
-    it("in_progress: never throttles when MULLION_TASK_PROGRESS_COMMENT_MINUTES=0", async () => {
-      // Mutates the already-built app's config directly rather than
-      // building a second app against the same DATABASE_URL — closeDb()
-      // manages one process-wide singleton connection, so a second app's
-      // .close() would tear down the shared connection out from under
-      // every later test in this file.
-      const original = app.config.MULLION_TASK_PROGRESS_COMMENT_MINUTES;
-      app.config.MULLION_TASK_PROGRESS_COMMENT_MINUTES = 0;
-      try {
-        const task = baseTask({ status: "in_progress" });
-        await syncTaskTransition(app, task, project, "in_progress");
-        await syncTaskTransition(app, task, project, "in_progress");
-        expect(mockCreateComment).toHaveBeenCalledTimes(2);
-      } finally {
-        app.config.MULLION_TASK_PROGRESS_COMMENT_MINUTES = original;
-      }
-    });
-
-    // Independent review, PR #480 — proves the settings override actually
-    // reaches this throttle check (task-config.ts's resolver), not just
-    // that the pure resolver function returns the right number. The env
-    // var stays at its default (15) so only the settings override could be
-    // responsible for the lack of throttling here.
-    it("in_progress: never throttles when settings.taskMaster.progressCommentMinutes overrides a nonzero env default to 0", async () => {
+    it("in_progress: never throttles when settings.taskMaster.progressCommentMinutes is 0", async () => {
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
@@ -233,7 +210,7 @@ describe("task-github-sync", () => {
         await app.inject({
           method: "PATCH",
           url: "/api/settings",
-          payload: { taskMaster: { progressCommentMinutes: -1 } },
+          payload: { taskMaster: { progressCommentMinutes: 15 } },
         });
       }
     });

@@ -8,7 +8,6 @@ import { securityPlugin } from "./plugins/security.js";
 import { dbPlugin } from "./plugins/db.js";
 import { ptyPlugin } from "./plugins/pty.js";
 import { browserPlugin } from "./plugins/browser.js";
-import { runtimeSettingsPlugin } from "./plugins/runtime-settings.js";
 import { devicePlugin } from "./plugins/device.js";
 import { warmCapabilitiesOnReady } from "./services/host-capabilities.js";
 import { withoutOpenReviewPoints } from "./services/task-store.js";
@@ -547,7 +546,6 @@ export async function buildApp() {
   // Issue #3619 — warn once per process if any host row has no machine
   // identity and so cannot connect until it is re-paired.
   warnHostsNeedingRepairAtBoot(app);
-  await app.register(runtimeSettingsPlugin);
   // browserPlugin before ptyPlugin/hooksPlugin: they read app.browserEnabled,
   // resolved once at boot from the env default + the stored Settings override.
   await app.register(browserPlugin);

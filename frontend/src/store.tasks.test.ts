@@ -23,22 +23,6 @@ const SERVER_INFO_BASE = {
   previewAuthRequired: false,
 };
 
-// taskMasterEnv is the raw deploy-time env this suite drives — with
-// settings.taskMaster.enabled left at its default "inherit" (never
-// overridden in this file), the store's resolved taskMasterEnabled tracks
-// this env value 1:1, same as the old (pre-Settings-UI-follow-up) direct
-// server-info flag did.
-function taskMasterEnv(enabled: boolean) {
-  return {
-    enabled,
-    maxConcurrent: 2,
-    budgetMinutes: 120,
-    progressCommentMinutes: 15,
-    issueLabel: "mullion-task",
-    pollIntervalSeconds: 60,
-  };
-}
-
 // This file's own default TASK carries a non-null issueNumber/body/htmlUrl
 // (a synced-from-GitHub task) — test/fixtures.ts's makeTask defaults to a
 // local-only task (all three null) instead, so those three are pinned back
@@ -51,13 +35,11 @@ const TASK = makeTask({
 
 describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
-  let taskMasterEnabled: boolean;
   let tasksResponse: Task[];
   let serverInfoCalls: number;
 
   beforeEach(() => {
     clearTaskMasterEnvCacheForTests();
-    taskMasterEnabled = true;
     tasksResponse = [TASK];
     serverInfoCalls = 0;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -66,8 +48,7 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
         serverInfoCalls++;
         return jsonResponse(200, {
           ...SERVER_INFO_BASE,
-          taskMasterEnabled,
-          taskMasterEnv: taskMasterEnv(taskMasterEnabled),
+          taskMasterEnv: { issueLabel: "my-label" },
         });
       }
       if (url === "/api/tasks") {
@@ -113,14 +94,13 @@ describe("store.refreshTasks (Phase 6 Task Master, 6.5/#218)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("fetches the task list and sets taskMasterEnabled from server-info", async () => {
+  it("fetches the task list and the issue label from server-info", async () => {
     await useDashboardStore.getState().refreshTasks();
-    expect(useDashboardStore.getState().taskMasterEnabled).toBe(true);
+    expect(useDashboardStore.getState().taskMasterEnv).toEqual({ issueLabel: "my-label" });
     expect(useDashboardStore.getState().tasks).toEqual([TASK]);
   });
 
   it("fetches the task list even when taskMasterEnabled is false — the local board works regardless", async () => {
-    taskMasterEnabled = false;
     await useDashboardStore.getState().refreshTasks();
     expect(useDashboardStore.getState().taskMasterEnabled).toBe(false);
     expect(useDashboardStore.getState().tasks).toEqual([TASK]);
@@ -352,8 +332,7 @@ describe("store.createTask / updateTask / deleteTask (local-board CRUD, 6.9/#233
       if (url === "/api/server-info") {
         return jsonResponse(200, {
           ...SERVER_INFO_BASE,
-          taskMasterEnabled: false,
-          taskMasterEnv: taskMasterEnv(false),
+          taskMasterEnv: { issueLabel: "my-label" },
         });
       }
       if (url === "/api/tasks" && init?.method === "POST") {

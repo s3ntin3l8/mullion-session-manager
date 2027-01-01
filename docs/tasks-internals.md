@@ -4260,9 +4260,7 @@ Master's own PRs will race it.
 
 ## Rate-limit grace
 
-`settings.taskMaster.rateLimitGraceMinutes` (env default
-`MULLION_TASK_RATE_LIMIT_GRACE_MINUTES`, `5`) is the Settings-surfaced
-control — see [`tasks.md`](tasks.md#safety-envelope). This is the mechanism
+`settings.taskMaster.rateLimitGraceMinutes` (default `5`) is the control — see [`tasks.md`](tasks.md#safety-envelope). This is the mechanism
 behind it.
 
 When the agent fires a `rate_limit` `stop_failure` (subscription quota

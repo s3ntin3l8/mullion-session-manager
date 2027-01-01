@@ -165,7 +165,7 @@ describe("reconcileTasks — review agent", () => {
             expect(row.status).toBe("reviewing");
             expect(row.reviewSessionId).not.toBeNull();
           } finally {
-            await setTaskMaster(app, "inherit");
+            await setTaskMaster(app, "on");
           }
         },
       );
@@ -436,7 +436,7 @@ describe("reconcileTasks — CI-gated review spawn", () => {
         expect(row.reviewSessionId).toBeNull();
         expect(mockFetchRunsForHead).toHaveBeenCalledTimes(1);
       } finally {
-        await setTaskMaster(app, "inherit");
+        await setTaskMaster(app, "on");
       }
     });
 

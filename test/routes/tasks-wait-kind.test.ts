@@ -10,6 +10,7 @@ import {
 } from "../helpers/tasks-routes-harness.js";
 import { GET } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
+import { limitClaims, storeTaskMaster } from "../helpers/stored-settings.js";
 import { PROJECT_SLOT_WAIT_DETAIL, RATE_LIMIT_PARK_REASON } from "../../src/shared/constants.js";
 import { quotaHoldDetail } from "../../src/services/task-runway-hold.js";
 import { reviewCapDetail } from "../../src/services/task-review-cap.js";
@@ -129,12 +130,8 @@ describe("tasks route: waitKind", () => {
 
   it("reads an automatically queued task as waiting for a slot when all are taken", async () => {
     const app = await buildTestApp();
-    const config = app.config as {
-      MULLION_TASK_MASTER_ENABLED: boolean;
-      MULLION_TASK_MAX_CONCURRENT: number;
-    };
-    config.MULLION_TASK_MASTER_ENABLED = true;
-    config.MULLION_TASK_MAX_CONCURRENT = 0;
+    await storeTaskMaster(app, { enabled: "on" });
+    await limitClaims(0);
     const projectId = await createTaskProject(app, "/tmp/demo-wait-full", "demo-wait-full");
     const { id } = await insertTaskRow(app, { projectId, title: "t", status: "ready" });
 

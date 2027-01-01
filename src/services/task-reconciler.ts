@@ -176,7 +176,7 @@ export async function checkReviewingGate(
  *    the budget force-fail below, and it transitions normally on the next
  *    tick once re-enabled.
  *  - flips it to "failed" (and terminates the session) once
- *    MULLION_TASK_BUDGET_MINUTES of counted time (task-budget.ts: only time in
+ *    settings.taskMaster.budgetMinutes of counted time (task-budget.ts: only time in
  *    which the worker's host answered) is used up, regardless of
  *    what the session is doing — the budget is a hard backstop, not a
  *    negotiation with the agent's own judgment — or early (`via:
@@ -333,9 +333,7 @@ async function processWorkerTasks(app: FastifyInstance): Promise<void> {
     .all();
   if (rows.length > 0) {
     const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
-    // Settings-backed override of MULLION_TASK_BUDGET_MINUTES (Task Master
-    // Settings UI follow-up) — see task-config.ts's doc comment. Resolved
-    // once per pass and reused below for maybeSpawnReviewAgent's own gate.
+    // Resolved once per pass and reused below for maybeSpawnReviewAgent's own gate.
     const resolvedTaskMaster = resolveTaskMasterConfig(app);
 
     // Grouped by the host that RUNS the session — the worker's own host,

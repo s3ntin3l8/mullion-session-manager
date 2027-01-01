@@ -30,7 +30,7 @@ import type {
   HostCwdsMeta,
   PROrWithChecks,
 } from "../../../src/shared/types.js";
-import { FALLBACK_RUNTIME_ENV, FALLBACK_TASK_MASTER_ENV } from "../store/constants.js";
+import { FALLBACK_RUNTIME_ENV } from "../store/constants.js";
 
 /**
  * A PR row as GET /api/projects/:id/github/prs sends it. The shared
@@ -350,15 +350,6 @@ export function makeTaskMaster(
   };
 }
 
-export function makeTaskMasterEnv(
-  overrides: Partial<ServerInfo["taskMasterEnv"]> = {},
-): ServerInfo["taskMasterEnv"] {
-  return {
-    ...FALLBACK_TASK_MASTER_ENV,
-    ...overrides,
-  };
-}
-
 export function makeServerInfo(overrides: Partial<ServerInfo> = {}): ServerInfo {
   return {
     version: "0.1.0",
@@ -376,7 +367,7 @@ export function makeServerInfo(overrides: Partial<ServerInfo> = {}): ServerInfo 
     previewBaseHost: "",
     previewAuthRequired: false,
     taskMasterEnabled: false,
-    taskMasterEnv: makeTaskMasterEnv(),
+    taskMasterEnv: { issueLabel: "mullion-task" },
     runtimeEnv: { ...FALLBACK_RUNTIME_ENV },
     running: { browserEnabled: false },
     features: { browser: true, devices: true, deviceDiscovery: true },

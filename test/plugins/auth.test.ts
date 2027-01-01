@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { WebSocket } from "ws";
 import { buildApp } from "../../src/app.js";
+import { settings } from "../../src/db/schema.js";
 import { createSessionCookieValue, SESSION_COOKIE_NAME } from "../../src/services/auth.js";
 
 // Issue #19's optional in-process auth: a single shared token, checked via
@@ -32,6 +33,8 @@ const GATE_401 = "authentication required";
 
 let app: FastifyInstance | undefined;
 afterEach(async () => {
+  // So the next app copies its own MULLION_PUBLIC_URL.
+  app?.db?.delete(settings).run();
   await app?.close();
   app = undefined;
   vi.unstubAllEnvs();

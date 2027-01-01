@@ -16,6 +16,7 @@ import { tasks } from "../../src/db/schema.js";
 import type { TaskPrerequisite } from "../../src/shared/types.js";
 import { GET, POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
+import { limitClaims } from "../helpers/stored-settings.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
@@ -29,7 +30,7 @@ describe("task batch routes", () => {
 
   async function setup(cwd = createGitRepo()) {
     const app = await buildTestApp();
-    app.config.MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
     const projectId = await createTaskProject(app, cwd, "batch");
     let n = 0;
     const add = (values: Partial<typeof tasks.$inferInsert> = {}) =>

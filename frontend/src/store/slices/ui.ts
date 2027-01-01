@@ -7,7 +7,6 @@ import {
   withWholeProviderMap,
 } from "../../settingsMerge.js";
 import { deepMerge } from "../../../../src/shared/settings-defaults.js";
-import { resolveTaskMaster } from "../../taskConfig.js";
 import { withWholeModelTiers } from "../../../../src/shared/model-tiers.js";
 import {
   STORAGE_KEYS,
@@ -25,7 +24,6 @@ import {
 import { isDockPreviewPath } from "../../dock/dockHelpers.js";
 import {
   DEFAULT_RIGHT_SIDEBAR_VIEW,
-  FALLBACK_TASK_MASTER_ENV,
   HIGHLIGHT_DURATION_MS,
   SETTINGS_PATCH_DEBOUNCE_MS,
 } from "../constants.js";
@@ -274,22 +272,9 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
       terminalPrefs: shareUnchanged(get().terminalPrefs, deriveTerminalPrefs(next)),
       hideEndedSessions: next.sessions.hideEndedSessions,
       showTaskSessions: next.sessions.showTaskSessions,
-      // Task Master Settings UI follow-up — recomputed on every settings
-      // change (hydrate AND every updateSettings patch), not just once on
-      // env load, so toggling Settings -> Task Master's Enable switch takes
-      // effect immediately rather than only after the next refreshTasks()
-      // tick. Order-independent w.r.t. when taskMasterEnv itself loads: this
-      // runs against whatever's cached so far (real value or the fallback),
-      // and TasksSlice's own refreshTasks env-load path re-triggers this
-      // same computation against the settings already in state at that
-      // point. Cross-slice write — taskMasterEnabled belongs to TasksSlice,
-      // not UiSlice, but `set`/`get` here are typed against the full
-      // DashboardState (StateCreator<DashboardState, [], [], UiSlice>), so
-      // this is a normal, type-checked write, not a workaround.
-      taskMasterEnabled: resolveTaskMaster(
-        next.taskMaster,
-        get().taskMasterEnv ?? FALLBACK_TASK_MASTER_ENV,
-      ).enabled,
+      // On every settings change, so the switch in Settings -> Task Master takes
+      // effect at once.
+      taskMasterEnabled: next.taskMaster.enabled === "on",
     });
     writeString(STORAGE_KEYS.themeHint, resolveTheme(next.theme));
   }

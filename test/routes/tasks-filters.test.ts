@@ -10,6 +10,7 @@ import { tasks, sessions } from "../../src/db/schema.js";
 import { INCONCLUSIVE_REVIEW_REARM_GRACE_MS } from "../../src/services/task-late-findings.js";
 import { GET, PATCH, POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
@@ -202,10 +203,8 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
       reviewRunId?: string | null;
       lastReviewUnfinished?: boolean;
     }) {
-      // resolveTaskMasterConfig reads the env at request time; the describe
-      // block's default is on (top-level beforeAll), so restore it after.
-      if (opts.taskMasterEnabled === false) process.env.MULLION_TASK_MASTER_ENABLED = "false";
       const app = await buildTestApp();
+      if (opts.taskMasterEnabled === false) await storeTaskMaster(app, { enabled: "off" });
       const projectId = await createTaskProject(app, "/tmp/approval-state", "approval-state");
       await PATCH(app, `/api/projects/${projectId}`, { autoApprove: opts.autoApprove });
       const [session] = app.db
@@ -282,19 +281,15 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
       expect(res.json()).toMatchObject({ reviewPhase: "no-reviewer", reReviewAt: null });
       await noReviewer.app.close();
 
-      try {
-        const off = await seed({
-          autoApprove: true,
-          verdict: null,
-          ingested: false,
-          withReviewSession: false,
-          taskMasterEnabled: false,
-        });
-        const offRes = await getTask(off.app, off.taskId);
-        expect(offRes.json().reviewPhase).toBeNull();
-      } finally {
-        process.env.MULLION_TASK_MASTER_ENABLED = "true";
-      }
+      const off = await seed({
+        autoApprove: true,
+        verdict: null,
+        ingested: false,
+        withReviewSession: false,
+        taskMasterEnabled: false,
+      });
+      const offRes = await getTask(off.app, off.taskId);
+      expect(offRes.json().reviewPhase).toBeNull();
     });
 
     it("reports reviewPhase=awaiting-review for a reviewing task with no reviewer and no rebase", async () => {
@@ -357,19 +352,15 @@ describe("GET /api/tasks filters (6.2/#215)", () => {
     });
 
     it("is awaiting-human, not auto-pending, when Task Master is off", async () => {
-      try {
-        const { app, taskId } = await seed({
-          autoApprove: true,
-          verdict: "approved",
-          ingested: true,
-          taskMasterEnabled: false,
-        });
-        const res = await getTask(app, taskId);
-        expect(res.json().approvalState).toBe("awaiting-human");
-        expect(await listedApprovalState(app, taskId)).toBe("awaiting-human");
-      } finally {
-        process.env.MULLION_TASK_MASTER_ENABLED = "true";
-      }
+      const { app, taskId } = await seed({
+        autoApprove: true,
+        verdict: "approved",
+        ingested: true,
+        taskMasterEnabled: false,
+      });
+      const res = await getTask(app, taskId);
+      expect(res.json().approvalState).toBe("awaiting-human");
+      expect(await listedApprovalState(app, taskId)).toBe("awaiting-human");
     });
 
     it("PATCH returns the same derived shape as GET", async () => {

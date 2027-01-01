@@ -8,8 +8,7 @@
 
 import { LOG_LEVELS } from "./constants.js";
 
-// A value outside [min, max] falls back to the default, unless `clamp`. A
-// default of -1 means "inherit from the environment" and passes as it is.
+// A value outside [min, max] falls back to the default, unless `clamp`.
 interface Range {
   min: number;
   max: number;
@@ -25,7 +24,7 @@ interface Range {
   uiMin?: number;
 }
 
-const ON_OFF = { values: ["inherit", "on", "off"] } as const;
+const ON_OFF = { values: ["on", "off"] } as const;
 const TRIMMED = { trim: true } as const;
 
 export const SETTING_RULES = {
@@ -46,8 +45,8 @@ export const SETTING_RULES = {
   "sessions.maxChildSessionsPerParent": { min: 1, max: 50 },
   "sessions.fanOutQuotaWarnPercent": { min: 0, max: 100 },
   "hosts.staleAfterDays": { min: 0, max: 36500, integer: true },
-  "browser.enabled": ON_OFF,
-  "server.logLevel": { values: ["inherit", ...LOG_LEVELS] },
+  "browser.enabled": { values: ["inherit", "on", "off"] },
+  "server.logLevel": { values: LOG_LEVELS },
   "taskMaster.pacing.maxLoadPerCore": { min: 0.1, max: 100 },
   "taskMaster.pacing.quotaSlowdownPercent": { min: 1, max: 100 },
   "taskMaster.pacing.rateLimitParkThreshold": { min: 1, max: 100 },
@@ -55,7 +54,7 @@ export const SETTING_RULES = {
   "taskMaster.nitSweep.maxAgeDays": { min: 1, max: 365, integer: true },
   "taskMaster.enabled": ON_OFF,
   "taskMaster.skipPermissions": ON_OFF,
-  // A stored 0 would refuse every claim for ever, so it inherits instead.
+  // A stored 0 would refuse every claim for ever.
   "taskMaster.maxConcurrent": { min: 1, max: 20, clamp: true, dangerousBelow: 1 },
   "taskMaster.workerStartTimeoutMinutes": { min: 0, max: 10080 },
   "taskMaster.budgetMinutes": { min: 0, max: 10080, clamp: true },
@@ -105,7 +104,8 @@ export function checkSettingValue(path: keyof Rules, value: unknown, fallback: u
   }
   const { min, max } = rule as Range;
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
-  if (value === fallback) return value;
+  // Once "use the server default" (#4986): never the lower bound of a `clamp`.
+  if (value === -1) return fallback;
   if (rule.integer && !Number.isInteger(value)) return fallback;
   if (!rule.clamp && (value < min || value > max)) return fallback;
   if (rule.dangerousBelow !== undefined && value < rule.dangerousBelow) return fallback;

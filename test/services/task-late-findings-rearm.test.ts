@@ -228,9 +228,7 @@ describe("reconcileTasks — review round cap and re-arm", () => {
         expect(row.reviewSessionId).not.toBeNull();
         expect(row.inconclusiveReviewRearmCount).toBe(0);
       } finally {
-        // "off" is a durable settings-row write the whole file shares
-        // (test/setup.ts): leaving it would disable Task Master for every later test.
-        await setEnabled("inherit");
+        await setEnabled("on");
       }
     });
 

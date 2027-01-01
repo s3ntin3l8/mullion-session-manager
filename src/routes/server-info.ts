@@ -49,8 +49,7 @@ export async function serverInfoRoute(app: FastifyInstance) {
       // it rather than the frontend hardcoding an assumption about which
       // role it's always talking to.
       role: app.config.MULLION_ROLE,
-      // The stored hosts.publicUrl, else the origin of MULLION_PUBLIC_URL, or
-      // null. Agent hosts read it to open the dashboard on the public address
+      // The stored hosts.publicUrl, or null. Agent hosts read it to open the dashboard on the public address
       // instead of their (possibly direct ip:port) channel address.
       publicUrl: resolvePublicUrl(app).value,
       nodeEnv: app.config.NODE_ENV,
@@ -90,28 +89,10 @@ export async function serverInfoRoute(app: FastifyInstance) {
       // truth for whether autonomous behavior (claim/approve/reject) is
       // available; the Tasks panel itself and the local board always
       // render regardless (see routes/tasks.ts's own doc comment — GET
-      // /api/tasks always 200s with the local board's rows). Settings UI
-      // follow-up: this now reports the *resolved* value (env default,
-      // overridable via settings.taskMaster.enabled), not the raw env var —
-      // flipping the Settings toggle updates this without a restart.
+      // /api/tasks always 200s with the local board's rows).
       taskMasterEnabled: resolveTaskMasterConfig(app).enabled,
-      // Read-only display for Settings -> Task Master's "Environment
-      // default: N" hints and its four editable fields' effective-value
-      // fallback — same read-only-diagnostics precedent as rateLimit/
-      // projectsRoots above. issueLabel/pollIntervalSeconds are here too
-      // even though they're not settings-overridable (see task-config.ts's
-      // doc comment on why): the section still needs to *display* them.
-      taskMasterEnv: {
-        enabled: app.config.MULLION_TASK_MASTER_ENABLED,
-        maxConcurrent: app.config.MULLION_TASK_MAX_CONCURRENT,
-        budgetMinutes: app.config.MULLION_TASK_BUDGET_MINUTES,
-        progressCommentMinutes: app.config.MULLION_TASK_PROGRESS_COMMENT_MINUTES,
-        rateLimitGraceMinutes: app.config.MULLION_TASK_RATE_LIMIT_GRACE_MINUTES,
-        rateLimitMaxParkHours: app.config.MULLION_TASK_RATE_LIMIT_MAX_PARK_HOURS,
-        skipPermissions: app.config.MULLION_TASK_SKIP_PERMISSIONS,
-        issueLabel: app.config.MULLION_TASK_LABEL,
-        pollIntervalSeconds: app.config.MULLION_TASK_POLL_INTERVAL,
-      },
+      // The label a task issue needs, for the prompts the dashboard seeds.
+      taskMasterEnv: { issueLabel: app.config.MULLION_TASK_LABEL },
       // Env defaults for the settings the UI can override at runtime (see
       // services/runtime-config.ts), shown as "Server default: N".
       runtimeEnv: runtimeEnvDefaults(app),

@@ -458,9 +458,14 @@ describe("settings route: live runtime overrides", () => {
 
     expect(app.log.level).toBe("debug");
 
-    // Back to inherit restores the env default.
-    await patchSettings(app, { server: { logLevel: "inherit" } });
-    expect(app.log.level).toBe(app.config.LOG_LEVEL);
+    // A tab from before #4986 sends what used to mean "the server default".
+    await patchSettings(app, { server: { logLevel: "inherit" }, taskMaster: { budgetMinutes: 0 } });
+    await patchSettings(app, { taskMaster: { budgetMinutes: -1, enabled: "inherit" } });
+    expect(app.log.level).toBe("debug");
+    expect((await getSettings(app)).json().taskMaster).toMatchObject({
+      budgetMinutes: 0,
+      enabled: "off",
+    });
 
     await app.close();
   });

@@ -2,6 +2,7 @@ import fp from "fastify-plugin";
 import type { FastifyInstance } from "fastify";
 import { ensureDb, closeDb, getDb } from "../db/client.js";
 import { EncryptionService } from "../services/encryption.js";
+import { getStoredSettings } from "../services/settings.js";
 import { upgradeStoredSettings } from "../services/settings-upgrade.js";
 
 export const dbPlugin = fp(async (app: FastifyInstance) => {
@@ -10,7 +11,9 @@ export const dbPlugin = fp(async (app: FastifyInstance) => {
 
   const db = getDb(app.config.DATABASE_URL);
   // Before anything reads the settings.
-  upgradeStoredSettings(db, app.log);
+  upgradeStoredSettings(db, app.log, app.config);
+  // LOG_LEVEL (loggingPlugin) counted only until here.
+  app.log.level = getStoredSettings(db).server.logLevel;
   const encryption = new EncryptionService({ key: app.config.DB_ENCRYPTION_KEY });
 
   app.decorate("db", db);

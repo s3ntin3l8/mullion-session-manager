@@ -8,7 +8,6 @@ import {
   HostStaleAfterSetting,
   LogLevelSetting,
 } from "./RuntimeSettings.js";
-import { ServerDefaultNumberRow } from "./ServerDefaultNumberRow.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import type { AppSettings, ServerInfo } from "../api/index.js";
@@ -56,52 +55,6 @@ describe("runtime settings controls", () => {
     vi.unstubAllGlobals();
   });
 
-  // No section uses this row at the moment; the Task Master values will.
-  const numberRow = (value: number, onChange = vi.fn()) => {
-    render(
-      <ServerDefaultNumberRow
-        label="Wait"
-        desc="How long."
-        value={value}
-        serverDefault={45}
-        setting="terminal.fontSize"
-        suffix="seconds"
-        onChange={onChange}
-      />,
-    );
-    return { row: rowFor("Wait"), input: screen.getByRole("spinbutton"), onChange };
-  };
-
-  it("saves nothing when a field showing the server default is only focused", async () => {
-    const user = userEvent.setup();
-    const { row, input, onChange } = numberRow(-1);
-    expect(input).toHaveValue(45);
-    expect(within(row).getByText(/Server default: 45 seconds/)).toBeInTheDocument();
-    expect(within(row).queryByRole("button", { name: "Use server default" })).toBeNull();
-    await user.click(input);
-    await user.tab();
-    expect(onChange).not.toHaveBeenCalled();
-  });
-
-  it("commits an override on blur, clamped, and reverts a cleared field", async () => {
-    const user = userEvent.setup();
-    const { input, onChange } = numberRow(15);
-    await user.clear(input);
-    await user.tab();
-    expect(onChange).not.toHaveBeenCalled();
-    await user.clear(input);
-    await user.type(input, "99");
-    await user.tab();
-    expect(onChange).toHaveBeenLastCalledWith(20);
-  });
-
-  it("returns an overridden value to the server default", async () => {
-    const user = userEvent.setup();
-    const { row, onChange } = numberRow(15);
-    await user.click(within(row).getByRole("button", { name: "Use server default" }));
-    expect(onChange).toHaveBeenCalledWith(-1);
-  });
-
   it("edits stale-host days and supports zero to disable flagging", async () => {
     const user = userEvent.setup();
     render(<HostStaleAfterSetting />);
@@ -116,10 +69,18 @@ describe("runtime settings controls", () => {
     expect(useDashboardStore.getState().settings.hosts.staleAfterDays).toBe(0);
   });
 
-  it("offers the server default as the first log level and saves a chosen level", async () => {
+  it("offers the log levels only and saves a chosen one", async () => {
     render(<LogLevelSetting />);
     const select = within(rowFor("Log level")).getByRole("combobox");
-    expect(dropdownOptions(select)[0]?.label).toBe("Server default (Info)");
+    expect(dropdownLabel(select)).toMatch(/Info/);
+    expect(dropdownOptions(select).map((option) => option.label)).toEqual([
+      "Fatal",
+      "Error",
+      "Warning",
+      "Info",
+      "Debug",
+      "Trace",
+    ]);
 
     pickDropdownOption(select, "debug");
     expect(useDashboardStore.getState().settings.server.logLevel).toBe("debug");

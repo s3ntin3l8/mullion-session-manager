@@ -7,6 +7,7 @@ import fs from "node:fs";
 import type * as GithubAppModule from "../../src/services/github-app.js";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp, buildTeardownApp } from "../helpers/app.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 
 // A fake PEM, never a real key.
 const FAKE_APP_PRIVATE_KEY = "-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----"; // pragma: allowlist secret
@@ -496,7 +497,7 @@ describe("GitHub sidebar write routes (#1672)", () => {
       const app = await buildTestApp();
       const { setGitHubApp } = await import("../../src/services/github-integration.js");
       setGitHubApp(app, "123", FAKE_APP_PRIVATE_KEY);
-      app.config.MULLION_TASK_MASTER_ENABLED = true;
+      await storeTaskMaster(app, { enabled: "on" });
       const id = await connectedProject(app);
       await app.inject({ method: "GET", url: `/api/projects/${id}/github/issues` });
       await app.inject({ method: "POST", url: `/api/projects/${id}/github/issues/7/queue` });

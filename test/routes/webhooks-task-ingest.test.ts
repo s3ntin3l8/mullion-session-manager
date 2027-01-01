@@ -15,6 +15,7 @@ import {
   useWebhooksDb,
   waitUntil,
 } from "../helpers/webhooks-routes.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 
 describe("webhook routes", () => {
   useWebhooksDb();
@@ -443,9 +444,9 @@ describe("webhook routes", () => {
     });
 
     it("does not ingest when Task Master is disabled", async () => {
-      delete process.env.MULLION_TASK_MASTER_ENABLED;
       const cwd = createMatchingGitRepo("acme", "widgets-disabled");
       const app = await buildTestApp();
+      await storeTaskMaster(app, { enabled: "off" });
       const [project] = app.db
         .insert(projects)
         .values({ name: "webhook-ingest-p3", cwd })
@@ -472,7 +473,7 @@ describe("webhook routes", () => {
         .where(and(eq(tasks.projectId, project.id), eq(tasks.issueNumber, 44)))
         .all();
       expect(found).toHaveLength(0);
-      process.env.MULLION_TASK_MASTER_ENABLED = "true";
+      await storeTaskMaster(app, { enabled: "on" });
     });
 
     it("returns 200 with no matching project (no-op)", async () => {

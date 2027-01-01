@@ -336,8 +336,6 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   { section: "tasks", text: "review agent ci wait" },
   { section: "tasks", text: "rate limit grace period quota" },
   { section: "tasks", text: "skip permissions unattended spawns" },
-  { section: "tasks", text: "reset to environment server defaults" },
-  { section: "tasks", text: "issue label poll interval deploy-time" },
   { section: "tasks", text: "default agent default review agent per-project" },
   { section: "projects", text: "project roots add root directory discovery" },
   { section: "projects", text: "discover now rescan" },

@@ -13,6 +13,7 @@ import type { OverlapGate } from "../../src/services/task-file-overlap.js";
 import type * as GitBranchChangesModule from "../../src/services/git-branch-changes.js";
 import type * as HostGitModule from "../../src/services/host-git.js";
 import { connectTestChannel, seedHost } from "../helpers/hosts.js";
+import { resetSettings, storeTaskMaster } from "../helpers/stored-settings.js";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import { gitEnv } from "../../src/services/git-env.js";
 
@@ -81,8 +82,7 @@ const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { taskWaitKind } = await import("../../src/services/task-wait-kind.js");
 const { createOverlapGate, recordOverlapHold, extractNamedPaths } =
   await import("../../src/services/task-file-overlap.js");
-const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
-  await import("../../src/services/settings.js");
+const { getStoredSettings } = await import("../../src/services/settings.js");
 const { readBranchChanges } = await import("../../src/services/git-branch-changes.js");
 const { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } =
   await import("../../src/shared/constants.js");
@@ -149,14 +149,14 @@ describe("auto-claim file-overlap hold", () => {
     delete process.env.MULLION_TASK_POLL_INTERVAL;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup?.();
     cleanup = null;
     duringBranchRead.run = null;
     vi.useRealTimers();
     app.db.delete(tasks).run();
     app.db.delete(projects).run();
-    app.db.delete(settings).run();
+    await resetSettings(app);
   });
 
   function tmpDir(): string {
@@ -203,14 +203,6 @@ describe("auto-claim file-overlap hold", () => {
     await vi.advanceTimersByTimeAsync(20_000);
   }
 
-  function setTaskMaster(taskMaster: Record<string, unknown>) {
-    const next = sanitizeSettings(deepMerge(getStoredSettings(app.db), { taskMaster }));
-    app.db
-      .insert(settings)
-      .values({ id: SETTINGS_ROW_ID, data: JSON.stringify(next) })
-      .run();
-  }
-
   it("claims tasks sharing only an ignored file, and names only counted ones", async () => {
     const projectId = insertProject();
     insertTask(projectId, { status: "in_progress", body: "`docs/tasks.md` `src/a.ts`" });
@@ -225,7 +217,7 @@ describe("auto-claim file-overlap hold", () => {
   });
 
   it("counts every file with an empty ignore list", async () => {
-    setTaskMaster({ fileOverlapIgnore: [] });
+    await storeTaskMaster(app, { fileOverlapIgnore: [] });
     const projectId = insertProject();
     insertTask(projectId, { status: "in_progress", body: "`docs/tasks.md`" });
     const held = insertTask(projectId, { body: "`docs/tasks.md`" });
@@ -373,7 +365,7 @@ describe("auto-claim file-overlap hold", () => {
   });
 
   it("claims it with the setting off, and leaves a rate-limit park's marker", async () => {
-    setTaskMaster({ avoidFileOverlap: false });
+    await storeTaskMaster(app, { avoidFileOverlap: false });
     const projectId = insertProject();
     insertTask(projectId, { status: "reviewing", body: "`src/a.ts`" });
     const stale = insertTask(projectId, {
@@ -402,13 +394,7 @@ describe("auto-claim file-overlap hold", () => {
       resumeQueued: true,
       branchName: "mullion/task-parked",
     });
-    const next = sanitizeSettings(
-      deepMerge(getStoredSettings(app.db), { taskMaster: { autoClaimPaused: true } }),
-    );
-    app.db
-      .insert(settings)
-      .values({ id: SETTINGS_ROW_ID, data: JSON.stringify(next) })
-      .run();
+    await storeTaskMaster(app, { autoClaimPaused: true });
 
     await runOneSweep();
 

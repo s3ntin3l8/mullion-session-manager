@@ -159,8 +159,7 @@
       "src/services/relay-review-state.ts",
       "src/routes/system-resources.ts",
       "frontend/src/hooks/useGitHubData.ts",
-      "frontend/src/store/slices/git.ts",
-      "frontend/src/settings/ServerDefaultNumberRow.tsx"
+      "frontend/src/store/slices/git.ts"
     ],
     "summary": "batch GET semantics, PR-row fields on both routes, PATCH with nothing to set, settings keyed by data, destructive endpoints gated on debounced settings"
   },

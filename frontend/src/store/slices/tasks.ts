@@ -3,21 +3,14 @@ import { api } from "../../api/index.js";
 import { setGlobalRateLimitMax } from "../../api/client.js";
 import { connectTasksStream } from "../../tasksClient.js";
 import { watchSettings } from "../settingsSync.js";
-import { resolveTaskMaster } from "../../taskConfig.js";
 import { describeError } from "../../lib/describeError.js";
 import { askAboutPrerequisites, askPrompt } from "../../claimPrerequisites.js";
 import { createRefreshQueue, endedRowsChanged, refreshList } from "../helpers.js";
 import type { DashboardState, TasksSlice } from "../types.js";
 
-// taskMasterEnv (the six
-// deploy-time MULLION_TASK_* values) IS server-restart-only, so it's
-// fetched via GET /api/server-info once and cached in state rather than on
-// every refreshTasks tick. taskMasterEnabled itself, however, is no longer
-// restart-only as of the Task Master Settings UI follow-up — it's derived
-// fresh from settings.taskMaster (which can change at any time via
-// updateSettings) combined with this cached env, recomputed in slices/ui.ts's
-// applySettings rather than only here. A failed first env fetch just
-// retries on the next call (taskMasterEnvLoaded stays false).
+// taskMasterEnv (MULLION_TASK_LABEL) changes only with a server restart, so it
+// is fetched via GET /api/server-info once and cached in state. A failed first
+// fetch just retries on the next call (taskMasterEnvLoaded stays false).
 // clearTaskMasterEnvCacheForTests below resets it between test cases — same
 // precedent as agent-detect.ts's clearAgentsCacheForTests.
 const tasksQueue = createRefreshQueue();
@@ -47,20 +40,13 @@ export const createTasksSlice: StateCreator<DashboardState, [], [], TasksSlice> 
     // 6.9's local board works regardless of taskMasterEnabled — and
     // server-info's taskMasterEnv is only fetched once per page load (see
     // taskMasterEnvLoaded's own doc comment above) rather than on every
-    // tick, since it's genuinely restart-only. taskMasterEnabled itself is
-    // NOT restart-only anymore (Settings UI follow-up) — it's recomputed
-    // here against the settings already in state, and independently
-    // recomputed by slices/ui.ts's applySettings whenever settings change.
+    // tick, since it's genuinely restart-only.
     refreshTasks: () => {
       const fetchOnce = async () => {
         if (!taskMasterEnvLoaded) {
           try {
             const info = await api.getServerInfo();
-            set({
-              taskMasterEnv: info.taskMasterEnv,
-              taskMasterEnabled: resolveTaskMaster(get().settings.taskMaster, info.taskMasterEnv)
-                .enabled,
-            });
+            set({ taskMasterEnv: info.taskMasterEnv });
             // Issue #1006 — this is the one page-load call site that
             // already fetches server-info, so it doubles as the place the
             // client's global 429 gate learns the app-wide rate-limit

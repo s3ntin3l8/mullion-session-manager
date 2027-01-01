@@ -17,7 +17,7 @@ import type { getDb } from "../db/client.js";
 // backend/frontend type divergence, not cosmetic drift).
 import type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode } from "../shared/types.js";
 import { buildWorkflowConventionsText } from "./workflow-conventions.js";
-import { resolveLogLevel } from "./runtime-config.js";
+import { upgradeStoredSettings } from "./settings-upgrade.js";
 
 export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 
@@ -26,7 +26,7 @@ export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 // re-implementing "read the singleton row and merge over defaults". The
 // defaults and the merge itself live in src/shared/settings-defaults.ts.
 
-import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
+import { LOG_LEVELS, SETTINGS_ROW_ID, type AppSettings, type LogLevel } from "./settings-types.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
 import { sanitizeModelSettings, withWholeModelTiers } from "../shared/model-tiers.js";
 import { KNOWN_AGENTS } from "./agent-detect.js";
@@ -35,7 +35,14 @@ import { parseMcpServers } from "../shared/mcp-servers.js";
 import { parseSavedViews } from "../shared/saved-task-views.js";
 import { DEFAULT_SETTINGS, deepMerge } from "../shared/settings-defaults.js";
 import { checkSettingValue, SETTING_RULES } from "../shared/settings-rules.js";
-export { LOG_LEVELS, type AppSettings, type LogLevel, DEFAULT_SETTINGS, deepMerge };
+export {
+  LOG_LEVELS,
+  SETTINGS_ROW_ID,
+  type AppSettings,
+  type LogLevel,
+  DEFAULT_SETTINGS,
+  deepMerge,
+};
 
 // A `-gpu` mode is one token, the same bound as env.ts's
 // DEVICE_EMULATOR_GPU pattern (DEVICE_EMULATOR_GPU_PATTERN). `null` (and
@@ -308,9 +315,6 @@ export function mergeSettings(stored: unknown): AppSettings {
   );
 }
 
-// Singleton row id — see db/schema.ts's `settings` table doc comment.
-export const SETTINGS_ROW_ID = 1;
-
 // Shared "read the settings row and merge over defaults" used by every
 // consumer (the settings route itself, project-roots resolution, the
 // reconcile-interval boot read, and per-request idle-threshold lookups).
@@ -329,6 +333,20 @@ function withoutAppliedSnapshot(patch: Record<string, unknown>): Record<string, 
   if (typeof sessions !== "object" || sessions === null) return patch;
   const { workflowConventionsAppliedText: _ignored, ...rest } = sessions as Record<string, unknown>;
   return { ...patch, sessions: rest };
+}
+
+/** A browser tab from before #4986 still sends "use the server default" as
+ * "inherit" or -1. Neither is a value of these two groups, so both are ignored. */
+function withoutServerDefaults(patch: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...patch };
+  for (const group of ["server", "taskMaster"]) {
+    const values = next[group];
+    if (!isPlainObject(values)) continue;
+    next[group] = Object.fromEntries(
+      Object.entries(values).filter(([, value]) => value !== "inherit" && value !== -1),
+    );
+  }
+  return next;
 }
 
 /**
@@ -377,7 +395,10 @@ export function applySettingsPatch(
 ): AppSettings {
   // The snapshot is the server's to write (below); a client cannot mark
   // hand-edited text as wizard output.
-  const patch = withoutAppliedSnapshot(rawPatch);
+  const patch = withoutServerDefaults(withoutAppliedSnapshot(rawPatch));
+  // A copy of the environment that failed at start-up is tried again first: the
+  // write below stores the defaults, which would then pass for the user's own.
+  upgradeStoredSettings(app.db, app.log, app.config);
   const previous = getStoredSettings(app.db);
   const next: AppSettings = sanitizeSettings(
     withWholeModelTiers(
@@ -432,9 +453,7 @@ export function applySettingsPatch(
   ) {
     app.reconfigureEventRetention();
   }
-  if (next.server.logLevel !== previous.server.logLevel) {
-    app.log.level = resolveLogLevel(next, app);
-  }
+  if (next.server.logLevel !== app.log.level) app.log.level = next.server.logLevel;
   // Issue #1128 — fans out a re-enable to every registered agent host on
   // the injectMullionBundle false->true edge — see plugins/bundle-sync.ts's
   // reenableAgentBundles for the full reasoning (including why this does

@@ -12,7 +12,6 @@ import {
   makeProject,
   makeTask,
   makeTaskMaster,
-  makeTaskMasterEnv,
 } from "../test/fixtures.js";
 import { expectNameHasVisibleText } from "../test/a11y.js";
 import { useDashboardStore } from "../store/index.js";
@@ -73,8 +72,9 @@ function mount({
     ],
     tasksLoaded: true,
     taskMasterEnabled: enabled,
-    taskMasterEnv: makeTaskMasterEnv({ maxConcurrent: 5 }),
-    settings: makeAppSettings({ taskMaster: makeTaskMaster({ autoClaimPaused: paused }) }),
+    settings: makeAppSettings({
+      taskMaster: makeTaskMaster({ autoClaimPaused: paused, maxConcurrent: 5 }),
+    }),
     refreshTasks: vi.fn(async () => {}),
     refreshHosts,
     openRightSidebarTask,

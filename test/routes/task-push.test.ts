@@ -211,7 +211,7 @@ describe("POST /api/sessions/:id/task-push (#2102)", () => {
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
-        payload: { taskMaster: { enabled: "inherit" } },
+        payload: { taskMaster: { enabled: "on" } },
       });
     }
   });

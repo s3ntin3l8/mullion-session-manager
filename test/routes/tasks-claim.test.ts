@@ -209,10 +209,7 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
     }
   });
 
-  // Settings UI follow-up — the claim gate now checks the *resolved*
-  // enabled state, so a settings override must be able to block claiming
-  // even with the env var on (this suite's own beforeAll default).
-  it("403s when settings.taskMaster.enabled overrides an env default of true to off", async () => {
+  it("403s when settings.taskMaster.enabled is off", async () => {
     const app = await buildTestApp();
     await PATCH(app, "/api/settings", { taskMaster: { enabled: "off" } });
     try {
@@ -221,7 +218,7 @@ describe("POST /api/tasks/:id/claim (issue #216)", () => {
 
       expect((await claim(app, task.id)).statusCode).toBe(403);
     } finally {
-      await PATCH(app, "/api/settings", { taskMaster: { enabled: "inherit" } });
+      await PATCH(app, "/api/settings", { taskMaster: { enabled: "on" } });
     }
   });
 

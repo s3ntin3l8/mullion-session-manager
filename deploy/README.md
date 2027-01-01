@@ -414,8 +414,9 @@ The one-time pairing link (Settings → Hosts & SSH bridges → Add host →
 _Generate pairing code_) embeds the primary's address. By default the primary
 derives it from the request's `Host` header and scheme. A reverse proxy that
 rewrites `Host` or terminates TLS without a correct `X-Forwarded-Proto` can
-yield a link the desktop app cannot use. Set `MULLION_PUBLIC_URL` in `.env`
-to the address the desktop app should dial:
+yield a link the desktop app cannot use. Set the address the desktop app should
+dial in Settings → Hosts → Advanced → Addresses, or in `.env` before the first
+start:
 
 ```sh
 MULLION_PUBLIC_URL=https://mullion.example.com
@@ -425,21 +426,22 @@ It must be a bare http(s) origin (`scheme://host[:port]`): no path, query,
 fragment or credentials, or the primary refuses to boot. Unset keeps the
 request-derived behavior.
 
-**The UI setting overrides `MULLION_PUBLIC_URL`.** Settings → Hosts → Advanced → Addresses
-holds two optional values, saved without a restart (same origin rule; clearing a
+**`MULLION_PUBLIC_URL` is copied into the Dashboard URL setting once**, at the
+first start, unless that setting already has a value; changing it later does
+nothing (see [`configuration.md`](../docs/configuration.md#settings-copied-from-the-environment-once)).
+Settings → Hosts → Advanced → Addresses holds two optional values, saved without a restart (same origin rule; clearing a
 field removes it):
 
-- **Dashboard URL** replaces `MULLION_PUBLIC_URL` for the dashboard link
-  (`publicUrl` below).
-- **Agent pairing address** replaces it in new pairing links, and is also used
+- **Dashboard URL** is the dashboard link (`publicUrl` below), and the address in
+  new pairing links when there is no agent pairing address.
+- **Agent pairing address** is the address in new pairing links, and is also used
   in SSH bridge pairing codes (which otherwise use the request's own address,
-  never `MULLION_PUBLIC_URL`).
+  never the Dashboard URL).
 
 Set both when people use a public domain behind a forward-auth proxy but hosts
 should connect to a direct `ip:port`. Already paired hosts keep their address.
 
-`MULLION_PUBLIC_URL`, or the Dashboard URL setting, also controls the dashboard
-link agents open: an agent host asks its
+The Dashboard URL setting also controls the dashboard link agents open: an agent host asks its
 primary (`GET /api/server-info`, `publicUrl`) and `mullion-host status` reports
 that origin as `dashboardUrl` (what the desktop tray's "Open dashboard" opens),
 so an agent can reach the primary on a direct `ip:port` while people use the
@@ -1853,14 +1855,14 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   null when the service is not running, because a stopped daemon leaves its
   last state behind. `channel.state` is one of `idle`, `connecting`, `ready`,
   `backoff`, `rejected` or `superseded`.
-- `dashboardUrl` is, on an agent, the public URL its primary reports (the
-  Dashboard URL setting, else `MULLION_PUBLIC_URL`), else the primary's origin.
+- `dashboardUrl` is, on an agent, the public URL its primary reports (the Dashboard URL setting), else the primary's origin.
   On a primary, `status` asks its own running server for the same value
   (`GET /api/server-info` on the configured `HOST`/`PORT`, loopback for a
   wildcard, with a one-minute session cookie when in-app auth is on and that
-  address is loopback), falling back to `MULLION_PUBLIC_URL`, then
-  `http://localhost:<PORT>`. So with in-app auth on and a non-loopback `HOST`,
-  `status` does not see the Dashboard URL setting.
+  address is loopback), falling back to `MULLION_PUBLIC_URL` in the env
+  file, then `http://localhost:<PORT>`. So with in-app auth on and a non-loopback
+  `HOST`, `status` does not see the Dashboard URL setting, and the env file's
+  address can be out of date.
 - `update` is null when no target is known. On an agent, the target is the
   primary's version from its handshake; a primary from before #2194 does not
   send one. On a primary, the latest release is cached in
