@@ -15,6 +15,7 @@ import { useSdkLicenses } from "../../hooks/useSdkLicenses.js";
 import { DEVICES_POLL_MS } from "../../SidebarDevices.js";
 import {
   AddButton,
+  Dropdown,
   GroupHeading,
   ListRow,
   Row,
@@ -29,7 +30,28 @@ import { DeviceCreateForm } from "./DeviceCreateForm.js";
 import { SdkSystemImages } from "./SdkSystemImages.js";
 import { findReconnectSuggestions } from "./deviceReconnect.js";
 import { emulatorsOn, useServerInfo } from "../useServerInfo.js";
-import { EmulatorGpuSetting } from "../RuntimeSettings.js";
+import { saveLocalHostSettings, useLocalHostSettings } from "../../hooks/useLocalHostSettings.js";
+
+const EMULATOR_GPU_MODES = ["swiftshader_indirect", "host", "auto", "swangle_indirect", "guest"];
+
+function EmulatorGpuSetting() {
+  const stored = useLocalHostSettings()?.emulatorGpu;
+  const saved = stored ?? EMULATOR_GPU_MODES[0];
+  const modes = new Set([...EMULATOR_GPU_MODES, saved]);
+  return (
+    <Row
+      label="Emulator GPU"
+      desc="How the emulator draws. Software rendering works everywhere; the GPU mode “host” uses this machine's GPU and needs a display. Applies the next time an emulator starts."
+    >
+      <Dropdown<string>
+        ariaLabel="Emulator GPU"
+        value={saved}
+        onChange={(v) => saveLocalHostSettings({ emulatorGpu: v })}
+        options={[...modes].map((mode) => ({ value: mode, label: mode }))}
+      />
+    </Row>
+  );
+}
 
 // Settings -> Devices (issue #1326) — the full-lifecycle management surface
 // (create / edit address / start / stop / delete; pairing hands over to the

@@ -25,6 +25,7 @@ const projects: Project[] = [];
 const sessions: never[] = [];
 function storeState() {
   return {
+    hosts: [],
     gitStatuses,
     projects,
     settings: null,

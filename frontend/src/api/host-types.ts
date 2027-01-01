@@ -7,6 +7,7 @@ import type {
 import type { HostProtocolStatus } from "../../../src/shared/agent-protocol.js";
 import type {
   DetectedAgent,
+  HostSettingsState,
   HostHealthStatus,
   HostRecentIdentityReplacement,
   HostCapacityReport,
@@ -32,6 +33,8 @@ export interface HostSessionEnv {
 }
 
 export interface Host {
+  /** What this host uses, and may be set to (`api.setHostSettings`). */
+  hostSettings?: HostSettingsState;
   /** An agent host's Mullion update state; absent when none is known. */
   update?: HostUpdateStatus;
   id: string;

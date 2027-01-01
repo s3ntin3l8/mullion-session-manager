@@ -8,6 +8,7 @@ import { computeBackgroundPool, getAvailableHostCores } from "./host-resources.j
 import { BackgroundPoolWriter } from "./background-pool-writer.js";
 import { RESOURCE_SAMPLE_INTERVAL_MS, type ResourceSampler } from "./resource-usage.js";
 import { getHostRow, isHostApproved, LOCAL_HOST_ID } from "./host-registry.js";
+import { perHostQueue } from "./per-host-queue.js";
 import { HostRequestError, getRemoteHostClient } from "./remote-host-client.js";
 
 // Issue #4205 — applying a host's background CPU and memory share. Each host
@@ -139,9 +140,7 @@ export function followResourceManager(
   };
 }
 
-// One send per host at a time, so an older value can never land after a newer
-// one. Keyed by the PtyManager: every encapsulated `app` shares it.
-const inFlight = new WeakMap<object, Map<string, Promise<void>>>();
+const queue = perHostQueue();
 
 /**
  * Applies a host's stored share: the local host directly, a remote one through
@@ -150,17 +149,7 @@ const inFlight = new WeakMap<object, Map<string, Promise<void>>>();
  * starts before this returns, so a launch racing boot waits for its outcome.
  */
 export function syncBackgroundPool(app: FastifyInstance, hostId: string): Promise<void> {
-  let queue = inFlight.get(app.pty);
-  if (!queue) inFlight.set(app.pty, (queue = new Map()));
-  const pending = queue;
-  const previous = pending.get(hostId);
-  const next: Promise<void> = (
-    previous ? previous.then(() => send(app, hostId)) : send(app, hostId)
-  ).finally(() => {
-    if (pending.get(hostId) === next) pending.delete(hostId);
-  });
-  pending.set(hostId, next);
-  return next;
+  return queue(app, hostId, () => send(app, hostId));
 }
 
 async function send(app: FastifyInstance, hostId: string): Promise<void> {

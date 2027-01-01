@@ -38,7 +38,7 @@ it first asks whether the session has one, and a session without one shows
 browser is unavailable (with the reason on hover) when the project has no
 session, or for a blank or external preview with no project. When the
 session ends the pane falls back to Preview, or closes if it has no
-project. Without `BROWSER_ENABLED` there is no switch and the pane is
+project. With the browser switch off (Settings → Browser) there is no switch and the pane is
 Preview only. The mode is saved with the workspace layout, so a reload
 keeps it.
 

@@ -5,7 +5,9 @@ import fs from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { settings as settingsTable } from "../../src/db/schema.js";
+import { sql } from "drizzle-orm";
+import { hosts, settings as settingsTable } from "../../src/db/schema.js";
+import { readHostSettings } from "../../src/services/host-settings.js";
 import { upgradeStoredSettings } from "../../src/services/settings-upgrade.js";
 import { DEFAULT_SETTINGS, SETTINGS_ROW_ID } from "../../src/services/settings.js";
 import { resolveTaskMasterConfig } from "../../src/services/task-config.js";
@@ -275,5 +277,49 @@ describe("the one-time copy of the environment", () => {
     await retry();
     Object.assign(app.config, original);
     expect(config()).toMatchObject(COPIED);
+  });
+
+  it("moves this machine's browser, emulator and folder settings to its host row once", () => {
+    const env = {
+      ...app.config,
+      BROWSER_ENABLED: true,
+      DEVICE_EMULATOR_GPU: "guest",
+      PROJECTS_ROOTS: "/srv/a, /srv/b",
+    };
+    const fromEnv = {
+      browserEnabled: true,
+      emulatorGpu: "guest",
+      projectsRoots: ["/srv/a", "/srv/b"],
+    };
+    const moved = (stored: object, settings: string | null = null) => {
+      app.db.delete(settingsTable).run();
+      write(JSON.stringify(stored));
+      app.db.update(hosts).set({ settings }).run();
+      upgradeStoredSettings(app.db, app.log, env);
+      return readHostSettings(app, "local");
+    };
+    const useEnv = { browser: { enabled: "inherit" }, devices: { emulatorGpu: null } };
+    expect(moved({ ...useEnv, projectRoots: [] })).toEqual(fromEnv);
+    const old = { browser: { enabled: "off" }, devices: { emulatorGpu: "host" } };
+    expect(moved({ ...old, projectRoots: ["~/work"] }, '{"autoUpdateClis":["codex"]}')).toEqual({
+      autoUpdateClis: ["codex"],
+      browserEnabled: false,
+      emulatorGpu: "host",
+      projectsRoots: ["~/work"],
+    });
+    const data = JSON.parse(rows()[0].data);
+    for (const key of ["browser", "devices", "projectRoots"]) expect(data).not.toHaveProperty(key);
+
+    // What is stored counts from then on, an empty folder list too.
+    const own = { browserEnabled: false, emulatorGpu: "auto", projectsRoots: [] };
+    expect(moved(old, JSON.stringify(own))).toEqual(own);
+
+    // A failure between the two rows leaves both as they were.
+    app.db.run(
+      sql`CREATE TRIGGER fail BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'x'); END`,
+    );
+    expect(moved(old)).toEqual({});
+    expect(JSON.parse(rows()[0].data)).toEqual(old);
+    app.db.run(sql`DROP TRIGGER fail`);
   });
 });

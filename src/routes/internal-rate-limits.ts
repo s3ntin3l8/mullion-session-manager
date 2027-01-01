@@ -23,7 +23,7 @@ export const AGENTS_REFRESH_RATE_LIMIT = {
 // enforces. Module-scope, same as INTERNAL_RATE_LIMIT above — every other
 // per-route rate-limit export const in this file lives here, not inside
 // internalRoutes() itself.
-// Issue #1951 follow-up — PUT /internal/projects-roots moves the containment
+// PUT /internal/host-settings and /internal/projects-roots move the containment
 // barrier of this agent's file and git routes, so it gets its own tight limit
 // instead of INTERNAL_RATE_LIMIT's 1000/min: a person edits this a few times,
 // never in a loop.

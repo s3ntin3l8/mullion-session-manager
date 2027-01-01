@@ -35,7 +35,6 @@
   "sidebarDensity": "comfortable",
   "layoutMode": "auto",
   "balancePanesOnDrop": true,
-  "projectRoots": [],
   "autoDetectHostCheckouts": false,
   "externalReadRoots": [
     "~/.claude/plans",
@@ -84,12 +83,6 @@
     },
     "pollSeconds": 60,
     "headroomPercent": 0
-  },
-  "browser": {
-    "enabled": "inherit"
-  },
-  "devices": {
-    "emulatorGpu": null
   },
   "server": {
     "logLevel": "info"

@@ -255,7 +255,7 @@ issue triage in your own project's repository (or another registered one, via
 
 ## Browser automation
 
-If `BROWSER_ENABLED` is on, use Mullion's browser — not Claude in Chrome — for
+If the browser feature is on for this host, use Mullion's browser — not Claude in Chrome — for
 the project's own app (localhost, dev servers, previews, UI checks); other
 browser integrations are for the human's logged-in third-party sites. The
 `mullion` MCP server's `instructions` and the tier-0 SessionStart line say so

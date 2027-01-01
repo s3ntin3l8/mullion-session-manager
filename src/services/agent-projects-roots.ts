@@ -1,4 +1,5 @@
-// Issue #1951 follow-up — an agent host's EDITABLE project roots.
+// Issue #1951 follow-up — an agent host's EDITABLE project roots, and (#4988)
+// the browser switch and emulator graphics mode the primary stores for it.
 //
 // `PROJECTS_ROOTS` is the containment barrier for the agent's file and git
 // routes (routes/internal.ts's resolveWithinRoots) and the folder
@@ -7,7 +8,7 @@
 // restarting the service. This module lets the primary's Settings → Hosts →
 // config dialog move it.
 //
-// The value is a small persisted OVERRIDE, not a rewrite of `.env`: that file
+// The values are a small persisted OVERRIDE, not a rewrite of `.env`: that file
 // also holds the agent token, nothing in this codebase writes it, and the
 // launchd/systemd wrappers parse it with their own rules. The override lives
 // in the same fixed, per-user `~/.mullion/` directory as
@@ -35,19 +36,16 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
-  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
-import { expandHome, parseProjectsRootsEnv } from "./project-config.js";
-
-interface AgentProjectsRootsFile {
-  version: 1;
-  roots: string[];
-}
+import { isPlainObject } from "../shared/is-plain-object.js";
+import { cleanEmulatorGpu } from "./device-defaults.js";
+import { expandHome } from "./project-config.js";
 
 const STATE_VERSION = 1 as const;
 
@@ -59,85 +57,100 @@ export function resolveAgentProjectsRootsPath(): string {
   return path.join(os.homedir(), ".mullion", "agent-projects-roots.json");
 }
 
+/** What the primary stored on this agent host. An absent key = the env value. */
+export interface SavedHostSettings {
+  roots: string[] | null;
+  /** A list is saved, but it does not pass validation right now. */
+  rootsRefused: boolean;
+  browserEnabled?: boolean;
+  emulatorGpu?: string;
+}
+
+const NOTHING_SAVED: SavedHostSettings = { roots: null, rootsRefused: false };
+
+/** The file's object as it is on disk; empty when it is not one of ours. */
+function parseState(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainObject(parsed) && parsed.version === STATE_VERSION ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 /** What was last read, keyed by the file's mtime (and the protected-dir set it
  * was validated against), so the per-request read in resolveWithinRoots is one
  * fstat instead of a parse plus a re-validation. */
-let cache: { mtimeMs: number; sig: string; roots: string[] | null } | undefined;
+let cache: { mtimeMs: number; sig: string; saved: SavedHostSettings } | undefined;
 
 /**
- * The saved override, or null when there is none — or when what is on disk
- * cannot be trusted: unreadable, the wrong shape, or a list that no longer
- * passes `validateProjectsRoots`. The file lives in a directory the agent's own
- * file routes could be pointed at, so what is READ is re-validated, not just
- * what was once written: a tampered `{"roots":["/"]}` must fall back to the env
- * value, never become the containment barrier. Never "empty" either way — see
- * this file's header.
+ * The saved values, each checked on its own. The file lives in a directory the
+ * agent's own file routes could be pointed at, so what is READ is re-validated,
+ * not just what was once written: a tampered `{"roots":["/"]}` must fall back
+ * to the env value, never become the containment barrier. Never an empty list
+ * either — see this file's header.
  *
  * Opened once and read through that descriptor (fstat, then read), so the
  * file cannot change between "checked" and "read".
  */
-export function readProjectsRootsOverride(protectedDirs: string[] = []): string[] | null {
-  const file = resolveAgentProjectsRootsPath();
+export function readSavedHostSettings(protectedDirs: string[] = []): SavedHostSettings {
   let fd: number;
   try {
-    fd = openSync(file, "r");
+    fd = openSync(resolveAgentProjectsRootsPath(), "r");
   } catch {
     cache = undefined;
-    return null;
+    return NOTHING_SAVED;
   }
   try {
     const mtimeMs = fstatSync(fd).mtimeMs;
     const sig = protectedDirs.join("\0");
-    if (cache && cache.mtimeMs === mtimeMs && cache.sig === sig) return cache.roots;
-    let roots: string[] | null = null;
-    // Only a verdict that cannot change without the file changing is cached:
-    // a usable list, or a file that is structurally not an override (bad JSON,
-    // wrong version). A list that fails VALIDATION is not cached — that can be
-    // transient (an unmounted share, EACCES) and the file's mtime would never
-    // move to trigger a re-check, leaving the host on its env roots until
-    // restart. It is simply re-validated on the next request.
-    let cacheable = true;
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(fd, "utf8"));
-      if (
-        parsed &&
-        typeof parsed === "object" &&
-        (parsed as { version?: unknown }).version === STATE_VERSION
-      ) {
-        const checked = validateProjectsRoots((parsed as { roots?: unknown }).roots, {
-          protectedDirs,
-        });
-        if (checked.ok) roots = checked.roots;
-        else cacheable = false;
-      }
-    } catch {
-      roots = null;
-    }
-    if (cacheable) cache = { mtimeMs, sig, roots };
-    return roots;
+    if (cache && cache.mtimeMs === mtimeMs && cache.sig === sig) return cache.saved;
+    const state = parseState(readFileSync(fd, "utf8"));
+    const checked =
+      state.roots === undefined ? null : validateProjectsRoots(state.roots, { protectedDirs });
+    const saved: SavedHostSettings = {
+      roots: checked?.ok ? checked.roots : null,
+      rootsRefused: checked?.ok === false,
+      browserEnabled: typeof state.browserEnabled === "boolean" ? state.browserEnabled : undefined,
+      emulatorGpu: cleanEmulatorGpu(state.emulatorGpu),
+    };
+    // A list that fails VALIDATION is not cached: that can be transient (an
+    // unmounted share, EACCES) and the file's mtime would never move to
+    // trigger a re-check. It is re-validated on the next request.
+    if (!saved.rootsRefused) cache = { mtimeMs, sig, saved };
+    return saved;
   } catch {
-    return null;
+    return NOTHING_SAVED;
   } finally {
     closeSync(fd);
   }
 }
 
-/** Saves the override, or removes it when `roots` is null — atomic
- * tmp-then-rename, like agent-bundle-state.ts's writer. */
-export function writeProjectsRootsOverride(roots: string[] | null): void {
+/** The saved roots, or null when there are none that can be used. */
+export function readProjectsRootsOverride(protectedDirs: string[] = []): string[] | null {
+  return readSavedHostSettings(protectedDirs).roots;
+}
+
+/** Saves the given values and keeps the others; `roots: null` removes the list.
+ * Atomic tmp-then-rename, like agent-bundle-state.ts's writer. */
+export function saveHostSettings(change: {
+  roots?: string[] | null;
+  browserEnabled?: boolean;
+  emulatorGpu?: string;
+}): void {
   const target = resolveAgentProjectsRootsPath();
   cache = undefined;
-  if (roots === null) {
-    try {
-      unlinkSync(target);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-    return;
+  let raw = "";
+  try {
+    raw = readFileSync(target, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
+  const state: Record<string, unknown> = { ...parseState(raw), ...change, version: STATE_VERSION };
+  if (state.roots === null) delete state.roots;
+  if (Object.keys(state).length === 1) return rmSync(target, { force: true });
   mkdirSync(path.dirname(target), { recursive: true });
   const tmpPath = `${target}.${process.pid}.tmp`;
-  const state: AgentProjectsRootsFile = { version: STATE_VERSION, roots };
   writeFileSync(tmpPath, `${JSON.stringify(state, null, 2)}\n`);
   renameSync(tmpPath, target);
 }
@@ -166,30 +179,6 @@ export function protectedAgentDirs(app: FastifyInstance): string[] {
     dirs.push(path.resolve(DATABASE_URL.slice("file:".length)));
   }
   return dirs;
-}
-
-/** The roots this agent is actually using right now, and why. `overrideIgnored`
- * is true when a saved override exists but the operator's lock keeps it from
- * applying (so the dialog can offer to clear it). */
-export function resolveEffectiveProjectsRoots(app: FastifyInstance): {
-  roots: string[];
-  source: "env" | "override";
-  overrideIgnored: boolean;
-} {
-  const override = readProjectsRootsOverride(protectedAgentDirs(app));
-  if (override && !app.config.PROJECTS_ROOTS_LOCKED) {
-    return { roots: override, source: "override", overrideIgnored: false };
-  }
-  return {
-    roots: parseProjectsRootsEnv(app.config.PROJECTS_ROOTS),
-    source: "env",
-    overrideIgnored: override !== null,
-  };
-}
-
-/** Shorthand for callers that only need the list. */
-export function effectiveProjectsRoots(app: FastifyInstance): string[] {
-  return resolveEffectiveProjectsRoots(app).roots;
 }
 
 // Directories under the home directory that hold credentials: a project root

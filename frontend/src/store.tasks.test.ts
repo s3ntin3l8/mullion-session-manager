@@ -16,7 +16,6 @@ const SERVER_INFO_BASE = {
   dbPath: "/tmp/app.db",
   uptimeSeconds: 1,
   rateLimit: { max: 100, window: "1 minute" },
-  projectsRoots: "",
   crsConfigDir: "~/.config/crs",
   previewsEnabled: false,
   previewBaseHost: "",

@@ -150,17 +150,6 @@ describe("remote mutations that lose the connection mid-request", () => {
     expect(mayCount(res.json().message)).toBe(1);
   });
 
-  it("changing the host's project roots reports an unknown outcome", async () => {
-    stubClient("config.setProjectsRoots");
-    const res = await app.inject({
-      method: "PUT",
-      url: `/api/hosts/${hostId}/config/projects-roots`,
-      payload: { roots: ["/srv/projects"] },
-    });
-    expect(res.statusCode).toBe(502);
-    expect(mayCount(res.json().message)).toBe(1);
-  });
-
   it("applying an update with an unknown outcome waits for the agent: it may be installing", async () => {
     const read = vi.fn().mockResolvedValue({ version: "0.0.1" });
     vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({

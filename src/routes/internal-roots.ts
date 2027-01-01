@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import path from "node:path";
 import { expandHome } from "../services/project-config.js";
-import { effectiveProjectsRoots } from "../services/agent-projects-roots.js";
+import { effectiveProjectsRoots } from "../services/host-settings.js";
 import { realpathExistingPrefix } from "../services/safe-path.js";
 
 /**

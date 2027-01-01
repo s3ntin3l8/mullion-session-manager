@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import type * as ChildProcess from "node:child_process";
 import { listSessionBrowserBindings } from "../../src/services/session-browsers.js";
 import { launchedPages } from "../helpers/browser-automation-fakes.js";
+import { forgetHostSettings } from "../helpers/stored-settings.js";
 
 // The route's own half of /ws/browser/:sessionId: rejecting a bad request
 // before the WS upgrade, and resolving a session's own target before handing
@@ -36,6 +37,7 @@ describe("browser route (/ws/browser/:sessionId)", () => {
   async function buildAndListen(browserEnabled = true) {
     if (browserEnabled) process.env.BROWSER_ENABLED = "true";
     else delete process.env.BROWSER_ENABLED;
+    forgetHostSettings();
     const app = await buildApp();
     await app.listen({ port: 0, host: "127.0.0.1" });
     const address = app.server.address();

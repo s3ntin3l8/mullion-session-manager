@@ -15,6 +15,7 @@ import type {
 } from "./api/index.js";
 import type { PlacementCapability, PlacementPlatform } from "../../src/shared/constants.js";
 import { isAbsoluteHostPath } from "../../src/shared/host-path.js";
+import { useLocalHostSettings } from "./hooks/useLocalHostSettings.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
 import { useDashboardStore } from "./store/index.js";
 import {
@@ -227,7 +228,7 @@ export function useCreateProjectModalForm({
 }: CreateProjectModalProps) {
   const [path, setPath] = useState(initialPath);
   const [pickerPath, setPickerPath] = useState<string | null>(null);
-  const projectRoot = useDashboardStore((s) => s.settings?.projectRoots[0]);
+  const projectRoot = useLocalHostSettings()?.projectsRoots?.[0];
   // Issue #2901 — has the user taken the path into their own hands? Until
   // they do, the Display name drives it (see `handleNameInput`). The autofill
   // itself never sets this: it is the NAME that moved the path, not the user.
@@ -509,7 +510,7 @@ export function useCreateProjectModalForm({
     // The user took the path over — it is theirs now.
     if (pathEdited) return;
     // `initialPath` is this machine's base project folder (the user's
-    // `projectRoots`); it says nothing about where a checkout lives on
+    // `projectsRoots`); it says nothing about where a checkout lives on
     // another host.
     if (hostId !== LOCAL_HOST_ID) return;
     const base = initialPath.replace(/\/+$/, "");

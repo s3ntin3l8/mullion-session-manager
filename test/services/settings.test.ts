@@ -267,17 +267,3 @@ describe("DEFAULT_SETTINGS.layoutMode (tablet tier)", () => {
     expect(patched).not.toHaveProperty("tabletPaneCap");
   });
 });
-
-describe("sanitizeSettings: runtime env overrides", () => {
-  it("keeps an emulator GPU override and drops a value that is not one token", () => {
-    expect(mergeSettings({ devices: { emulatorGpu: "host" } }).devices.emulatorGpu).toBe("host");
-    const dropped = mergeSettings({ devices: { emulatorGpu: "host swiftshader" } });
-    expect(dropped.devices.emulatorGpu).toBeNull();
-    expect(mergeSettings({ devices: { emulatorGpu: "inherit" } }).devices.emulatorGpu).toBeNull();
-    expect(mergeSettings({ devices: { emulatorGpu: "INHERIT" } }).devices.emulatorGpu).toBeNull();
-    expect(mergeSettings({}).devices.emulatorGpu).toBeNull();
-    const stored = mergeSettings({ devices: { emulatorGpu: "host" } });
-    const cleared = deepMerge(stored, { devices: { emulatorGpu: null } }, DEFAULT_SETTINGS);
-    expect(cleared.devices.emulatorGpu).toBeNull();
-  });
-});

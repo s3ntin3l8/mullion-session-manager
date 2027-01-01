@@ -37,20 +37,12 @@ describe("server-info route", () => {
       dbPath: tmpDb,
       uptimeSeconds: expect.any(Number),
       rateLimit: { max: expect.any(Number), window: expect.any(String) },
-      projectsRoots: expect.any(String),
       crsConfigDir: expect.any(String),
       previewsEnabled: false,
       previewBaseHost: "",
       previewAuthRequired: false,
       taskMasterEnabled: false,
       taskMasterEnv: { issueLabel: expect.any(String) },
-      runtimeEnv: {
-        browserEnabled: false,
-        deviceEmulatorGpu: expect.any(String),
-      },
-      running: {
-        browserEnabled: false,
-      },
       features: { browser: false, devices: false, deviceDiscovery: expect.any(Boolean) },
     });
     expect(body.uptimeSeconds).toBeGreaterThanOrEqual(0);

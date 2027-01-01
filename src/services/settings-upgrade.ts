@@ -19,6 +19,10 @@ import {
 } from "../shared/model-tiers.js";
 import { parseBareOrigin } from "../shared/pairing-link.js";
 import { checkSettingValue } from "../shared/settings-rules.js";
+import { cleanEmulatorGpu } from "./device-defaults.js";
+import { LOCAL_HOST_ID } from "./host-registry.js";
+import { readHostSettings, writeHostSettings } from "./host-settings.js";
+import { parseProjectsRootsEnv } from "./project-config.js";
 import { claudeTaskModelAlias } from "./hook-adapters/delegation.js";
 import { SETTINGS_ROW_ID } from "./settings-types.js";
 
@@ -152,7 +156,29 @@ function upgradeSettings(
       next.reviewRelay = { ...relay, provider: "hermes" };
     }
   }
+  // Per host since #4988 (moveHostSettings).
+  for (const key of ["browser", "devices", "projectRoots"]) delete next[key];
   return next;
+}
+
+/** This machine's row, filled where it has no value yet: with the old setting,
+ * unless that said "use the server default", else with the variable. */
+function moveHostSettings(
+  db: ReturnType<typeof getDb>,
+  stored: Record<string, unknown>,
+  env: ImportedEnv,
+): void {
+  const local = readHostSettings({ db }, LOCAL_HOST_ID);
+  const { enabled } = object(stored.browser);
+  const roots: unknown[] = Array.isArray(stored.projectRoots) ? stored.projectRoots : [];
+  const old = roots.filter((root): root is string => typeof root === "string");
+  const next = {
+    browserEnabled: enabled === "on" || (enabled !== "off" && env.BROWSER_ENABLED),
+    emulatorGpu: cleanEmulatorGpu(object(stored.devices).emulatorGpu) ?? env.DEVICE_EMULATOR_GPU,
+    projectsRoots: old.length > 0 ? old : parseProjectsRootsEnv(env.PROJECTS_ROOTS),
+    ...local,
+  };
+  if (!isDeepStrictEqual(next, local)) writeHostSettings({ db }, LOCAL_HOST_ID, next);
 }
 
 // The settings that were also environment variables until #4986.
@@ -169,7 +195,12 @@ const ENV_SETTINGS = [
 
 type ImportedEnv = Pick<
   FastifyInstance["config"],
-  (typeof ENV_SETTINGS)[number][1] | "MULLION_PUBLIC_URL" | "MULLION_TASK_TRUSTED_LOGINS"
+  | (typeof ENV_SETTINGS)[number][1]
+  | "MULLION_PUBLIC_URL"
+  | "MULLION_TASK_TRUSTED_LOGINS"
+  | "BROWSER_ENABLED"
+  | "DEVICE_EMULATOR_GPU"
+  | "PROJECTS_ROOTS"
 >;
 
 /** Fills each setting that says "use the server default" (absent, "inherit", -1
@@ -210,7 +241,7 @@ function importEnv(
 }
 
 /** Converts the stored row and, once per install, copies the environment into it,
- * in one statement; on any failure it stays as it was. */
+ * in one transaction; on any failure both rows stay as they were. */
 export function upgradeStoredSettings(
   db: ReturnType<typeof getDb>,
   log: Pick<FastifyBaseLogger, "warn" | "error">,
@@ -228,16 +259,19 @@ export function upgradeStoredSettings(
       warnings.push(`converting to model tiers dropped ${what}`),
     );
     if (!row?.envImportedAt) importEnv(next, env, (message) => warnings.push(message));
-    else if (isDeepStrictEqual(next, stored)) return;
-    const values = {
-      data: JSON.stringify(next),
-      envImportedAt: row?.envImportedAt ?? new Date(),
-      updatedAt: new Date(),
-    };
-    db.insert(settingsTable)
-      .values({ id: SETTINGS_ROW_ID, ...values })
-      .onConflictDoUpdate({ target: settingsTable.id, set: values })
-      .run();
+    db.transaction(() => {
+      moveHostSettings(db, stored, env);
+      if (row?.envImportedAt && isDeepStrictEqual(next, stored)) return;
+      const values = {
+        data: JSON.stringify(next),
+        envImportedAt: row?.envImportedAt ?? new Date(),
+        updatedAt: new Date(),
+      };
+      db.insert(settingsTable)
+        .values({ id: SETTINGS_ROW_ID, ...values })
+        .onConflictDoUpdate({ target: settingsTable.id, set: values })
+        .run();
+    });
     for (const message of warnings) log.warn(`[settings] ${message}`);
   } catch (err) {
     // The error's message can quote the stored JSON, so only its name is logged.

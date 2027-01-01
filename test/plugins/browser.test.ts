@@ -6,6 +6,7 @@ import { PENDING_CLOSE_RETRY_INTERVAL_MS } from "../../src/plugins/browser.js";
 import { getRemoteHostClient } from "../../src/services/remote-host-client.js";
 import { AGENT_OPERATIONS, PROTOCOL_VERSION } from "../../src/shared/agent-protocol.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { forgetHostSettings } from "../helpers/stored-settings.js";
 
 // buildApp() constructs a real BrowserManager (src/plugins/browser.ts), but
 // never launches anything eagerly — only getOrLaunch() (driven here) hits
@@ -39,6 +40,7 @@ const TARGET = { projectId: 1, hostId: "local", checkoutRoot: "/x", legacy: true
 describe("browser plugin", () => {
   afterEach(() => {
     delete process.env.BROWSER_ENABLED;
+    forgetHostSettings();
   });
 
   it("decorates app.browser, disabled by default", async () => {
@@ -50,6 +52,7 @@ describe("browser plugin", () => {
 
   it("closes every pooled browser on app close when enabled", async () => {
     process.env.BROWSER_ENABLED = "true";
+    forgetHostSettings();
 
     const app = await buildTestApp();
     expect(app.browser.isEnabled()).toBe(true);

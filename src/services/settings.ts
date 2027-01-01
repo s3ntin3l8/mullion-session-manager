@@ -1,7 +1,6 @@
 import { sanitizeCacheDirIds } from "./cache-storage.js";
 import { sanitizeOptInIds } from "./cleanup-opt-ins.js";
 import { clampGitIdentityField } from "./git-identity.js";
-import { DEVICE_EMULATOR_GPU_PATTERN } from "./device-defaults.js";
 import { eq } from "drizzle-orm";
 import { isDeepStrictEqual } from "node:util";
 import { broadcastTaskEvent } from "./task-events.js";
@@ -43,22 +42,6 @@ export {
   DEFAULT_SETTINGS,
   deepMerge,
 };
-
-// A `-gpu` mode is one token, the same bound as env.ts's
-// DEVICE_EMULATOR_GPU pattern (DEVICE_EMULATOR_GPU_PATTERN). `null` (and
-// anything that isn't) means "inherit the env default" — never forward a
-// blank or a multi-word string to the emulator.
-const EMULATOR_GPU_TOKEN = new RegExp(DEVICE_EMULATOR_GPU_PATTERN);
-
-function sanitizeEmulatorGpu(value: string | null): string | null {
-  if (value === null) return null;
-  const trimmed = value.trim();
-  // "inherit" is the UI sentinel for null, not a -gpu mode. A client that
-  // PATCHes the dropdown's value literally would otherwise pass the token
-  // check and launch with `-gpu inherit`.
-  if (trimmed.toLowerCase() === "inherit") return null;
-  return EMULATOR_GPU_TOKEN.test(trimmed) ? trimmed : null;
-}
 
 /** Keep only entries that are an absolute or `~/`-prefixed directory path and
  * not the filesystem root / home dir themselves (too broad to be a "narrow
@@ -154,10 +137,6 @@ export function sanitizeSettings(input: AppSettings): AppSettings {
       ...settings.hosts,
       publicUrl: parseBareOrigin(settings.hosts.publicUrl) ?? "",
       agentUrl: parseBareOrigin(settings.hosts.agentUrl) ?? "",
-    },
-    devices: {
-      ...settings.devices,
-      emulatorGpu: sanitizeEmulatorGpu(settings.devices.emulatorGpu),
     },
     models: sanitizeModelSettings(settings.models),
     taskMaster: {

@@ -1,18 +1,44 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../api/index.js";
-import type { ServerInfo, UpdateCheckResult, UpdateStatus } from "../../api/index.js";
+import type { LogLevel, ServerInfo, UpdateCheckResult, UpdateStatus } from "../../api/index.js";
 import type { SystemStats } from "../../api/index.js";
 import { usePolling } from "../../hooks/usePolling.js";
 import { useAsyncData } from "../../hooks/useAsyncData.js";
 import { describeError } from "../../lib/describeError.js";
 import { formatRelativeAge } from "../../relativeTime.js";
-import { Eyebrow, SecondaryButton } from "../../ui/primitives.js";
-import { LogLevelSetting } from "../RuntimeSettings.js";
+import { choiceOptions } from "../../../../src/shared/settings-rules.js";
+import { useDashboardStore } from "../../store/index.js";
+import { Dropdown, Eyebrow, Row, SecondaryButton } from "../../ui/primitives.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 import { Skeleton } from "../../ui/Skeleton.js";
 import { reloadAfterUpdate } from "../../postUpdateReload.js";
 import { formatBytes } from "../../formatBytes.js";
 import { showSlowInstallHint, SLOW_INSTALL_HINT, updatePhaseText } from "../updatePhaseText.js";
+
+const LOG_LEVEL_LABELS: Record<LogLevel, string> = {
+  fatal: "Fatal",
+  error: "Error",
+  warn: "Warning",
+  info: "Info",
+  debug: "Debug",
+  trace: "Trace",
+};
+
+function LogLevelSetting() {
+  const { settings, updateSettings } = useDashboardStore();
+  return (
+    <Row
+      label="Log level"
+      desc="How much detail the server writes to its log. Takes effect immediately."
+    >
+      <Dropdown<LogLevel>
+        value={settings.server.logLevel}
+        onChange={(v) => updateSettings({ server: { logLevel: v } })}
+        options={choiceOptions("server.logLevel", LOG_LEVEL_LABELS)}
+      />
+    </Row>
+  );
+}
 
 function formatUptime(seconds: number): string {
   const d = Math.floor(seconds / 86400);

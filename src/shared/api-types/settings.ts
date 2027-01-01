@@ -183,11 +183,6 @@ export interface AppSettings {
   // (50/25/25 for a third pane); when on, the frontend evens out that row or
   // column afterwards, as the split buttons already do.
   balancePanesOnDrop: boolean;
-  // Editable project-scan roots (Settings -> Projects & discovery). Empty
-  // array = "use the PROJECTS_ROOTS env var" (see routes/projects.ts) —
-  // this lets a fresh deploy keep working from its env config until someone
-  // actually edits roots from the UI, at which point the DB value wins.
-  projectRoots: string[];
   // Issue #2090 — OPT-IN (default off): when a host comes online, map each
   // project onto it automatically if the host has exactly ONE clone whose
   // `origin` matches the project's (never overwriting an entry, never a host
@@ -647,16 +642,6 @@ export interface AppSettings {
      * that is nearly out. 0 = act only at exhaustion.
      */
     headroomPercent: number;
-  };
-  browser: {
-    // BROWSER_ENABLED. Read once at boot: a change needs a restart.
-    enabled: "inherit" | "on" | "off";
-  };
-  devices: {
-    // DEVICE_EMULATOR_GPU. `null` inherits the env default. A string is a
-    // single token (`swiftshader_indirect`, `host`, …). Also read on every
-    // emulator start. Not an enum: newer emulators add modes.
-    emulatorGpu: string | null;
   };
   server: {
     // Applied live to the root logger.

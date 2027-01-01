@@ -19,6 +19,7 @@ import {
 } from "../helpers/hooks-socket.js";
 import { projects, sessions } from "../../src/db/schema.js";
 import type { ManagedBrowser } from "../../src/services/browser-manager.js";
+import { forgetHostSettings } from "../helpers/stored-settings.js";
 
 // Real integration test against the actual listening Unix socket — same
 // "app.inject() can't drive this, so build a real app and connect a real
@@ -380,6 +381,7 @@ describe("hooksPlugin (issue #172)", () => {
       consoleLogs: unknown[] = [],
     ) {
       process.env.BROWSER_ENABLED = "true";
+      forgetHostSettings();
       try {
         await boot();
         const [projectRow] = app!.db
@@ -403,6 +405,7 @@ describe("hooksPlugin (issue #172)", () => {
         return reply;
       } finally {
         delete process.env.BROWSER_ENABLED;
+        forgetHostSettings();
       }
     }
 

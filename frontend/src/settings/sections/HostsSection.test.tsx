@@ -88,6 +88,23 @@ describe("HostsSection", () => {
     expect(screen.queryByText(/http:\/\//)).toBeNull();
   });
 
+  it("edits stale-host days and supports zero to disable flagging", async () => {
+    stubFetch({});
+    const user = userEvent.setup();
+    render(<HostsSection />);
+    const input = screen.getByRole("spinbutton", { name: "Flag offline hosts after" });
+    expect(input).toHaveValue(30);
+    for (const [typed, stored] of [
+      ["45.9", 45],
+      ["0", 0],
+    ] as const) {
+      await user.clear(input);
+      await user.type(input, typed);
+      await user.tab();
+      expect(useDashboardStore.getState().settings.hosts.staleAfterDays).toBe(stored);
+    }
+  });
+
   it("says nothing about the connection of an online host (issue #2572)", () => {
     stubFetch({});
     useDashboardStore.setState({

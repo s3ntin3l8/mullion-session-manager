@@ -9,12 +9,34 @@
 
 export type HostHealthStatus = "pending" | "online" | "degraded" | "offline";
 
-/** What the UI sets per host (`hosts.settings`). A missing key = nothing stored. */
-export interface HostSettings {
+/** The settings a host uses itself, so an agent host is sent them (#4988). */
+export interface HostValues {
   browserEnabled?: boolean;
   /** The emulator's `-gpu` mode. */
   emulatorGpu?: string;
   projectsRoots?: string[];
+}
+
+/** A host's values as `GET /api/hosts` lists them (`hostSettings`) and
+ * `PUT /api/hosts/:id/settings` answers. Null = not known yet. */
+export interface HostSettingsState {
+  browserEnabled: boolean | null;
+  emulatorGpu: string | null;
+  projectsRoots: string[] | null;
+  /** The host's operator pinned its folders. */
+  projectsRootsLocked: boolean;
+  /** The host's Mullion is too old to be sent these values. */
+  needsUpdate: boolean;
+  /** The browser switch differs from what the host started with. */
+  restartNeeded: boolean;
+  /** Stored, and sent when the host connects. */
+  pending: boolean;
+  /** Why the host did not take a value, per value. */
+  refused?: Partial<Record<keyof HostValues, string>>;
+}
+
+/** What the UI sets per host (`hosts.settings`). A missing key = nothing stored. */
+export interface HostSettings extends HostValues {
   /** Binaries of the agent CLIs this host updates by itself. */
   autoUpdateClis?: string[];
 }

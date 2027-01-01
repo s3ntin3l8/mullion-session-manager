@@ -20,6 +20,9 @@ import { DevicesSection } from "./DevicesSection.js";
 import { SERVER_INFO_FIXTURE } from "../../test/serverInfoFixture.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { mockFetch } from "../../test/mockFetch.js";
+import { useDashboardStore } from "../../store/index.js";
+import { dropdownLabel, pickDropdownOption } from "../../test/dropdown.js";
+import { makeLocalHost } from "../../test/fixtures.js";
 import { resetStore } from "../../test/resetStore.js";
 
 type Handler = () => Response | Promise<Response>;
@@ -114,6 +117,20 @@ describe("DevicesSection — the useAsyncData loads (issue #2411)", () => {
     // rejection inside the component (mockFetch.ts's own contract).
     expect(unexpectedRequestLog).toEqual([]);
     vi.unstubAllGlobals();
+  });
+
+  it("saves this machine's emulator graphics mode and offers a stored one it does not know", async () => {
+    installBackend();
+    const save = vi.fn().mockResolvedValue(undefined);
+    useDashboardStore.setState({
+      hosts: [makeLocalHost({ emulatorGpu: "vendor" })],
+      updateHostSettings: save,
+    });
+    render(<DevicesSection />);
+    const select = await screen.findByLabelText("Emulator GPU");
+    expect(dropdownLabel(select)).toBe("vendor");
+    pickDropdownOption(select, "host");
+    expect(save).toHaveBeenCalledWith("local", { emulatorGpu: "host" });
   });
 
   describe("the AVD picker", () => {

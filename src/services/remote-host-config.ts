@@ -6,14 +6,14 @@ import type { DockConfigReadResult } from "./dock-config.js";
 import type { SkillInfo, SkillAgent } from "./skills.js";
 import type { DetectedAgent } from "./agent-detect.js";
 import type { UpdateStatus, ApplyUpdateBody } from "./update-apply.js";
-import type { AgentConfig } from "./remote-host-client-types.js";
+import type { AgentConfig, HostSettingsResults } from "./remote-host-client-types.js";
 import { HostRequestError } from "./remote-host-errors.js";
 import {
   AGENT_FILESYSTEM_WRITE_TIMEOUT_MS,
   AGENT_QUICK_WRITE_TIMEOUT_MS,
   CLI_CHANGE_TIMEOUT_MS,
 } from "./remote-host-budgets.js";
-import type { CliAction, CliChange } from "../shared/types.js";
+import type { CliAction, CliChange, HostValues } from "../shared/types.js";
 import type { ComposeService } from "./docker-service-detect.js";
 
 // RemoteHostClient config facet (issue #3289 / #3624; convention in
@@ -45,7 +45,7 @@ const CLI_CHANGE_REQUEST_TIMEOUT_MS = CLI_CHANGE_TIMEOUT_MS + 2 * AGENTS_REFRESH
 // calls on its own disk; a network share or a sleeping disk makes that slower
 // than the default 5 s, and a timeout here would read as "host unreachable"
 // for a save that may in fact have been applied.
-const PROJECTS_ROOTS_REQUEST_TIMEOUT_MS = 15_000;
+const HOST_SETTINGS_REQUEST_TIMEOUT_MS = 15_000;
 
 // The agent waits for `systemctl set-property` before answering.
 const BACKGROUND_POOL_REQUEST_TIMEOUT_MS = 15_000;
@@ -110,17 +110,15 @@ export function createConfigClient({ request, capacityTimeoutMs }: ConfigClientD
       return request("/internal/discover");
     },
 
-    /**
-     * Issue #1951 follow-up — saves (or, with `null`, removes) this agent's
-     * project-roots override. The agent answers a refusal (locked, an unsafe or
-     * missing directory) as HTTP 422 `{status, error}`; an agent build too old
-     * to have the route answers 404.
-     */
-    setProjectsRoots(roots: string[] | null): Promise<AgentConfig> {
+    /** Issue #4988 — mirrors PUT /internal/host-settings: the agent checks and
+     * answers for each value on its own. */
+    setHostSettings(
+      values: HostValues,
+    ): Promise<{ results: HostSettingsResults; config: AgentConfig }> {
       return request(
-        "/internal/projects-roots",
-        jsonBody("PUT", { roots }),
-        PROJECTS_ROOTS_REQUEST_TIMEOUT_MS,
+        "/internal/host-settings",
+        jsonBody("PUT", values),
+        HOST_SETTINGS_REQUEST_TIMEOUT_MS,
       );
     },
 

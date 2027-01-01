@@ -15,6 +15,7 @@ import { CloseIcon, HostsIcon, PlusIcon } from "./ui/icons.js";
 import { api, LOCAL_HOST_ID } from "./api/index.js";
 import type { Host, HostConfig } from "./api/index.js";
 import type { HostStatusDisplay } from "./hostStatus.js";
+import { useDashboardStore } from "./store/index.js";
 import type { DashboardState } from "./store/types.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
 import { parseMaxTaskWorkers } from "./settings/sections/maxTaskWorkers.js";
@@ -328,18 +329,24 @@ export function HostConfigModal({
   const [rootsSaving, setRootsSaving] = useState(false);
   const [rootsError, setRootsError] = useState<string | null>(null);
 
-  const saveRoots = async (roots: string[] | null) => {
+  const updateHostSettings = useDashboardStore((s) => s.updateHostSettings);
+  const saveRoots = async (projectsRoots: string[]) => {
     setRootsSaving(true);
     setRootsError(null);
     try {
-      setConfig(await api.setHostProjectsRoots(hostId, roots));
+      const { refused, pending } = await updateHostSettings(hostId, { projectsRoots });
+      if (refused?.projectsRoots) throw new Error(refused.projectsRoots);
       setRootsDraft(null);
+      // An offline host cannot be asked; the "pending" note stands in for it.
+      if (!pending) setConfig(await api.getHostConfig(hostId));
     } catch (err) {
       setRootsError(err instanceof Error ? err.message : String(err));
     } finally {
       setRootsSaving(false);
     }
   };
+
+  const tooOld = config?.projectsRootsLocked === undefined || !!host.hostSettings?.needsUpdate;
 
   const submitRootsDraft = () => {
     const cleaned = (rootsDraft ?? []).map((r) => r.trim()).filter((r) => r !== "");
@@ -457,16 +464,21 @@ export function HostConfigModal({
                         ? config.projectsRoots.join(", ")
                         : "(none configured)"}
                     </span>
-                    {/* Only a remote host whose Mullion reports the lock flag can be
-                    edited from here: an older build omits it (and has no route to
-                    save to), and this machine's roots live in Settings → Projects
+                    {/* Only a remote host that takes its settings from here can be
+                    edited: an older Mullion keeps its own, and this machine's roots live in Settings → Projects
                     & discovery. */}
-                    {!isLocal && config.projectsRootsLocked === undefined && (
+                    {!isLocal && tooOld && (
                       <span className="create-modal-field-hint">
                         This host's Mullion is too old to change its roots from here — upgrade it.
                       </span>
                     )}
-                    {!isLocal && config.projectsRootsLocked === true && (
+                    {!isLocal && host.hostSettings?.pending && (
+                      <span className="create-modal-field-hint">
+                        Some settings are saved here and not on the host yet; it gets them when it
+                        connects.
+                      </span>
+                    )}
+                    {!isLocal && !tooOld && config.projectsRootsLocked === true && (
                       <>
                         <span className="create-modal-field-hint">
                           Pinned by that host's operator (PROJECTS_ROOTS_LOCKED) — it cannot be
@@ -482,7 +494,7 @@ export function HostConfigModal({
                               <button
                                 className="create-modal-cancel"
                                 disabled={rootsSaving}
-                                onClick={() => void saveRoots(null)}
+                                onClick={() => void saveRoots(config.projectsRootsEnv ?? [])}
                               >
                                 Reset to default
                               </button>
@@ -491,7 +503,7 @@ export function HostConfigModal({
                         )}
                       </>
                     )}
-                    {!isLocal && config.projectsRootsLocked === false && (
+                    {!isLocal && !tooOld && config.projectsRootsLocked === false && (
                       <>
                         <span className="create-modal-field-hint">
                           {config.projectsRootsSource === "override"
@@ -517,7 +529,7 @@ export function HostConfigModal({
                             <button
                               className="create-modal-cancel"
                               disabled={rootsSaving}
-                              onClick={() => void saveRoots(null)}
+                              onClick={() => void saveRoots(config.projectsRootsEnv ?? [])}
                             >
                               Reset to default
                             </button>

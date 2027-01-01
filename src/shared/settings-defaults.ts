@@ -77,7 +77,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sidebarDensity: "comfortable",
   layoutMode: "auto",
   balancePanesOnDrop: true,
-  projectRoots: [],
   autoDetectHostCheckouts: false,
   externalReadRoots: ["~/.claude/plans", "~/.minimax/v2/sessions"],
   diskCleanup: {
@@ -165,12 +164,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
     },
     pollSeconds: 60,
     headroomPercent: 0,
-  },
-  browser: {
-    enabled: "inherit",
-  },
-  devices: {
-    emulatorGpu: null,
   },
   server: {
     logLevel: "info",
@@ -312,7 +305,7 @@ function sameType(base: unknown, value: unknown, defaultValue: unknown): boolean
   return typeof base === typeof value;
 }
 
-// Arrays and any non-plain value replace outright (`projectRoots: []` empties
+// Arrays and any non-plain value replace outright (`externalReadRoots: []` empties
 // the list). Iterates `base`'s own keys, never the patch's: a property name
 // written to `result` must not come from a request body, where JSON.parse makes
 // "__proto__" an ordinary own key (prototype pollution). Keys absent from

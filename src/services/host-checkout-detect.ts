@@ -14,7 +14,7 @@ import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
 import { listHosts, type HostSummary } from "./host-registry.js";
 import { parseHostCwds, serializeHostCwds } from "./placement.js";
 import { discoverCandidates, type DiscoveredCandidate } from "./project-config.js";
-import { resolveProjectRoots } from "./project-roots.js";
+import { effectiveProjectsRoots } from "./host-settings.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 import { getStoredSettings } from "./settings.js";
 import type { HostCheckoutSuggestion, CheckoutCandidate } from "../shared/types.js";
@@ -90,7 +90,7 @@ function discoverOnHost(
       try {
         const raw =
           hostId === LOCAL_HOST_ID
-            ? discoverCandidates(resolveProjectRoots(app))
+            ? discoverCandidates(effectiveProjectsRoots(app))
             : await getRemoteHostClient(app, hostId).config.discover();
         const list = sanitizeCandidates(raw);
         if (list === null) {

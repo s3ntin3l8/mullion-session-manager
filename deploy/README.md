@@ -243,8 +243,8 @@ feeds the PR pipeline directly), logging a one-time warning naming the gap.
 **Playwright / Chromium (Phase 3, issue #179):** `install.sh` and
 `scripts/self-update.sh` both run `npx playwright install chromium` after
 `npm ci --omit=dev`, unconditionally — regardless of whether you ever turn
-on the feature (Settings → Browser → "Enable browser", or `BROWSER_ENABLED`;
-schema default: `false`, see `src/plugins/env.ts`; either needs a server restart), so
+on the feature (Settings → Browser → "Enable browser", default off, needs a
+server restart; `BROWSER_ENABLED` is only its starting value), so
 enabling the feature later needs no reinstall. This is a one-time
 download (~150–300MB) into `$MULLION_HOME/browsers`
 (`PLAYWRIGHT_BROWSERS_PATH`, kept outside any release dir so it survives
@@ -258,7 +258,7 @@ lacks — `install.sh` does **not** check for or install these (unlike the
 binaries above, they can't be probed with a plain `command -v`, and
 `playwright install-deps` needs root/apt, which conflicts with this
 deploy model's unprivileged `systemd --user` posture). If Chromium fails
-to launch once `BROWSER_ENABLED=true`, install these via your
+to launch once the browser is turned on, install these via your
 distro's package manager first. Chromium is launched with `--no-sandbox`
 (`src/services/browser-manager.ts`) since unprivileged containers commonly
 block the user namespaces its sandbox needs — the app's own auth gate is
@@ -1932,7 +1932,9 @@ object. `agent configure`:
 `{"schemaVersion":1,"status":"ok","exitCode":0,"changed":["MULLION_AGENT_NAME"],"restarted":true,"effective":{"primaryUrl":"https://mullion.example.com","name":"Studio Mac","projectsRoots":["~/projects"],"projectsRootsSource":"env"}}`.
 `effective` is what the agent runs with once restarted; `projectsRootsSource`
 is `override` when roots saved from the primary's **Settings → Hosts** win over
-`PROJECTS_ROOTS` (they do unless `PROJECTS_ROOTS_LOCKED` is set). A failure is
+`PROJECTS_ROOTS` (they do unless `PROJECTS_ROOTS_LOCKED` is set). Once the host
+has been connected, the roots stored on the primary count, not `--projects-roots`.
+A failure is
 `{"status":"fail","exitCode":N,"error":"…"}`; a failed restart (exit 9) still
 carries `changed` and `effective`, because the `.env` was written. Values are
 refused, not quoted, when one of the `.env`'s readers would read them
