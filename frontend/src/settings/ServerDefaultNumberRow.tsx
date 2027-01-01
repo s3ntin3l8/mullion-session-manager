@@ -1,6 +1,10 @@
 import { useRef, useState } from "react";
 import { NumberField, Row } from "../ui/primitives.js";
-import { clampNumberFieldOnCommit } from "./clamp.js";
+import {
+  clampSetting,
+  settingRange,
+  type RangeSetting,
+} from "../../../src/shared/settings-rules.js";
 
 // A number setting whose stored value -1 means "use the server's default".
 // Shows the effective value, commits on blur/Enter (so a half-typed value is
@@ -11,8 +15,7 @@ export function ServerDefaultNumberRow({
   desc,
   value,
   serverDefault,
-  min,
-  max,
+  setting,
   suffix,
   width = 54,
   onChange,
@@ -21,15 +24,14 @@ export function ServerDefaultNumberRow({
   desc: string;
   value: number;
   serverDefault: number;
-  min: number;
-  max: number;
+  setting: RangeSetting;
   suffix: string;
   width?: number;
   onChange: (value: number) => void;
 }) {
   const [draft, setDraft] = useState<number | null>(null);
   // NumberField reports an empty input as 0. Track emptiness separately so
-  // clearing the field and leaving it reverts instead of saving `min` —
+  // clearing the field and leaving it reverts instead of saving the minimum —
   // which for the heartbeat (min 0) would silently turn checks off.
   const emptyRef = useRef(false);
   const overridden = value !== -1;
@@ -64,8 +66,7 @@ export function ServerDefaultNumberRow({
       >
         <NumberField
           value={draft ?? (overridden ? value : serverDefault)}
-          min={min}
-          max={max}
+          {...settingRange(setting)}
           width={width}
           suffix={suffix}
           onChange={setDraft}
@@ -78,7 +79,7 @@ export function ServerDefaultNumberRow({
               emptyRef.current = false;
               return;
             }
-            onChange(clampNumberFieldOnCommit(v, min, max));
+            onChange(clampSetting(setting, v));
           }}
         />
       </div>

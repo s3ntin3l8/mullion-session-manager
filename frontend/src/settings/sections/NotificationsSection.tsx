@@ -16,6 +16,7 @@ import {
   StyledList,
   Toggle,
 } from "../../ui/primitives.js";
+import { settingRange } from "../../../../src/shared/settings-rules.js";
 
 const SOUND_OPTIONS: Array<{ value: SoundName; label: string }> = [
   { value: "ping", label: "Ping" },
@@ -280,8 +281,7 @@ export function NotificationsSection() {
 
       <Row label="Idle threshold" desc="How long a session must be quiet before it counts as idle.">
         <Slider
-          min={5}
-          max={120}
+          {...settingRange("notifications.idleThresholdSeconds")}
           step={5}
           value={n.idleThresholdSeconds}
           format={(v) => `${v}s`}

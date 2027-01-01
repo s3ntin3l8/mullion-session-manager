@@ -25,6 +25,7 @@ import {
   relayModelOptions,
   relayModelValue,
 } from "../relayModel.js";
+import { choiceOptions, settingRange } from "../../../../src/shared/settings-rules.js";
 
 // Hermes review relay (src/services/hermes-review.ts): lets an agent's
 // `request_review` ask the Mullion server to POST a review request straight to
@@ -83,8 +84,7 @@ function CooldownField({ value, onCommit }: { value: number; onCommit: (v: numbe
       value={draft}
       onChange={setDraft}
       onCommit={onCommit}
-      min={0}
-      max={1440}
+      {...settingRange("reviewRelay.cooldownMinutes")}
       suffix="minutes"
     />
   );
@@ -291,10 +291,7 @@ export function ReviewRelaySection() {
       desc="Who handles review requests from agents (mullion review / request_review)."
     >
       <Segmented
-        options={[
-          { value: "none", label: "None" },
-          { value: "hermes", label: "Hermes" },
-        ]}
+        options={choiceOptions("reviewRelay.provider", { none: "None", hermes: "Hermes" })}
         value={relay.provider}
         onChange={(v) => {
           setError(null);
@@ -480,10 +477,10 @@ export function ReviewRelaySection() {
               }
             >
               <Segmented
-                options={[
-                  { value: "refuse", label: "Refuse" },
-                  { value: "allow", label: "Re-review" },
-                ]}
+                options={choiceOptions("reviewRelay.reReviewAfterApproval", {
+                  refuse: "Refuse",
+                  allow: "Re-review",
+                })}
                 value={relay.reReviewAfterApproval}
                 onChange={(v) => updateSettings({ reviewRelay: { reReviewAfterApproval: v } })}
               />

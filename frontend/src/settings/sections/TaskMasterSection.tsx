@@ -10,7 +10,6 @@ import {
   Toggle,
   TextInput,
 } from "../../ui/primitives.js";
-import { clampNumberFieldOnCommit, clampTaskMasterFieldMax } from "../clamp.js";
 import {
   hermesReviewerAvailable,
   reviewAgentOptions,
@@ -18,6 +17,7 @@ import {
 } from "../agentOptions.js";
 import { TaskMasterProviders } from "./TaskMasterProviders.js";
 import { TaskMasterProjects } from "./TaskMasterProjects.js";
+import { clampSetting, settingRange } from "../../../../src/shared/settings-rules.js";
 
 // Task Master Settings UI follow-up — the first place settings.taskMaster
 // is surfaced at all (it previously only had a backend/API surface). Every
@@ -130,14 +130,15 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
         <NumberField
           decimal
           value={tm.pacing.maxLoadPerCore}
-          min={0.1}
-          max={100}
+          {...settingRange("taskMaster.pacing.maxLoadPerCore")}
           width={54}
           suffix="per core"
           onChange={() => {}}
           onCommit={(v) => {
             updateSettings({
-              taskMaster: { pacing: { maxLoadPerCore: clampNumberFieldOnCommit(v, 0.1, 100) } },
+              taskMaster: {
+                pacing: { maxLoadPerCore: clampSetting("taskMaster.pacing.maxLoadPerCore", v) },
+              },
             });
           }}
         />
@@ -148,15 +149,18 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={quotaDraft ?? tm.pacing.quotaSlowdownPercent}
-          min={1}
-          max={100}
+          {...settingRange("taskMaster.pacing.quotaSlowdownPercent")}
           width={46}
           suffix="%"
           onChange={setQuotaDraft}
           onCommit={(v) => {
             setQuotaDraft(null);
             updateSettings({
-              taskMaster: { pacing: { quotaSlowdownPercent: clampNumberFieldOnCommit(v, 1, 100) } },
+              taskMaster: {
+                pacing: {
+                  quotaSlowdownPercent: clampSetting("taskMaster.pacing.quotaSlowdownPercent", v),
+                },
+              },
             });
           }}
         />
@@ -167,8 +171,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={parksDraft ?? tm.pacing.rateLimitParkThreshold}
-          min={1}
-          max={100}
+          {...settingRange("taskMaster.pacing.rateLimitParkThreshold")}
           width={46}
           suffix="tasks"
           onChange={setParksDraft}
@@ -176,7 +179,12 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
             setParksDraft(null);
             updateSettings({
               taskMaster: {
-                pacing: { rateLimitParkThreshold: clampNumberFieldOnCommit(v, 1, 100) },
+                pacing: {
+                  rateLimitParkThreshold: clampSetting(
+                    "taskMaster.pacing.rateLimitParkThreshold",
+                    v,
+                  ),
+                },
               },
             });
           }}
@@ -215,22 +223,25 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={maxConcurrentDraft ?? resolved.maxConcurrent}
-          min={1}
-          max={20}
+          {...settingRange("taskMaster.maxConcurrent")}
           width={46}
           suffix="tasks"
-          onChange={(v) => setMaxConcurrentDraft(clampTaskMasterFieldMax(v, 20))}
+          onChange={(v) =>
+            setMaxConcurrentDraft(Math.min(v, settingRange("taskMaster.maxConcurrent").max))
+          }
           onCommit={(v) => {
             setMaxConcurrentDraft(null);
             // Two-sided clamp on commit only (Hermes review, PR #480,
             // second pass) — unlike budget/throttle, a repaired
             // maxConcurrent lands on the -1 "inherit" sentinel server-side
-            // (safeSentinelNumber's dangerousBelow), not a fixed default,
+            // (`dangerousBelow` in settings-rules.ts), not a fixed default,
             // so a displayed "0" would be doubly misleading. Clamping the
             // lower bound here is safe: onCommit is a one-shot blur/Enter
             // event, so there's no next keystroke for a snap-to-1 to
             // corrupt the way there would be on every keystroke.
-            updateSettings({ taskMaster: { maxConcurrent: clampNumberFieldOnCommit(v, 1, 20) } });
+            updateSettings({
+              taskMaster: { maxConcurrent: clampSetting("taskMaster.maxConcurrent", v) },
+            });
           }}
         />
       </Row>
@@ -240,15 +251,14 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={inReviewDraft ?? resolved.maxInReview}
-          min={0}
-          max={100}
+          {...settingRange("taskMaster.maxInReview")}
           width={46}
           suffix={(inReviewDraft ?? resolved.maxInReview) === 0 ? "no limit" : "tasks"}
           onChange={setInReviewDraft}
           onCommit={(v) => {
             setInReviewDraft(null);
             updateSettings({
-              taskMaster: { maxInReview: Math.round(clampNumberFieldOnCommit(v, 0, 100)) },
+              taskMaster: { maxInReview: clampSetting("taskMaster.maxInReview", v) },
             });
           }}
         />
@@ -270,15 +280,14 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={budgetDraft ?? resolved.budgetMinutes}
-          min={0}
-          max={10080}
+          {...settingRange("taskMaster.budgetMinutes")}
           width={54}
           suffix="minutes"
           onChange={setBudgetDraft}
           onCommit={(v) => {
             setBudgetDraft(null);
             updateSettings({
-              taskMaster: { budgetMinutes: clampNumberFieldOnCommit(v, 0, 10080) },
+              taskMaster: { budgetMinutes: clampSetting("taskMaster.budgetMinutes", v) },
             });
           }}
         />
@@ -289,15 +298,14 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={featureBudgetDraft ?? resolved.featureBudgetHours}
-          min={0}
-          max={720}
+          {...settingRange("taskMaster.featureBudgetHours")}
           width={46}
           suffix={(featureBudgetDraft ?? resolved.featureBudgetHours) === 0 ? "no limit" : "hours"}
           onChange={setFeatureBudgetDraft}
           onCommit={(v) => {
             setFeatureBudgetDraft(null);
             updateSettings({
-              taskMaster: { featureBudgetHours: clampNumberFieldOnCommit(v, 0, 720) },
+              taskMaster: { featureBudgetHours: clampSetting("taskMaster.featureBudgetHours", v) },
             });
           }}
         />
@@ -308,15 +316,16 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={startDraft ?? resolved.workerStartTimeoutMinutes}
-          min={0}
-          max={10080}
+          {...settingRange("taskMaster.workerStartTimeoutMinutes")}
           width={54}
           suffix="minutes"
           onChange={setStartDraft}
           onCommit={(v) => {
             setStartDraft(null);
             updateSettings({
-              taskMaster: { workerStartTimeoutMinutes: clampNumberFieldOnCommit(v, 0, 10080) },
+              taskMaster: {
+                workerStartTimeoutMinutes: clampSetting("taskMaster.workerStartTimeoutMinutes", v),
+              },
             });
           }}
         />
@@ -327,15 +336,16 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={throttleDraft ?? resolved.progressCommentMinutes}
-          min={0}
-          max={1440}
+          {...settingRange("taskMaster.progressCommentMinutes")}
           width={46}
           suffix="minutes"
           onChange={setThrottleDraft}
           onCommit={(v) => {
             setThrottleDraft(null);
             updateSettings({
-              taskMaster: { progressCommentMinutes: clampNumberFieldOnCommit(v, 0, 1440) },
+              taskMaster: {
+                progressCommentMinutes: clampSetting("taskMaster.progressCommentMinutes", v),
+              },
             });
           }}
         />
@@ -346,15 +356,16 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={graceDraft ?? resolved.rateLimitGraceMinutes}
-          min={0}
-          max={1440}
+          {...settingRange("taskMaster.rateLimitGraceMinutes")}
           width={46}
           suffix="minutes"
           onChange={setGraceDraft}
           onCommit={(v) => {
             setGraceDraft(null);
             updateSettings({
-              taskMaster: { rateLimitGraceMinutes: clampNumberFieldOnCommit(v, 0, 1440) },
+              taskMaster: {
+                rateLimitGraceMinutes: clampSetting("taskMaster.rateLimitGraceMinutes", v),
+              },
             });
           }}
         />
@@ -365,15 +376,16 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={maxParkDraft ?? resolved.rateLimitMaxParkHours}
-          min={0}
-          max={168}
+          {...settingRange("taskMaster.rateLimitMaxParkHours")}
           width={46}
           suffix="hours"
           onChange={setMaxParkDraft}
           onCommit={(v) => {
             setMaxParkDraft(null);
             updateSettings({
-              taskMaster: { rateLimitMaxParkHours: clampNumberFieldOnCommit(v, 0, 168) },
+              taskMaster: {
+                rateLimitMaxParkHours: clampSetting("taskMaster.rateLimitMaxParkHours", v),
+              },
             });
           }}
         />
@@ -394,15 +406,16 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={ciWaitDraft ?? resolved.reviewCiWaitMinutes}
-          min={0}
-          max={240}
+          {...settingRange("taskMaster.reviewCiWaitMinutes")}
           width={54}
           suffix="minutes"
           onChange={setCiWaitDraft}
           onCommit={(v) => {
             setCiWaitDraft(null);
             updateSettings({
-              taskMaster: { reviewCiWaitMinutes: clampNumberFieldOnCommit(v, 0, 240) },
+              taskMaster: {
+                reviewCiWaitMinutes: clampSetting("taskMaster.reviewCiWaitMinutes", v),
+              },
             });
           }}
         />
@@ -443,15 +456,16 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={roundsDraft ?? resolved.maxAutoReturnRounds}
-          min={0}
-          max={100}
+          {...settingRange("taskMaster.maxAutoReturnRounds")}
           width={54}
           suffix={(roundsDraft ?? resolved.maxAutoReturnRounds) === 0 ? "unlimited" : "rounds"}
           onChange={setRoundsDraft}
           onCommit={(v) => {
             setRoundsDraft(null);
             updateSettings({
-              taskMaster: { maxAutoReturnRounds: clampNumberFieldOnCommit(v, 0, 100) },
+              taskMaster: {
+                maxAutoReturnRounds: clampSetting("taskMaster.maxAutoReturnRounds", v),
+              },
             });
           }}
         />
@@ -497,8 +511,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={sweepItemsDraft ?? tm.nitSweep.minItems}
-          min={1}
-          max={100}
+          {...settingRange("taskMaster.nitSweep.minItems")}
           width={46}
           suffix="nits"
           onChange={setSweepItemsDraft}
@@ -506,7 +519,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
             setSweepItemsDraft(null);
             updateSettings({
               taskMaster: {
-                nitSweep: { minItems: Math.round(clampNumberFieldOnCommit(v, 1, 100)) },
+                nitSweep: { minItems: clampSetting("taskMaster.nitSweep.minItems", v) },
               },
             });
           }}
@@ -518,8 +531,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
       >
         <NumberField
           value={sweepAgeDraft ?? tm.nitSweep.maxAgeDays}
-          min={1}
-          max={365}
+          {...settingRange("taskMaster.nitSweep.maxAgeDays")}
           width={46}
           suffix="days"
           onChange={setSweepAgeDraft}
@@ -527,7 +539,7 @@ export function TaskMasterSection({ onOpenModels }: { onOpenModels: () => void }
             setSweepAgeDraft(null);
             updateSettings({
               taskMaster: {
-                nitSweep: { maxAgeDays: Math.round(clampNumberFieldOnCommit(v, 1, 365)) },
+                nitSweep: { maxAgeDays: clampSetting("taskMaster.nitSweep.maxAgeDays", v) },
               },
             });
           }}

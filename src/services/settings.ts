@@ -31,7 +31,6 @@ export type { Theme, CursorStyle, SidebarDensity, SoundName, LayoutMode };
 // re-implementing "read the singleton row and merge over defaults". The
 // defaults and the merge itself live in src/shared/settings-defaults.ts.
 
-import { DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS } from "../shared/constants.js";
 import { LOG_LEVELS, type AppSettings, type LogLevel } from "./settings-types.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
 import { sanitizeModelSettings, withWholeModelTiers } from "../shared/model-tiers.js";
@@ -41,63 +40,8 @@ import { parseBareOrigin } from "../shared/pairing-link.js";
 import { parseMcpServers } from "../shared/mcp-servers.js";
 import { parseSavedViews } from "../shared/saved-task-views.js";
 import { DEFAULT_SETTINGS, deepMerge } from "../shared/settings-defaults.js";
+import { checkSettingValue, SETTING_RULES } from "../shared/settings-rules.js";
 export { LOG_LEVELS, type AppSettings, type LogLevel, DEFAULT_SETTINGS, deepMerge };
-
-function safeNumber(
-  value: unknown,
-  { min, max, fallback }: { min: number; max: number; fallback: number },
-): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max
-    ? value
-    : fallback;
-}
-
-type NitSweep = AppSettings["taskMaster"]["nitSweep"];
-
-function sanitizeNitSweep(value: NitSweep, defaults: NitSweep): NitSweep {
-  const whole = (v: number, max: number, fallback: number) =>
-    safeNumber(Number.isInteger(v) ? v : fallback, { min: 1, max, fallback });
-  return {
-    minItems: whole(value.minItems, 100, defaults.minItems),
-    maxAgeDays: whole(value.maxAgeDays, 365, defaults.maxAgeDays),
-    autoApprove: value.autoApprove === true,
-  };
-}
-
-// Like safeNumber, but for a field with a reserved "inherit from env"
-// sentinel (Phase 6 Task Master follow-up) that must never be treated as
-// part of the real numeric range — a single [min, max] clamp can't express
-// "-1 is valid AND 0 is not" (maxConcurrent) independently of "-1 is valid
-// AND 0 also is" (budgetMinutes/progressCommentMinutes). The sentinel is
-// checked first and passed straight through.
-//
-// A merely-out-of-range-HIGH value (e.g. maxConcurrent: 25 against a max of
-// 20) clamps to the nearest bound rather than falling back to the sentinel
-// (Hermes review, PR #480) — a value that big clearly signals "I wanted a
-// large number," and clamping honors that intent instead of silently
-// discarding it to "inherit," which would leave the UI showing 25 while the
-// server enforces a completely different env-derived number. Only a
-// genuinely DANGEROUS low value repairs to the sentinel instead of clamping
-// up to `min` — dangerousBelow lets maxConcurrent treat "0 or negative" as
-// dangerous (env.ts's own documented reasoning: a 0 cap 429s every claim
-// forever, so silently clamping a stray 0 up to 1 would mask what was
-// probably a bug/cleared-field artifact rather than a deliberate "small cap"
-// request) while budgetMinutes/progressCommentMinutes (whose min is already
-// 0, so there's no meaningful "dangerous zero" to distinguish) just clamp.
-function safeSentinelNumber(
-  value: unknown,
-  {
-    sentinel,
-    min,
-    max,
-    dangerousBelow,
-  }: { sentinel: number; min: number; max: number; dangerousBelow?: number },
-): number {
-  if (value === sentinel) return sentinel;
-  if (typeof value !== "number" || !Number.isFinite(value)) return sentinel;
-  if (dangerousBelow !== undefined && value < dangerousBelow) return sentinel;
-  return Math.min(max, Math.max(min, value));
-}
 
 // A `-gpu` mode is one token, the same bound as env.ts's
 // DEVICE_EMULATOR_GPU pattern (DEVICE_EMULATOR_GPU_PATTERN). `null` (and
@@ -115,14 +59,6 @@ function sanitizeEmulatorGpu(value: string | null): string | null {
   return EMULATOR_GPU_TOKEN.test(trimmed) ? trimmed : null;
 }
 
-// Clamps/repairs numeric fields to a sane range, falling back to the
-// default on anything non-finite or out of bounds. The type guard in
-// deepMerge above only proves a patched leaf is *a* number, not a *sane*
-// one — a 0 or negative `reconcileIntervalSeconds` feeds straight into
-// `setInterval` (see plugins/pty.ts's armReconcileTimer). Ranges mirror the
-// min/max the Settings UI's own sliders/number fields already enforce
-// client-side (Settings.tsx), so the server never rejects a value the UI
-// allows.
 /** Keep only entries that are an absolute or `~/`-prefixed directory path and
  * not the filesystem root / home dir themselves (too broad to be a "narrow
  * plan folder" — they'd expose ~/.ssh and friends). Trailing slashes are
@@ -172,442 +108,92 @@ function withLegacyProvider(raw: unknown): unknown {
   return { ...raw, taskMaster: { ...raw.taskMaster, providers: [defaultAgent] } };
 }
 
-export function sanitizeSettings(settings: AppSettings): AppSettings {
+/** Every setting with an entry in SETTING_RULES, checked against it. */
+function checkPlainSettings(settings: AppSettings): AppSettings {
+  const result: Record<string, unknown> = { ...settings };
+  for (const path of Object.keys(SETTING_RULES) as (keyof typeof SETTING_RULES)[]) {
+    const keys = path.split(".");
+    const last = keys.pop()!;
+    let node = result;
+    let defaults = DEFAULT_SETTINGS as unknown as Record<string, unknown>;
+    for (const key of keys) {
+      node = node[key] = { ...(node[key] as Record<string, unknown>) };
+      defaults = defaults[key] as Record<string, unknown>;
+    }
+    node[last] = checkSettingValue(path, node[last], defaults[last]);
+  }
+  return result as unknown as AppSettings;
+}
+
+// deepMerge only proves a leaf has its default's JS type, not that it is a
+// usable value. Plain values are checked from the table; what is left here has
+// a parser of its own or depends on another field.
+export function sanitizeSettings(input: AppSettings): AppSettings {
+  const settings = checkPlainSettings(input);
+  const { diskCleanup, sessions, taskMaster, reviewRelay } = settings;
+  const providers = sanitizeProviders(taskMaster.providers);
   return {
     ...settings,
     // Entries that fail validation are dropped (the PATCH route refuses them
     // up front, so this only cleans a hand-edited or older stored blob).
     mcpServers: parseMcpServers(settings.mcpServers).servers,
     taskBoard: { savedViews: parseSavedViews(settings.taskBoard.savedViews).views },
-    // Same explicit-membership-check shape as taskMaster.enabled/
-    // skipPermissions below — deepMerge only proves these are *a* string/
-    // number, not a value the frontend's layout-tier switch actually
-    // branches on; an unrecognized value falls back rather than reaching
-    // resolveLayoutTier as a silent no-op.
-    layoutMode:
-      settings.layoutMode === "auto" ||
-      settings.layoutMode === "phone" ||
-      settings.layoutMode === "tablet" ||
-      settings.layoutMode === "desktop"
-        ? settings.layoutMode
-        : DEFAULT_SETTINGS.layoutMode,
     externalReadRoots: sanitizeExternalReadRoots(settings.externalReadRoots),
     // A patch can only ever replace the array wholesale; drop anything that
     // isn't an allowlisted cache id so it can't be persisted, let alone acted on.
     diskCleanup: {
-      cacheDirs: sanitizeCacheDirIds(settings.diskCleanup.cacheDirs),
-      optIns: sanitizeOptInIds(settings.diskCleanup.optIns),
-      turboMaxAgeDays: Math.floor(
-        safeNumber(settings.diskCleanup.turboMaxAgeDays, {
-          min: 0,
-          max: 365,
-          fallback: DEFAULT_SETTINGS.diskCleanup.turboMaxAgeDays,
-        }),
-      ),
-      worktreeArtifactIdleDays: safeNumber(settings.diskCleanup.worktreeArtifactIdleDays, {
-        min: 1,
-        max: 365,
-        fallback: DEFAULT_WORKTREE_ARTIFACT_IDLE_DAYS,
-      }),
-    },
-    terminal: {
-      ...settings.terminal,
-      fontSize: safeNumber(settings.terminal.fontSize, {
-        min: 10,
-        max: 20,
-        fallback: DEFAULT_SETTINGS.terminal.fontSize,
-      }),
-      padding: safeNumber(settings.terminal.padding, {
-        min: 0,
-        max: 16,
-        fallback: DEFAULT_SETTINGS.terminal.padding,
-      }),
-      scrollback: safeNumber(settings.terminal.scrollback, {
-        min: 100,
-        max: 100000,
-        fallback: DEFAULT_SETTINGS.terminal.scrollback,
-      }),
-      reconnect: {
-        ...settings.terminal.reconnect,
-        maxAttempts: safeNumber(settings.terminal.reconnect.maxAttempts, {
-          min: 1,
-          max: 20,
-          fallback: DEFAULT_SETTINGS.terminal.reconnect.maxAttempts,
-        }),
-      },
-    },
-    notifications: {
-      ...settings.notifications,
-      idleThresholdSeconds: safeNumber(settings.notifications.idleThresholdSeconds, {
-        min: 5,
-        max: 120,
-        fallback: DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
-      }),
+      ...diskCleanup,
+      cacheDirs: sanitizeCacheDirIds(diskCleanup.cacheDirs),
+      optIns: sanitizeOptInIds(diskCleanup.optIns),
     },
     sessions: {
-      ...settings.sessions,
-      claudeNoChrome: settings.sessions.claudeNoChrome === true,
+      ...sessions,
       // Each half is kept as typed (bounded) so the Settings UI can be
       // filled in one field at a time; resolveGitIdentity (git-identity.ts)
       // only uses the pair once BOTH halves are usable.
       gitIdentity: {
-        name: clampGitIdentityField(settings.sessions.gitIdentity?.name),
-        email: clampGitIdentityField(settings.sessions.gitIdentity?.email),
+        name: clampGitIdentityField(sessions.gitIdentity?.name),
+        email: clampGitIdentityField(sessions.gitIdentity?.email),
       },
-      reconcileIntervalSeconds: safeNumber(settings.sessions.reconcileIntervalSeconds, {
-        min: 5,
-        max: 3600,
-        fallback: DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds,
-      }),
-      staleErrorSeconds: safeNumber(settings.sessions.staleErrorSeconds, {
-        min: 30,
-        max: 86400,
-        fallback: DEFAULT_SETTINGS.sessions.staleErrorSeconds,
-      }),
-      staleBusySeconds: safeNumber(settings.sessions.staleBusySeconds, {
-        min: 30,
-        max: 86400,
-        fallback: DEFAULT_SETTINGS.sessions.staleBusySeconds,
-      }),
-      gitAutoFetchIntervalSeconds: safeNumber(settings.sessions.gitAutoFetchIntervalSeconds, {
-        min: 0,
-        max: 3600,
-        fallback: DEFAULT_SETTINGS.sessions.gitAutoFetchIntervalSeconds,
-      }),
-      // 0 disables the retention sweep entirely (unlimited history) — same
-      // "0 is a valid, meaningful floor" shape as gitAutoFetchIntervalSeconds
-      // just above. An unvalidated value here would otherwise reach a SQL
-      // DELETE ... WHERE ts < ? threshold computed straight from it.
-      eventRetentionDays: safeNumber(settings.sessions.eventRetentionDays, {
-        min: 0,
-        max: 3650,
-        fallback: DEFAULT_SETTINGS.sessions.eventRetentionDays,
-      }),
-      // Same "0 disables, unvalidated number otherwise reaches SQL" reasoning
-      // as eventRetentionDays just above — this one reaches
-      // sweepSessionEventCap's own OFFSET, not a ts cutoff (see that
-      // function's own comment on why an id-cutoff lookup, not an id list,
-      // is what keeps 100_000 cheap regardless of SQLite's bind-parameter
-      // limit).
-      //
-      // Hermes review, PR #563 (round 4) — deliberately NOT safeNumber, and
-      // not the same choice as eventRetentionDays just above: this field's
-      // fallback (0) IS "unlimited", so falling back on an out-of-range-HIGH
-      // value (e.g. a typo'd 150_000) doesn't just land on a different
-      // bounded number the way eventRetentionDays' fallback-to-30 does —
-      // it silently disables the cap entirely, the opposite of what a
-      // large-but-invalid value signals the operator wanted. Uses
-      // safeSentinelNumber's clamp-to-bound behavior instead (the same
-      // "a big number honors intent" reasoning maxConcurrent's own comment
-      // gives), with `sentinel: 0` doing double duty as both "0 passes
-      // through unclamped" and "non-finite/negative falls back to 0" —
-      // exactly `safeNumber`'s old behavior for those two cases, just not
-      // for out-of-range-high anymore.
-      eventRetentionPerSession: safeSentinelNumber(settings.sessions.eventRetentionPerSession, {
-        sentinel: 0,
-        min: 0,
-        max: 100_000,
-      }),
-      // A cap of 0 would make sessions.spawn_child permanently reject every
-      // request rather than disable the feature (there's no "0 disables"
-      // reading for a security backstop, unlike the sweep intervals above)
-      // — floor at 1.
-      maxChildSessionsPerParent: safeNumber(settings.sessions.maxChildSessionsPerParent, {
-        min: 1,
-        max: 50,
-        fallback: DEFAULT_SETTINGS.sessions.maxChildSessionsPerParent,
-      }),
-      // 0 turns the fan-out quota warning off.
-      fanOutQuotaWarnPercent: safeNumber(settings.sessions.fanOutQuotaWarnPercent, {
-        min: 0,
-        max: 100,
-        fallback: DEFAULT_SETTINGS.sessions.fanOutQuotaWarnPercent,
-      }),
     },
-    // -1 = inherit from the env var. The floors keep a stray small value
-    // from hammering the GitHub API; a value below the floor clamps up.
-    github: {
-      pollActiveSeconds: safeSentinelNumber(settings.github.pollActiveSeconds, {
-        sentinel: -1,
-        min: 5,
-        max: 3600,
-      }),
-      pollQuietSeconds: safeSentinelNumber(settings.github.pollQuietSeconds, {
-        sentinel: -1,
-        min: 5,
-        max: 3600,
-      }),
-      pollQuietWebhookSeconds: safeSentinelNumber(settings.github.pollQuietWebhookSeconds, {
-        sentinel: -1,
-        min: 5,
-        max: 3600,
-      }),
-      pollStaleThresholdSeconds: safeSentinelNumber(settings.github.pollStaleThresholdSeconds, {
-        sentinel: -1,
-        min: 30,
-        max: 86400,
-      }),
-    },
-    // -1 = inherit; 0 is a real "heartbeat off" value, matching the env var.
+    // Repaired to "unset" on every read: these end up in pairing links.
     hosts: {
-      staleAfterDays: Number.isInteger(settings.hosts.staleAfterDays)
-        ? safeNumber(settings.hosts.staleAfterDays, {
-            min: 0,
-            max: 36500,
-            fallback: DEFAULT_SETTINGS.hosts.staleAfterDays,
-          })
-        : DEFAULT_SETTINGS.hosts.staleAfterDays,
-      heartbeatSeconds: safeSentinelNumber(settings.hosts.heartbeatSeconds, {
-        sentinel: -1,
-        min: 0,
-        max: 3600,
-      }),
-      // Repaired to "unset" on every read: these end up in pairing links.
+      ...settings.hosts,
       publicUrl: parseBareOrigin(settings.hosts.publicUrl) ?? "",
       agentUrl: parseBareOrigin(settings.hosts.agentUrl) ?? "",
     },
-    browser: {
-      enabled:
-        settings.browser.enabled === "on" || settings.browser.enabled === "off"
-          ? settings.browser.enabled
-          : DEFAULT_SETTINGS.browser.enabled,
-      framerate: safeSentinelNumber(settings.browser.framerate, {
-        sentinel: -1,
-        min: 1,
-        max: 30,
-      }),
-      maxInstances: safeSentinelNumber(settings.browser.maxInstances, {
-        sentinel: -1,
-        min: 1,
-        max: 32,
-      }),
-    },
     devices: {
-      discoveryEnabled:
-        settings.devices.discoveryEnabled === "on" || settings.devices.discoveryEnabled === "off"
-          ? settings.devices.discoveryEnabled
-          : DEFAULT_SETTINGS.devices.discoveryEnabled,
-      emulatorHeadless:
-        settings.devices.emulatorHeadless === "on" || settings.devices.emulatorHeadless === "off"
-          ? settings.devices.emulatorHeadless
-          : DEFAULT_SETTINGS.devices.emulatorHeadless,
-      // null inherits DEVICE_EMULATOR_GPU. Anything that isn't one token
-      // (a space, empty, or a sentence) is not a `-gpu` value — drop it
-      // back to inherit rather than forwarding it to the emulator.
+      ...settings.devices,
       emulatorGpu: sanitizeEmulatorGpu(settings.devices.emulatorGpu),
     },
     models: sanitizeModelSettings(settings.models),
-    server: {
-      logLevel:
-        settings.server.logLevel === "inherit" ||
-        (LOG_LEVELS as readonly string[]).includes(settings.server.logLevel)
-          ? settings.server.logLevel
-          : DEFAULT_SETTINGS.server.logLevel,
-    },
     taskMaster: {
-      ...settings.taskMaster,
-      pacing: {
-        maxLoadPerCore: safeNumber(settings.taskMaster.pacing?.maxLoadPerCore, {
-          min: 0.1,
-          max: 100,
-          fallback: DEFAULT_SETTINGS.taskMaster.pacing.maxLoadPerCore,
-        }),
-        quotaSlowdownPercent: safeNumber(settings.taskMaster.pacing?.quotaSlowdownPercent, {
-          min: 1,
-          max: 100,
-          fallback: DEFAULT_SETTINGS.taskMaster.pacing.quotaSlowdownPercent,
-        }),
-        rateLimitParkThreshold: safeNumber(settings.taskMaster.pacing?.rateLimitParkThreshold, {
-          min: 1,
-          max: 100,
-          fallback: DEFAULT_SETTINGS.taskMaster.pacing.rateLimitParkThreshold,
-        }),
-      },
-      autoAdoptRebasedRemote: settings.taskMaster.autoAdoptRebasedRemote === true,
-      leanLaunch: settings.taskMaster.leanLaunch !== false,
-      signCommits: settings.taskMaster.signCommits === true,
-      nitSweep: sanitizeNitSweep(
-        settings.taskMaster.nitSweep,
-        DEFAULT_SETTINGS.taskMaster.nitSweep,
-      ),
-      autoApproveFollowUps: settings.taskMaster.autoApproveFollowUps === true,
-      avoidFileOverlap: settings.taskMaster.avoidFileOverlap !== false,
+      ...taskMaster,
       fileOverlapIgnore: sanitizeFileOverlapIgnore(
-        settings.taskMaster.fileOverlapIgnore,
+        taskMaster.fileOverlapIgnore,
         DEFAULT_SETTINGS.taskMaster.fileOverlapIgnore,
       ),
-      enabled:
-        settings.taskMaster.enabled === "inherit" ||
-        settings.taskMaster.enabled === "on" ||
-        settings.taskMaster.enabled === "off"
-          ? settings.taskMaster.enabled
-          : DEFAULT_SETTINGS.taskMaster.enabled,
-      // -1 is the "inherit from MULLION_TASK_MAX_CONCURRENT" sentinel and
-      // must be excluded from the real range: unlike budget/throttle below,
-      // 0 has no "unlimited" reading here (env.ts's own minimum: 1 — a 0 cap
-      // makes every claim 429 forever), so 0-or-below repairs to the
-      // sentinel rather than clamping up to 1 (see safeSentinelNumber's own
-      // doc comment for why that distinction matters). An out-of-range-HIGH
-      // value (e.g. 25) clamps to 20 instead.
-      maxConcurrent: safeSentinelNumber(settings.taskMaster.maxConcurrent, {
-        sentinel: -1,
-        min: 1,
-        max: 20,
-        dangerousBelow: 1,
-      }),
-      workerStartTimeoutMinutes: safeNumber(settings.taskMaster.workerStartTimeoutMinutes, {
-        min: 0,
-        max: 10080,
-        fallback: DEFAULT_SETTINGS.taskMaster.workerStartTimeoutMinutes,
-      }),
-      // -1 inherits the budget; 0 is a real unlimited override.
-      budgetMinutes: safeSentinelNumber(settings.taskMaster.budgetMinutes, {
-        sentinel: -1,
-        min: 0,
-        max: 10080,
-      }),
-      // -1 = inherit; 0 is a legitimate "no throttle" value here (no
-      // dangerous floor to guard, unlike maxConcurrent) and must survive
-      // untouched.
-      progressCommentMinutes: safeSentinelNumber(settings.taskMaster.progressCommentMinutes, {
-        sentinel: -1,
-        min: 0,
-        max: 1440,
-      }),
-      // -1 = inherit; 0 is a legitimate "fail immediately on rate_limit" value
-      // (the explicit opt-out, same "0 is a real floor" shape as
-      // budgetMinutes/progressCommentMinutes above — there's no "unlimited"
-      // reading, just "off") and must survive untouched.
-      rateLimitGraceMinutes: safeSentinelNumber(settings.taskMaster.rateLimitGraceMinutes, {
-        sentinel: -1,
-        min: 0,
-        max: 1440,
-      }),
-      // -1 = inherit; 0 is a real value (never park).
-      rateLimitMaxParkHours: safeSentinelNumber(settings.taskMaster.rateLimitMaxParkHours, {
-        sentinel: -1,
-        min: 0,
-        max: 168,
-      }),
-      skipPermissions:
-        settings.taskMaster.skipPermissions === "inherit" ||
-        settings.taskMaster.skipPermissions === "on" ||
-        settings.taskMaster.skipPermissions === "off"
-          ? settings.taskMaster.skipPermissions
-          : DEFAULT_SETTINGS.taskMaster.skipPermissions,
-      trustedLogins: Array.isArray(settings.taskMaster.trustedLogins)
-        ? settings.taskMaster.trustedLogins.filter(
+      trustedLogins: Array.isArray(taskMaster.trustedLogins)
+        ? taskMaster.trustedLogins.filter(
             (l): l is string => typeof l === "string" && l.trim() !== "",
           )
         : DEFAULT_SETTINGS.taskMaster.trustedLogins,
-      // No sentinel — 0 is a legitimate "never wait" value (same "0 is a
-      // real floor" shape as budgetMinutes/progressCommentMinutes' own 0,
-      // just without an "inherit" case to also preserve).
-      reviewCiWaitMinutes: safeNumber(settings.taskMaster.reviewCiWaitMinutes, {
-        min: 0,
-        max: 240,
-        fallback: DEFAULT_SETTINGS.taskMaster.reviewCiWaitMinutes,
-      }),
-      providers: sanitizeProviders(settings.taskMaster.providers),
+      providers,
       // A list of one has nothing to fall back to.
-      providerFallback:
-        settings.taskMaster.providerFallback &&
-        sanitizeProviders(settings.taskMaster.providers).length > 1,
-      reviewDuringCi: settings.taskMaster.reviewDuringCi,
-      reviewProviderAutoRetry: settings.taskMaster.reviewProviderAutoRetry,
-      // 0 is a real value (unlimited), so it must survive untouched.
-      maxAutoReturnRounds: safeNumber(settings.taskMaster.maxAutoReturnRounds, {
-        min: 0,
-        max: 100,
-        fallback: DEFAULT_SETTINGS.taskMaster.maxAutoReturnRounds,
-      }),
-      // Whole tasks only; 0 = no limit.
-      maxInReview: Number.isInteger(settings.taskMaster.maxInReview)
-        ? safeNumber(settings.taskMaster.maxInReview, {
-            min: 0,
-            max: 100,
-            fallback: DEFAULT_SETTINGS.taskMaster.maxInReview,
-          })
-        : DEFAULT_SETTINGS.taskMaster.maxInReview,
-      featureBudgetHours: safeNumber(settings.taskMaster.featureBudgetHours, {
-        min: 0,
-        max: 720,
-        fallback: DEFAULT_SETTINGS.taskMaster.featureBudgetHours,
-      }),
+      providerFallback: taskMaster.providerFallback && providers.length > 1,
     },
     reviewRelay: {
-      provider: settings.reviewRelay.provider === "hermes" ? "hermes" : "none",
-      apiUrl: safeString(settings.reviewRelay.apiUrl, DEFAULT_SETTINGS.reviewRelay.apiUrl),
-      model: safeString(settings.reviewRelay.model, DEFAULT_SETTINGS.reviewRelay.model),
-      modelProvider: safeString(
-        settings.reviewRelay.modelProvider,
-        DEFAULT_SETTINGS.reviewRelay.modelProvider,
-      ),
-      promptRepo: safeString(
-        settings.reviewRelay.promptRepo,
-        DEFAULT_SETTINGS.reviewRelay.promptRepo,
-      ),
-      promptPath: safeString(
-        settings.reviewRelay.promptPath,
-        DEFAULT_SETTINGS.reviewRelay.promptPath,
-      ),
-      triagePromptRepo: safeString(
-        settings.reviewRelay.triagePromptRepo,
-        DEFAULT_SETTINGS.reviewRelay.triagePromptRepo,
-      ),
-      triagePromptPath: safeString(
-        settings.reviewRelay.triagePromptPath,
-        DEFAULT_SETTINGS.reviewRelay.triagePromptPath,
-      ),
-      cooldownMinutes: safeNumber(settings.reviewRelay.cooldownMinutes, {
-        min: 0,
-        max: 1440,
-        fallback: DEFAULT_SETTINGS.reviewRelay.cooldownMinutes,
-      }),
-      reviewerBotLogin: normalizeBotLogin(
-        safeString(
-          settings.reviewRelay.reviewerBotLogin,
-          DEFAULT_SETTINGS.reviewRelay.reviewerBotLogin,
-        ),
-      ),
-      // A check run's name is at most 100 characters; empty is meaningful (ledger off).
-      ledgerName: safeString(
-        settings.reviewRelay.ledgerName,
-        DEFAULT_SETTINGS.reviewRelay.ledgerName,
-      )
-        .trim()
-        .slice(0, 100),
-      reReviewAfterApproval:
-        settings.reviewRelay.reReviewAfterApproval === "allow" ? "allow" : "refuse",
-      // Only a literal `true` enables it — the object is rebuilt field by
-      // field above, so a field not named here would be dropped on every read.
-      taskMasterReviewer: settings.reviewRelay.taskMasterReviewer === true,
+      ...reviewRelay,
+      reviewerBotLogin: normalizeBotLogin(reviewRelay.reviewerBotLogin),
     },
     runway: {
-      apiUrl: safeString(settings.runway.apiUrl, DEFAULT_SETTINGS.runway.apiUrl),
-      // The provider map is a plain string->string table, so a value that is
-      // not a string cannot be persisted. An entry whose AGENT is not one
-      // Mullion knows is kept (the operator may name an agent Mullion has
-      // not shipped yet) but it can never match a resolved agent, so it is
-      // inert rather than dangerous.
+      ...settings.runway,
+      // An entry whose AGENT is not one Mullion knows is kept (the operator
+      // may name one Mullion has not shipped yet) but never matches.
       providerMap: sanitizeProviderMap(
         settings.runway.providerMap,
         DEFAULT_SETTINGS.runway.providerMap,
       ),
-      pollSeconds: safeNumber(settings.runway.pollSeconds, {
-        min: 0,
-        max: 3600,
-        fallback: DEFAULT_SETTINGS.runway.pollSeconds,
-      }),
-      // A non-number falls back to 0 (no headroom: the gate acts only at
-      // exhaustion, exactly as before); a number outside 0-50 is clamped to
-      // the nearest bound, so typing 60 stores 50 rather than silently
-      // disabling the margin.
-      headroomPercent:
-        typeof settings.runway.headroomPercent === "number" &&
-        Number.isFinite(settings.runway.headroomPercent)
-          ? Math.min(50, Math.max(0, settings.runway.headroomPercent))
-          : DEFAULT_SETTINGS.runway.headroomPercent,
     },
   };
 }
@@ -674,12 +260,6 @@ function sanitizeProviderMap(
     });
   }
   return out;
-}
-
-// deepMerge only proves a field is *a* string; trim it so a stray space from
-// the settings form can't turn "http://host:8643 " into an invalid URL.
-function safeString(value: unknown, fallback: string): string {
-  return typeof value === "string" ? value.trim() : fallback;
 }
 
 /**

@@ -141,6 +141,7 @@
       "src/services/settings.ts",
       "src/services/settings-types.ts",
       "src/shared/settings-defaults.ts",
+      "src/shared/settings-rules.ts",
       "frontend/src/api/settings.ts",
       "frontend/src/api/projects.ts",
       "frontend/src/store/constants.ts",
@@ -149,7 +150,7 @@
       "docs/configuration.md",
       "src/services/pty-manager.ts"
     ],
-    "summary": "threading a new per-project field or setting through every layer, bounds and env fallbacks kept as independent copies, env keys that land in three places"
+    "summary": "threading a new per-project field or setting through every layer, setting bounds kept in one table, env fallbacks kept as independent copies, env keys that land in three places"
   },
   {
     "ref": ".claude/skills/mullion-review-invariants/references/api-route-contracts.md",

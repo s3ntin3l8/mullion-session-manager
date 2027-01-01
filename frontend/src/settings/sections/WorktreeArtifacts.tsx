@@ -7,6 +7,7 @@ import { Toggle, TextInput } from "../../ui/primitives.js";
 import { formatBytes } from "../../formatBytes.js";
 import { useDashboardStore } from "../../store/index.js";
 import { CleanupOptionGroup, CleanupOptionRow } from "./CleanupOptionRow.js";
+import { settingRange } from "../../../../src/shared/settings-rules.js";
 
 // Issue #3949 — rebuildable build output inside worktrees that are kept
 // (a live session, an open task, a merged branch still open). Whole-worktree
@@ -23,6 +24,7 @@ const LABEL: Record<WorktreeArtifactId, string> = {
   build: "build/",
 };
 
+const idleDays = settingRange("diskCleanup.worktreeArtifactIdleDays");
 const REASON_LABEL = { merged: "branch merged or gone", idle: "idle" } as const;
 
 export function WorktreeArtifacts({
@@ -93,13 +95,12 @@ export function WorktreeArtifacts({
               <TextInput
                 small
                 type="number"
-                min={1}
-                max={365}
+                {...idleDays}
                 aria-label="Days a worktree must be idle before its build output is removed"
                 value={settings.diskCleanup.worktreeArtifactIdleDays}
                 onChange={(event) => {
                   const days = Math.round(Number(event.target.value));
-                  if (Number.isFinite(days) && days >= 1 && days <= 365) {
+                  if (Number.isFinite(days) && days >= idleDays.min && days <= idleDays.max) {
                     updateSettings({ diskCleanup: { worktreeArtifactIdleDays: days } });
                   }
                 }}
