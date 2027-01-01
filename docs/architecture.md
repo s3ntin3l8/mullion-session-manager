@@ -647,7 +647,7 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
     `task-prompt`/`task-reseed`/`task-rate-limit-grace` (the transition
     table and live `/ws/tasks` broadcast, the claim/dispatch queue, GitHub
     sync, PR promotion and approval, the reconciler that drives autonomous
-    progress — gates, auto-return, auto-approve, auto-rebase, rate-limit
+    progress — gates, auto-return, auto-approve, rate-limit
     grace — the poll/webhook ingest watcher, dependency-aware claiming,
     prompt construction, re-seeding, and worker/review agent + model
     resolution — see [`tasks.md`](tasks.md) and

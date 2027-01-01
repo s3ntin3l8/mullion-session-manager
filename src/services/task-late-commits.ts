@@ -14,16 +14,16 @@ import { onTaskHost, resolveSessionHostId, resolveTaskWorkerHost } from "./sessi
 import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
 import { getStoredSettings } from "./settings.js";
 import { isAheadHeld } from "./task-ahead-hold.js";
-import { CLOCK_SKEW_TOLERANCE_MS, REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { openDraftPRForTask } from "./task-promote.js";
-import { readTip } from "./task-rebase-tip.js";
+import { readTip } from "./task-rebase-ancestry.js";
 import { createRetryBackoff } from "./task-retry-backoff.js";
 import { CLEARED_REVIEW_RUN, hasIngestedCurrentReview } from "./task-review-handle.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
 import { resetAutoApproveBackoff } from "./task-reconciler-shared.js";
 import { runTaskStep } from "./task-slow-work.js";
 import { clearUnpushedHoldState } from "./task-unpushed-hold.js";
+import { CLOCK_SKEW_TOLERANCE_MS } from "./worker-rapid-exit.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -119,9 +119,7 @@ export function afterPush(app: FastifyInstance, taskId: number, headSha: string 
     .update(tasks)
     .set({
       headDivergence: null,
-      // The head moved, so no outage on record can give an attempt back.
-      rebaseInterruptedBy: null,
-      // No rebase attempt is given back: a new conflict parks the task again.
+      // No conflict round is given back: a new conflict parks the task again.
       ...(row.needsHumanReason === "rebase-exhausted"
         ? {
             needsHumanReason: null,
@@ -168,9 +166,6 @@ export function afterPush(app: FastifyInstance, taskId: number, headSha: string 
 
 async function pushOne(app: FastifyInstance, task: TaskRow, project: ProjectRow): Promise<void> {
   if (task.needsHumanReason === "off-branch" || isAheadHeld(task) || reviewRunning(task)) return;
-  // An auto-rebase worker has the worktree; task-rebase-push.ts owns its push.
-  const rebasing = task.rebaseStartedAt;
-  if (rebasing !== null && Date.now() - rebasing.getTime() < REBASE_ATTEMPT_STALE_MS) return;
   if (await parkIfWorkerGone(app, task)) return;
   if (!(await workerIdleSincePush(app, task))) return;
   const tip = await movedTip(app, task);

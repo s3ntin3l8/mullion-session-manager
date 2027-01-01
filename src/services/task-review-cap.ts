@@ -68,7 +68,7 @@ export function countTasksInReview(app: FastifyInstance): number {
     ) {
       return false;
     }
-    const { reviewPhase } = deriveReviewPhase(task, 0, {
+    const { reviewPhase } = deriveReviewPhase(task, {
       taskMasterEnabled: taskMaster.enabled,
       // Only read for a task with no live review, like the board's own read.
       reviewerConfigured:

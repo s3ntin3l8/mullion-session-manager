@@ -4,7 +4,7 @@
 
 import { onTaskHost, isTaskHostHeld } from "./session-live-info.js";
 import { runTaskStep } from "./task-slow-work.js";
-import { and, eq, isNotNull, isNull, lt, lte, ne, or } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { isAheadHeld } from "./task-ahead-hold.js";
@@ -23,7 +23,6 @@ import { resolveReviewer } from "./task-agent-resolve.js";
 import { listTaskParts } from "./task-parts.js";
 import { buildReviewPrompt } from "./task-prompt.js";
 import { priorRoundFor } from "./task-prior-round.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveRepoRef } from "./host-git.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { GitHubRateLimitError } from "./github-fetch.js";
@@ -151,7 +150,7 @@ async function retryProviderLimitedReviews(app: FastifyInstance, now: number): P
 /**
  * Starts the review run for every `reviewing` task whose reviewer resolves to
  * Hermes and which has none yet. Awaited AFTER `processPendingReviewSpawns`
- * (same CI wait, same rebase hold-back, same claim slot), so a task that
+ * (same CI wait, same claim slot), so a task that
  * entered `reviewing` earlier in this tick is dispatched in it.
  */
 async function processHermesDispatch(app: FastifyInstance): Promise<void> {
@@ -169,10 +168,6 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
         isNull(tasks.reviewSessionId),
         isNull(tasks.reviewRunId),
         isNotNull(tasks.prNumber),
-        or(
-          isNull(tasks.rebaseStartedAt),
-          lte(tasks.rebaseStartedAt, new Date(now - REBASE_ATTEMPT_STALE_MS)),
-        ),
       ),
     )
     .all();
@@ -185,8 +180,7 @@ async function processHermesDispatch(app: FastifyInstance): Promise<void> {
         if (isParkedWithoutCommit(task)) return;
         if (!task.worktreePath || task.prNumber === null || isAheadHeld(task)) return;
         if (isTaskHostHeld(app, task)) return;
-        // Same rapid-exit rebase backoff hold as processPendingReviewSpawns: a
-        // Hermes run started in that gap would be stopped by the retry.
+        // Same hold as processPendingReviewSpawns.
         if (task.rapidExitRetryAfter !== null && now < task.rapidExitRetryAfter.getTime()) return;
         const reviewer = resolveReviewer(app, {
           taskReviewAgent: task.reviewAgent,

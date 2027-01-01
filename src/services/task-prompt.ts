@@ -68,14 +68,7 @@ import {
   severityPrefix,
   type FindingKind,
 } from "./task-review-kind.js";
-import {
-  REBASE_SIGNING_HINT,
-  fetchBranchHint,
-  rebaseConflictHints,
-  type RebaseConflictInfo,
-} from "./task-prompt-git.js";
-
-export type { RebaseConflictInfo };
+import { fetchBranchHint } from "./task-prompt-git.js";
 
 /**
  * Greedily wraps `text` to `width` columns, breaking on whitespace and
@@ -1622,72 +1615,4 @@ export function buildReviewPrompt(opts: {
         ]),
   ].join("\n");
   return `${preamble}${SECTION_BREAK}Task: ${taskSpec(opts.task)}`;
-}
-
-/**
- * The auto-rebase worker's prompt (`task-reconciler.ts`'s `attemptAutoRebase`,
- * #758) — sent when a `done` task's PR has a real conflict with its base
- * branch. Unlike every other prompt this module builds, this one must
- * countermand THREE lines of `buildTaskMasterPreamble` explicitly rather
- * than just add to it:
- *
- * - "Do not switch, rebase onto, or create another branch" is about branch
- *   IDENTITY (so Mullion can find `branchName` to push it) — replaying
- *   `branchName`'s own commits onto a newer base via `git rebase` keeps the
- *   worker on the same branch the whole time, so it doesn't actually violate
- *   that rule, but it reads like it might, so this spells out why it doesn't.
- * - "Mullion pushes the branch... do not push it yourself" does NOT hold
- *   here: Mullion's only automatic push happens once, at the "-> reviewing"
- *   transition (`task-promote.ts`), and a `done` task never revisits that
- *   transition (`done` has no outgoing edges — see `task-state.ts`). The
- *   merge sweep only re-reads GitHub's own `mergeableState` on its next tick;
- *   a resolved conflict that stays unpushed is invisible to it forever. So
- *   the worker asks Mullion to push, in its own turn (`mullion task push`,
- *   #2102): the push goes through the workflow-change approval gate with the
- *   bot's identity, and a failure comes back to the agent that can fix it. It
- *   is never a plain `git push` with the operator's credentials.
- * - "Ending your turn... moves this task to review" is simply false here —
- *   this task already left "reviewing" once, back when it was first
- *   approved. Ending the turn only signals THIS rebase attempt is over, not
- *   a lifecycle transition.
- */
-export function buildRebasePrompt(
-  opts: WorkerPreambleOptions & { baseRef: string; conflicts?: RebaseConflictInfo },
-): string {
-  const preamble = buildTaskMasterPreamble(opts);
-  const instructions =
-    `Your pull request for ${opts.branchName} has a merge conflict with ${opts.baseRef} that is ` +
-    "blocking it from being merged.\n\n" +
-    `${fetchBranchHint(opts.branchName)}, then rebase onto the latest ` +
-    `\`origin/${opts.baseRef}\` and resolve every conflict. ${REBASE_SIGNING_HINT}\n\n` +
-    "Generated files are not merged by hand. If a conflicted file is generated (a lockfile, a " +
-    "secrets or import-boundary baseline, a snapshot, a timing table such as a shard-durations " +
-    `file), take ${opts.baseRef}'s copy (during a rebase, \`git checkout --ours <file>\` is the ` +
-    "base branch's side) and then regenerate it with the command the repo's AGENTS.md, " +
-    "CONTRIBUTING.md or the file's own header names, instead of editing conflict markers by " +
-    "hand. If no regeneration command is documented, say so in your final message and end your " +
-    "turn without hand-merging the generated output. Before finishing, confirm no conflict markers remain: " +
-    "`git grep -nE '^(<<<<<<<|>>>>>>>)'`.\n\n" +
-    `${rebaseConflictHints(opts.baseRef, opts.conflicts)}\n\n` +
-    "Then, after any regeneration, re-run the repo's own " +
-    "verification gate (the same one the instructions above point at) — a conflict resolution " +
-    "that isn't re-verified can silently break something the original change got right.\n\n" +
-    `You are staying ON ${opts.branchName} the whole time — a rebase replays this branch's own ` +
-    "commits onto a newer base, it does not switch to or create another branch, so this does not " +
-    'conflict with the "do not switch, rebase onto, or create another branch" rule above (that ' +
-    "rule is about branch identity, not this operation).\n\n" +
-    'This turn is the one exception to "do not push it yourself" — but not with `git push`: ' +
-    "once the rebase is clean, the gate passes and everything is committed, run `mullion task " +
-    "push` (or the `push_task_branch` tool). Mullion pushes the rebased branch with its own " +
-    "identity, as a force-with-lease because the branch already has commits on the remote, and " +
-    "tells you the outcome. If it reports that the remote moved (a stale lease), fetch, rebase " +
-    "again, re-run the gate and call it again. If it reports that the branch changes " +
-    ".github/workflows/ and needs the operator's approval, or that its credentials were " +
-    "refused, only the operator can resolve that: end your turn and say so, do not try another " +
-    "way to push. A plain `git push` from this session is refused. Do not open or comment on " +
-    "any pull request yourself.\n\n" +
-    "One more correction to the instructions above: ending your turn here does NOT move this " +
-    "task to review — that already happened earlier in its lifecycle. It only signals that this " +
-    "rebase attempt is finished; Mullion notices the pushed result (or the lack of one) on its own.";
-  return `${preamble}${SECTION_BREAK}${instructions}${SECTION_BREAK}${taskSpec(opts.task)}`;
 }

@@ -126,7 +126,6 @@ async function unreviewed(app: TestApp, taskId: number) {
     reviewFindingsIngestedSessionId: null,
     lastReviewVerdict: null,
     reviewAgent: "codex",
-    rebaseAttempts: 99,
   });
 }
 

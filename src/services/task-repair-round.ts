@@ -22,12 +22,11 @@ import { postReviewFindingsComment } from "./task-github-sync.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { recordMergeError } from "./task-merge-human.js";
 import type { NextStepDecision } from "./task-next-step.js";
-import { isConflictSpent } from "./task-next-step-facts.js";
+import { isConflictSpent, rebaseConflictOn } from "./task-next-step-facts.js";
 import type { PrCommentRead } from "./task-pr-comments.js";
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { taskCiUnfixablePath, taskCommitTitlePath } from "./task-prompt.js";
 import { autoReturnTask } from "./task-reconciler-auto-return.js";
-import { baseOutranMessage } from "./task-auto-rebase.js";
 import { buildRepairPrompt, type RepairPoints } from "./task-repair-prompt.js";
 import type { fetchCurrentCiStatus } from "./task-review-gate.js";
 import { hasCurrentApproval } from "./task-review-signals.js";
@@ -130,7 +129,7 @@ async function resolveCiPoint(
 export function parkConflict(app: FastifyInstance, task: TaskRow, baseRef: string): void {
   const why =
     task.rebaseOutrunCount >= MAX_REBASE_OUTRUNS
-      ? baseOutranMessage(task.rebaseOutrunCount)
+      ? `the base branch kept moving ahead of the rebases (${task.rebaseOutrunCount} times), needs manual resolution`
       : "the worker was already sent back once to resolve it and the PR still conflicts, needs manual resolution";
   recordMergeError(app, task.id, `Conflicts with ${baseRef} — ${why}`, "rebase-exhausted");
   // #4488 — drop another trigger's waiting record, or the board would go on
@@ -151,7 +150,11 @@ async function collectPoints(
   const open = new Set(decision.sources.map((s) => s.source));
   const points: RepairPoints = {};
   if (open.has("conflict") && current) {
-    points.conflict = { baseRef: current.baseRef, featureMode: task.featureMode };
+    points.conflict = {
+      baseRef: current.baseRef,
+      featureMode: task.featureMode,
+      conflicts: rebaseConflictOn(task.id, current.headSha)?.conflicts,
+    };
   }
   if (open.has("review")) {
     // A row from before the findings were stored on their own has the history.

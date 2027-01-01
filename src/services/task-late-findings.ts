@@ -15,7 +15,7 @@ import { resolveTaskMasterConfig } from "./task-config.js";
 import type { SessionInfo } from "./pty-manager.js";
 import type { SessionBackend } from "./session-backend.js";
 import { defaultDeriveStatusInfo, deriveSessionStatus } from "./session-status.js";
-import { CLOCK_SKEW_TOLERANCE_MS } from "./task-auto-rebase.js";
+import { CLOCK_SKEW_TOLERANCE_MS } from "./worker-rapid-exit.js";
 import {
   LATE_INGEST_RETRY_BASE_MS,
   LATE_INGEST_RETRY_MAX_MS,

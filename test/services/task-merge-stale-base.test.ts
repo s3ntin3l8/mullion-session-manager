@@ -266,7 +266,7 @@ describe("merge sweep: the base changed the PR's files after its checks ran", ()
     expect(merges()).toBe(1);
   });
 
-  it("hands a refresh that conflicts to the auto-rebase", async () => {
+  it("leaves a refresh that conflicts to a human without auto-approve", async () => {
     reconcilerMocks.mockRebaseRemoteHostBranch.mockResolvedValue({
       ok: true,
       value: { ok: false, reason: "conflicts" },
@@ -275,7 +275,6 @@ describe("merge sweep: the base changed the PR's files after its checks ran", ()
 
     const row = await tick(app, taskId);
 
-    // Auto-approve is off here, so the auto-rebase path leaves it to a human.
     expect(row.mergeError).toBe("Conflicts with main — needs manual resolution");
     expect(merges()).toBe(0);
 
@@ -286,16 +285,6 @@ describe("merge sweep: the base changed the PR's files after its checks ran", ()
     expect(merges()).toBe(0);
     expect(later.mergeError).toBe("Conflicts with main — needs manual resolution");
     expect(later.staleBaseRefreshes).toBe(0);
-  });
-
-  it("does not merge past the cap while a rebase worker is still running", async () => {
-    const { app, taskId } = await pending();
-    await setTask(app, taskId, { staleBaseRefreshes: 2, rebaseStartedAt: new Date() });
-
-    await tick(app, taskId);
-
-    expect(merges()).toBe(0);
-    expect(rebases()).toBe(0);
   });
 
   it("skips the check for a human's Merge anyway on this head", async () => {

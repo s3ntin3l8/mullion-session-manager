@@ -46,11 +46,9 @@ import { retryPendingReviewPosts } from "./task-review-post.js";
 import { processPendingReviewReturns } from "./task-review-return.js";
 import { reannounceInconclusiveReviewsAfterGrace } from "./task-late-findings.js";
 export { resetMergeBackoff } from "./task-merge-backoff.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { resolveHostGitStatus } from "./host-git.js";
 import { repollUnmergedDoneTasks } from "./task-merge-repoll.js";
 import { isTaskInRateLimitGrace } from "./task-rate-limit-grace.js";
-export { REBASE_ATTEMPT_STALE_MS };
 import {
   notifyApprovalsAwaitingHuman,
   processAutoApprovals,
@@ -237,8 +235,8 @@ async function reconcileTasksSweep(app: FastifyInstance): Promise<void> {
   await sweep(app, "featureSlots", settleFeatureSlots);
   // #4408 — a stranded dispatch whose left-over worker was not yet stopped.
   await sweep(app, "strandedDispatches", retryStrandedDispatches);
-  // #4353 — before every sweep that could rebase, park or return a task whose
-  // conflict round just ended: it decides whether the budget is given back.
+  // #4353 — before every sweep that could park or return a task whose conflict
+  // round just ended: it decides whether a later conflict counts as a new one.
   await sweep(app, "conflictReturns", processConflictReturns);
   await sweep(app, "reviewingTasks", processReviewingTasks);
   // #4327 — after ingest (a return that just failed is not due yet), before the

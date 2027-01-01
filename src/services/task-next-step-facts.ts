@@ -14,6 +14,7 @@ import {
   type NextStepSource,
 } from "./task-next-step.js";
 import { isApprovingVerdict } from "./task-prompt.js";
+import type { RebaseConflictInfo } from "./task-prompt-git.js";
 import { alertCheckNote, isCodeScanningCheck } from "./task-ci-return-hold.js";
 import type { fetchCurrentCiStatus } from "./task-review-gate.js";
 import { hasIngestedCurrentReview, hasReviewHandle } from "./task-review-handle.js";
@@ -53,6 +54,25 @@ export const CI_PARKS: ReadonlySet<NeedsHumanReason> = new Set<NeedsHumanReason>
  * head is null while GitHub has not been read. */
 const firstBlocking = new Map<number, { headSha: string | null; at: number }>();
 
+/** Per task: the head Mullion's own rebase met a conflict on. GitHub can call
+ * such a pull request mergeable, and the task would then be approved again with
+ * no round. In memory: after a restart the merge sweep's rebase finds it again. */
+const rebaseConflicts = new Map<number, { headSha: string; conflicts?: RebaseConflictInfo }>();
+
+export function noteRebaseConflict(
+  taskId: number,
+  headSha: string,
+  conflicts?: RebaseConflictInfo,
+): void {
+  rebaseConflicts.set(taskId, { headSha, conflicts });
+}
+
+/** The conflict noted for this head, if any. */
+export function rebaseConflictOn(taskId: number, headSha: string) {
+  const noted = rebaseConflicts.get(taskId);
+  return noted?.headSha === headSha ? noted : undefined;
+}
+
 /** What the last `decision` line of a task said, to log a change only. */
 const lastLogged = new Map<number, string>();
 
@@ -60,10 +80,15 @@ const lastLogged = new Map<number, string>();
  * kept: its visit is still running. */
 export function pruneNextSteps(reviewingTaskIds: readonly number[]): void {
   const reviewing = new Set(reviewingTaskIds);
-  for (const taskId of new Set([...firstBlocking.keys(), ...lastLogged.keys()])) {
+  for (const taskId of new Set([
+    ...firstBlocking.keys(),
+    ...lastLogged.keys(),
+    ...rebaseConflicts.keys(),
+  ])) {
     if (reviewing.has(taskId) || isTaskBusy(taskId)) continue;
     firstBlocking.delete(taskId);
     lastLogged.delete(taskId);
+    rebaseConflicts.delete(taskId);
   }
 }
 
@@ -218,7 +243,10 @@ function prFacts(
 ): Pick<NextStepFacts, "conflict" | "ci" | "ciRunning"> {
   if (task.prNumber === null) return { conflict: false, ci: "passed", ciRunning: false };
   if (!current) return { conflict: null, ci: "pending", ciRunning: true };
-  const dirty = current.mergeable === false || current.mergeableState === "dirty";
+  const dirty =
+    current.mergeable === false ||
+    current.mergeableState === "dirty" ||
+    rebaseConflictOn(task.id, current.headSha) !== undefined;
   return {
     conflict: dirty ? true : current.mergeable === null ? null : false,
     ci: classifyCi(current),

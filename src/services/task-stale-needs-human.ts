@@ -140,7 +140,7 @@ export async function clearStaleNeedsHumanReasons(app: FastifyInstance): Promise
     .from(tasks)
     .where(
       and(
-        // A refused retry parks a `failed` task, a refused auto-rebase a `done`
+        // A refused retry parks a `failed` task, a refused reopen a `done`
         // one, and an issue closed or unlabeled meanwhile keeps the hold.
         inArray(tasks.status, ["reviewing", "done", "failed", "cancelled"]),
         isNull(tasks.archivedAt),

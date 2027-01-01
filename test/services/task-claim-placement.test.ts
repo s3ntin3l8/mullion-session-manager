@@ -259,7 +259,7 @@ describe("claimTask", () => {
       // The requirement is in the recorded reason, so a past placement can be explained.
       expect(session?.placementReason).toContain("platform darwin");
       expect(session?.placementReason).toContain("the task's requirement");
-      // The reviewer and the rebase worker follow the worker's host (#1724).
+      // The reviewer follows the worker's host (#1724).
       const { resolveTaskWorkerHost } = await import("../../src/services/session-live-info.js");
       expect(resolveTaskWorkerHost(app, row)).toBe(mac);
 

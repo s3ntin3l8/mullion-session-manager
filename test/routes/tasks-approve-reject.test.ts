@@ -763,20 +763,17 @@ describe("POST /api/tasks/:id/give-up (#483)", () => {
   });
 });
 
-// #2750 — a human Reject resets the auto-rebase budget, so a worker that
-// failed to rebase can be followed by a fresh auto-rebase.
-describe("POST /api/tasks/:id/reject — rebase budget", () => {
+describe("POST /api/tasks/:id/reject — merge state", () => {
   setupTasksRouteTestLifecycle("tasks-reject-rebase-reset-route-test");
 
-  it("resets rebaseAttempts and clears a merge-tied needs-a-human reason", async () => {
+  it("drops a kept merge request and a merge-tied needs-a-human reason", async () => {
     const app = await buildTestApp();
     const row = await insertTaskRow(app, {
       projectId: await createTaskProject(app, "/tmp", "reject-rebase-p"),
       title: "rebase budget spent",
       status: "reviewing",
-      rebaseAttempts: 2,
-      rebasePushContainedBaseTip: true,
-      mergeError: "Conflicts with main — auto-rebase gave up after 2 attempt(s)",
+      mergeRequestedAt: new Date(),
+      mergeError: "Conflicts with main — already sent back once",
       needsHumanReason: "rebase-exhausted",
     });
 
@@ -785,10 +782,9 @@ describe("POST /api/tasks/:id/reject — rebase budget", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       status: "in_progress",
-      rebaseAttempts: 0,
+      mergeRequestedAt: null,
       needsHumanReason: null,
     });
-    expect((await readTaskRow(app, row.id)).rebasePushContainedBaseTip).toBeNull();
   });
 
   it("leaves a failed review-post marker for the sweep, which drops it once the task is in_progress", async () => {

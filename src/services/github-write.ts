@@ -674,7 +674,7 @@ export async function createPullRequestReview(
  * approval apart from one blocked on a red required status check — both
  * otherwise collapse into the same `mergeable_state: "blocked"` — and, from
  * the same call site, to decide whether the reviewer identity needs to
- * re-assert an approval a later push (an auto-rebase, a "branch is behind"
+ * re-assert an approval a later push (a repair round, a "branch is behind"
  * update) may have dismissed. `null` covers a repo with no review
  * requirement configured at all, where GitHub reports no decision rather
  * than `"REVIEW_REQUIRED"`.

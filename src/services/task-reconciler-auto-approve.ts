@@ -21,7 +21,6 @@ import { hasIngestedCurrentReview, hasReviewHandle } from "./task-review-handle.
 import { notifyTaskNeedsAttention } from "./push-delivery.js";
 import { resolveReviewer } from "./task-agent-resolve.js";
 import { holdsForReviewPost } from "./task-review-post.js";
-import { endIfRebaseEmptied } from "./task-review-end.js";
 import { isApprovingVerdict } from "./task-prompt.js";
 import {
   holdCiForHuman,
@@ -34,8 +33,6 @@ import { readNewPrComments, type PrCommentRead } from "./task-pr-comments.js";
 import { shouldReadCheckRuns } from "./task-ci-failures.js";
 import { approveTask } from "./task-approve.js";
 import { CLEARED_NEEDS_HUMAN } from "./task-merge-human.js";
-import { mergeRetryBackoff } from "./task-merge-backoff.js";
-import { REBASE_ATTEMPT_STALE_MS } from "./task-auto-rebase.js";
 import { hasUnpushedLateCommits } from "./task-late-commits.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
@@ -226,13 +223,6 @@ async function attemptAutoApprove(
     // #2140 — a PR closed without merging that is still inside its grace window
     // is left alone: it ends, or resumes once reopened, on a later tick.
     if (current.prState === "closed" && !current.merged) return held("pr-closed");
-    // The branch a rebase emptied (the change landed on the base another way)
-    // keeps an OPEN PR with nothing in it.
-    if (await endIfRebaseEmptied(app, task, project, Date.now(), REBASE_ATTEMPT_STALE_MS)) {
-      autoApproveRetryBackoff.clear(task.id);
-      mergeRetryBackoff.clear(task.id);
-      return;
-    }
     await readCheckRuns(app, task, current);
   }
 
@@ -258,15 +248,6 @@ async function attemptAutoApprove(
     if (current && note) holdForCodeScanning(app, task, current.headSha, note);
   } else if (decision.reason !== "operator" && isCiParkOver(task, current, facts.alerts)) {
     liftCiPark(app, task);
-  }
-
-  // A rebase worker started while the task was `done` is still in the worktree.
-  if (
-    task.rebaseStartedAt !== null &&
-    Date.now() - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-  ) {
-    await held("merge-conflict");
-    return "pure-wait";
   }
 
   if (decision.sources.length > 0) {
@@ -431,9 +412,8 @@ async function attemptAutoApprove(
       );
       return held("workflow-approval-required");
     case "rebase-needed":
-      // Waiting on a rebase (a human's, or the auto-rebase worker the push
-      // already handed off to), not failing: nothing was pushed. The
-      // ordinary backoff retry picks the push up once the branch is rebased.
+      // Waiting on a rebase, not failing: nothing was pushed. The ordinary
+      // backoff retry picks the push up once the branch is rebased.
       app.log.info(
         { taskId: task.id, detail: outcome.detail },
         "task reconcile: auto-approve held — the branch needs a rebase onto the default branch's workflow changes",
@@ -597,25 +577,6 @@ async function processAutoApprovals(app: FastifyInstance): Promise<void> {
         return;
       }
       if (isTaskHostHeld(app, task)) return;
-
-      // While a rebase is in flight (rebaseStartedAt !== null), the backoff
-      // accumulated during the dirty period would otherwise block
-      // attemptAutoApprove — preventing it from ever seeing the resolved
-      // mergeable:true state and clearing rebaseStartedAt. Reset before the gate
-      // on every tick so attemptAutoApprove remains reachable throughout the
-      // rebase window. The blast radius of the extra getPullRequestByNumber
-      // polls is bounded by the pause check below. The single
-      // reset inside attemptAutoApprove's clearing block (mergeable===true path)
-      // handles the post-conflict immediate-attempt case.
-      // #2103 — only while the attempt is inside its window. A stale
-      // `rebaseStartedAt` (its worker is long gone) used to keep resetting the
-      // backoff here, so the task was re-polled on every tick forever.
-      if (
-        task.rebaseStartedAt !== null &&
-        now - task.rebaseStartedAt.getTime() < REBASE_ATTEMPT_STALE_MS
-      ) {
-        resetAutoApproveBackoff(task.id);
-      }
 
       // #759 — see the draft-PR sweep's own comment. Ahead of the backoff, so a
       // task still waiting out a retry delay says it is the limit holding it.

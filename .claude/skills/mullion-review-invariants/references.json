@@ -39,7 +39,7 @@
   {
     "ref": ".claude/skills/mullion-review-invariants/references/task-rebase-and-worktrees.md",
     "paths": [
-      "src/services/task-auto-rebase.ts",
+      "src/services/task-reopen-done.ts",
       "src/services/task-reconciler.ts",
       "src/services/task-reconciler-*.ts",
       "src/services/task-reseed.ts",
@@ -47,12 +47,12 @@
       "src/services/git-worktree.ts",
       "src/services/merge-readiness.ts"
     ],
-    "summary": "auto-rebase and the review-spawn pass, never two agents in one worktree, mergeable is tri-state, worktree reclaim"
+    "summary": "the reopen of a conflicting done task and the review-spawn pass, never two agents in one worktree, mergeable is tri-state, worktree reclaim"
   },
   {
     "ref": ".claude/skills/mullion-review-invariants/references/task-merge-and-cleanup.md",
     "paths": [
-      "src/services/task-auto-rebase.ts",
+      "src/services/task-reopen-done.ts",
       "src/services/task-reconciler.ts",
       "src/services/task-reconciler-*.ts",
       "src/services/task-retry-backoff.ts",

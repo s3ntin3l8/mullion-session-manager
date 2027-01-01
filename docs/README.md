@@ -72,7 +72,7 @@ when you'd reach for it.
   into a session at `SessionStart`; read this if you're an agent CLI
   running inside a Mullion-managed session.
 - [`tasks-internals.md`](tasks-internals.md) — Task Master's reconciler
-  mechanics: the gates, auto-return, auto-approve, auto-rebase, rate-limit
+  mechanics: the gates, auto-return, auto-approve, rate-limit
   grace, GitHub sync, and review-agent internals behind [`tasks.md`](tasks.md)'s
   operator-facing model.
 

@@ -56,8 +56,8 @@ export function offBranchNote(refusal: Refusal, branch: string): string {
 /**
  * Puts the task's worktree back on its branch. Returns the note for a human
  * when that is refused, or null to carry on: on the branch, reattached, or
- * unanswerable (logged). A rebase or conflict round that is still under way
- * keeps its own handling.
+ * unanswerable (logged). A conflict round that is still under way keeps its own
+ * handling.
  */
 export async function reattachBeforeRound(
   app: FastifyInstance,
@@ -81,10 +81,7 @@ export async function reattachBeforeRound(
     );
     return { note: null, reattached: true };
   }
-  const rebasing =
-    opts.conflictRound === true ||
-    task.lastAutoReturnReason === "conflict" ||
-    task.rebaseStartedAt !== null;
+  const rebasing = opts.conflictRound === true || task.lastAutoReturnReason === "conflict";
   if (result.reason === "operation-in-progress" && rebasing) return carryOn;
   app.log.warn(
     { taskId: task.id, reason: result.reason, head: result.head, on: result.on },

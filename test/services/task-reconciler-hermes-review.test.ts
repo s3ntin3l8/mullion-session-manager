@@ -743,7 +743,10 @@ describe("reconcileTasks — Hermes review agent (#2369)", () => {
           },
         ],
         ["leaves a task with no pull request alone", () => ({ prNumber: null })],
-        ["holds back while an auto-rebase is in flight", () => ({ rebaseStartedAt: new Date() })],
+        [
+          "holds back while the worker's backoff lasts",
+          () => ({ rapidExitRetryAfter: new Date(Date.now() + 60_000) }),
+        ],
       ] as const)("%s", async (_title, arrange) => {
         const { app, taskId } = await hermesTask(arrange());
 

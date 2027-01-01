@@ -273,8 +273,8 @@ export function taskWorkerSessionName(taskId: number): string {
  * The host a task's WORKER session runs on — and therefore the host its
  * worktree is on.
  *
- * Issue #1724 / roadmap 8.10: the reviewer and the rebase worker READ the
- * task's worktree, so they must run where that worktree is. Resolution order:
+ * Issue #1724 / roadmap 8.10: the reviewer READS the task's
+ * worktree, so it must run where that worktree is. Resolution order:
  * 1. `task.sessionId` when non-null and the session row exists (`resolveSessionHostId`).
  * 2. When `task.sessionId` is null (e.g. cleared by `enqueueRetry` before
  *    `dispatchQueuedRetry` runs) and `task.id` is provided, the newest session

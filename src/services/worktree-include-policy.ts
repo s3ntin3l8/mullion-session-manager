@@ -6,12 +6,11 @@ import { sessions } from "../db/schema.js";
 // (worktree-include.ts). A project lists its dev secrets there (a `.env`), so
 // the answer is "a human's": a launcher or promote worktree, an `isolate`
 // child of one, a Dock branch preview. Never a Task Master session's — the
-// worker, its reviewer, a rebase worker — nor a child one of those spawned:
+// worker, its reviewer — nor a child one of those spawned:
 // an unattended agent must not be handed the dev secrets.
 
 export interface WorktreeIncludeSubject {
-  /** Set by every Task Master spawn site (task-claim.ts, task-reconciler.ts,
-   * task-auto-rebase.ts, ...). */
+  /** Set by every Task Master spawn site (task-claim.ts, task-reconciler.ts, ...). */
   taskId?: number | null;
   /** Task Master's "nobody is watching" marker. */
   unattended?: boolean;

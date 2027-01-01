@@ -757,9 +757,8 @@ const TASK_WORKTREE_PREFIX = "mullion-task-";
 // (`mullion/task-<id>`) that rows created before this PR's deploy carry on
 // disk. Both shapes are still within the closed task-claim namespace
 // (neither is user-chosen), so the defense-in-depth argument holds for
-// both — and accepting the legacy form is what lets `dispatchQueuedRetry` and
-// `attemptAutoRebase` resume in-flight failed tasks stranded at deploy
-// time (the stored `branchName` is whatever was written at its start, no DB
+// both — and accepting the legacy form is what lets `dispatchQueuedRetry`
+// resume in-flight failed tasks stranded at deploy time (the stored `branchName` is whatever was written at its start, no DB
 // migration rewrites it).
 export const TASK_BRANCH_NAME_RE = /^mullion\/task-\d+(-.+)?$/;
 

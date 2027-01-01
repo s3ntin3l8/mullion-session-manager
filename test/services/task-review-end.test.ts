@@ -12,7 +12,6 @@ const { closeDb } = await import("../../src/db/client.js");
 const { tasks, projects } = await import("../../src/db/schema.js");
 const {
   branchHasNothingToMerge,
-  endIfRebaseEmptied,
   endReviewingTask,
   endReviewingOnPrState,
   CLOSED_PR_GRACE_MS,
@@ -43,8 +42,7 @@ describe("task-review-end (#2103)", () => {
         prNumber: 5,
         worktreePath: worktree,
         branchName: "mullion/task-1-x",
-        rebaseStartedAt: new Date(),
-        mergeError: "Conflicts with main — an auto-rebase attempt is in progress",
+        mergeError: "Conflicts with main — needs manual resolution",
         ...over,
       })
       .returning()
@@ -113,39 +111,6 @@ describe("task-review-end (#2103)", () => {
     });
   });
 
-  describe("endIfRebaseEmptied", () => {
-    const STALE = 30 * 60_000;
-
-    it("does nothing while the rebase attempt is still inside its window", async () => {
-      const task = insertTask({ rebaseStartedAt: new Date() });
-      expect(await endIfRebaseEmptied(app, task, project, Date.now(), STALE)).toBe(false);
-      expect(reload(task.id).status).toBe("reviewing");
-    });
-
-    it("does nothing for a task with no rebase attempt", async () => {
-      const task = insertTask({ rebaseStartedAt: null });
-      expect(await endIfRebaseEmptied(app, task, project, Date.now(), STALE)).toBe(false);
-    });
-
-    it("ends done (superseded) once the window ended and the branch holds nothing", async () => {
-      const task = insertTask({ rebaseStartedAt: new Date(Date.now() - 2 * STALE) });
-      expect(await endIfRebaseEmptied(app, task, project, Date.now(), STALE)).toBe(true);
-      const row = reload(task.id);
-      expect(row.status).toBe("done");
-      expect(row.rebaseStartedAt).toBeNull();
-    });
-
-    it("leaves a stale attempt alone while the branch still has changes", async () => {
-      fs.writeFileSync(path.join(worktree, "b.txt"), "b\n");
-      git(worktree, ["add", "-A"]);
-      git(worktree, ["commit", "-m", "more", "--no-verify"]);
-      clearGitDiffStatsCacheForTests();
-      const task = insertTask({ rebaseStartedAt: new Date(Date.now() - 2 * STALE) });
-      expect(await endIfRebaseEmptied(app, task, project, Date.now(), STALE)).toBe(false);
-      expect(reload(task.id).status).toBe("reviewing");
-    });
-  });
-
   describe("endReviewingTask", () => {
     it("merged: done, merged and archived, bookkeeping cleared", async () => {
       const task = insertTask();
@@ -155,7 +120,6 @@ describe("task-review-end (#2103)", () => {
       expect(row.mergedAt).not.toBeNull();
       expect(row.archivedAt).not.toBeNull();
       expect(row.endedSupersededAt).toBeNull();
-      expect(row.rebaseStartedAt).toBeNull();
       expect(row.mergeError).toBeNull();
     });
 

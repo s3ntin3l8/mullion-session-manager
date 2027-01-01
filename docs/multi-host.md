@@ -966,8 +966,8 @@ any output. An agent too old to know the header ignores it and does a plain
 fetch. The agent's clone-busy guard applies, as for every other git route.
 
 A task's sessions share one host. The worker decides it (the placement
-decides), and the reviewer and the rebase worker join it, because they read
-the worker's worktree.
+decides), and the reviewer joins it, because it reads the worker's
+worktree.
 
 **Promoting a session to a worktree** (`promote_to_worktree`) is not re-placed.
 The worktree is cut on the host the source session runs on, from the
@@ -2691,12 +2691,11 @@ usual re-attach scrollback replay / events replay snapshot resynchronizes it.
   worktree or branch under a live agent.
   Every other caller of the spawn adopts the kept row the same way: a Task Master
   re-seed (reject / review-feedback) binds the task to it and does not re-seed while
-  it is alive; the auto-rebase worker records its rebase CAS and attempt count; a branch
+  it is alive; a branch
   preview binds it; a Docker stack action returns it as `reused: true`.
   A Task Master re-seed adopted this way is not re-checked: a worker that
   started without its prompt is flagged `worker-not-started` and fails at the
-  budget. An auto-rebase worker whose rebase CAS is lost is killed, whether its
-  spawn was clean or adopted after an unknown outcome.
+  budget.
   A **prompt** (`sessions.prompt`, and message delivery) lost mid-request replies
   with an explicit "may have been delivered (outcome unknown)" error, never "the
   host is unreachable", and is not retried: the calling agent should read the
@@ -2755,9 +2754,9 @@ is down still fails at once.
 The Task Master sweeps visit tasks one after another, so a terminate still
 unanswered after 1 s lets the sweep move on. The task is then marked busy, and
 every sweep and dispatch skips it until the work that asked for the kill
-finishes. That work still awaits the terminate under its own limit: an
-auto-rebase leaves the worktree alone until the kill is confirmed, then carries
-on in the same step.
+finishes. That work still awaits the terminate under its own limit: the
+worktree is left alone until the kill is confirmed, then the work carries on in
+the same step.
 
 The primary logs one line, `slow host channel request`, for each channel request
 that takes longer than 3 s: `hostId`, `method`, `path` (without its query

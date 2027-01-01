@@ -1365,7 +1365,7 @@ export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
   // #744 — merges the open release-please PR (the "Merge" button). The
   // decision logic (gated hard on GitHub's own mergeability verdict, never a
   // force/override path; why "behind"/"dirty" refuse rather than
-  // update-branch/auto-rebase like the task-PR merge-on-approve sweep does)
+  // update-branch/send it back like the task-PR merge-on-approve sweep does)
   // lives in resolveReleaseMerge (services/release-merge.ts) — see that
   // file's own doc comment. This route is a thin HTTP wrapper around it.
   app.post<{ Params: { id: string } }>(

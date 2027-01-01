@@ -92,8 +92,6 @@ describe("a feature build's conflict with the default branch (#4621)", () => {
     expect(row).toMatchObject({
       status: "in_progress",
       lastAutoReturnReason: "conflict",
-      rebaseStartedAt: null,
-      rebaseAttempts: 0,
       mergeRequestedAt: null,
       approvalCarriedAt: null,
     });

@@ -76,9 +76,8 @@ export interface ReviewPhaseRow {
   /** An external reviewer's run (#2369); optional so a row that omits it reads as none. */
   reviewRunId?: string | null;
   needsHumanReason?: string | null;
-  rebaseStartedAt: Date | null;
   worktreePath: string | null;
-  /** The rebase retry's hold (holdRateLimitedRebase); optional so a row that omits it reads as none. */
+  /** No reviewer starts before this; optional so a row that omits it reads as none. */
   rapidExitRetryAfter?: Date | null;
   /** The provider's rate-limit text the hold was stamped with. */
   rateLimitMessage?: string | null;
@@ -102,8 +101,8 @@ export interface ReviewPhaseContext {
  * `processPendingReviewSpawns` (task-reconciler-review-spawn.ts) asks it
  * before starting a reviewer, and `deriveReviewPhase` asks it before
  * announcing one is coming, so the two cannot drift. Task Master on, a worktree to review in, and a review
- * agent that resolves. (The rebase hold-back and the CI wait are timing, not
- * eligibility, and stay with their own callers.)
+ * agent that resolves. (The CI wait is timing, not eligibility, and stays with
+ * its own callers.)
  */
 export function canSpawnReviewer(
   row: { worktreePath: string | null },
@@ -114,22 +113,14 @@ export function canSpawnReviewer(
 
 export interface ReviewPhaseResult {
   reviewPhase: ReviewPhase | null;
-  /** Epoch ms when the held-back reviewer becomes eligible to spawn (`rebasing`), or when the
-   * rate-limited rebase is retried (`rebase-rate-limited`); null otherwise. */
+  /** Epoch ms when a rate-limit hold (`rebase-rate-limited`) ends; null otherwise. */
   reReviewAt: number | null;
 }
 
 // A `reviewing` task with no live review session is waiting, not stuck, but
-// nothing in the payload said so. After an auto-rebase (attemptAutoRebase
-// clears reviewSessionId) the fresh reviewer is held back until
-// `rebaseStartedAt` is older than the stale window — the same gate
-// processPendingReviewSpawns applies, so `staleMs` is passed in rather than
-// duplicated (task-reconciler.ts imports this module, so it can't import the
-// constant back). `rebasing` = inside that window; `awaiting-review` = no
-// reviewer yet and no rebase holding it (CI wait / pending spawn).
-// `rebase-rate-limited` = the rebase worker's provider rate-limited it, so the
-// retry (and the review behind it) waits for the quota's reset
-// (`rapidExitRetryAfter`, which the reviewer passes honour too).
+// nothing in the payload said so. `awaiting-review` = no reviewer yet (CI wait /
+// pending spawn). `rebase-rate-limited` = the review waits for a worker quota's
+// reset (`rapidExitRetryAfter`, which the reviewer passes honour too).
 // `push-failed` = no PR and a `githubSyncError`: GitHub has no PR for the
 // branch (push refused, or PR creation failed), so nothing can review it until
 // a human fixes the recorded error.
@@ -142,7 +133,6 @@ export interface ReviewPhaseResult {
 // start (a human reviews it), instead of going silent.
 export function deriveReviewPhase(
   row: ReviewPhaseRow,
-  staleMs: number,
   ctx: ReviewPhaseContext,
   now: number = Date.now(),
 ): ReviewPhaseResult {
@@ -164,10 +154,6 @@ export function deriveReviewPhase(
   const retryAt = row.rapidExitRetryAfter?.getTime() ?? null;
   if (retryAt !== null && now < retryAt && row.rateLimitMessage) {
     return { reviewPhase: "rebase-rate-limited", reReviewAt: retryAt };
-  }
-  if (row.rebaseStartedAt !== null) {
-    const reReviewAt = row.rebaseStartedAt.getTime() + staleMs;
-    if (now < reReviewAt) return { reviewPhase: "rebasing", reReviewAt };
   }
   if (row.needsHumanReason === "head-diverged") {
     return { reviewPhase: "head-diverged", reReviewAt: null };

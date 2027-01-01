@@ -97,9 +97,8 @@ const TASK_ROW_COLUMNS = {
     string | null
   >`(select command from sessions where sessions.id = ${tasks.reviewProviderLimitedSessionId})`,
   reviewFindings: tasks.reviewFindings,
-  // How many auto-rebases the task has been through (the drawer says so).
-  // `rebaseStartedAt`, which `reviewPhase`/`reReviewAt` are derived from, is
-  // selected further down with the merge-sweep columns.
+  // Left from the former rebase worker, like its start time below: only the
+  // frontend still reads them.
   rebaseAttempts: tasks.rebaseAttempts,
   // #756 — renamed from reviewRounds: this counter is no longer
   // review-verdict-only (a red CI check and an unresolved PR
@@ -243,12 +242,9 @@ const TASK_ROW_COLUMNS = {
   mergeError: tasks.mergeError,
   mergeWaiting: tasks.mergeWaiting,
   mergeBlockedThreads: tasks.mergeBlockedThreads,
-  // Auto-rebase attempt marker (task-reconciler.ts's attemptAutoRebase): the
-  // PR sidebar reads it to say a done task's conflicts are already owned.
   rebaseStartedAt: tasks.rebaseStartedAt,
-  // The rebase retry's hold (a rate-limited or rapidly-exited rebase worker):
-  // read only to derive `reviewPhase`, so the card says the rebase waits for
-  // the quota rather than "waiting for the review to start".
+  // A worker's rate-limit hold: read only to derive `reviewPhase`, so the card
+  // says the review waits for the quota rather than "waiting for the review to start".
   rapidExitRetryAfter: tasks.rapidExitRetryAfter,
   releaseRequestedAt: tasks.releaseRequestedAt,
   releaseError: tasks.releaseError,
