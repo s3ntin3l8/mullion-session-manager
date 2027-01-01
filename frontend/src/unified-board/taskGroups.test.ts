@@ -63,7 +63,6 @@ describe("taskGroup", () => {
 
   it.each([
     ["rebasing", "changes"],
-    ["rebase-rate-limited", "changes"],
     ["awaiting-review", "in-review"],
     ["no-reviewer", "in-review"],
     ["head-diverged", "in-review"],

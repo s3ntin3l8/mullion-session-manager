@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` DROP COLUMN `rapid_exit_retry_after`;

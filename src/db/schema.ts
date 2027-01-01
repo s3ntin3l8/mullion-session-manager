@@ -1855,8 +1855,6 @@ export const tasks = sqliteTable(
     // task-claim-retry.ts), cleared by their final write and `release()`, and
     // read by task-stranded-dispatch.ts after a server stop in between.
     dispatchReservation: text("dispatch_reservation", { enum: ["claim", "retry"] }),
-    // No reviewer starts before this moment: the worker is to start again then.
-    rapidExitRetryAfter: integer("rapid_exit_retry_after", { mode: "timestamp" }),
     // #3809 / #3841 — the prompt of the running auto-return or Reject round:
     // a rate-limit park's resume reads it to replay the interrupted round.
     // Set by `autoReturnTask` (restored on its failed-re-seed rollback) and
@@ -2028,7 +2026,7 @@ export const tasks = sqliteTable(
     // (agy: "... Resets in 102h16m12s."), kept beside lastRateLimitAt because the
     // session's in-memory copy is TTL-cleared. Written by parkRateLimitedTask (the
     // park and the beyond-cap give-up) and shown on the card. Cleared on (re)claim and
-    // wherever `rapidExitRetryAfter` is cleared (an in_progress -> reviewing write).
+    // on the in_progress -> reviewing write.
     rateLimitMessage: text("rate_limit_message"),
     // JSON (shared/provider-switch.ts): why the latest start runs on another
     // provider than its own, and usage limits whose row moved on before the reset.

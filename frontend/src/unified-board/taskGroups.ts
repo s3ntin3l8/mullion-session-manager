@@ -49,7 +49,6 @@ function reviewingGroup(t: Task): TaskGroupId {
     t.pendingReviewReturn ||
     t.lastReviewVerdict === "changes-requested" ||
     t.reviewPhase === "rebasing" ||
-    t.reviewPhase === "rebase-rate-limited" ||
     (t.autoApproveHold && REVIEW_HOLDS_FOR_WORKER.has(t.autoApproveHold))
   )
     return "changes";

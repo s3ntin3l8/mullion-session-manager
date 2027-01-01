@@ -14,8 +14,6 @@ import { isUnsentRunId } from "./hermes-task-review.js";
 // services/task-approval-state.ts so the #2252 push shares it.
 export function withApprovalState<
   T extends ApprovalStateRow & {
-    rapidExitRetryAfter?: Date | null;
-    rateLimitMessage?: string | null;
     worktreePath: string | null;
     autoApproveHold: AutoApproveHoldReason | null;
     reviewAgent: string | null;

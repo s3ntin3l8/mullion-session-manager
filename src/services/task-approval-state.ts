@@ -77,10 +77,6 @@ export interface ReviewPhaseRow {
   reviewRunId?: string | null;
   needsHumanReason?: string | null;
   worktreePath: string | null;
-  /** No reviewer starts before this; optional so a row that omits it reads as none. */
-  rapidExitRetryAfter?: Date | null;
-  /** The provider's rate-limit text the hold was stamped with. */
-  rateLimitMessage?: string | null;
   /** No pull request exists yet; with `githubSyncError` it means the branch has no PR because the push or the PR creation failed. */
   prNumber?: number | null;
   /** The last GitHub sync/push failure; optional so a row that omits it reads as none. */
@@ -113,14 +109,13 @@ export function canSpawnReviewer(
 
 export interface ReviewPhaseResult {
   reviewPhase: ReviewPhase | null;
-  /** Epoch ms when a rate-limit hold (`rebase-rate-limited`) ends; null otherwise. */
+  /** Epoch ms the `rebasing` text counts down to; no phase here sets it. */
   reReviewAt: number | null;
 }
 
 // A `reviewing` task with no live review session is waiting, not stuck, but
 // nothing in the payload said so. `awaiting-review` = no reviewer yet (CI wait /
-// pending spawn). `rebase-rate-limited` = the review waits for a worker quota's
-// reset (`rapidExitRetryAfter`, which the reviewer passes honour too).
+// pending spawn).
 // `push-failed` = no PR and a `githubSyncError`: GitHub has no PR for the
 // branch (push refused, or PR creation failed), so nothing can review it until
 // a human fixes the recorded error.
@@ -131,11 +126,7 @@ export interface ReviewPhaseResult {
 // says nothing. A task with Task Master on and a worktree but NO review agent
 // is `no-reviewer`: the one state where the drawer should say why nothing will
 // start (a human reviews it), instead of going silent.
-export function deriveReviewPhase(
-  row: ReviewPhaseRow,
-  ctx: ReviewPhaseContext,
-  now: number = Date.now(),
-): ReviewPhaseResult {
+export function deriveReviewPhase(row: ReviewPhaseRow, ctx: ReviewPhaseContext): ReviewPhaseResult {
   const none = { reviewPhase: null, reReviewAt: null };
   if (row.status !== "reviewing" || row.reviewSessionId !== null) return none;
   // #4610 — waiting on the reviewer's usage limit, which the card says itself.
@@ -150,10 +141,6 @@ export function deriveReviewPhase(
     return ctx.taskMasterEnabled && row.worktreePath !== null
       ? { reviewPhase: "no-reviewer", reReviewAt: null }
       : none;
-  }
-  const retryAt = row.rapidExitRetryAfter?.getTime() ?? null;
-  if (retryAt !== null && now < retryAt && row.rateLimitMessage) {
-    return { reviewPhase: "rebase-rate-limited", reReviewAt: retryAt };
   }
   if (row.needsHumanReason === "head-diverged") {
     return { reviewPhase: "head-diverged", reReviewAt: null };
