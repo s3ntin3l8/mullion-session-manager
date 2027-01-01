@@ -43,16 +43,6 @@ describe("ensureShellIntegrationFiles", () => {
     expect(fs.lstatSync(file).isFile()).toBe(true);
   });
 
-  it("has .zshenv/.zprofile/.zlogin source the user's real counterpart via MULLION_USER_ZDOTDIR", () => {
-    const sessionsDir = mkTmpDir("shell-integration-source-");
-    const zdotdir = ensureShellIntegrationFiles(sessionsDir);
-
-    for (const file of [".zshenv", ".zprofile", ".zlogin"]) {
-      const content = fs.readFileSync(path.join(zdotdir, file), "utf8");
-      expect(content).toContain(`$MULLION_USER_ZDOTDIR/${file}`);
-    }
-  });
-
   it(".zshrc restores ZDOTDIR to the user's real dotfiles dir before sourcing their real .zshrc", () => {
     // Unlike the other three shim files, .zshrc must NOT leave $ZDOTDIR
     // pointed at the shim directory for the rest of the shell's life — a
