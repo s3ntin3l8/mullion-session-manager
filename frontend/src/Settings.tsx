@@ -14,8 +14,7 @@ import { AppearanceSection } from "./settings/sections/AppearanceSection.js";
 import { TerminalSection } from "./settings/sections/TerminalSection.js";
 import { ProjectsSection } from "./settings/sections/ProjectsSection.js";
 import { HostsSection } from "./settings/sections/HostsSection.js";
-import { LaunchersSection } from "./settings/sections/LaunchersSection.js";
-import { ModelsSection } from "./settings/sections/ModelsSection.js";
+import { AgentsSection } from "./settings/sections/AgentsSection.js";
 import { NotificationsSection } from "./settings/sections/NotificationsSection.js";
 import { DockSection } from "./settings/sections/DockSection.js";
 import { SessionsSection } from "./settings/sections/SessionsSection.js";
@@ -32,6 +31,9 @@ import { AgentContextSection } from "./settings/sections/AgentContextSection.js"
 import { McpServersSection } from "./settings/sections/McpServersSection.js";
 import { BrowserSection } from "./settings/sections/BrowserSection.js";
 import { SearchInput } from "./ui/primitives.js";
+import { useLayoutBand } from "./lib/layoutTier.js";
+import { useDashboardStore } from "./store/index.js";
+import type { OpenPage } from "./settings/ListPage.js";
 
 export type { SettingsSection, SettingsSectionLink } from "./settings/settingsSections.js";
 
@@ -61,6 +63,13 @@ export function Settings({
   const initialSection = resolveSettingsSection(initialSectionLink);
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [query, setQuery] = useState("");
+  // The open page of a section that is a list with a page per entry.
+  const [page, setPage] = useState<OpenPage | null>(null);
+  const band = useLayoutBand(useDashboardStore((s) => s.settings.layoutMode));
+  const goTo = (id: SettingsSection) => {
+    if (phone || id !== section) setPage(null);
+    setSection(id);
+  };
   const meta = SECTIONS.find((s) => s.id === section)!;
 
   const visibleSections = useMemo(() => {
@@ -75,7 +84,10 @@ export function Settings({
       listLabel="settings list"
       sections={visibleSections}
       active={meta}
-      onSelect={setSection}
+      onSelect={goTo}
+      // Too narrow for three columns: this section's list takes the nav's place.
+      navAway={section === "agents" && !phone && band === "rails-full"}
+      listPage={section === "agents" ? { open: page, onBack: () => setPage(null) } : undefined}
       onClose={onClose}
       // A deep link (e.g. the server-status pill's `openSettings("server")`)
       // starts on its content; a generic open (⌘, / the toolbar gear, both
@@ -106,16 +118,21 @@ export function Settings({
           {section === "input" && <InputSection />}
           {section === "notifications" && <NotificationsSection />}
           {section === "sessions" && <SessionsSection />}
-          {section === "launchers" && <LaunchersSection />}
-          {section === "models" && <ModelsSection />}
+          {section === "agents" && (
+            <AgentsSection
+              layout={phone ? "stack" : band === "rails-halves" ? "menu" : "columns"}
+              open={page}
+              onOpen={setPage}
+            />
+          )}
           {section === "agent-context" && <AgentContextSection />}
           {section === "mcp-servers" && <McpServersSection />}
-          {section === "tasks" && <TaskMasterSection onOpenModels={() => setSection("models")} />}
+          {section === "tasks" && <TaskMasterSection onOpenAgents={() => goTo("agents")} />}
           {section === "projects" && <ProjectsSection />}
           {section === "dock" && <DockSection />}
           {section === "browser" && <BrowserSection />}
           {section === "devices" && <DevicesSection onPairPhone={onPairPhone} />}
-          {section === "hosts" && <HostsSection />}
+          {section === "hosts" && <HostsSection onOpenAgents={() => goTo("agents")} />}
           {section === "github" && <GitHubSection />}
           {section === "review-relay" && <ReviewRelaySection />}
           {section === "runway" && <RunwaySection />}

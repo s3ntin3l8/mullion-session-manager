@@ -1336,7 +1336,7 @@ splits the two permission paths:
   much shorter patience window.
 
 **mcode's model catalog comes from mcode's own `config.yaml` (read-only).**
-Mullion offers mcode a model list in Settings → Models, and it does **not**
+Mullion offers mcode a model list in Settings → Agents, and it does **not**
 come from `mcode provider list --json`: mcode hardcodes an empty model list for
 both of its own MiniMax providers (verified against mcode 0.6.13 — that command
 answers `"models": []` for `minimax_oauth` and `minimax_api`), so it reports

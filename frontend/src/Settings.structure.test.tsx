@@ -43,7 +43,8 @@ describe("Settings structure", () => {
 
   it("maps folded-in section ids to their new home", () => {
     expect(resolveSettingsSection("integrations")).toBe("github");
-    expect(resolveSettingsSection("models")).toBe("models");
+    expect(resolveSettingsSection("models")).toBe("agents");
+    expect(resolveSettingsSection("launchers")).toBe("agents");
     expect(resolveSettingsSection("skills")).toBe("agent-context");
     expect(resolveSettingsSection("server")).toBe("server");
   });

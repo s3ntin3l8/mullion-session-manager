@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import type { DetectedAgent } from "../../src/shared/types.js";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HostConfigModal } from "./HostConfigModal.js";
 import { api } from "./api/index.js";
@@ -33,12 +32,14 @@ function makeConfig(overrides: Partial<HostConfig> = {}): HostConfig {
 const onSave = vi.fn();
 const onTest = vi.fn();
 const onClose = vi.fn();
+const onOpenAgents = vi.fn();
 const Dialog = (host: Partial<Host>) => (
   <HostConfigModal
     host={makeHost(host)}
     status={{ dot: "on", label: "online", color: "" }}
     onSave={onSave}
     onTest={onTest}
+    onOpenAgents={onOpenAgents}
     onClose={onClose}
   />
 );
@@ -466,26 +467,13 @@ describe("HostConfigModal — settings that save as they are made", () => {
   });
 });
 
-const cli = (bin: string, over: Partial<DetectedAgent> = {}): DetectedAgent => ({
-  id: `agent:${bin}`,
-  title: bin,
-  command: bin,
-  kind: "agent",
-  available: true,
-  path: `/usr/bin/${bin}`,
-  emits: [],
-  ...over,
-});
-
 describe("HostConfigModal — what the host reported", () => {
   beforeEach(() => vi.mocked(api.getHostConfig).mockResolvedValue(makeConfig()));
 
-  it("lists versions, capabilities, protocol and the session environment", () => {
+  it("lists capabilities, protocol and the session environment", () => {
     render(
       <Dialog
         id="h1"
-        clis={[cli("claude", { version: "2.1.331" }), cli("codex", { hookTrust: "pending" })]}
-        latestCliVersions={{ claude: "2.1.331" }}
         // A newer agent may report an id this build has no label for.
         capabilities={["xcode", "future-cap"] as unknown as Host["capabilities"]}
         protocol={{
@@ -504,8 +492,6 @@ describe("HostConfigModal — what the host reported", () => {
         }}
       />,
     );
-    expect(screen.getByText("claude 2.1.331: Up to date")).toBeInTheDocument();
-    expect(screen.getByText(/^codex: Latest version unknown · trust pending/)).toBeInTheDocument();
     expect(screen.getByText("Xcode, future-cap")).toBeInTheDocument();
     expect(screen.getByText("v1")).toBeInTheDocument();
     expect(screen.getByText(/Interactive resolve: not applicable \(Windows\)/)).toHaveTextContent(
@@ -515,14 +501,21 @@ describe("HostConfigModal — what the host reported", () => {
   });
 
   it("reads missing reports as unknown, not as none", () => {
-    render(<Dialog id="h1" clis={null} capabilities={null} sessionEnv={null} />);
-    expect(screen.getByText("Not reported")).toBeInTheDocument();
+    render(<Dialog id="h1" capabilities={null} sessionEnv={null} />);
     expect(screen.getAllByText("unknown")).toHaveLength(2);
     expect(screen.getByText("not reported")).toBeInTheDocument();
   });
 
-  it("reads a host with no CLI as not installed", () => {
-    render(<Dialog id="h1" clis={[cli("claude", { available: false, path: null })]} />);
-    expect(screen.getByText("claude: Not installed")).toBeInTheDocument();
+  it("links to the Agents page, unless a refused entry would be lost", async () => {
+    render(<Dialog id="h1" />);
+    const link = screen.getByRole("button", { name: "Settings → Agents", hidden: true });
+    fireEvent.click(link);
+    expect(onOpenAgents).toHaveBeenCalledTimes(1);
+
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "" } });
+    fireEvent.blur(name);
+    fireEvent.click(link);
+    expect(onOpenAgents).toHaveBeenCalledTimes(1);
   });
 });

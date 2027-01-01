@@ -17,8 +17,6 @@ import type { Host, HostConfig } from "./api/index.js";
 import type { HostStatusDisplay } from "./hostStatus.js";
 import type { DashboardState } from "./store/types.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
-import { cliNote, cliStatus, listClis } from "./settings/cliStatus.js";
-import { useDashboardStore } from "./store/index.js";
 import { parseMaxTaskWorkers } from "./settings/sections/maxTaskWorkers.js";
 import { ErrorText } from "./ui/ErrorText.js";
 import { Modal } from "./ui/Modal.js";
@@ -32,6 +30,7 @@ interface HostConfigModalProps {
   status: HostStatusDisplay;
   onSave: (patch: HostPatch) => Promise<unknown>;
   onTest: () => void;
+  onOpenAgents: () => void;
   onClose: () => void;
 }
 
@@ -221,30 +220,6 @@ function ReadOnlyField({ label, children }: { label: string; children: ReactNode
   );
 }
 
-/** The host's agent CLIs, in the statuses the Agents page shows. */
-function HostClis({ host }: { host: Host }) {
-  const fleet = useDashboardStore((s) => s.hosts);
-  const clis = listClis([host]).filter((cli) => cli.kind === "agent");
-  return (
-    <ReadOnlyField label="Agent CLIs">
-      {clis.length === 0
-        ? host.clis
-          ? "Not installed"
-          : "Not reported"
-        : clis.map((cli) => {
-            const { text, entry } = cliStatus(host, cli.id, fleet);
-            const note = cliNote(entry);
-            return (
-              <span key={cli.id} style={{ display: "block" }}>
-                {[cli.title, entry?.version].filter(Boolean).join(" ")}: {text}
-                {note && ` · ${note.badge}: ${note.text}`}
-              </span>
-            );
-          })}
-    </ReadOnlyField>
-  );
-}
-
 /** What the host reported about itself. Null or absent is "unknown", never "none". */
 function HostReport({ host }: { host: Host }) {
   const { protocol, sessionEnv: env } = host;
@@ -253,7 +228,6 @@ function HostReport({ host }: { host: Host }) {
   const labels: Record<string, string | undefined> = CAPABILITY_LABELS;
   return (
     <>
-      <HostClis host={host} />
       <ReadOnlyField label="Capabilities">
         {!host.capabilities
           ? "unknown"
@@ -325,6 +299,7 @@ export function HostConfigModal({
   status,
   onSave,
   onTest,
+  onOpenAgents,
   onClose: close,
 }: HostConfigModalProps) {
   const hostId = host.id;
@@ -333,11 +308,12 @@ export function HostConfigModal({
   const fieldsRef = useRef<HTMLDivElement>(null);
   const testing = status.label === "testing…";
   // A refused entry keeps the dialog open: closing would hide that it was not saved.
-  const onClose = () => {
+  const leave = (then: () => void) => {
     const refused = fieldsRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
     if (refused) refused.focus();
-    else close();
+    else then();
   };
+  const onClose = () => leave(close);
   const [roleError, setRoleError] = useState<string | null>(null);
   const [config, setConfig] = useState<HostConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -464,7 +440,7 @@ export function HostConfigModal({
         </div>
       )}
       <details className="storage-details">
-        <summary>Details: folders, versions, session environment</summary>
+        <summary>Details: folders, versions, agent CLIs, session environment</summary>
         <div className="create-modal-body" style={{ padding: "14px 0 0" }}>
           {!config && !error && (
             <div style={{ fontSize: "0.75rem", color: "var(--dim)" }}>Loading…</div>
@@ -625,6 +601,15 @@ export function HostConfigModal({
           )}
           <ReadOnlyField label="Version">
             {config?.version ?? host.mullionVersion ?? "unknown"}
+          </ReadOnlyField>
+          <ReadOnlyField label="Agent CLIs">
+            <button
+              type="button"
+              className="settings-inline-link"
+              onClick={() => leave(onOpenAgents)}
+            >
+              Settings → Agents
+            </button>
           </ReadOnlyField>
           <HostReport host={host} />
         </div>

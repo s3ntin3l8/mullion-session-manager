@@ -403,4 +403,30 @@ describe("useFocusTrap", () => {
     await user.click(screen.getByText("close"));
     expect(screen.getByLabelText("search")).not.toHaveFocus();
   });
+
+  it("leaves focus that is already inside alone with keepFocusInside, on and off", () => {
+    function FoldHarness({ active }: { active: boolean }) {
+      const containerRef = useRef<HTMLDivElement>(null);
+      useFocusTrap({ active, containerRef, keepFocusInside: true });
+      return (
+        <div>
+          <button>outside</button>
+          <div ref={containerRef}>
+            <button>first</button>
+            <input aria-label="draft" />
+          </div>
+        </div>
+      );
+    }
+    const { rerender } = render(<FoldHarness active={false} />);
+    screen.getByLabelText("draft").focus();
+    rerender(<FoldHarness active />);
+    expect(screen.getByLabelText("draft")).toHaveFocus();
+    rerender(<FoldHarness active={false} />);
+    expect(screen.getByLabelText("draft")).toHaveFocus();
+
+    screen.getByText("outside").focus();
+    rerender(<FoldHarness active />);
+    expect(screen.getByText("first")).toHaveFocus();
+  });
 });

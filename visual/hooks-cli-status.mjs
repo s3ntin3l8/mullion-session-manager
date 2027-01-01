@@ -1,12 +1,12 @@
-// The Agents settings page (settings-agents, settings-agents-expanded). Every
+// The Agents settings page (settings-agent, settings-agent-list). Every
 // host's list is fixed here, this machine's too: what the render image has
 // installed and the clock must not show. One of each reading: an update, a
-// missing CLI, a probe that failed, an unreachable host whose "Check" fails,
+// missing CLI, a probe that failed, an offline host,
 // and a Windows host with a CLI that ships only a .cmd file. A sibling of hooks.mjs, which is at the file-length limit.
 const BUILD_BOX_ID = "4e1b7c52-9a0d-4f63-8c2e-5d7a1b3f9e04";
 const WIN_DESK_ID = "7a90d3e1-5c2b-4d18-9f46-2b8c0e5a1d73";
 const MCODE_CMD = "C:\\Users\\demo\\AppData\\Local\\Programs\\MiniMax\\mcode\\bin\\mcode.cmd";
-export const TRAVEL_LAPTOP_ID = "c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28";
+const TRAVEL_LAPTOP_ID = "c2d94b17-8e3f-4a60-b5d1-7f0a6e9c3b28";
 // Minutes before the scene clock (visual/scenes.json).
 const readAt = (minutes) => new Date(Date.parse("2026-10-01T09:00:00Z") - minutes * 60_000);
 
@@ -97,9 +97,4 @@ export async function stubCliStatus(context, { patchHosts, remoteHostId }) {
       ),
     ];
   });
-  await context.route(
-    (url) => url.pathname === `/api/hosts/${TRAVEL_LAPTOP_ID}/agents/refresh`,
-    (route) =>
-      route.fulfill({ status: 503, json: { message: "Host travel-laptop is unreachable" } }),
-  );
 }

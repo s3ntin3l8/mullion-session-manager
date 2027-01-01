@@ -314,23 +314,26 @@
     "frontend/src/ProjectTaskSettingsFields.tsx",
     "frontend/src/sidebar/ProjectEditModal.tsx"
   ],
-  "settings-agents": [
+  "settings-agent": [
     "visual/hooks-cli-status.mjs",
-    "frontend/src/settings/sections/LaunchersSection.tsx",
-    "frontend/src/settings/sections/CliTable.tsx",
+    "frontend/src/settings/ListPage.tsx",
+    "frontend/src/settings/sections/AgentsSection.tsx",
+    "frontend/src/settings/sections/AgentPage.tsx",
+    "frontend/src/settings/ModelPicker.tsx",
+    "frontend/src/settings/agentOptions.ts",
     "frontend/src/settings/cliStatus.ts",
-    "frontend/src/styles/cli-table.css"
+    "frontend/src/models/modelCatalogs.ts",
+    "frontend/src/styles/list-page.css"
   ],
-  "settings-agents-expanded": [
+  "settings-agent-list": [
     "visual/hooks-cli-status.mjs",
-    "frontend/src/settings/sections/LaunchersSection.tsx",
-    "frontend/src/settings/sections/CliTable.tsx",
+    "frontend/src/settings/ListPage.tsx",
+    "frontend/src/settings/sections/AgentsSection.tsx",
     "frontend/src/settings/cliStatus.ts",
-    "frontend/src/styles/cli-table.css"
+    "frontend/src/styles/list-page.css"
   ],
   "settings-host-dialog": [
     "frontend/src/HostConfigModal.tsx",
-    "frontend/src/settings/cliStatus.ts",
     "frontend/src/settings/sections/HostsSection.tsx"
   ],
   "settings-hosts": [
@@ -385,19 +388,10 @@
     "frontend/src/settings/sections/updateFailureText.ts",
     "frontend/src/settings/HostAddressSettings.tsx"
   ],
-  "settings-models": [
-    "frontend/src/settings/sections/ModelsSection.tsx",
-    "frontend/src/settings/ModelPicker.tsx",
-    "frontend/src/settings/agentOptions.ts",
-    "frontend/src/models/modelCatalogs.ts"
-  ],
-  "settings-models-phone": [
-    "frontend/src/settings/sections/ModelsSection.tsx",
-    "frontend/src/settings/ModelPicker.tsx"
-  ],
   "settings-task-master": [
     "frontend/src/settings/sections/TaskMasterSection.tsx",
     "frontend/src/settings/sections/TaskMasterProviders.tsx",
+    "frontend/src/settings/sections/TaskMasterSteps.tsx",
     "frontend/src/settings/sections/TaskMasterProjects.tsx",
     "frontend/src/settings/agentOptions.ts",
     "frontend/src/taskConfig.ts"

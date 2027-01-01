@@ -689,7 +689,7 @@ every open sub-issue in full (a sub-issue by an untrusted author by number
 only), with all issue text quoted so that it reads as data. A retry also gets
 the stored parts with their state. It names the bundled `task-orchestrator`
 skill, which describes the steps below. It runs on the tier of the **Feature
-build orchestrator** step (Settings → Models), in every round.
+build orchestrator** step (Settings → Task Master), in every round.
 
 ### On the board
 
@@ -1883,7 +1883,7 @@ A provider is **out** when Runway reports its quota as used up
 a Task Master session on it hit a usage limit whose reset is still ahead.
 
 With the switch on, a start goes to the first other provider in the list that is
-not out, has a model filled for the task's tier in Settings → Models, can take
+not out, has a model filled for the task's tier in Settings → Agents, can take
 a first prompt and is installed on a host that can take the task, when:
 
 - the task's own provider is out for more than 60 minutes (or with no known
@@ -1936,7 +1936,7 @@ claim pacing count the task on its new provider.
    Default review agent) only while that switch is on and the relay has a
    Hermes URL; a stored `hermes` still shows as "Hermes (Task Master reviews
    off)" after the switch is turned off. Hermes is not a model CLI, so
-   Settings → Models never lists it: its model is Review relay → Review
+   Settings → Agents never lists it: its model is Review relay → Review
    policy → Model.
 
    The task detail's Agent and Review agent pickers show the effective choice in
@@ -2001,12 +2001,12 @@ whitespace/quotes/`$`/backticks/leading `-`), and a `provider/model` string for
 opencode (`validateOpenCodeModel`). `commandIsOpencode`/`commandModelCli`
 (`hook-adapters/index.ts`) are what each spawn site checks to pick the CLI. The
 small (background) model of claude-code and opencode is the Low cell of Settings
-→ Models; for claude-code it must be a **full model id** (a model _alias_ is what
+→ Agents; for claude-code it must be a **full model id** (a model _alias_ is what
 `ANTHROPIC_DEFAULT_HAIKU_MODEL` itself resolves to, issue #2032).
 
-**Tiers and steps.** Settings → Models holds a model per CLI and tier (Max,
-High, Medium, Low; `settings.models.tiers`) and a tier per step
-(`settings.models.steps`). One function, `resolveStepModel`
+**Tiers and steps.** Each agent's page in Settings → Agents holds its model per
+tier (Max, High, Medium, Low; `settings.models.tiers`); Settings → Task Master
+holds the tier per step (`settings.models.steps`). One function, `resolveStepModel`
 (`src/shared/model-tiers.ts`), turns a CLI, a step and a task's own choice into
 a model name; only that name reaches a CLI, an agent host or `sessions.model`.
 
