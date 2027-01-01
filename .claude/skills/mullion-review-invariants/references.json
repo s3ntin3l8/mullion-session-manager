@@ -140,6 +140,7 @@
       "src/routes/projects.ts",
       "src/services/settings.ts",
       "src/services/settings-types.ts",
+      "src/shared/settings-defaults.ts",
       "frontend/src/api/settings.ts",
       "frontend/src/api/projects.ts",
       "frontend/src/store/constants.ts",
@@ -148,7 +149,7 @@
       "docs/configuration.md",
       "src/services/pty-manager.ts"
     ],
-    "summary": "threading a new per-project field or setting through every layer, independent default copies, env keys that land in three places"
+    "summary": "threading a new per-project field or setting through every layer, independent bound copies, env keys that land in three places"
   },
   {
     "ref": ".claude/skills/mullion-review-invariants/references/api-route-contracts.md",
