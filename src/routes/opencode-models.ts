@@ -28,9 +28,11 @@ export async function opencodeModelsRoute(app: FastifyInstance) {
         if (app.hostHeartbeatTracker?.getHealth(hostId).status === "offline") return cached;
         if (!(await gateOperation(app, hostId, "model-lists")).ok) return cached;
       }
-      const models = local
+      const answer = local
         ? await list()
         : await getRemoteHostClient(app, hostId).config.models(agent);
+      // An agent's answer is only cast to a list, not checked.
+      const models = Array.isArray(answer) ? answer : cached;
       lastGood.set(key, models);
       return models;
     } catch (err) {

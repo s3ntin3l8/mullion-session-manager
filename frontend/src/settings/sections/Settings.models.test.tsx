@@ -312,6 +312,8 @@ describe("Settings -> Models", () => {
     expect(row("Codex")).toHaveClass("is-picked");
     expect(await within(row("Codex")).findByText("Not detected on this host.")).toBeInTheDocument();
     expect(within(row("Claude Code")).queryByText("Not detected on this host.")).toBeNull();
+    // Missing here too, but some host lists models for it.
+    expect(within(row("opencode")).queryByText("Not detected on this host.")).toBeNull();
 
     fireEvent.click(within(picker).getByRole("radio", { name: "opencode" }));
     expect(row("opencode")).toHaveClass("is-picked");
