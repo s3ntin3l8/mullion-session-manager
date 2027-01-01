@@ -182,14 +182,19 @@ describe("POST /api/sessions/:id/task-push (#2102)", () => {
     expect((await push(sessionId)).statusCode).toBe(404);
   });
 
-  it("refuses when the task has no PR yet: Mullion opens the first draft itself", async () => {
-    const sessionId = newSession();
-    newTask({ sessionId, prNumber: null });
-    const res = await push(sessionId);
-    expect(res.statusCode).toBe(409);
-    expect(res.json().message).toContain("no pull request yet");
-    expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
-  });
+  // `done` too: so a push never meets the workflow rebase of a branch without a
+  // pull request (task-promote.ts) for an approved task.
+  it.each(["in_progress", "reviewing", "done"] as const)(
+    "refuses when a %s task has no PR yet: Mullion opens the first draft itself",
+    async (status) => {
+      const sessionId = newSession();
+      newTask({ sessionId, status, prNumber: null });
+      const res = await push(sessionId);
+      expect(res.statusCode).toBe(409);
+      expect(res.json().message).toContain("no pull request yet");
+      expect(mockOpenDraftPRForTask).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects a non-numeric session id", async () => {
     expect(

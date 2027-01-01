@@ -216,6 +216,9 @@ const REBASE_NEEDED_PREFIX = "Rebase needed: default branch changed workflows";
  * gate; the push then delivers the rewritten branch (a `mullion/task-*` push is
  * force-with-lease). A rebase that cannot complete (a conflict, a stopped
  * operation) is `rebase-needed`: nothing is pushed.
+ *
+ * Only for a task without a pull request, so no approved task waiting for its
+ * merge gets here: reopening one (task-reopen-done.ts) is the merge sweep's job.
  */
 async function rebaseBehindWorkflows(
   app: FastifyInstance,

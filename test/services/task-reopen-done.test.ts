@@ -154,6 +154,15 @@ describe("an approved task whose pull request conflicts", () => {
     expect(row.mergeError).toMatch(/Conflicts with main — .*could not be recreated/);
   });
 
+  it("gets its round without a carried approval when a person approved over the verdict", async () => {
+    const { tick } = await setup(DIRTY, {}, { lastReviewVerdict: "changes_requested" });
+
+    expect((await tick()).status).toBe("reviewing");
+    const round = await tick();
+
+    expect(round).toMatchObject({ status: "in_progress", approvalCarriedAt: null });
+  });
+
   // GitHub calls such a pull request mergeable, so only what the sweep's own
   // rebase met keeps the reopened task from being approved straight back.
   it("gets a round for a conflict only Mullion's own rebase met, and does not bounce", async () => {
