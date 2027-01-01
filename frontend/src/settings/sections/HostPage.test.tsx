@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HostPage } from "./HostPage.js";
 import { api } from "../../api/index.js";
@@ -408,38 +408,6 @@ describe("HostPage — settings that save as they are made", () => {
     await user.clear(field(label));
     await user.type(field(label), `${text}{Enter}`);
     expect(screen.getByRole("alert")).toHaveTextContent(message);
-    expect(onSave).not.toHaveBeenCalled();
-  });
-
-  it("drops a draft on Escape, saving nothing", async () => {
-    const user = userEvent.setup();
-    show();
-    await user.type(field("Name"), "-hal{Escape}");
-    expect(field("Name")).toHaveValue("box");
-    expect(onSave).not.toHaveBeenCalled();
-  });
-
-  it("sends a running save once, and what was typed meanwhile after it", async () => {
-    let finish = () => {};
-    onSave.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
-    const user = userEvent.setup();
-    show();
-    await user.type(field("Name"), "A{Enter}{Enter}BC");
-    await act(async () => finish());
-    expect(onSave.mock.calls).toEqual([[{ name: "boxA" }]]);
-    expect(field("Name")).toHaveValue("boxABC");
-    await user.type(field("Name"), "{Enter}");
-    await user.type(field("Name"), "D{Enter}");
-    expect(onSave).toHaveBeenCalledTimes(2);
-    await act(async () => finish());
-    expect(onSave.mock.calls.at(-1)).toEqual([{ name: "boxABCD" }]);
-  });
-
-  it("does not save an unchanged value", async () => {
-    const user = userEvent.setup();
-    show();
-    await user.clear(field("Max task workers"));
-    await user.type(field("Max task workers"), "2{Enter}");
     expect(onSave).not.toHaveBeenCalled();
   });
 

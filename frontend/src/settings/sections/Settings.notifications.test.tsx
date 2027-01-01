@@ -55,6 +55,16 @@ const FULLY_CAPABLE_AGENT = {
   ],
 };
 
+function withChannels(channels: Partial<typeof DEFAULT_SETTINGS.notifications.channels>) {
+  const { notifications } = DEFAULT_SETTINGS;
+  useDashboardStore.setState({
+    settings: {
+      ...DEFAULT_SETTINGS,
+      notifications: { ...notifications, channels: { ...notifications.channels, ...channels } },
+    },
+  });
+}
+
 describe("Settings -> Notifications", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -97,88 +107,32 @@ describe("Settings -> Notifications", () => {
     expect(screen.getByText("Auto-focus on attention")).toBeInTheDocument();
   });
 
-  it("toggling a matrix cell updates notificationMatrix for that status", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="notifications" />);
+  // api_error and awaiting_question are seeded notify:true — flip them off.
+  // The PATCH carries the full triple of the changed status.
+  it.each(["api_error", "awaiting_question"] as const)(
+    "switching %s off writes that row of the matrix, debounced",
+    async (status) => {
+      const user = userEvent.setup();
+      render(<Settings onClose={vi.fn()} initialSection="notifications" />);
 
-    // api_error is seeded notify:true by default — flip it off.
-    const notifyToggle = await screen.findByTestId("notif-matrix-api_error-notify");
-    await user.click(notifyToggle);
+      await user.click(await screen.findByTestId(`notif-matrix-${status}-notify`));
 
-    expect(
-      useDashboardStore.getState().settings.notifications.notificationMatrix.api_error?.notify,
-    ).toBe(false);
-  });
-
-  it("PATCHes /api/settings with the changed matrix cell, debounced", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="notifications" />);
-
-    const notifyToggle = await screen.findByTestId("notif-matrix-api_error-notify");
-    await user.click(notifyToggle);
-
-    // The onChange handler spreads the full { notify, sound, autoFocus }
-    // triple for the changed status (see Settings.tsx), not just the
-    // toggled field.
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({
-          notifications: {
-            notificationMatrix: {
-              api_error: { notify: false, sound: false, autoFocus: false },
+      const matrix = useDashboardStore.getState().settings.notifications.notificationMatrix;
+      expect(matrix[status]?.notify).toBe(false);
+      __flushPendingSettingsPatchForTests();
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/settings",
+        expect.objectContaining({
+          method: "PATCH",
+          body: JSON.stringify({
+            notifications: {
+              notificationMatrix: { [status]: { notify: false, sound: false, autoFocus: false } },
             },
-          },
+          }),
         }),
-      }),
-    );
-  });
-
-  it("renders an awaiting_question row and round-trips its notify toggle (#551)", async () => {
-    // PR #966 — drove the 400ms settings PATCH debounce with fake timers
-    // (vi.useFakeTimers + userEvent.setup({ advanceTimers })), but the
-    // combination with React 19's render pipeline + testing-library's
-    // findBy waits caused a 5s test-timeout instead of fixing the flake
-    // (the findBy was waiting on real-timer scheduling that fake timers
-    // had suppressed). The flake only manifests under full-suite load
-    // (test-node / test-shard matrix in CI), not locally — and even there
-    // it's intermittent, not deterministic. Real fix: the waitFor below
-    // uses an explicit 2s timeout (vs. the default 1s) so the test has
-    // headroom against a slow CI runner or sharded-matrix load spike.
-    // The deeper fix — eliminating the cross-test mock-pollution that
-    // vitest's parallel test execution sometimes surfaces — is out of
-    // scope for this PR (would require either serializing the affected
-    // tests with `describe.concurrent = false` or refactoring the
-    // store-level debounce to expose a flush-during-test hook).
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="notifications" />);
-
-    // awaiting_question defaults notify:true (DEFAULT_SETTINGS) — flip it off.
-    const notifyToggle = await screen.findByTestId("notif-matrix-awaiting_question-notify");
-    await user.click(notifyToggle);
-
-    expect(
-      useDashboardStore.getState().settings.notifications.notificationMatrix.awaiting_question
-        ?.notify,
-    ).toBe(false);
-
-    __flushPendingSettingsPatchForTests();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/settings",
-      expect.objectContaining({
-        method: "PATCH",
-        body: JSON.stringify({
-          notifications: {
-            notificationMatrix: {
-              awaiting_question: { notify: false, sound: false, autoFocus: false },
-            },
-          },
-        }),
-      }),
-    );
-  });
+      );
+    },
+  );
 
   it("renders a background row under Busy (found alongside #551, same gap for a different status)", async () => {
     render(<Settings onClose={vi.fn()} initialSection="notifications" />);
@@ -190,60 +144,25 @@ describe("Settings -> Notifications", () => {
     expect(await screen.findByTestId("notif-matrix-background-notify")).toBeInTheDocument();
   });
 
-  it("requests notification permission when the Browser notification channel is turned on while permission is default", async () => {
-    const requestPermission = vi.fn(() => Promise.resolve("granted" as NotificationPermission));
-    vi.stubGlobal("Notification", {
-      permission: "default" as NotificationPermission,
-      requestPermission,
-    });
-    // channels.browser defaults to true — start it off so the click below
-    // is a genuine off->on transition, the case the permission request
-    // guards on.
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        notifications: {
-          ...DEFAULT_SETTINGS.notifications,
-          channels: { ...DEFAULT_SETTINGS.notifications.channels, browser: false },
-        },
-      },
-      settingsLoaded: true,
-    });
+  it.each([
+    ["default", 1],
+    ["granted", 0],
+  ] as const)(
+    "turning the browser channel on with permission %s asks %i time(s)",
+    async (permission, asked) => {
+      const requestPermission = vi.fn(() => Promise.resolve("granted" as NotificationPermission));
+      vi.stubGlobal("Notification", { permission, requestPermission });
+      // channels.browser defaults to true — start it off so the click is a
+      // real off->on transition, which the request is guarded on.
+      withChannels({ browser: false });
 
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="notifications" />);
+      const user = userEvent.setup();
+      render(<Settings onClose={vi.fn()} initialSection="notifications" />);
+      await user.click(await screen.findByTestId("notif-browser-channel-toggle"));
 
-    const toggle = await screen.findByTestId("notif-browser-channel-toggle");
-    await user.click(toggle);
-
-    await waitFor(() => expect(requestPermission).toHaveBeenCalled());
-  });
-
-  it("does not request permission when turned on while permission is already granted", async () => {
-    const requestPermission = vi.fn(() => Promise.resolve("granted" as NotificationPermission));
-    vi.stubGlobal("Notification", {
-      permission: "granted" as NotificationPermission,
-      requestPermission,
-    });
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        notifications: {
-          ...DEFAULT_SETTINGS.notifications,
-          channels: { ...DEFAULT_SETTINGS.notifications.channels, browser: false },
-        },
-      },
-      settingsLoaded: true,
-    });
-
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="notifications" />);
-
-    const toggle = await screen.findByTestId("notif-browser-channel-toggle");
-    await user.click(toggle);
-
-    expect(requestPermission).not.toHaveBeenCalled();
-  });
+      expect(requestPermission).toHaveBeenCalledTimes(asked);
+    },
+  );
 
   // Issue #1428 — useAttentionNotifications.ts's own request now waits for
   // a user gesture instead of firing from an effect; this button (a real
@@ -314,16 +233,7 @@ describe("Settings -> Notifications", () => {
   });
 
   it("turning the push channel toggle off calls disablePush()", async () => {
-    useDashboardStore.setState({
-      settings: {
-        ...DEFAULT_SETTINGS,
-        notifications: {
-          ...DEFAULT_SETTINGS.notifications,
-          channels: { ...DEFAULT_SETTINGS.notifications.channels, push: true },
-        },
-      },
-      settingsLoaded: true,
-    });
+    withChannels({ push: true });
 
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="notifications" />);
