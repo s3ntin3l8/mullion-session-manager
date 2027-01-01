@@ -2523,6 +2523,22 @@
       "settle": 500
     },
     {
+      "name": "settings-agent-install",
+      "path": "/",
+      "tags": ["check", "audit"],
+      "viewports": ["desktop", "phone"],
+      "steps": [
+        { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
+        {
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"Appearance\")"
+        },
+        { "click": ".settings-nav-item:has-text(\"Agents\")" },
+        { "click": "button[data-page=\"codex\"]" },
+        { "waitFor": "role=button[name=\"Try again Codex on mac-mini\"]" }
+      ],
+      "settle": 500
+    },
+    {
       "name": "settings-agent-list",
       "path": "/",
       "tags": ["check", "audit"],

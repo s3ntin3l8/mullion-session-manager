@@ -3,6 +3,7 @@
 // model picker (issue #1424). Both sites
 // use the same static lists and the same live-catalog fetch/fallback logic
 // rather than two copies that could drift.
+import { LOCAL_HOST_ID } from "../../../src/shared/constants.js";
 import { useEffect, useState } from "react";
 import { api } from "../api/index.js";
 import type { ModelList } from "../api/index.js";
@@ -62,7 +63,9 @@ export function commandHasModelFlag(command: string, cli: ModelCli): boolean {
 
 // Grok calls its Auto router `default`, which reads as "no choice" in a picker.
 export function toModelOptions(cli: ModelCli, list: ModelList): ModelOption[] {
-  const names = new Map(list.hosts.map((host) => [host.id, host.name]));
+  const names = new Map(
+    list.hosts.map(({ id, name }) => [id, id === LOCAL_HOST_ID ? "This machine" : name]),
+  );
   return list.models.map(({ id, hosts }) => ({
     value: id,
     ...(cli === "grok" && id === "default" ? { label: "Auto" } : {}),

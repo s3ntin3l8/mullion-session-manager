@@ -299,17 +299,23 @@
 }
 .session-launcher-missing {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
 .session-launcher-missing > span {
-  flex: 1;
+  flex: 1 1 14rem;
 }
 .session-launcher-missing-result {
   display: block;
 }
 .session-launcher-missing > .sb-btn {
   flex: none;
+}
+@media (pointer: coarse) {
+  .session-launcher-missing > .sb-btn {
+    min-height: 44px;
+  }
 }
 .session-launcher-footer {
   position: sticky;

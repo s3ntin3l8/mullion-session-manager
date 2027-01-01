@@ -142,6 +142,10 @@ const PI: AgentCli = {
 /** Every CLI Mullion detects, installs and updates. */
 export const MANAGED_CLIS: readonly AgentCli[] = [...AGENT_CLIS, PI];
 
+/** What the sign-in session runs: `env` keeps the hook adapters, and the flags
+ * they add, off a subcommand. */
+export const signInSessionCommand = (cli: AgentCli) => `env ${cli.signIn}`;
+
 export function managedCli(bin: string): AgentCli | undefined {
   return MANAGED_CLIS.find((cli) => cli.bin === bin);
 }

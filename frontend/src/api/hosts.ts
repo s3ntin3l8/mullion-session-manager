@@ -3,6 +3,7 @@
 // frontend/src/api.ts (PR 22 of the refactoring roadmap).
 import { request } from "./client.js";
 import type { HostEditableRole } from "../../../src/shared/constants.js";
+import type { CliAction, CliJobStatus } from "../../../src/shared/types.js";
 import type { DetectCheckoutsResult, Host, HostConfig, HostUpdateRun } from "./types.js";
 
 export const hostsApi = {
@@ -14,6 +15,23 @@ export const hostsApi = {
       `/api/hosts/${encodeURIComponent(id)}/agents/refresh`,
       { method: "POST" },
     ),
+
+  // Issue #4994 — install and update jobs, per CLI (its binary).
+  getCliJobs: (id: string) =>
+    request<Record<string, CliJobStatus>>(`/api/hosts/${encodeURIComponent(id)}/agents/jobs`),
+  startCliJob: (id: string, cli: string, action: CliAction) =>
+    request<void>(`/api/hosts/${encodeURIComponent(id)}/agents/${cli}/${action}`, {
+      method: "POST",
+    }),
+  setCliAutoUpdate: (id: string, cli: string, on: boolean) =>
+    request<void>(`/api/hosts/${encodeURIComponent(id)}/agents/${cli}/auto-update`, {
+      method: "PUT",
+      body: JSON.stringify({ on }),
+    }),
+  signInCli: (id: string, cli: string) =>
+    request<{ sessionId: number }>(`/api/hosts/${encodeURIComponent(id)}/agents/${cli}/sign-in`, {
+      method: "POST",
+    }),
 
   // Issue #4883 — re-reads the published CLI versions now.
   refreshLatestCliVersions: () =>
