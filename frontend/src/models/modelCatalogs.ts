@@ -1,6 +1,6 @@
-// Model catalogs and CLI-detection helpers shared between Settings → Models
-// (settings/sections/ModelsSection.tsx) and the command palette's per-session
-// model picker (issue #1424). Moved out of ModelsSection.tsx so both sites
+// Model catalogs and CLI-detection helpers shared between Settings → Agents
+// (settings/sections/AgentPage.tsx) and the command palette's per-session
+// model picker (issue #1424). Both sites
 // use the same static lists and the same live-catalog fetch/fallback logic
 // rather than two copies that could drift.
 import { useEffect, useState } from "react";

@@ -50,9 +50,9 @@ CI/CD. Frontend: React + [dockview](https://dockview.dev/) (tiled splits/tabs) a
   selection and optional live-sync preview worktrees, and session status
   signals (exited detection, activity/attention) so you always know what's
   running and what needs you.
-- **A model per tier, a tier per step.** Settings → Models names a model for
-  each CLI in four tiers (Max, High, Medium, Low) and picks the tier each step
-  of work runs on: tasks, a feature build's orchestrator, reviews, repair rounds
+- **A model per tier, a tier per step.** Settings → Agents names a model for
+  each CLI in four tiers (Max, High, Medium, Low), and Settings → Task Master
+  picks the tier each step of work runs on: tasks, a feature build's orchestrator, reviews, repair rounds
   and handing work to subagents. Changing a step's tier moves every CLI at once.
   A new session uses Medium, an empty tier uses the next one towards Medium, and
   a launcher that passes its own `--model` or a task's own `Model:` line wins.

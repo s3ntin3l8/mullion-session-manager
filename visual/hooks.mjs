@@ -946,7 +946,7 @@ export async function beforeScene({ context, page, scene, cfg }) {
   if (scene.name === "launcher-cli-missing-on-host") {
     await stubLauncherCli(context, { patchGet, patchHosts, remoteHostId: DEMO_REMOTE_HOST_ID });
   }
-  if (/^settings-agents/.test(scene.name)) {
+  if (/^settings-agent/.test(scene.name)) {
     await stubCliStatus(context, { patchHosts, remoteHostId: DEMO_REMOTE_HOST_ID });
   }
   if (scene.name === "tasks-slots" || scene.name === "tasks-slots-phone") {

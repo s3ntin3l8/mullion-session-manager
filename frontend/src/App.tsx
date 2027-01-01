@@ -1414,7 +1414,7 @@ export function App() {
           icon={<RefreshIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />}
           title="Codex hooks not yet trusted"
           subtext="Run /hooks in a Codex session to enable status updates · Click for details"
-          onOpen={() => openSettings("launchers")}
+          onOpen={() => openSettings("agents")}
           onDismiss={() => useDashboardStore.getState().dismissCodexHookTrust()}
           dismissTitle="Dismiss until next version"
         />

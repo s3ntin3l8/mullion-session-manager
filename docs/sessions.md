@@ -389,7 +389,7 @@ on the local host too). The role follows who is acting:
 ## The opencode model on another host
 
 An opencode session's `model` may have been chosen by the caller, inherited from
-the parent session or taken from the Medium tier in Settings → Models, and all of these name the
+the parent session or taken from the Medium tier in Settings → Agents, and all of these name the
 primary's providers. A remote host therefore checks it before launching, against
 its own `opencode models` list, run in the session's `cwd` so that providers from
 the project's own opencode configuration (`opencode.json`, `.opencode/`) count

@@ -36,7 +36,7 @@ const isUpdating = ({ update }: Host) =>
   ((!!update.run && !isHostUpdateRunFinished(update.run)) ||
     HOST_UPDATE_IN_FLIGHT_PHASES.has(update.status.phase));
 
-export function HostsSection() {
+export function HostsSection({ onOpenAgents = () => {} }: { onOpenAgents?: () => void }) {
   const { hosts, refreshHosts, updateHost, deleteHost, pingHost } = useDashboardStore();
 
   const staleHosts = hosts.filter((host) => host.id !== LOCAL_HOST_ID && host.stale);
@@ -301,6 +301,7 @@ export function HostsSection() {
               });
             }}
             onTest={() => testConnection(settingsHost)}
+            onOpenAgents={onOpenAgents}
             onClose={() => setSettingsId(null)}
           />
         )}

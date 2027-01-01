@@ -590,13 +590,14 @@ last read (null while unknown), and keeps that time while the host is offline.
 
 Each CLI's own version is carried beside the binary list: `agentVersions` in
 `GET /api/hosts` is keyed like `agents`, and is recorded by the same detection
-pass (`/internal/agents`) that finds the binary. The host's settings dialog
-lists each CLI with its status. **Settings → Agents** has one row per CLI that
-any host reports; opening it lists every registered host with the version, the
-path, when it was checked and a **Check** button, and one of: `Can't launch`,
+pass (`/internal/agents`) that finds the binary. **Settings → Agents** lists
+every agent Mullion knows with its worst state over all hosts ("Update on 1
+host"). An agent's page lists every registered host with the version, the path,
+when it was checked and a **Check** button, and one of: `Can't launch`,
 `Couldn't check`, `Update available`, `Up to date`, `Latest version unknown`,
-`Not reported` (the host's list is unknown or lacks the CLI, which is never
-shown as not installed) or `Not installed`; a shell reads `Installed`. **Check all hosts** re-checks every reachable
+`Not checked yet` (the host's list is unknown), `Not reported` (its list lacks
+the CLI, which is never shown as not installed) or `Not installed`. An offline
+host reads `Offline` with the answer of its last check. **Check all hosts** re-checks every reachable
 host and the published versions; the refresh route's limit counts per host.
 The primary reads the latest version of each CLI about once a day, sending
 nothing about the install: from registry.npmjs.org for a CLI with an npm package

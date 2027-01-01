@@ -4,7 +4,7 @@ import type { Host } from "./api/index.js";
 // Per-row connection-test state (Settings -> Hosts' "Test connection"
 // button) — deliberately not part of the store's `hosts` state: it's
 // ephemeral UI feedback from POST /api/hosts/:id/ping, not data about the
-// host itself, same reasoning as LaunchersSection's local `copied` flag.
+// host itself, same reasoning as AgentsSection's local `copied` flag.
 // lastCheckedAtSnapshot (Hermes review, PR #524, 2nd pass) is the host's
 // server-issued lastCheckedAt captured when the click began — compared for
 // *equality* against the current host.lastCheckedAt in deriveHostStatus,
