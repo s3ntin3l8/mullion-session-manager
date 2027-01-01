@@ -61,15 +61,15 @@ export function hostSlotRefusal(
   db: Db,
   hostId: string,
   used: SlotUsage,
-): { hostId: string; limit: number } | null {
+): { hostId: string; name: string; limit: number } | null {
   const [host] = db
-    .select({ limit: hosts.maxConcurrentTasks })
+    .select({ limit: hosts.maxConcurrentTasks, name: hosts.name })
     .from(hosts)
     .where(eq(hosts.id, hostId))
     .all();
   const limit = host?.limit ?? null;
   if (limit === null) return null;
-  return (used.byHost.get(hostId) ?? 0) >= limit ? { hostId, limit } : null;
+  return (used.byHost.get(hostId) ?? 0) >= limit ? { hostId, name: host!.name, limit } : null;
 }
 
 /**

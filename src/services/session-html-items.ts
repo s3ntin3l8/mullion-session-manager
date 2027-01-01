@@ -17,6 +17,7 @@
 import fsPromises from "node:fs/promises";
 import path from "node:path";
 import type { HtmlItem, HtmlItemMeta, HtmlItemsSummary } from "../shared/types.js";
+import { createKeyedLock } from "./keyed-lock.js";
 
 export type { HtmlItem, HtmlItemMeta, HtmlItemsSummary };
 
@@ -67,17 +68,7 @@ function itemFile(dir: string, id: number | string, ext: "json" | "html"): strin
 
 // One writer per session at a time, so two concurrent `show_html` calls never
 // pick the same id.
-const writers = new Map<string, Promise<unknown>>();
-
-function serialized<T>(key: string, run: () => Promise<T>): Promise<T> {
-  const next = (writers.get(key) ?? Promise.resolve()).then(run, run);
-  const tail = next.catch(() => undefined);
-  writers.set(key, tail);
-  void tail.then(() => {
-    if (writers.get(key) === tail) writers.delete(key);
-  });
-  return next;
-}
+const serialized = createKeyedLock();
 
 async function listIds(dir: string): Promise<number[]> {
   let names: string[];

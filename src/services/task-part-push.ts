@@ -11,6 +11,7 @@ import { projects, sessions, taskParts, tasks } from "../db/schema.js";
 import type { WorkflowChange } from "../shared/types.js";
 import { isProjectGitHubPaused } from "./github-project-pause.js";
 import { resolveGitHubToken } from "./github-integration.js";
+import { createKeyedLock } from "./keyed-lock.js";
 import {
   createPullRequest,
   deleteRemoteBranch,
@@ -59,16 +60,7 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 
 // One GitHub or branch operation at a time per key, so two calls for one part
 // cannot both find no pull request and both open one.
-const lanes = new Map<string, Promise<unknown>>();
-function inLane<T>(key: string, work: () => Promise<T>): Promise<T> {
-  const run = (lanes.get(key) ?? Promise.resolve()).then(work, work);
-  lanes.set(key, run);
-  const done = () => {
-    if (lanes.get(key) === run) lanes.delete(key);
-  };
-  run.then(done, done);
-  return run;
-}
+const inLane = createKeyedLock();
 
 // ---- The feature branch as a child's base ----
 

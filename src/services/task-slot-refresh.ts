@@ -60,30 +60,68 @@ function watchedSessions(app: FastifyInstance): Watched[] {
   return [...orchestrators, ...children];
 }
 
-/** Whether this session is in a turn, or null when that cannot be told. */
-async function readWorking(
+/** One session's live state, and whether it is working by isChildWorking(). */
+interface Turn {
+  info: SessionInfo | null | undefined;
+  working: boolean;
+}
+
+/**
+ * Asks each host about its sessions, one promise for each host. `turns` follows
+ * `items`, and is null when the host did not answer.
+ */
+export function readTurnsByHost<T>(
+  app: FastifyInstance,
+  items: T[],
+  sessionOf: (item: T) => SessionRow,
+  { waitForJobs = false } = {},
+): Promise<{ hostId: string; items: T[]; turns: Turn[] | null }>[] {
+  const byHost = new Map<string, T[]>();
+  for (const item of items) {
+    const hostId = resolveSessionHostId(app, sessionOf(item));
+    byHost.set(hostId, [...(byHost.get(hostId) ?? []), item]);
+  }
+  const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
+  return [...byHost].map(async ([hostId, own]) => {
+    const rows = own.map(sessionOf);
+    let live: Record<string, SessionInfo | null>;
+    try {
+      live = await resolveBackend(app, hostId).liveStatus(
+        rows.map((r) => String(r.id)),
+        idleThresholdMs,
+      );
+    } catch (err) {
+      app.log.warn({ hostId, err }, "feature build: a session's host did not answer");
+      return { hostId, items: own, turns: null };
+    }
+    const turns = rows.map((row) => {
+      const info = live[String(row.id)];
+      const { status } = deriveSessionStatus({
+        dbStatus: row.status,
+        info: defaultDeriveStatusInfo(info ?? null),
+      });
+      return { info, working: isChildWorking(info, status, Date.now(), { waitForJobs }) };
+    });
+    return { hostId, items: own, turns };
+  });
+}
+
+/** Whether each session holds a slot, or null when that cannot be told. */
+async function slotReadings(
   app: FastifyInstance,
   hostId: string,
   rows: Watched[],
+  turns: Turn[],
 ): Promise<(boolean | null)[]> {
-  const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
-  const backend = resolveBackend(app, hostId);
-  const ids = rows.map((r) => String(r.session.id));
-  const live: Record<string, SessionInfo | null> = await backend.liveStatus(ids, idleThresholdMs);
-  const untracked = ids.filter((id) => !live[id]);
+  const untracked = rows.flatMap((row, i) => (turns[i]!.info ? [] : [String(row.session.id)]));
   // Not tracked is also what a live session looks like right after a restart.
-  const liveness = untracked.length > 0 ? await backend.liveness(untracked) : {};
-  const now = Date.now();
-  return rows.map((row) => {
-    const info = live[String(row.session.id)];
-    if (Math.abs(now - row.session.createdAt.getTime()) < STARTING_MS && !info) return true;
-    if (!info) return liveness[String(row.session.id)] === "alive" ? null : false;
-    if (info.alive === false) return false;
-    const { status } = deriveSessionStatus({
-      dbStatus: row.session.status,
-      info: defaultDeriveStatusInfo(info),
-    });
-    return isChildWorking(info, status, now);
+  const liveness =
+    untracked.length > 0 ? await resolveBackend(app, hostId).liveness(untracked) : {};
+  return rows.map((row, i) => {
+    const { info, working } = turns[i]!;
+    if (info) return info.alive !== false && working;
+    if (Math.abs(Date.now() - row.session.createdAt.getTime()) < STARTING_MS) return true;
+    return liveness[String(row.session.id)] === "alive" ? null : false;
   });
 }
 
@@ -115,20 +153,17 @@ function store(app: FastifyInstance, row: Watched, working: boolean): void {
  * like any running task.
  */
 export async function refreshFeatureSlots(app: FastifyInstance): Promise<void> {
-  const byHost = new Map<string, Watched[]>();
-  for (const row of watchedSessions(app)) {
-    const hostId = resolveSessionHostId(app, row.session);
-    byHost.set(hostId, [...(byHost.get(hostId) ?? []), row]);
-  }
+  const hosts = readTurnsByHost(app, watchedSessions(app), (row) => row.session);
   await Promise.all(
-    [...byHost].map(async ([hostId, rows]) => {
-      let readings: (boolean | null)[];
+    hosts.map(async (host) => {
+      const { hostId, items: rows, turns } = await host;
+      let readings: (boolean | null)[] | undefined;
       try {
-        readings = await readWorking(app, hostId, rows);
+        if (turns) readings = await slotReadings(app, hostId, rows, turns);
       } catch (err) {
         app.log.warn({ hostId, err }, "feature slots: the host did not answer");
-        readings = rows.map((r) => (r.partId === null ? null : false));
       }
+      readings ??= rows.map((r) => (r.partId === null ? null : false));
       rows.forEach((row, i) => {
         const working = readings[i];
         if (working !== null && working !== row.stored) store(app, row, working!);

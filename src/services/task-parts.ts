@@ -12,6 +12,24 @@ type TaskRow = typeof tasks.$inferSelect;
 
 export const MAX_TASK_PARTS = 50;
 
+// The columns that are reset together.
+/** The part does not wait for a worker slot, and holds none. */
+export const NO_SLOT_WAIT = {
+  slotWaitSince: null,
+  slotNeeds: null,
+  slotOfferedAt: null,
+  slotOfferedHostId: null,
+} as const;
+/** No child builds the part. */
+const NO_CHILD = { state: "planned", sessionId: null, branch: null, childWorking: false } as const;
+/** What the pushes of an earlier child's branch left behind. */
+const NO_PUSH = {
+  prTitle: null,
+  workflowChange: null,
+  workflowApprovedSha: null,
+  branchDeletedAt: null,
+} as const;
+
 export interface PlannedPart {
   key: string;
   title: string;
@@ -180,14 +198,8 @@ export function linkPart(
       ...child,
       state: "working",
       childWorking: true,
-      slotWaitSince: null,
-      slotNeeds: null,
-      slotOfferedAt: null,
-      slotOfferedHostId: null,
-      prTitle: null,
-      workflowChange: null,
-      workflowApprovedSha: null,
-      branchDeletedAt: null,
+      ...NO_SLOT_WAIT,
+      ...NO_PUSH,
     })
     .where(eq(taskParts.id, partId))
     .run();
@@ -205,7 +217,7 @@ export function unlinkPart(app: FastifyInstance, sessionId: number): void {
   if (!found) return;
   app.db
     .update(taskParts)
-    .set({ sessionId: null, branch: null, state: "planned", childWorking: false })
+    .set(NO_CHILD)
     .where(and(eq(taskParts.sessionId, sessionId), eq(taskParts.state, "working")))
     .run();
   announceParts(found.task);
@@ -214,22 +226,7 @@ export function unlinkPart(app: FastifyInstance, sessionId: number): void {
 /** A feature build that starts over on a new branch has none of its parts. */
 export function restartParts(tx: Db, taskId: number): void {
   tx.update(taskParts)
-    .set({
-      state: "planned",
-      sessionId: null,
-      branch: null,
-      prNumber: null,
-      prUrl: null,
-      prTitle: null,
-      workflowChange: null,
-      workflowApprovedSha: null,
-      branchDeletedAt: null,
-      childWorking: false,
-      slotWaitSince: null,
-      slotNeeds: null,
-      slotOfferedAt: null,
-      slotOfferedHostId: null,
-    })
+    .set({ ...NO_CHILD, ...NO_SLOT_WAIT, ...NO_PUSH, prNumber: null, prUrl: null })
     .where(and(eq(taskParts.taskId, taskId), ne(taskParts.state, "dropped")))
     .run();
 }

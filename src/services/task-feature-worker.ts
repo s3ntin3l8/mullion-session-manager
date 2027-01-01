@@ -10,24 +10,16 @@ import type { SessionInfo } from "./pty-manager.js";
 import { findBranchPreview } from "./preview-registry.js";
 import { notifyTaskNeedsAttention } from "./push-delivery.js";
 import { readSessionRateLimitReset } from "./rate-limit-reset.js";
-import { resolveBackend } from "./session-backend.js";
-import { resolveSessionHostId } from "./session-host.js";
 import { killSession } from "./session-lifecycle-kill.js";
-import {
-  defaultDeriveStatusInfo,
-  deriveSessionStatus,
-  turnEndedOnApiError,
-  type SessionStatus,
-} from "./session-status.js";
-import { getStoredSettings } from "./settings.js";
+import { turnEndedOnApiError, type SessionStatus } from "./session-status.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import {
   decideFeatureTurn,
   hasDeclaredDone,
-  isChildWorking,
   type FeatureTurnDecision,
 } from "./task-feature-turn.js";
 import { hasPartAwaitingSlot } from "./task-child-slots.js";
+import { readTurnsByHost } from "./task-slot-refresh.js";
 import { MAX_WORKER_NUDGES, nudgesThisSpell } from "./task-nudge.js";
 import { promptLiveTaskWorker } from "./task-reseed.js";
 import { turnFinishedSinceClaim } from "./task-turn-signals.js";
@@ -184,33 +176,10 @@ export async function hasBusyChildren(
     .from(sessions)
     .where(and(eq(sessions.parentSessionId, parentSessionId), eq(sessions.status, "active")))
     .all();
-  const byHost = new Map<string, typeof children>();
-  for (const child of children) {
-    const hostId = resolveSessionHostId(app, child);
-    byHost.set(hostId, [...(byHost.get(hostId) ?? []), child]);
-  }
-  const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
-  for (const [hostId, rows] of byHost) {
-    let live: Record<string, SessionInfo | null>;
-    try {
-      live = await resolveBackend(app, hostId).liveStatus(
-        rows.map((r) => String(r.id)),
-        idleThresholdMs,
-      );
-    } catch (err) {
-      app.log.warn({ hostId, err }, "feature build: a child's host is unreachable, waiting");
-      return true;
-    }
-    for (const row of rows) {
-      const info = live[String(row.id)];
-      const { status } = deriveSessionStatus({
-        dbStatus: row.status,
-        info: defaultDeriveStatusInfo(info ?? null),
-      });
-      if (isChildWorking(info, status, Date.now(), { waitForJobs: true })) return true;
-    }
-  }
-  return false;
+  const hosts = await Promise.all(
+    readTurnsByHost(app, children, (child) => child, { waitForJobs: true }),
+  );
+  return hosts.some(({ turns }) => turns === null || turns.some((turn) => turn.working));
 }
 
 /** Whether the orchestrator is in a wait the stall check must leave alone. */
