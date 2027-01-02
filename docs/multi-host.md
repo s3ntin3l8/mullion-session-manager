@@ -591,8 +591,8 @@ last read (null while unknown), and keeps that time while the host is offline.
 Each CLI's own version is carried beside the binary list: `agentVersions` in
 `GET /api/hosts` is keyed like `agents`, and is recorded by the same detection
 pass (`/internal/agents`) that finds the binary. **Settings → Agents** lists
-every agent Mullion knows with its worst state over all hosts ("Update on 1
-host"). An agent's page lists every registered host with the version, the path,
+every agent Mullion knows with its worst state over the online hosts ("Update
+on 1 host"), or `Offline` when none is online. An agent's page lists every registered host with the version, the path,
 when it was checked and a **Check** button, and one of: `Can't launch`,
 `Couldn't check`, `Not signed in`, `Update available`, `Up to date`, `Latest version unknown`,
 `Not checked yet` (the host's list is unknown), `Not reported` (its list lacks
