@@ -899,6 +899,8 @@ describe("buildLaunchPlan — shell/argv/constraints shape", () => {
 
     // Issue #1117 — the recorder stand-in, on the same PATH mechanism.
     it("leaves PATH alone without the host-microphone env", () => {
+      // A session of Mullion's own, with the microphone on, has it in PATH already.
+      vi.stubEnv("PATH", "/usr/bin");
       expect(buildLaunchPlan(baseSession()).env.PATH).not.toContain("mic-bin");
     });
 

@@ -29,6 +29,30 @@ describe("useCloseKilledSessionPanels", () => {
     ).not.toThrow();
   });
 
+  it("gives a restored session's replacement the pane the old one had", () => {
+    const old = Object.assign(panel("session-1"), { title: "fix login" });
+    const addPanel = vi.fn();
+    const api = Object.assign(makeApi([old]), { addPanel });
+    renderHook(() =>
+      useCloseKilledSessionPanels({
+        sessions: [
+          makeSession({ id: 1, status: "killed", restoredAsSessionId: 3 }),
+          makeSession({ id: 3, status: "killed", restoredAsSessionId: 5 }),
+          makeSession({ id: 5 }),
+        ],
+        dockviewApi: api,
+      }),
+    );
+    expect(addPanel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "session-5",
+        title: "fix login",
+        position: { referencePanel: old, direction: "within" },
+      }),
+    );
+    expect(old.close).toHaveBeenCalledTimes(1);
+  });
+
   it("closes killed session terminals and stale timeline or browser panes", () => {
     const killedTerminal = panel("session-1");
     const liveTerminal = panel("session-2");

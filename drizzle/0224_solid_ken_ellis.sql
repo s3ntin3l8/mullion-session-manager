@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `restored_as_session_id` integer;

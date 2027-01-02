@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { DockviewApi } from "dockview-react";
 import type { Session } from "../api/index.js";
+import { closeKilledSessionPanel } from "../lib/closeKilledSessionPanel.js";
 
 // Extracted from App.tsx (issue #2407). The hook is called at the effect's
 // original position so its order among App's other effects is unchanged.
@@ -30,7 +31,7 @@ export function useCloseKilledSessionPanels({
     if (!dockviewApi) return;
     for (const session of sessions) {
       if (session.status === "killed") {
-        dockviewApi.getPanel(`session-${session.id}`)?.api.close();
+        closeKilledSessionPanel(dockviewApi, `session-${session.id}`, sessions);
       }
     }
 

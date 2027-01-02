@@ -90,6 +90,7 @@ const OPS_KEYS_BEFORE_SPLIT = [
   "sessions.prompt",
   "sessions.rename",
   "sessions.resize",
+  "sessions.restore",
   "sessions.scrollback",
   "sessions.show_html",
   "sessions.spawn_child",

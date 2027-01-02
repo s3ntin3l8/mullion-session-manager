@@ -781,7 +781,10 @@ running process back, but it can bring the _work_ back:
   reconnects to the rebooted agent is told the session ended, rather than
   starting it again.
 - A session so marked reads **interrupted by reboot** in the sidebar and offers
-  **Restore session** in its `⋯` menu (`POST /api/sessions/:id/restore`).
+  **Restore session** on its row and in its pane (`POST /api/sessions/:id/restore`).
+  With no saved conversation the button asks for a second click first, because the
+  agent starts empty. A banner button restores every session that has one.
+  Agents use `mullion session restore <id>` or the `restore_session` tool.
 - Restore starts a **replacement** session (a new id, like Promote: the old one's
   token, state file and scope are gone) with the same project, command, cwd, name,
   model and environment, then dismisses the old row. If the CLI can reopen its own
@@ -800,13 +803,13 @@ running process back, but it can bring the _work_ back:
 | mcode       | `--session <id>` (the hook payload's `session_id`)       |
 | Codex       | `codex resume <id>` (the hook payload's `session_id`)    |
 | grok        | `grok --resume <id>` (the hook payload's `session_id`)   |
-| agy         | relaunched fresh                                         |
+| agy         | `agy --conversation <id>` (the hook's `conversationId`)  |
 
 Codex reports its id only once its hooks are trusted (`/hooks`), and it is
 resumed only when the session's command is `codex` with options alone: one with a
 subcommand (`codex exec …`), a prompt or shell syntax is relaunched as written.
-grok is relaunched as written when its command already picks a conversation or a
-new worktree (`-c`, `--resume`, `-w`, …).
+grok and agy are relaunched as written when their command already picks a
+conversation (`-c`, `--resume`, …) or, for grok, a new worktree (`-w`).
 
 Restore is never automatic, and it is deliberately narrow: only an interactive
 terminal session qualifies, on the local host or a remote one. A dock control has

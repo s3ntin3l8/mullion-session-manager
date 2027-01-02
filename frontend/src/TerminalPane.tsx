@@ -8,6 +8,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import type { ISearchResultChangeEvent } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { ImageIcon, KillIcon, RefreshIcon, WifiOffIcon } from "./ui/icons.js";
+import { isInterrupted } from "./lib/interruptedSession.js";
+import { RestoreSessionButton } from "./restoreSession.js";
 import { Spinner } from "./ui/Spinner.js";
 import { useDashboardStore } from "./store/index.js";
 import { buildXtermTheme, getSchemeBackground } from "./terminalTheme.js";
@@ -250,6 +252,9 @@ export function TerminalPane(props: {
   // Issue #2168: the session ended because its pty-host speaks a protocol this
   // build cannot attach to - its process is still running, which the "ended"
   // overlay must not claim otherwise.
+  const interrupted = useDashboardStore((s) =>
+    s.sessions.find((x) => x.id === props.params.sessionId && isInterrupted(x)),
+  );
   const [attachIncompatible, setAttachIncompatible] = useState(false);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -2070,10 +2075,16 @@ export function TerminalPane(props: {
           {status === "ended" && !attachIncompatible && (
             <>
               <KillIcon size={22} style={{ color: "var(--muted)" }} />
-              <span className="terminal-status-text">Session ended</span>
-              <span className="terminal-status-subtext">
-                Open a new session from the sidebar to keep working here
+              <span className="terminal-status-text">
+                {interrupted ? "Interrupted by a reboot" : "Session ended"}
               </span>
+              {interrupted ? (
+                <RestoreSessionButton session={interrupted} labelled />
+              ) : (
+                <span className="terminal-status-subtext">
+                  Open a new session from the sidebar to keep working here
+                </span>
+              )}
             </>
           )}
         </div>

@@ -730,3 +730,21 @@ describe("agyAdapter.prepareLaunch — Mullion tooling bundle install (issue: ma
     expect(existsSync(path.join(homeDir, ".gemini", "config", "mcp_config.json"))).toBe(true);
   });
 });
+
+describe("agyAdapter.restoreSessionArgs", () => {
+  it.each([
+    ["agy", "--conversation 'abc'"],
+    ["agy --model gemini-helium", "--conversation 'abc'"],
+    ["agy -c", null],
+    ["agy --conversation=old", null],
+    ["agy -i='fix it'", null],
+    ["agy --sandbox --mode plan --add-dir='/a b'", "--conversation 'abc'"],
+    ["agy conversations list", null],
+    ["agy --sandbox mcp list", null],
+    ["agy --mode plan hello", null],
+    ["agy -- hello", null],
+    ["agy; ls", null],
+  ])("restores %j with %j", (command, expected) => {
+    expect(agyAdapter.restoreSessionArgs?.("abc", command)).toBe(expected);
+  });
+});

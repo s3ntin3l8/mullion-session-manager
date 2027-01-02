@@ -311,9 +311,15 @@ describe("replayClaudeStopSince (issue #3946)", () => {
     expect(emit).not.toHaveBeenCalled();
   });
 
-  it("forgets the old transcript when the master is dead and a new process starts", async () => {
-    const { session } = await reattach([said(5), duration()], {}, "9901");
+  it("keeps the conversation id on a reattach, which an idle agent never repeats", async () => {
+    const { session } = await reattach([said(5)], { agentSessionId: "conv-1" });
+    expect(session.agentSessionId).toBe("conv-1");
+  });
+
+  it("forgets the old conversation when the master is dead and a new process starts", async () => {
+    const { session } = await reattach([said(5), duration()], { agentSessionId: "conv-1" }, "9901");
     expect(session.getTranscriptSource()).toBeNull();
+    expect(session.agentSessionId).toBeNull();
   });
 
   it("writes the transcript path a hook reports to the state file", async () => {

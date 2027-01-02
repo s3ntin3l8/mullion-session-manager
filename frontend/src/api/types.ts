@@ -594,6 +594,8 @@ export interface Session {
   // they are absent on a payload from a server older than the feature.
   interruptedAt?: string | null;
   restoreAgentSessionId?: string | null;
+  /** On a restored session's old row: the session that replaced it. */
+  restoredAsSessionId?: number | null;
   createdAt: string;
   lastAttachedAt: string | null;
   // Issue #1964 — the git worktree this session OWNS (raw DB columns, through

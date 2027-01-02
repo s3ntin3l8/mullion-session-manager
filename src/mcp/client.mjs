@@ -802,6 +802,11 @@ export class MullionClient {
     return this.controlRequest("sessions.watch_pr", { enabled });
   }
 
+  /** Brings back a session the host's reboot killed (sessions.restore). */
+  async restoreSession(sessionId) {
+    return this.controlRequest("sessions.restore", { sessionId });
+  }
+
   /** Cancels a child's current turn (sessions.interrupt); the session stays alive. */
   async interruptChildSession(sessionId) {
     return this.controlRequest("sessions.interrupt", { sessionId });

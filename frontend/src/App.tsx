@@ -1,6 +1,7 @@
 import { ProjectPreviewPicker } from "./ProjectPreviewMenu.js";
 import { ActionBanner } from "./ActionBanner.js";
 import { LayoutConflictBanner } from "./LayoutConflictBanner.js";
+import { NoticeBanner } from "./NoticeBanner.js";
 import { Suspense, useCallback, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { DockviewReact } from "dockview-react";
@@ -115,6 +116,7 @@ import { usePushSessionOpen } from "./hooks/usePushSessionOpen.js";
 import { usePushResync } from "./hooks/usePushResync.js";
 import { usePostWorkspaceSwitchHighlight } from "./hooks/usePostWorkspaceSwitchHighlight.js";
 import { useRetriableLazy } from "./lib/retriableLazy.js";
+import { InterruptedSessionsBanner } from "./restoreSession.js";
 import { ResourceAlertBanner } from "./ResourceAlertBanner.js";
 import { Presence } from "./ui/Presence.js";
 
@@ -1371,19 +1373,15 @@ export function App() {
           a dead backend already shows that red bar, and its Reconnect
           does not retry this load, so this stays but reads as secondary. */}
       {workspaceLoadFailed && (
-        <div className="workspace-load-banner" role="alert">
-          <WarningTriangleIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />
-          <span className="backend-down-title">Couldn't load workspaces</span>
-          <span className="backend-down-subtext">retry, or come back online</span>
-          <button
-            className="workspace-load-retry"
-            onClick={() => setWorkspaceLoadNonce((n) => n + 1)}
-          >
-            Retry
-          </button>
-        </div>
+        <NoticeBanner
+          icon={<WarningTriangleIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />}
+          title="Couldn't load workspaces"
+          subtext="retry, or come back online"
+          actions={[{ label: "Retry", onClick: () => setWorkspaceLoadNonce((n) => n + 1) }]}
+        />
       )}
       <LayoutConflictBanner />
+      <InterruptedSessionsBanner />
       <ResourceAlertBanner
         onOpenStorage={() => openSettings("storage")}
         onOpenServerInfo={() => openSettings("server")}

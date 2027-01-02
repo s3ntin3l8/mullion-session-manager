@@ -679,6 +679,35 @@ const interruptChildSession = {
   },
 };
 
+const restoreSession = {
+  name: "restore_session",
+  description:
+    "Bring back a session that a reboot of its host killed (list_sessions shows it with status " +
+    "'exited' and `interruptedAt` set), like the dashboard's Restore button. It starts a " +
+    "REPLACEMENT with a new id on the same host and dismisses the old row. Check " +
+    "`restoreAgentSessionId` first: when it is null there is no saved conversation and the agent " +
+    "starts empty, so ask the human before restoring that one. The result's `resumed` says " +
+    "whether the conversation was reopened. From inside a session it works for your own project " +
+    "and the projects it coordinates, and not for a session with skipped permissions unless " +
+    "yours skips them too; a Task Master session and its children may not restore at all. Use " +
+    "`newSessionId` from here on: the old id is dismissed. The replacement is the human's " +
+    "session, not your child.",
+  inputSchema: {
+    type: "object",
+    required: ["sessionId"],
+    properties: {
+      sessionId: { type: "string", description: "The interrupted session's id." },
+    },
+  },
+  async handler(args, client) {
+    if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+      throw new Error("sessionId is required");
+    }
+    const { id, resumed } = await client.restoreSession(args.sessionId);
+    return JSON.stringify({ newSessionId: id, restoredFrom: args.sessionId, resumed });
+  },
+};
+
 const getScrollback = {
   name: "get_scrollback",
   description:
@@ -771,8 +800,8 @@ const getSessionTranscript = {
   },
 };
 
-/** The tools that act on a child the caller spawned (kill / interrupt it). */
-const CHILD_CONTROL_TOOLS = [killChildSession, interruptChildSession];
+/** The tools that end, interrupt or bring back another session. */
+const CHILD_CONTROL_TOOLS = [killChildSession, interruptChildSession, restoreSession];
 
 export {
   CHILD_CONTROL_TOOLS,

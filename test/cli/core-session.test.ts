@@ -568,6 +568,12 @@ describe("runCommand", () => {
       );
     });
 
+    it("session restore: forwards the id", async () => {
+      const client = fakeClient();
+      await runCommand(["session", "restore", "5"], { client, io: fakeIo() });
+      expect(client.request).toHaveBeenCalledWith("sessions.restore", { sessionId: "5" });
+    });
+
     it("session rename: two positionals, or one positional name with --session for the id", async () => {
       const client = fakeClient();
       const io = fakeIo();
