@@ -95,3 +95,23 @@ describe("a rate-limit park after the reset (#3810)", () => {
     expect(document.querySelector(".task-card-dispatch-reason")).toHaveTextContent("ECONNREFUSED");
   });
 });
+
+describe("claim pacing", () => {
+  it("says a paced task is slowed, and keeps a real slot wait", () => {
+    tasks = [
+      makeTask({ id: 1, status: "ready", claimPacingReason: "host load 1.3 per core" }),
+      makeTask({
+        id: 2,
+        status: "ready",
+        boardOrder: 1,
+        failureReason: "Waiting for a free task slot in this project",
+      }),
+    ];
+    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
+    const notes = [...document.querySelectorAll(".task-card-dispatch-reason")];
+    expect(notes.map((n) => n.textContent)).toEqual([
+      "Claiming slowed: host load 1.3 per core",
+      "Waiting for a free task slot in this project",
+    ]);
+  });
+});

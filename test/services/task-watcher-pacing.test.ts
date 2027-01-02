@@ -290,8 +290,8 @@ describe("auto-claim pacing (#4159)", () => {
     cleanup?.();
     cleanup = null;
     vi.useRealTimers();
-    const one = await app.inject({ method: "GET", url: `/api/tasks/${ready[0]}` });
-    expect(one.json()).toMatchObject({
+    const list = await app.inject({ method: "GET", url: "/api/tasks" });
+    expect(list.json().find((t: { id: number }) => t.id === ready[0])).toMatchObject({
       failureReason: null,
       claimPacingReason: "2 claude tasks waiting on a rate limit",
     });

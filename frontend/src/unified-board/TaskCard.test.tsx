@@ -1126,24 +1126,6 @@ describe("UnifiedBoard task columns", () => {
     expect(document.querySelector(".task-card-dispatch-reason")).toBeNull();
   });
 
-  it("says a paced task is slowed, and keeps a real slot wait", () => {
-    tasks = [
-      makeTask({ id: 1, status: "ready", claimPacingReason: "host load 1.3 per core" }),
-      makeTask({
-        id: 2,
-        status: "ready",
-        boardOrder: 1,
-        failureReason: "Waiting for a free task slot in this project",
-      }),
-    ];
-    render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
-    const notes = [...document.querySelectorAll(".task-card-dispatch-reason")];
-    expect(notes.map((n) => n.textContent)).toEqual([
-      "Claiming slowed: host load 1.3 per core",
-      "Waiting for a free task slot in this project",
-    ]);
-  });
-
   it("#1997 — shows the reason without a 'since' when the failure clock is unset", () => {
     tasks = [
       makeTask({
