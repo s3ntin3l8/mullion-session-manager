@@ -288,6 +288,7 @@ export interface SessionsSlice {
   renameSession: (id: number, name: string) => Promise<void>;
   handoffSession: (id: number, options: HandoffSessionOptions) => Promise<Session>;
   setSessionWatchPr: (id: number, watchPr: boolean) => Promise<void>;
+  detachSessions: (ids: number[]) => Promise<void>;
   deleteSession: (id: number, cascade?: "kill" | "detach") => Promise<void>;
   promoteSession: (
     id: number,

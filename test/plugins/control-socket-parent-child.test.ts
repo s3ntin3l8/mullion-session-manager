@@ -209,6 +209,21 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     socket.destroy();
   });
 
+  it("sessions.detach_child: a parent lets go of its own child only, then cannot reach it", async () => {
+    await start();
+    const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
+    const detach = (id?: unknown) => ask(socket, "sessions.detach_child", { sessionId: id });
+    expect(await detach(sessionId)).toMatchObject({ ok: false, status: 403 });
+    expect(await detach(childId)).toMatchObject({
+      ok: true,
+      result: { detached: Number(childId) },
+    });
+    expect(await detach(childId)).toMatchObject({ ok: false, status: 403 });
+    socket.destroy();
+  });
+
   it("sessions.children: session scope lists only its own children, with derived status", async () => {
     await start();
     const { hookToken } = await createRealSession(app, ptyMock);

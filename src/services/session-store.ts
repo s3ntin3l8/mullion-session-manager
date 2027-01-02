@@ -1,6 +1,6 @@
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { getDb } from "../db/client.js";
-import { projects, sessions } from "../db/schema.js";
+import { projects, sessionEvents, sessions } from "../db/schema.js";
 
 type Db = ReturnType<typeof getDb>;
 /** A database or an open transaction on it (the writes a route batches). */
@@ -98,6 +98,46 @@ export function setSessionWatchPr(
     .where(eq(sessions.id, id))
     .run();
   return "ok";
+}
+
+/**
+ * The last title each session's agent gave its terminal, from the session's
+ * events: what is left of it once the session has ended, or until something
+ * re-attaches to it after a restart. Without the leading status symbol, which
+ * is out of date. A session the user named needs no lookup and is left out.
+ */
+export function lastSessionTitles(
+  db: DbOrTx,
+  rows: readonly Pick<SessionRow, "id" | "nameLocked">[],
+): Map<number, string> {
+  const ids = rows.filter((row) => !row.nameLocked).map((row) => row.id);
+  const titles = new Map<number, string>();
+  // `sessions.id` below is spelled out: drizzle writes a column of the outer
+  // table without its name, which the inner query reads as its own `id`.
+  const title = sql`json_extract(${sessionEvents.payload}, '$.title')`;
+  for (let i = 0; i < ids.length; i += 500) {
+    const found = db
+      .select({
+        id: sessions.id,
+        title: sql<string | null>`(
+          select ${title} from ${sessionEvents}
+          where ${sessionEvents.sessionId} = sessions.id
+            and ${sessionEvents.kind} = 'title_change' and ${title} <> ''
+          order by ${sessionEvents.ts} desc, ${sessionEvents.id} desc limit 1)`,
+      })
+      .from(sessions)
+      .where(inArray(sessions.id, ids.slice(i, i + 500)))
+      .all();
+    for (const row of found) {
+      if (row.title) titles.set(row.id, row.title.replace(/^\p{So}\s+/u, ""));
+    }
+  }
+  return titles;
+}
+
+/** Makes a child an ordinary session of its own, as the end of its parent does. */
+export function detachSessionRow(db: DbOrTx, id: number): void {
+  db.update(sessions).set({ parentSessionId: null }).where(eq(sessions.id, id)).run();
 }
 
 /** Records an attach (the "last attached" timestamp). */

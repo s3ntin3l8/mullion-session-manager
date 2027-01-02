@@ -216,6 +216,13 @@ export const sessionsApi = {
       body: JSON.stringify({ watchPr }),
     }),
 
+  /** Makes a child an ordinary session of its own. */
+  detachSession: (id: number) =>
+    request<Session>(`/api/sessions/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ parentSessionId: null }),
+    }),
+
   // `cascade` is the server's `?cascade=` choice for a session with live
   // children: "kill" ends them with it, "detach" (the server's default, and
   // what an omitted argument sends) leaves them running.

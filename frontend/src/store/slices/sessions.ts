@@ -335,6 +335,15 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
       .catch(() => {});
   },
 
+  detachSessions: async (ids) => {
+    const results = await Promise.allSettled(ids.map((id) => api.detachSession(id)));
+    await get()
+      .refreshSessions()
+      .catch(() => {});
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
+  },
+
   deleteSession: async (id, cascade) => {
     await api.deleteSession(id, cascade);
     pendingCreatedSessions.delete(id);

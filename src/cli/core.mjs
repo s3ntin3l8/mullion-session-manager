@@ -149,7 +149,7 @@ export const COMMANDS = {
 export const USAGE = `Usage: mullion <command> [args] [flags]
 
 Commands:
-  session list|get|children|wait|prompt|message|message-status|create|spawn-child|kill|interrupt|restore|watch-pr|rename|logs|transcript|exec (--exit-status on wait / wait-output / prompt --wait)
+  session list|get|children|wait|prompt|message|message-status|create|spawn-child|kill|interrupt|detach-child|restore|watch-pr|rename|logs|transcript|exec (--exit-status on wait / wait-output / prompt --wait)
   session wait <id> [--until a,b]
                                without --until, ignores the hook watchdog's "silence"
                                (needs_input on a quiet agent that has hooks)

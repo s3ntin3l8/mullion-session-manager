@@ -34,6 +34,7 @@ import {
   canBalanceSiblingsOf,
   otherTiledGroups,
 } from "./panelUtils.js";
+import { sessionDetachItem } from "./sessionDetachItem.js";
 import { liveChildCount } from "./sidebarHierarchy.js";
 import { PromoteDialog } from "./PromoteDialog.js";
 import { QueuedPromptsModal } from "./QueuedPromptsModal.js";
@@ -194,6 +195,10 @@ export function PaneActionsMenu({
   const showAgentBrowser = hasGrid && !agentBrowserIsRailView(layoutBand);
 
   const [overflowOpen, setOverflowOpen] = useState(false);
+  // `childCount` and `session` above re-render this when the family changes.
+  const detachItem = session
+    ? sessionDetachItem(session, useDashboardStore.getState().sessions)
+    : null;
   // #3054 — under a coarse pointer the menu is a bottom sheet (rows of 44px
   // and more, never clipped by the tab strip or the phone's session sheet);
   // under a fine pointer it stays the popover anchored to its trigger.
@@ -807,6 +812,17 @@ export function PaneActionsMenu({
             <BellIcon size={14} style={{ color: "var(--muted)" }} />
           )}
           <span style={{ flex: 1 }}>{muted ? "Unmute notifications" : "Mute notifications"}</span>
+        </button>
+      )}
+      {detachItem && (
+        <button
+          className="pane-tab-overflow-item"
+          role="menuitem"
+          onClick={() => closeMenuAfterAction(detachItem.onClick)}
+          title={detachItem.title}
+        >
+          {detachItem.icon}
+          <span style={{ flex: 1 }}>{detachItem.label}</span>
         </button>
       )}
       {onClose && (

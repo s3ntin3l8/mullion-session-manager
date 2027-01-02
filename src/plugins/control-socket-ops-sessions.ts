@@ -758,6 +758,21 @@ export const sessionOps: Record<string, OpSpec> = {
       return { method: "DELETE", url: buildQueryUrl(`/api/sessions/${enc(target.id)}`, query) };
     }),
   ),
+  // `sessions.detach` is the end of an attach stream, hence the longer name.
+  "sessions.detach_child": routeOp(
+    ["full", "session"],
+    owned(({ app, conn, body }) => {
+      const target = resolveOwnedSessionId(app, conn, body, { childOnly: true });
+      if (!target.ok) return target.reply;
+      return {
+        method: "PATCH",
+        url: `/api/sessions/${enc(target.id)}`,
+        payload: json({ parentSessionId: null }),
+        // Not the whole row: its command and env can carry credentials.
+        shape: () => ({ detached: Number(target.id) }),
+      };
+    }),
+  ),
   // Reachable at session scope (an agent renaming its own session), same
   // target-id shape as sessions.get above.
   "sessions.rename": routeOp(

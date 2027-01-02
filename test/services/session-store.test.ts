@@ -5,11 +5,12 @@ import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 
-import { sessions } from "../../src/db/schema.js";
+import { sessionEvents, sessions } from "../../src/db/schema.js";
 import {
   getProjectRow,
   getSessionModels,
   getSessionRow,
+  lastSessionTitles,
   listSessionRows,
   renameSessionRow,
   setProjectDevServerUrlIfUnset,
@@ -67,6 +68,27 @@ describe("session-store", () => {
       const renamed = renameSessionRow(app.db, parent.id, "renamed");
       expect(renamed).toMatchObject({ name: "renamed", nameLocked: true });
       expect(renameSessionRow(app.db, 999_999, "x")).toBeUndefined();
+
+      const event = (seq: number, kind: string, payload: string) =>
+        app.db
+          .insert(sessionEvents)
+          .values({ sessionId: child.id, seq, kind, ts: seq, payload })
+          .run();
+      event(1, "title_change", '{"title":"First task"}');
+      event(2, "title_change", '{"title":"◑ Chart tools"}');
+      event(3, "title_change", '{"title":""}');
+      event(4, "turn_end", "{}");
+      expect([...lastSessionTitles(app.db, [parent, child])]).toEqual([[child.id, "Chart tools"]]);
+      // What the dashboard gets for sessions nothing is attached to.
+      const view = async () =>
+        (await app.inject({ url: "/api/sessions" }))
+          .json()
+          .map((s: { lastTitle: string | null }) => s.lastTitle);
+      expect(await view()).toEqual([null, "Chart tools"]);
+      const one = await app.inject({ url: `/api/sessions/${child.id}` });
+      expect(one.json().lastTitle).toBe("Chart tools");
+      renameSessionRow(app.db, child.id, "mine");
+      expect(await view()).toEqual([null, null]);
 
       expect(getSessionRow(app.db, parent.id)?.lastAttachedAt).toBeNull();
       touchSessionAttached(app.db, parent.id);

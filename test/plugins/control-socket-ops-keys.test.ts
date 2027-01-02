@@ -79,6 +79,7 @@ const OPS_KEYS_BEFORE_SPLIT = [
   "sessions.children",
   "sessions.create",
   "sessions.detach",
+  "sessions.detach_child",
   "sessions.get",
   "sessions.input",
   "sessions.interrupt",

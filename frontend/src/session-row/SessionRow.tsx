@@ -15,6 +15,7 @@ import { resolveAgentLogo, commandToBinary } from "../cliLogos.js";
 import { PromoteDialog } from "../PromoteDialog.js";
 import { CloseIcon, HostsIcon } from "../ui/icons.js";
 import { useLayoutContext } from "../lib/layoutTier.js";
+import { sessionDetachItem } from "../sessionDetachItem.js";
 import { crossProjectChildren, crossProjectParent, liveChildCount } from "../sidebarHierarchy.js";
 import { OtherProjectsBadge, SpawnedByChip } from "./SpawnLinks.js";
 import {
@@ -624,6 +625,7 @@ export function SessionRow({
           isTerminal={isTerminal}
           isMuted={isMuted}
           onToggleMute={() => useDashboardStore.getState().toggleSessionMute(session.id)}
+          detachItem={sessionDetachItem(session, allSessions)}
           watchPr={watchPr}
           watchPrLabel={watchPrLabel}
           watchPrTitle={watchPrTitle}
