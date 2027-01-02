@@ -127,6 +127,11 @@ export class Session extends SessionRuntime {
     this.emitEvent("provider_switch", payload);
   }
 
+  /** Records on this session that its agent changed a setting (#5062). */
+  emitSettingsChange(key: string): void {
+    this.emitEvent("status_change", { reason: "settings_changed", key });
+  }
+
   /** Records a session-to-session message on this session (#2270). */
   emitMessageEvent(kind: NotificationEvent["kind"], payload: Record<string, unknown>): void {
     if (kind !== "message_sent" && kind !== "message_received") {

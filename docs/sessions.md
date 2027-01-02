@@ -325,6 +325,16 @@ management) turns that off, except for a session with running children. An
 ended session has no kill entry. A kill from a list leaves the list open, so
 several sessions can be cleaned up one after another.
 
+### Detaching a child
+
+**Detach from parent** in a child's pane or row menu, or **Detach N children** in its parent's, makes
+a child an ordinary session: it keeps running, moves out from under its parent, no longer wakes it
+and is not ended with it. Agents use `mullion session detach-child <id>` or the
+`detach_child_session` tool; a child an agent lets go that way still counts against its limit of
+running children, and can have none of its own. It keeps the lower priority it was started with, as it does when its
+parent ends. A child of a Task Master session cannot be detached, since its restrictions come from
+that task.
+
 ### When the host cannot stop it
 
 A kill marks the session as ended even if its host could not stop it: the host
@@ -816,6 +826,10 @@ resumed only when the session's command is `codex` with options alone: one with 
 subcommand (`codex exec …`), a prompt or shell syntax is relaunched as written.
 grok and agy are relaunched as written when their command already picks a
 conversation (`-c`, `--resume`, …) or, for grok, a new worktree (`-w`).
+
+A session you did not rename is listed under the title its agent last gave it, also while nothing is
+attached to it after a restart and once it has ended. That title comes from the session's events, so
+it lasts as long as they are kept. A restored session starts with it as its name.
 
 Restore is never automatic, and it is deliberately narrow: only an interactive
 terminal session qualifies, on the local host or a remote one. A dock control has

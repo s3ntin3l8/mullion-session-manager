@@ -802,6 +802,11 @@ export class MullionClient {
     return this.controlRequest("sessions.watch_pr", { enabled });
   }
 
+  /** Makes a child an ordinary session of its own (sessions.detach_child). */
+  async detachChildSession(sessionId) {
+    return this.controlRequest("sessions.detach_child", { sessionId });
+  }
+
   /** Brings back a session the host's reboot killed (sessions.restore). */
   async restoreSession(sessionId) {
     return this.controlRequest("sessions.restore", { sessionId });

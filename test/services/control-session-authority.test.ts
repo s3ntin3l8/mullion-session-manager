@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildTestApp } from "../helpers/app.js";
+import { eq } from "drizzle-orm";
 import { projects, sessions } from "../../src/db/schema.js";
 import {
   extractIdField,
@@ -177,5 +178,8 @@ describe("ownAndChildSessionFilter", () => {
     expect(keep(child)).toBe(true);
     expect(keep(other)).toBe(false);
     expect(keep(123456)).toBe(false);
+    // Detached while the stream is open.
+    app.db.update(sessions).set({ parentSessionId: null }).where(eq(sessions.id, child)).run();
+    expect(keep(child)).toBe(false);
   });
 });

@@ -917,6 +917,11 @@ export const sessions = sqliteTable(
     // The replacement a restore started for this (now killed) row. Every
     // browser window and saved layout gives the old session's pane to it.
     restoredAsSessionId: integer("restored_as_session_id"),
+    // The parent that let this child go itself (`sessions.detach_child` at
+    // session scope). The child still takes one of that parent's places under
+    // maxChildSessionsPerParent and may have no children, or spawn and detach
+    // in a loop would get an agent around the cap. NULL when a human detached it.
+    detachedFromSessionId: integer("detached_from_session_id"),
     // Issue #3990 — set only when this session was created by
     // POST /api/sessions/:id/handoff. Grants this session ONE read-only
     // permission: reading the source session's transcript via

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f0ddd477-206d-4497-a745-ad4342dfb6e9",
+  "id": "76b53f87-8e4e-49d8-95d6-ad925451cad5",
   "prevId": "dd318676-e50d-4197-b036-43e763121eac",
   "tables": {
     "automation_tokens": {
@@ -1506,79 +1506,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "project_checkouts": {
-      "name": "project_checkouts",
-      "columns": {
-        "project_id": {
-          "name": "project_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "host_id": {
-          "name": "host_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "cwd": {
-          "name": "cwd",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "added_by": {
-          "name": "added_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "project_checkouts_project_id_projects_id_fk": {
-          "name": "project_checkouts_project_id_projects_id_fk",
-          "tableFrom": "project_checkouts",
-          "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "project_checkouts_host_id_hosts_id_fk": {
-          "name": "project_checkouts_host_id_hosts_id_fk",
-          "tableFrom": "project_checkouts",
-          "tableTo": "hosts",
-          "columnsFrom": [
-            "host_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "project_checkouts_project_id_host_id_pk": {
-          "columns": [
-            "project_id",
-            "host_id"
-          ],
-          "name": "project_checkouts_project_id_host_id_pk"
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "project_preview_targets": {
       "name": "project_preview_targets",
       "columns": {
@@ -1836,6 +1763,13 @@
           "autoincrement": false,
           "default": "'pinned'"
         },
+        "host_cwds": {
+          "name": "host_cwds",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "placement_constraints": {
           "name": "placement_constraints",
           "type": "text",
@@ -1843,8 +1777,22 @@
           "notNull": false,
           "autoincrement": false
         },
+        "pre_provision": {
+          "name": "pre_provision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "git_identity": {
           "name": "git_identity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "host_cwds_meta": {
+          "name": "host_cwds_meta",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -3018,6 +2966,13 @@
         },
         "restored_as_session_id": {
           "name": "restored_as_session_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "detached_from_session_id": {
+          "name": "detached_from_session_id",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

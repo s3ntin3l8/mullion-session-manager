@@ -26,6 +26,7 @@ import { createDockTools } from "./dock-tools.mjs";
 import { getDockConfig, setDockConfig } from "./dock-config-tools.mjs";
 import { getSetupRecipe, setSetupRecipe, waitForSetup } from "./setup-recipe-tools.mjs";
 import { FILE_TOOLS } from "./file-tools.mjs";
+import { SETTINGS_TOOLS } from "./tools-settings.mjs";
 import { lintIssue } from "./issue-tools.mjs";
 import { listTasks, getTask, retryTask, startTask, closeTask, archiveTask } from "./task-tools.mjs";
 import { useDevice } from "./device-use.mjs";
@@ -214,4 +215,5 @@ export const TOOLS = [
   getProjectTooling,
   setProjectTooling,
   lintIssue,
+  ...SETTINGS_TOOLS,
 ];

@@ -163,6 +163,7 @@ split across two cells.
 | `sessions.prompt`           | full, session§  | — (types into the child's PTY)                                                                                                                                   | `session prompt`                                                              | `prompt_session`                                      |
 | `sessions.watch_pr`         | session         | `PATCH /api/sessions/:id` (`{watchPr}`; own session only)                                                                                                        | `session watch-pr on\|off`                                                    | `watch_pull_request`                                  |
 | `sessions.interrupt`        | full, session§  | — (types the agent's cancel key into the child's PTY)                                                                                                            | `session interrupt`                                                           | `interrupt_child_session`                             |
+| `sessions.detach_child`     | full, session   | `PATCH /api/sessions/:id` (`{parentSessionId: null}`; at session scope only the caller's own child)                                                              | `session detach-child`                                                        | `detach_child_session`                                |
 | `sessions.restore`          | full, session   | `POST /api/sessions/:id/restore` (own or coordinated projects; never more permissive than the caller)                                                            | `session restore`                                                             | `restore_session`                                     |
 | `sessions.message`          | session         | — (queued, then typed into the target)                                                                                                                           | `session message`                                                             | `message_session`                                     |
 | `sessions.message_status`   | session         | — (the primary's durable queue)                                                                                                                                  | `session message-status`                                                      | `get_message_status`                                  |
@@ -205,6 +206,9 @@ split across two cells.
 | `projects.list`             | full            | `GET /api/projects`                                                                                                                                              | `project list`                                                                | `list_projects`                                       |
 | `projects.actions`          | full, session   | `GET /api/projects/:id/actions`                                                                                                                                  | `project actions`                                                             | `list_actions`                                        |
 | `projects.spawn_targets`    | full, session   | — (answered from the DB; coordinators only, 403 otherwise)                                                                                                       | `project targets`                                                             | `list_spawn_targets`                                  |
+| `settings.get` / `.set`     | full, session   | `GET` / `PATCH /api/settings` (`set` takes `{key, value}`, one setting from `services/agent-settings.ts`'s list; `403` otherwise)                                | `settings get\|set`                                                           | `get_settings`, `set_setting`                         |
+| `hosts.list` / `.change`    | full, session   | `GET /api/hosts` and its job and install/update routes (`change` takes `{hostId, software, action}`; `software` is a CLI or `mullion`)                           | `hosts list\|install\|update`                                                 | `list_hosts`, `update_host_software`                  |
+| `hosts.set`                 | full, session   | `PUT /api/hosts/:id/settings` or `…/agents/:cli/auto-update` (`{hostId, key, value}`; `key` is `browserEnabled`, `emulatorGpu` or `autoUpdate.<cli>`)            | `hosts set`                                                                   | `set_host_setting`                                    |
 | `models.list`               | full, session   | — (primary host's CLI catalogs; a missing CLI is `error` on that row, not a failed call)                                                                         | `models [--agent <name>]`                                                     | `list_spawn_models`                                   |
 | `issues.lint`               | full, session   | `POST /api/issues/lint` (`{title, body, labels?, sceneNames?}`; read-only)                                                                                       | `issue lint`                                                                  | `lint_issue`                                          |
 | `projects.dock`             | full            | `GET /api/projects/:id/dock`                                                                                                                                     | `project dock`                                                                | —                                                     |
@@ -769,7 +773,9 @@ locally), and a hard cap on that parent's LIVE children
 (`settings.sessions.maxChildSessionsPerParent`, default 5, checked and the
 new row inserted inside one transaction so concurrent spawns can't both
 slip past the same check) — each violation is a clean 4xx (`400` for the
-first three, `429` for the cap), never a `500`. The cap bounds the worst
+first three, `429` for the cap), never a `500`. A child its parent detached
+itself (`sessions.detach_child`) still takes its place under the cap and may
+have no children; one a human detached does not count. The cap bounds the worst
 case (every child staying busy at once) but not a sustained low-rate abuse
 pattern (spawn to the cap, wait for a child to exit, spawn again) — a rate
 limiter would be the real fix for that, tracked as a follow-up. Every spawn
@@ -1052,7 +1058,8 @@ different session is silently ignored — the same isolation
 `resolveTargetSessionId` gives the request/response ops. Pass
 `body.includeChildren: true` to also receive the events of the caller's own
 children (replayed and live, including children spawned after the subscribe —
-each id is classified on its first event with one DB lookup). This only widens
+each id is looked up when one of its events arrives; a child that is detached
+meanwhile drops out). This only widens
 what is _received_: an `events.seen` naming a child is still ignored, so a
 parent can't advance its child's read cursor. The caller's row must be active
 when subscribing (else 403); unlike `events.query`, the stream is not

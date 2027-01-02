@@ -294,6 +294,13 @@ describe("eventDescriptions (Phase 2, issue #176)", () => {
         ),
       ).toEqual({ text: note, attention: true });
     });
+    it("names the setting an agent changed", () => {
+      const payload = { reason: "settings_changed", key: "theme" };
+      expect(describeEvent(makeEvent({ kind: "status_change", payload }))).toEqual({
+        text: "Setting changed: theme",
+        attention: false,
+      });
+    });
     it("describes a hook progress phase", () => {
       const event = makeEvent({ kind: "status_change", payload: { phase: "thinking" } });
       expect(describeEvent(event)).toEqual({ text: "Agent: thinking", attention: false });

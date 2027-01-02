@@ -93,6 +93,7 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
       "get_message_status",
       "kill_child_session",
       "interrupt_child_session",
+      "detach_child_session",
       "restore_session",
       "stop_dock_session",
       "get_dock_config",
@@ -132,6 +133,11 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
       "get_project_tooling",
       "set_project_tooling",
       "lint_issue",
+      "get_settings",
+      "set_setting",
+      "list_hosts",
+      "set_host_setting",
+      "update_host_software",
     ]);
   });
 

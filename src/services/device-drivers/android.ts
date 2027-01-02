@@ -104,9 +104,10 @@ export interface AndroidDeviceHandle {
 }
 
 /** The Android implementation of DeviceDriver: a thin adapter over a live
- * `Device` (adb + scrcpy, device-manager.ts). It holds no state of its own and
- * reads the Device's connections lazily, so it stays correct across the
- * Device's boot sequence (adb first, scrcpy control a little later).
+ * `Device` (adb + scrcpy, device-manager.ts). Apart from the turned screen
+ * (see `rotate`) it holds no state of its own, and it reads the Device's
+ * connections lazily, so it stays correct across the Device's boot sequence
+ * (adb first, scrcpy control a little later).
  *
  * Two deliberately separate paths, as before the seam existed: live input
  * (`input`) drives the scrcpy control channel for low latency while a panel
@@ -114,6 +115,12 @@ export interface AndroidDeviceHandle {
  * CLI/MCP action needs no active viewer. */
 export class AndroidDriver implements DeviceDriver {
   readonly platform: DevicePlatform = "android";
+
+  /** Set while this driver keeps auto-rotate off (see `rotate`): the rotation
+   * the owner had stored, to put back. */
+  private ownerRotation: string | null = null;
+  /** The last turn, so quick presses run one after the other. */
+  private turning: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly device: AndroidDeviceHandle,
@@ -264,12 +271,38 @@ export class AndroidDriver implements DeviceDriver {
         await controller.backOrScreenOn(AndroidKeyEventAction.Up);
         break;
       case "rotate":
-        await controller.rotateDevice();
+        this.turning = this.turning.catch(() => {}).then(() => this.rotate(controller));
+        await this.turning;
         break;
       case "button":
       case "hidKey":
         // iOS-only inputs; Android uses `back` and `keyEvent`.
         break;
+    }
+  }
+
+  /** With auto-rotate on, scrcpy's own turn did not last: the sensor (always
+   * upright on an emulator) turned the screen straight back. So auto-rotate is
+   * off while the screen is turned, and the next press switches it on again.
+   * scrcpy only turns a device whose owner keeps auto-rotate off. */
+  private async rotate(controller: ScrcpyControlMessageWriter): Promise<void> {
+    const settings = (verb: string, name: string, ...value: string[]) =>
+      this.runShell((shell) =>
+        shell.spawnWaitText(shellExecArgv(["settings", verb, "system", name, ...value])),
+      );
+    if (this.ownerRotation !== null) {
+      await settings("put", "accelerometer_rotation", "1");
+      await settings("put", "user_rotation", this.ownerRotation);
+      this.ownerRotation = null;
+    } else if ((await settings("get", "accelerometer_rotation")).trim() === "1") {
+      // First the rotation to lock to: Android applies the stored one, which
+      // may be from an earlier turn, the moment auto-rotate goes off.
+      const stored = (await settings("get", "user_rotation")).trim();
+      await settings("put", "user_rotation", "1");
+      await settings("put", "accelerometer_rotation", "0");
+      this.ownerRotation = /^[0-3]$/.test(stored) ? stored : "0";
+    } else {
+      await controller.rotateDevice();
     }
   }
 

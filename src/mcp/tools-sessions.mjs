@@ -679,6 +679,29 @@ const interruptChildSession = {
   },
 };
 
+const detachChildSession = {
+  name: "detach_child_session",
+  description:
+    "Make a child session an ordinary session of its own, like 'Detach from parent' in the " +
+    "dashboard: it keeps running, but no longer counts as your child, no longer wakes you, and " +
+    "you can no longer prompt, read or kill it. This cannot be undone. Use it when the human " +
+    "takes a child over or asks for it: until it ends, it still counts against your limit of " +
+    "running children. A child of a Task Master session is refused with 409.",
+  inputSchema: {
+    type: "object",
+    required: ["sessionId"],
+    properties: {
+      sessionId: { type: "string", description: "The child session id to detach." },
+    },
+  },
+  async handler(args, client) {
+    if (typeof args?.sessionId !== "string" || args.sessionId.length === 0) {
+      throw new Error("sessionId is required");
+    }
+    return JSON.stringify(await client.detachChildSession(args.sessionId));
+  },
+};
+
 const restoreSession = {
   name: "restore_session",
   description:
@@ -800,8 +823,13 @@ const getSessionTranscript = {
   },
 };
 
-/** The tools that end, interrupt or bring back another session. */
-const CHILD_CONTROL_TOOLS = [killChildSession, interruptChildSession, restoreSession];
+/** The tools that end, interrupt, let go or bring back another session. */
+const CHILD_CONTROL_TOOLS = [
+  killChildSession,
+  interruptChildSession,
+  detachChildSession,
+  restoreSession,
+];
 
 export {
   CHILD_CONTROL_TOOLS,

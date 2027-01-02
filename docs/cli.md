@@ -58,7 +58,7 @@ itself.
 ## Commands
 
 ```
-mullion session list|get|children|wait|prompt|interrupt|restore|watch-pr|create|spawn-child|kill|rename|logs|transcript|exec
+mullion session list|get|children|wait|prompt|interrupt|detach-child|restore|watch-pr|create|spawn-child|kill|rename|logs|transcript|exec
 mullion browser navigate|click|fill|type|press|select|check|uncheck|hover|
                 scroll|wait|dialog|get|upload|eval|snapshot|screenshot|find|console|errors|
                 download|unbind
@@ -91,6 +91,9 @@ mullion notify --message "..." [--title "..."]
 mullion status <working|done|needs_input> [--message "..."]   # --message ignored for working
 mullion mcp
 mullion models [--agent <claude|codex|opencode|agy|mcode|grok>]
+mullion settings get [<key>] | set <key> <value>
+mullion hosts list [<hostId>] | install|update <hostId> <cli|mullion>
+mullion hosts set <hostId> <key> <value>
 mullion show-html <file> --title <title>   # static HTML/CSS/inline SVG, max 512 KiB
 mullion config
 ```
@@ -114,6 +117,7 @@ Aliases: `ps` → `session list`, `kill` → `session kill`, `logs` → `session
 - `session kill <id> [--cascade detach|kill]` — `detach` (default) leaves any live children of `<id>` running as independent top-level sessions; `kill` cascades to them too. At session scope `<id>` must be a child of your own session (killing yourself or an unrelated session is `403`). `session get <child>` and `session logs <child>` work for your children too.
 - `session watch-pr on|off` — asks Mullion to wake **this** session (as a queued message) when its pull request's CI fails, it gets conflicts, a review or comments, or it is merged or closed; off again after a merge or close and after 10 wake-ups. Session scope only; the message carries numbers and the URL, never PR text. See [`github-integration.md`](github-integration.md).
 - `session interrupt <id>` — cancels a **child**'s current turn (the agent's Esc) without killing it, so you keep its context and can redirect it with `session prompt`. Claude Code and Codex only (`501` otherwise, or for a host whose agent is too old); refused with `409 agent_blocked` while the child is on a permission/plan/question dialog (Esc would answer it), `409 agent_gone` when it has exited and `409 … not running` when it has no live process. Afterwards the child no longer counts as mid-turn, so `session prompt --wait` is accepted unless it is still visibly busy (retry). At session scope `<id>` must be a child of your own session. Prints `{interrupted: true}`. See [`socket-api.md`](socket-api.md).
+- `session detach-child <id>` — makes a **child** an ordinary session of its own. It keeps running; its parent no longer hears from it and cannot control it. Refused for a child of a Task Master session.
 - `session restore <id>` — brings back a session its host's reboot killed, as a new session (`resumed` says whether its conversation was reopened). Inside a session: your own project and the ones it coordinates, a session with skipped permissions only if yours skips them too, and never from a Task Master session or its children.
 - `session rename <id> <name>` — or `session rename <name>` with `--session <id>` supplying the target.
 - `session transcript <id> [--after <seq>] [--limit <n>] [--tools]` — what the session said, as plain text: the ordered conversation (user turns, assistant replies, and one summary line per tool call and result), read from the agent CLI's own transcript file rather than the terminal. Use it instead of `logs` to read a child's reply. Each page ends with the cursor to resume from; pass it as `--after` to read only what came after (the natural companion to `prompt` + `wait`). `--limit` (default 50, max 500) bounds the entries, `--tools` keeps tool calls and results in full (otherwise cut to a line), and a page is capped at 256 KiB with a long entry truncated and marked. `--json` returns `{ entries: [{ seq, role, text, ts }], nextSeq, more }`; `seq` is an opaque increasing cursor. Works for Claude Code and Codex sessions, on any host, for yourself, your own children, and (if started via handoff) your source session at session scope; other CLIs answer `501 not-supported`, and a session that has not yet reported its transcript path (it arrives with the agent's first hook) answers `409`. Limits: the session must still be tracked on its host, it needs the `transcript_path` the agent reported through its hooks (`409` until the first hook arrives), and only Claude Code and Codex are supported (`501` for other CLIs; `404` for an unknown session or one that is no longer tracked). Not a live tail: for streaming, see `events tail`.
@@ -811,6 +815,16 @@ socket-wide posture from `docs/socket-api.md`.
   socket is reachable, and the resolved scope (`full`/`session`) determined
   by probing a full-scope-only op. Useful for debugging the [scope
   trap](#authentication-and-scope) below.
+
+## Settings and hosts
+
+`mullion settings get [<key>]` and `mullion settings set <key> <value>` read and
+change settings; the value is read as JSON, else as a plain string.
+`mullion hosts list [<hostId>]` and `mullion hosts install|update <hostId>
+<cli|mullion>` list hosts and change their software. `mullion hosts set <hostId>
+<key> <value>` sets a host's `browserEnabled` or `emulatorGpu`, or
+`autoUpdate.<cli>`. Secrets, a host's project folders and agents'
+permissions stay with the user (see the agent guide, "Settings and hosts").
 
 ## Models
 

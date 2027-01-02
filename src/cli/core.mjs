@@ -29,6 +29,7 @@ import { runStatus } from "./core-status.mjs";
 import { runTriage } from "./core-triage.mjs";
 import { runModels } from "./core-models.mjs";
 import { runShowHtml } from "./core-show-html.mjs";
+import { hostsCommands, settingsCommands } from "./core-settings.mjs";
 import { sessionCommands } from "./core-session.mjs";
 import { taskCommands } from "./core-task.mjs";
 import { writeScreenshot } from "./screenshot-output.mjs";
@@ -89,6 +90,8 @@ const NOUNS = new Set([
   "task",
   "file",
   "issue",
+  "settings",
+  "hosts",
 ]);
 
 /** Resolves the leading tokens of a (post-global-flag-extraction) argv into
@@ -136,6 +139,8 @@ export const COMMANDS = {
   task: taskCommands,
   file: fileCommands,
   issue: issueCommands,
+  settings: settingsCommands,
+  hosts: hostsCommands,
   notify: runNotify,
   status: runStatus,
   review: runReview,
@@ -149,7 +154,7 @@ export const COMMANDS = {
 export const USAGE = `Usage: mullion <command> [args] [flags]
 
 Commands:
-  session list|get|children|wait|prompt|message|message-status|create|spawn-child|kill|interrupt|restore|watch-pr|rename|logs|transcript|exec (--exit-status on wait / wait-output / prompt --wait)
+  session list|get|children|wait|prompt|message|message-status|create|spawn-child|kill|interrupt|detach-child|restore|watch-pr|rename|logs|transcript|exec (--exit-status on wait / wait-output / prompt --wait)
   session wait <id> [--until a,b]
                                without --until, ignores the hook watchdog's "silence"
                                (needs_input on a quiet agent that has hooks)
@@ -185,6 +190,10 @@ Commands:
   issue lint --title <t> --body-file <path> [--label <l>]...
                                check an issue against the Task Master authoring rules (exit 1
                                on an error) before "gh issue create"
+  settings get [<key>] | set <key> <value>   value is JSON, else a plain string; secrets, trusted
+                               logins and agent permissions are the user's
+  hosts list [<hostId>] | install|update <hostId> <cli|mullion>
+  hosts set <hostId> <key> <value>   browserEnabled, emulatorGpu or autoUpdate.<cli>
   bundle status|resync|remove
   events tail [--children]
   history [--session <id>] [--kind <k>] [--since <ms>] [--until <ms>]

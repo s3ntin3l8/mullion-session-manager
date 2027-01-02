@@ -57,6 +57,7 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   get_message_status: { args: { messageId: "m1" }, reaches: "op:sessions.message_status" },
   kill_child_session: { args: { sessionId: "5" }, reaches: "op:sessions.kill" },
   interrupt_child_session: { args: { sessionId: "5" }, reaches: "op:sessions.interrupt" },
+  detach_child_session: { args: { sessionId: "5" }, reaches: "op:sessions.detach_child" },
   restore_session: { args: { sessionId: "5" }, reaches: "op:sessions.restore" },
   stop_dock_session: { args: { dockControlId: "dev" }, reaches: "op:docks.stop" },
   get_dock_config: { args: {}, reaches: "op:projects.get_dock_config" },
@@ -97,6 +98,17 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   get_project_tooling: { args: {}, reaches: "op:projects.get_tooling" },
   set_project_tooling: { args: { projectId: "1" }, reaches: "op:projects.set_tooling" },
   lint_issue: { args: { title: "t", body: "b" }, reaches: "op:issues.lint" },
+  get_settings: { args: {}, reaches: "op:settings.get" },
+  set_setting: { args: { key: "theme", value: "light" }, reaches: "op:settings.set" },
+  list_hosts: { args: {}, reaches: "op:hosts.list" },
+  set_host_setting: {
+    args: { hostId: "local", key: "browserEnabled", value: false },
+    reaches: "op:hosts.set",
+  },
+  update_host_software: {
+    args: { hostId: "local", software: "claude", action: "update" },
+    reaches: "op:hosts.change",
+  },
 };
 
 type ListedTool = { name: string; inputSchema: { required?: string[] } };
