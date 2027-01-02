@@ -114,7 +114,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
         initialName="mullion"
         initialPath="/home/x/mullion"
         projectId={1}
-        initialDefaultAgent="claude"
+        initialSettings={{ defaultAgent: "claude" }}
         onClose={vi.fn()}
         onCreate={vi.fn().mockResolvedValue(undefined)}
       />,
@@ -198,110 +198,14 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
     pickDropdownOption(select, "claude");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(onCreate).toHaveBeenCalledWith({
+    expect(onCreate.mock.calls[0]![0]).toStrictEqual({
       name: "mullion",
       cwd: "/home/x/mullion",
-      hostId: undefined,
       defaultAgent: "claude",
-      defaultReviewAgent: null,
-      mergeOnApprove: false,
-      autoApprove: false,
-      pushTaskBranchOnFailure: false,
-      allowCrossProjectSpawn: false,
-      maxAutoReturnRounds: null,
-      conventionalCommitTitles: false,
-      autoTagRelease: false,
-      // Issue #1726 / roadmap 8.12 — the placement mode travels with
-      // the payload in both modes (pinned is the default).
-      placement: "pinned",
     });
   });
 
-  it("passes conventionalCommitTitles through to onCreate on save, toggled on", async () => {
-    vi.mocked(api.listProjectActions).mockResolvedValue([]);
-    const onCreate = vi.fn().mockResolvedValue(undefined);
-    const user = userEvent.setup();
-
-    render(
-      <CreateProjectModal
-        mode="edit"
-        initialName="mullion"
-        initialPath="/home/x/mullion"
-        projectId={1}
-        onClose={vi.fn()}
-        onCreate={onCreate}
-      />,
-    );
-
-    await user.click(
-      screen.getByRole("checkbox", {
-        name: /Let the worker write the PR title/,
-      }),
-    );
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    expect(onCreate).toHaveBeenCalledWith({
-      name: "mullion",
-      cwd: "/home/x/mullion",
-      hostId: undefined,
-      defaultAgent: null,
-      defaultReviewAgent: null,
-      mergeOnApprove: false,
-      autoApprove: false,
-      pushTaskBranchOnFailure: false,
-      allowCrossProjectSpawn: false,
-      maxAutoReturnRounds: null,
-      conventionalCommitTitles: true,
-      autoTagRelease: false,
-      // Issue #1726 / roadmap 8.12 — the placement mode travels with
-      // the payload in both modes (pinned is the default).
-      placement: "pinned",
-    });
-  });
-
-  it("passes autoTagRelease through to onCreate on save, toggled on", async () => {
-    vi.mocked(api.listProjectActions).mockResolvedValue([]);
-    const onCreate = vi.fn().mockResolvedValue(undefined);
-    const user = userEvent.setup();
-
-    render(
-      <CreateProjectModal
-        mode="edit"
-        initialName="mullion"
-        initialPath="/home/x/mullion"
-        projectId={1}
-        onClose={vi.fn()}
-        onCreate={onCreate}
-      />,
-    );
-
-    await user.click(
-      screen.getByRole("checkbox", {
-        name: /Trigger release-please automatically after a task's PR merges/,
-      }),
-    );
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    expect(onCreate).toHaveBeenCalledWith({
-      name: "mullion",
-      cwd: "/home/x/mullion",
-      hostId: undefined,
-      defaultAgent: null,
-      defaultReviewAgent: null,
-      mergeOnApprove: false,
-      autoApprove: false,
-      pushTaskBranchOnFailure: false,
-      allowCrossProjectSpawn: false,
-      maxAutoReturnRounds: null,
-      conventionalCommitTitles: false,
-      autoTagRelease: true,
-      // Issue #1726 / roadmap 8.12 — the placement mode travels with
-      // the payload in both modes (pinned is the default).
-      placement: "pinned",
-    });
-  });
-
-  it("passes the Task Master toggles through to onCreate on save", async () => {
+  it("sends exactly the toggles that were switched on", async () => {
     vi.mocked(api.listProjectActions).mockResolvedValue([]);
     const onCreate = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -324,24 +228,20 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       screen.getByRole("checkbox", { name: /Approve a task automatically on a clean review/ }),
     );
     await user.click(screen.getByRole("checkbox", { name: "Save work in progress to origin" }));
+    await user.click(screen.getByRole("checkbox", { name: /Let the worker write the PR title/ }));
+    await user.click(
+      screen.getByRole("checkbox", { name: /Trigger release-please automatically after/ }),
+    );
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(onCreate).toHaveBeenCalledWith({
+    expect(onCreate.mock.calls[0]![0]).toStrictEqual({
       name: "mullion",
       cwd: "/home/x/mullion",
-      hostId: undefined,
-      defaultAgent: null,
-      defaultReviewAgent: null,
       mergeOnApprove: true,
       autoApprove: true,
       pushTaskBranchOnFailure: true,
-      allowCrossProjectSpawn: false,
-      maxAutoReturnRounds: null,
-      conventionalCommitTitles: false,
-      autoTagRelease: false,
-      // Issue #1726 / roadmap 8.12 — the placement mode travels with
-      // the payload in both modes (pinned is the default).
-      placement: "pinned",
+      conventionalCommitTitles: true,
+      autoTagRelease: true,
     });
   });
 
@@ -367,7 +267,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
     expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ maxAutoReturnRounds: 5 }));
   });
 
-  it("sends 0 for the Unlimited checkbox, and pre-checks it for a project already at 0", async () => {
+  it("pre-checks Unlimited for a project at 0, and sends null once it is unchecked", async () => {
     vi.mocked(api.listProjectActions).mockResolvedValue([]);
     const onCreate = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -378,7 +278,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
         initialName="mullion"
         initialPath="/home/x/mullion"
         projectId={1}
-        initialMaxAutoReturnRounds={0}
+        initialSettings={{ maxAutoReturnRounds: 0 }}
         onClose={vi.fn()}
         onCreate={onCreate}
       />,
@@ -388,7 +288,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
     expect(unlimited).toBeChecked();
     expect(screen.getByPlaceholderText("install default")).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({ maxAutoReturnRounds: 0 }));
+    expect(onCreate.mock.calls[0]![0]).not.toHaveProperty("maxAutoReturnRounds");
 
     // Unchecking falls back to inherit (blank), not to a stale number.
     await user.click(unlimited);
@@ -422,32 +322,6 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
   });
 
   // Issue #2110 — the coordinator checkbox: edit mode only, off by default.
-  it("passes allowCrossProjectSpawn through to onCreate, toggled on (#2110)", async () => {
-    vi.mocked(api.listProjectActions).mockResolvedValue([]);
-    const onCreate = vi.fn().mockResolvedValue(undefined);
-    const user = userEvent.setup();
-
-    render(
-      <CreateProjectModal
-        mode="edit"
-        initialName="mullion"
-        initialPath="/home/x/mullion"
-        projectId={1}
-        onClose={vi.fn()}
-        onCreate={onCreate}
-      />,
-    );
-
-    const box = screen.getByRole("checkbox", { name: /This project coordinates/ });
-    expect(box).not.toBeChecked();
-    await user.click(box);
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-
-    expect(onCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ allowCrossProjectSpawn: true }),
-    );
-  });
-
   it("pre-fills the coordinator checkbox from the project, and hides it when creating (#2110)", () => {
     vi.mocked(api.listProjectActions).mockResolvedValue([]);
     const { unmount } = render(
@@ -456,7 +330,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
         initialName="mullion"
         initialPath="/home/x/mullion"
         projectId={1}
-        initialAllowCrossProjectSpawn={true}
+        initialSettings={{ allowCrossProjectSpawn: true }}
         onClose={vi.fn()}
         onCreate={vi.fn().mockResolvedValue(undefined)}
       />,
@@ -521,7 +395,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
 
     it("does not send a target list while the coordinator toggle is off", async () => {
       const user = userEvent.setup();
-      const onCreate = renderEdit({ initialCrossProjectTargets: [2] });
+      const onCreate = renderEdit({ initialSettings: { crossProjectTargets: [2] } });
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       expect(onCreate.mock.calls[0]![0].crossProjectTargets).toBeUndefined();
     });
@@ -535,10 +409,10 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
       pickDropdownOption(select, "none");
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       expect(onCreate).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          acceptsChildrenFrom: "none",
-          acceptsChildrenFromList: undefined,
-        }),
+        expect.objectContaining({ acceptsChildrenFrom: "none" }),
+      );
+      expect(onCreate).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ acceptsChildrenFromList: expect.anything() }),
       );
 
       pickDropdownOption(select, "listed");
@@ -554,7 +428,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
 
     it("refuses to save 'listed' with nobody on the list", async () => {
       const user = userEvent.setup();
-      const onCreate = renderEdit({ initialAcceptsChildrenFrom: "listed" });
+      const onCreate = renderEdit({ initialSettings: { acceptsChildrenFrom: "listed" } });
       await user.click(screen.getByRole("button", { name: "Save changes" }));
       expect(onCreate).not.toHaveBeenCalled();
       expect(
@@ -590,7 +464,7 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
     });
 
     it("pre-fills the saved consent and has no consent control when creating", () => {
-      renderEdit({ initialAcceptsChildrenFrom: "none" });
+      renderEdit({ initialSettings: { acceptsChildrenFrom: "none" } });
       expect(
         screen.getByRole("combobox", { name: "Accepts children from other projects" }),
       ).toHaveValue("none");
@@ -605,9 +479,11 @@ describe("CreateProjectModal — Default Agent / Default Review Agent dropdowns"
         initialName="mullion"
         initialPath="/home/x/mullion"
         projectId={1}
-        initialMergeOnApprove={true}
-        initialAutoApprove={true}
-        initialPushTaskBranchOnFailure={true}
+        initialSettings={{
+          mergeOnApprove: true,
+          autoApprove: true,
+          pushTaskBranchOnFailure: true,
+        }}
         onClose={vi.fn()}
         onCreate={vi.fn().mockResolvedValue(undefined)}
       />,

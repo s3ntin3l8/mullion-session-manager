@@ -1,3 +1,5 @@
+import { getCheckouts } from "../../src/services/project-checkouts.js";
+import { insertProject, type NewProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi } from "vitest";
 import crypto from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -33,12 +35,13 @@ function pair(app: App, opts: { fp?: string; platform?: string; ageSec?: number 
   return hostId;
 }
 
-function addProject(app: App, hostId: string, extra: Partial<typeof projects.$inferInsert> = {}) {
-  return app.db
-    .insert(projects)
-    .values({ name: `p-${crypto.randomUUID()}`, cwd: "/work/p", hostId, ...extra })
-    .returning()
-    .get();
+function addProject(app: App, hostId: string, extra: Partial<NewProject> = {}) {
+  return insertProject(app, {
+    name: `p-${crypto.randomUUID()}`,
+    cwd: "/work/p",
+    hostId,
+    ...extra,
+  })[0];
 }
 
 // The background sweep rewrites tracker state, so pin the verdicts instead.
@@ -113,7 +116,7 @@ describe("hosts route: fingerprint match and adopt (issue #3181)", () => {
     expect((await adopt(app, cloneB, oldId)).statusCode).toBe(409);
   });
 
-  it("adopt moves host_cwds, host_cwds_meta and host_id and deletes the old row", async () => {
+  it("adopt moves the folders, their notes and the project's own host and deletes the old row", async () => {
     const app = await open();
     const oldId = pair(app, { fp: FP, ageSec: 60 });
     const fresh = pair(app, { fp: FP });
@@ -121,47 +124,44 @@ describe("hosts route: fingerprint match and adopt (issue #3181)", () => {
     await health(app, { [oldId]: "offline", [fresh]: "online", [other]: "online" });
     // owned by the old host, with a mapping on another host
     const owned = addProject(app, oldId, {
-      hostCwds: JSON.stringify({ [other]: "/other/p" }),
-      hostCwdsMeta: JSON.stringify({ auto: [oldId], declined: [], managed: [oldId] }),
+      hostCwds: { [other]: "/other/p" },
+      hostCwdsMeta: { managed: [other] },
     });
     // mapped on the old host only
     const mapped = addProject(app, "local", {
-      hostCwds: JSON.stringify({ [oldId]: "C:\\old" }),
-      hostCwdsMeta: JSON.stringify({ auto: [], declined: [oldId], managed: [] }),
+      hostCwds: { [oldId]: "C:\\old" },
+      hostCwdsMeta: { auto: [oldId], declined: [fresh] },
     });
     // mapped on both: the new path wins
     const both = addProject(app, "local", {
-      hostCwds: JSON.stringify({ [oldId]: "C:\\old", [fresh]: "C:\\new" }),
+      hostCwds: { [oldId]: "C:\\old", [fresh]: "C:\\new" },
     });
 
     // owned by the old host while the new host already has its own path
     const ownedBoth = addProject(app, oldId, {
-      hostCwds: JSON.stringify({ [fresh]: "/own/new" }),
-      hostCwdsMeta: JSON.stringify({ auto: [], declined: [oldId, fresh], managed: [] }),
+      hostCwds: { [fresh]: "/own/new" },
     });
+
+    const removed = addProject(app, "local", { hostCwdsMeta: { declined: [oldId] } });
 
     const res = await adopt(app, fresh, oldId);
     expect(res.statusCode).toBe(200);
     expect(getHostRow(app, oldId)).toBeUndefined();
 
+    const at = (id: number) => getCheckouts(app.db, id);
+    const none = { auto: [], declined: [], managed: [] };
     const get = (id: number) => app.db.select().from(projects).where(eq(projects.id, id)).get()!;
     expect(get(owned.id).hostId).toBe(fresh);
-    expect(JSON.parse(get(owned.id).hostCwds!)).toEqual({ [other]: "/other/p" });
-    expect(JSON.parse(get(owned.id).hostCwdsMeta!)).toEqual({
-      auto: [fresh],
-      declined: [],
-      managed: [fresh],
-    });
-    expect(JSON.parse(get(mapped.id).hostCwds!)).toEqual({ [fresh]: "C:\\old" });
-    // the old decline would contradict the entry it just moved
-    expect(get(mapped.id).hostCwdsMeta).toBeNull();
-    expect(JSON.parse(get(both.id).hostCwds!)).toEqual({ [fresh]: "C:\\new" });
+    expect(at(owned.id).folders).toEqual({ [other]: "/other/p" });
+    expect(at(owned.id).meta).toEqual({ ...none, managed: [other] });
+    expect(at(mapped.id).folders).toEqual({ [fresh]: "C:\\old" });
+    // the decline would contradict the entry it just moved
+    expect(at(mapped.id).meta).toEqual({ ...none, auto: [fresh] });
+    expect(at(both.id).folders).toEqual({ [fresh]: "C:\\new" });
     expect(get(ownedBoth.id).cwd).toBe("/own/new");
-    expect(JSON.stringify(get(ownedBoth.id))).not.toContain(oldId);
-    expect(get(ownedBoth.id).hostCwdsMeta ?? "").not.toContain(fresh);
-    for (const p of [owned, mapped, both]) {
-      expect(JSON.stringify(get(p.id))).not.toContain(oldId);
-    }
+    expect(at(ownedBoth.id)).toEqual({ folders: {}, meta: none });
+    expect(get(removed.id).hostId).toBe("local");
+    expect(at(removed.id).meta).toEqual({ ...none, declined: [fresh] });
   });
 
   it("refuses an unflagged pair, unknown hosts and local, changing nothing", async () => {

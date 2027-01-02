@@ -132,7 +132,7 @@ describe("host approval gate (issue #3441)", () => {
         hostId: "local",
         placement: "auto",
         cwd: process.cwd(),
-        hostCwds: JSON.stringify({ [hostId]: "/srv/remote-proj" }),
+        hostFolders: { [hostId]: "/srv/remote-proj" },
       },
       unattended: false,
     });

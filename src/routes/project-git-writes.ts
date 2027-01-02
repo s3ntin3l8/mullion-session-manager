@@ -67,7 +67,6 @@ import { runGitFetch } from "../services/git-fetch.js";
 import { inspectGitClone, planRepair, repairGitClone } from "../services/git-doctor.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../services/git-clone-busy.js";
 import { runGitPull } from "../services/git-pull.js";
-import { parseHostCwds } from "../services/placement.js";
 import {
   isWithinAnyWorktree,
   listWorktrees,
@@ -81,6 +80,7 @@ import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { RESUMABLE_TASK_STATUSES, sessionsUsingWorktree } from "../services/worktree-usage.js";
 import { resolveProjectGitBranches } from "./project-git.js";
 import type { ProjectGitBranchesResult } from "./project-git.js";
+import { getAllCheckouts, projectCwdOnHost } from "../services/project-checkouts.js";
 
 /**
  * A `mullion/task-<N>` branch referenced by a task in a resumable state
@@ -149,6 +149,7 @@ function sessionsInProjectCheckout(
 ): number[] {
   const rows = listActiveSessionsWithProject(app.db);
   const rules = hostPathRules(app, project.hostId);
+  const checkoutsOf = getAllCheckouts(app.db);
   const matched: number[] = [];
   for (const row of rows) {
     if (row.id === exceptSessionId) continue;
@@ -157,11 +158,12 @@ function sessionsInProjectCheckout(
     if (hostId !== project.hostId) continue;
     // With no cwd of its own a session runs in its project's checkout on the
     // host it is on, which is not `projects.cwd` on another host.
-    let effectiveCwd =
-      row.cwd ??
-      (hostId === row.projectHostId
-        ? row.projectCwd
-        : (parseHostCwds(row.projectHostCwds)[hostId] ?? null));
+    const own = {
+      hostFolders: checkoutsOf(row.projectId).folders,
+      hostId: row.projectHostId ?? hostId,
+      cwd: row.projectCwd ?? "",
+    };
+    let effectiveCwd = row.cwd ?? projectCwdOnHost(app.db, own, hostId);
     if (hostId === LOCAL_HOST_ID) {
       const liveCwd = app.pty.get(String(row.id))?.liveCwd;
       if (liveCwd && isGitRepo(liveCwd)) effectiveCwd = liveCwd;

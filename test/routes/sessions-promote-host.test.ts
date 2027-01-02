@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -112,11 +113,7 @@ describe("promote lands the replacement where its worktree was cut (issue #1958)
     });
     const projectId = projectRes.json().id as number;
     if (remote) {
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [remote]: REMOTE_CWD }) })
-        .where(eq(projects.id, projectId))
-        .run();
+      setHostCwds(app, projectId, { [remote]: REMOTE_CWD });
     }
     return projectId;
   }
@@ -155,11 +152,7 @@ describe("promote lands the replacement where its worktree was cut (issue #1958)
       hostId: busy,
     });
     const projectId = projectRes.json().id as number;
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [idle]: "/srv/elsewhere" }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [idle]: "/srv/elsewhere" });
     const { backendFor } = installFakeBackends();
 
     // The source session is created while the project is still pinned, so it

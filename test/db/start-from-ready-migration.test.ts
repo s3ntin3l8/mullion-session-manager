@@ -1,41 +1,23 @@
-import { describe, it, expect, afterEach } from "vitest";
-import os from "node:os";
+import { describe, it, expect } from "vitest";
 import path from "node:path";
 import fs from "node:fs";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { migrationsBefore } from "../helpers/migrations.js";
 
 // drizzle/0214 moves queued rows from `claimed` to `ready` with the start mark,
 // and adds the trigger that drops a stale mark. 0215 moves any written since.
 const FOLDER = path.resolve("drizzle");
 
 describe("start from Ready migration (0214)", () => {
-  const paths: string[] = [];
-  afterEach(() => {
-    for (const p of paths.splice(0)) fs.rmSync(p, { recursive: true, force: true });
-  });
-
-  /** A migrations folder that stops just before `tag`. */
-  function folderBefore(tag: string): string {
-    const before = fs.mkdtempSync(path.join(os.tmpdir(), "mig-before-"));
-    paths.push(before);
-    fs.cpSync(FOLDER, before, { recursive: true });
-    const file = path.join(before, "meta", "_journal.json");
-    const journal = JSON.parse(fs.readFileSync(file, "utf8")) as {
-      entries: { tag: string }[];
-    };
-    const at = journal.entries.findIndex((e) => e.tag === tag);
-    expect(at).toBeGreaterThan(0);
-    fs.writeFileSync(file, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
-    return before;
-  }
-
   it("moves queued rows to Ready and keeps the mark only where it means something", () => {
     const sqlite = new Database(":memory:");
     try {
       const db = drizzle(sqlite);
-      migrate(db, { migrationsFolder: folderBefore("0214_start_from_ready") });
+      const before = migrationsBefore("0214_start_from_ready");
+      migrate(db, { migrationsFolder: before });
+      fs.rmSync(before, { recursive: true, force: true });
       sqlite
         .prepare("INSERT INTO projects (id, name, cwd, created_at) VALUES (1, 'p', '/srv/p', 0)")
         .run();
@@ -87,7 +69,9 @@ describe("start from Ready migration (0214)", () => {
     const sqlite = new Database(":memory:");
     try {
       const db = drizzle(sqlite);
-      migrate(db, { migrationsFolder: folderBefore("0215_drop_claimed_status") });
+      const before = migrationsBefore("0215_drop_claimed_status");
+      migrate(db, { migrationsFolder: before });
+      fs.rmSync(before, { recursive: true, force: true });
       sqlite.exec(
         `INSERT INTO projects (id, name, cwd, created_at) VALUES (1, 'p', '/srv/p', 0);
          INSERT INTO sessions (id, project_id, command, created_at) VALUES (9, 1, 'claude', 0);

@@ -1,6 +1,7 @@
 // Issue #4159 — gathers claimPacing's signals for one auto-claim sweep, and
 // remembers why a ready task was passed over so its status line can say so.
 
+import { getAllCheckouts } from "./project-checkouts.js";
 import { and, eq, gt, isNull, notInArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
@@ -102,7 +103,15 @@ function gatherSignals(app: FastifyInstance, remaining: number) {
   const hosts = hostSignals(app, now);
   // Placement is only worked out when some host is loaded enough to matter.
   const anyHostLoaded = claimPacing({ remaining, now, hosts, agents: [] }, settings).hosts.size > 0;
-  return { now, settings, hosts, anyHostLoaded, rateLimits: rateLimitsByAgent(app, now) };
+  const checkoutsOf = getAllCheckouts(app.db);
+  return {
+    now,
+    settings,
+    hosts,
+    anyHostLoaded,
+    checkoutsOf,
+    rateLimits: rateLimitsByAgent(app, now),
+  };
 }
 
 /** One sweep's pacing. `check` each new candidate, then `finish`. */
@@ -117,10 +126,11 @@ export function startClaimPacing(app: FastifyInstance, remaining: number) {
       const unpaced = { held: false, claimed: () => {} };
       const [task] = app.db.select().from(tasks).where(eq(tasks.id, taskId)).all();
       if (!task) return unpaced;
-      const [project] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
-      if (!project) return unpaced;
+      const [row] = app.db.select().from(projects).where(eq(projects.id, task.projectId)).all();
+      if (!row) return unpaced;
       gathered ??= gatherSignals(app, remaining);
-      const { now, settings, hosts, anyHostLoaded, rateLimits } = gathered;
+      const { now, settings, hosts, anyHostLoaded, rateLimits, checkoutsOf } = gathered;
+      const project = { ...row, hostFolders: checkoutsOf(row.id).folders };
       const { command, switched } = chooseProvider(app, task, project);
       const targets = taskClaimTargets(app, command, task);
       // Where the task would run; unknown (it would wait for a host, or cannot

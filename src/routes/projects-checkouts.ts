@@ -4,7 +4,7 @@
 // onResponse hook, which refreshes the duplicate check on a merge.
 import type { FastifyInstance, FastifyReply } from "fastify";
 import {
-  findOtherProject,
+  listProjects,
   getProjectById,
   getProjectOrThrow,
   getProjectsByIds,
@@ -15,7 +15,6 @@ import {
   takeFailedMaterialize,
 } from "../services/checkout-materialize.js";
 import {
-  attachHostCheckout,
   detectCheckouts,
   ABSOLUTE_HOST_PATH_PATTERN,
   isStorablePath,
@@ -24,11 +23,13 @@ import { getDuplicateGroups, mergeProjects } from "../services/project-merge.js"
 import { buildOriginIndex, projectHasPath } from "../services/repo-identity.js";
 import { LOCAL_HOST_ID, getHostRow } from "../services/host-registry.js";
 import { MAX_HOST_CWDS } from "../shared/constants.js";
-import { parseHostCwds, parsePlacementConstraints } from "../services/placement.js";
-import { parseHostCwdsMeta } from "../services/host-cwds-meta.js";
-import { parsePreProvision } from "../services/pre-provision.js";
-import { parseProjectGitIdentity } from "../services/git-identity.js";
-import { crossProjectFieldsOut } from "../services/cross-project.js";
+import {
+  addCheckout,
+  getCheckouts,
+  projectCwdOnHost,
+  withHostFolders,
+} from "../services/project-checkouts.js";
+import { projectRowOut } from "../services/project-fields.js";
 
 // What the caller can do next, per route: the same 409 reads differently for
 // a create, an edit and an attach.
@@ -140,17 +141,11 @@ export async function projectsCheckoutsRoute(app: FastifyInstance) {
           code: `MERGE_${result.refusal.code}`,
         });
       }
-      const row = getProjectOrThrow(app, survivorId);
       return {
-        survivor: {
-          ...row,
-          hostCwds: { ...parseHostCwds(row.hostCwds) },
-          hostCwdsMeta: parseHostCwdsMeta(row.hostCwdsMeta),
-          placementConstraints: parsePlacementConstraints(row.placementConstraints),
-          preProvision: parsePreProvision(row.preProvision),
-          gitIdentity: parseProjectGitIdentity(row.gitIdentity) ?? null,
-          ...crossProjectFieldsOut(row),
-        },
+        survivor: projectRowOut(
+          getProjectOrThrow(app, survivorId),
+          getCheckouts(app.db, survivorId),
+        ),
         counts: result.counts,
       };
     },
@@ -174,16 +169,18 @@ export async function projectsCheckoutsRoute(app: FastifyInstance) {
       }
       // The path must not already belong to ANOTHER project: attaching it
       // would create exactly the duplicate this feature prevents.
-      const owner = findOtherProject(app, projectId, (p) => projectHasPath(p, hostId, cwd));
+      const owner = withHostFolders(app.db, listProjects(app)).find(
+        (p) => p.id !== projectId && projectHasPath(app, p, hostId, cwd),
+      );
       if (owner) return duplicateProjectReply(reply, owner, "attach");
-      const result = attachHostCheckout(app, projectId, hostId, cwd);
+      const { result } = addCheckout(app.db, projectId, hostId, cwd, "user");
       if (result === "not-found") return reply.notFound();
       if (result === "own-host") {
         return reply.badRequest(
           "That is the project's own host — create a separate project instead.",
         );
       }
-      if (result === "mapped") {
+      if (result === "exists") {
         return reply.code(409).send({
           statusCode: 409,
           error: "Conflict",
@@ -195,16 +192,7 @@ export async function projectsCheckoutsRoute(app: FastifyInstance) {
       if (result === "limit") {
         return reply.badRequest(`A project can map at most ${MAX_HOST_CWDS} hosts.`);
       }
-      const row = getProjectOrThrow(app, projectId);
-      return {
-        ...row,
-        hostCwds: { ...parseHostCwds(row.hostCwds) },
-        hostCwdsMeta: parseHostCwdsMeta(row.hostCwdsMeta),
-        placementConstraints: parsePlacementConstraints(row.placementConstraints),
-        preProvision: parsePreProvision(row.preProvision),
-        gitIdentity: parseProjectGitIdentity(row.gitIdentity) ?? null,
-        ...crossProjectFieldsOut(row),
-      };
+      return projectRowOut(getProjectOrThrow(app, projectId), getCheckouts(app.db, projectId));
     },
   );
 
@@ -225,10 +213,8 @@ export async function projectsCheckoutsRoute(app: FastifyInstance) {
       if (job) {
         return { state: job.state, cwd: job.cwd, reason: job.reason, detail: job.detail };
       }
-      const mapped = parseHostCwds(row.hostCwds)[hostId];
-      if (hostId === row.hostId) return { state: "done", cwd: row.cwd };
-      if (mapped !== undefined) return { state: "done", cwd: mapped };
-      return { state: "idle" };
+      const cwd = projectCwdOnHost(app.db, row, hostId);
+      return cwd === null ? { state: "idle" } : { state: "done", cwd };
     },
   );
 

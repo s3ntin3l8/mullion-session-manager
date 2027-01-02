@@ -2,6 +2,7 @@
 // "node-pty"/"node:child_process" (e.g. the `node:child_process` import a
 // few lines down) — see mock-pty.ts's header comment for the
 // empirically confirmed hoisting/ordering failure mode.
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import {
   createProject,
@@ -15,7 +16,7 @@ import { GET, POST, DELETE } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { projects, sessions } from "../../src/db/schema.js";
+import { sessions } from "../../src/db/schema.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 // Session creation spawns real OS processes (systemd-run, dtach) via
 // PtyManager — faked here the same way as test/helpers/pty-manager-harness.ts,
@@ -286,11 +287,7 @@ describe("sessions route: which host owns a session operation", () => {
       const remoteHostId = await createRemoteHost(app, "placed-upload");
       const projectId = await createProject(app);
       // A placed session's directory is the project's checkout ON that host.
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [remoteHostId]: "/srv/remote/checkout" }) })
-        .where(eq(projects.id, projectId))
-        .run();
+      setHostCwds(app, projectId, { [remoteHostId]: "/srv/remote/checkout" });
       const placed = await insertSessionRow(app, { projectId, hostId: remoteHostId });
       const spy = spyBackend({ uploadFile: vi.fn().mockResolvedValue(undefined) });
 

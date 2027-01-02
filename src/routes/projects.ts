@@ -1,14 +1,5 @@
-import {
-  parsePreProvision,
-  serializePreProvision,
-  type PreProvision,
-} from "../services/pre-provision.js";
 import type { FastifyInstance } from "fastify";
-import {
-  GIT_IDENTITY_FIELD_MAX,
-  parseProjectGitIdentity,
-  serializeProjectGitIdentity,
-} from "../services/git-identity.js";
+import { GIT_IDENTITY_FIELD_MAX, serializeProjectGitIdentity } from "../services/git-identity.js";
 import path from "node:path";
 import { announceQueueChange } from "../services/task-events.js";
 import {
@@ -24,16 +15,17 @@ import {
   listProjectsByName,
   listSessionsForProject,
   updateProject,
+  type ProjectPatch,
   type ProjectRow,
 } from "../services/project-store.js";
+import { projectRowOut, projectSettingColumns } from "../services/project-fields.js";
 import {
-  ACCEPTS_CHILDREN_FROM,
-  MAX_PROJECT_LIST,
-  crossProjectFieldsOut,
-  parseProjectIdList,
-  serializeProjectIdList,
-  type AcceptsChildrenFrom,
-} from "../services/cross-project.js";
+  PROJECT_SETTING_ENTRIES,
+  emptyListedSetting,
+  projectSettingSchemas,
+  strictSettingProblem,
+  type ProjectSettingsPatch,
+} from "../shared/project-settings.js";
 import {
   discoverCandidates,
   expandHome,
@@ -41,28 +33,17 @@ import {
 } from "../services/project-config.js";
 import { getStoredSettings } from "../services/settings.js";
 import { effectiveProjectsRoots } from "../services/host-settings.js";
-import {
-  metaAfterOperatorSave,
-  parseHostCwdsMeta,
-  serializeHostCwdsMeta,
-} from "../services/host-cwds-meta.js";
+import { getAllCheckouts, getCheckouts, withHostFolders } from "../services/project-checkouts.js";
 import { ABSOLUTE_HOST_PATH_PATTERN, isStorablePath } from "../services/host-checkout-detect.js";
 import {
   cancelDuplicateRefresh,
   refreshDuplicateGroupsInBackground,
 } from "../services/project-merge.js";
 import { findProjectByRepoIdentity, projectHasPath } from "../services/repo-identity.js";
-import { KNOWN_AGENTS } from "../services/agent-detect.js";
-import { HERMES_REVIEW_AGENT, hermesReviewAgentRefusal } from "../services/task-agent-resolve.js";
+import { hermesReviewAgentRefusal } from "../services/task-agent-resolve.js";
 import { LOCAL_HOST_ID, getHostRow } from "../services/host-registry.js";
 import { hasReachablePath } from "../services/agent-channel-tunnel.js";
-import {
-  MAX_HOST_CWDS,
-  PLACEMENT_MODES,
-  PLACEMENT_CAPABILITIES,
-  PLACEMENT_PLATFORMS,
-  type PlacementMode,
-} from "../shared/constants.js";
+import { MAX_HOST_CWDS, PLACEMENT_CAPABILITIES, PLACEMENT_PLATFORMS } from "../shared/constants.js";
 import { getRemoteHostClient } from "../services/remote-host-client.js";
 
 import { terminateSessionRows } from "../services/session-terminate-rows.js";
@@ -98,30 +79,16 @@ import { projectsLaunchersRoute } from "./projects-launchers.js";
 import { duplicateProjectReply, projectsCheckoutsRoute } from "./projects-checkouts.js";
 import { isValidDevServerUrl, projectsDevStatusRoute } from "./projects-dev-status.js";
 import { detectDevServerPortAcrossHosts } from "../services/dev-server-remote.js";
-import { SETUP_RECIPE_MAX_LENGTH } from "../services/setup-recipe-shared.js";
 import { resolveWorkflowConventionsText } from "../services/workflow-conventions.js";
 import { hashWorkflowConventionsSection } from "../services/mullion-scaffold.js";
 
-import {
-  parseHostCwds,
-  parsePlacementConstraints,
-  serializeHostCwds,
-  serializePlacementConstraints,
-} from "../services/placement.js";
+import { parsePlacementConstraints, serializePlacementConstraints } from "../services/placement.js";
 import { listHosts } from "../services/host-registry.js";
 import type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
 import { hostUnreachableText } from "../services/remote-host-errors.js";
 export type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
 // Re-exported where it lived before #3690, for test/routes/ping-dev-server.test.ts.
 export { pingDevServer } from "./projects-dev-status.js";
-
-/** Issues #2123 / #2124 — a list of project ids (an empty one is stored as null). */
-const PROJECT_ID_LIST_SCHEMA = {
-  type: ["array", "null"],
-  items: { type: "integer", minimum: 1 },
-  maxItems: MAX_PROJECT_LIST,
-  uniqueItems: true,
-} as const;
 
 /** The per-project git identity override; `null` clears it. */
 interface GitIdentityBody {
@@ -170,40 +137,17 @@ const PLACEMENT_CONSTRAINTS_SCHEMA = {
   },
 } as const;
 
-/** What the API accepts for `preProvision` (see pre-provision.ts). */
-const PRE_PROVISION_SCHEMA = {
-  anyOf: [
-    { type: "null" },
-    { type: "string", enum: ["none", "all"] },
-    {
-      type: "array",
-      items: { type: "string", minLength: 1, maxLength: 128 },
-      maxItems: MAX_HOST_CWDS,
-      uniqueItems: true,
-    },
-  ],
-} as const;
-
-interface CreateProjectBody {
-  name: string;
-  cwd: string;
-  hostId?: string;
-  // Issue #1723 / roadmap 8.9 — the placement opt-in: "auto" lets each of
-  // this project's sessions land on an eligible host of its own; absent means
-  // the column's "pinned" default (every session on the project's own host).
-  placement?: PlacementMode;
+/** What a create and an update both take, beside the simple settings. */
+interface ProjectFieldsBody {
   // Issue #1724 / roadmap 8.10 — where this project lives on OTHER hosts, as
-  // `{ "<hostId>": "<absolute path>" }`. A host with no entry does not have the
-  // project, so it is not a placement candidate. Absent means "this project
-  // lives on its own host and nowhere else".
+  // `{ "<hostId>": "<absolute path ON THAT HOST>" }`. A host with no entry does
+  // not have the project. `null` clears the map.
   hostCwds?: Record<string, string> | null;
-  // Issue #2241 — placement steering flags; see PLACEMENT_CONSTRAINTS_SCHEMA.
+  // Issue #2241 — placement steering flags; `null` clears them.
   placementConstraints?: PlacementConstraintsBody | null;
-  // Checkouts to clone ahead of the first placement: "none" (default), "all", or host ids.
-  preProvision?: PreProvision | null;
   gitIdentity?: GitIdentityBody | null;
   // Confirm-first directory creation (leaf-only — see project-dir.ts):
-  // the initial POST without this flag 400s with code PROJECT_DIR_MISSING
+  // the initial request without this flag 400s with code PROJECT_DIR_MISSING
   // when `cwd` doesn't exist yet; the modal re-submits with `createDir:
   // true` once the user confirms.
   createDir?: boolean;
@@ -214,105 +158,15 @@ interface CreateProjectBody {
   allowDuplicate?: boolean;
 }
 
-interface UpdateProjectBody {
+interface CreateProjectBody extends ProjectFieldsBody, Pick<ProjectSettingsPatch, "placement"> {
+  name: string;
+  cwd: string;
+  hostId?: string;
+}
+
+interface UpdateProjectBody extends ProjectFieldsBody, ProjectSettingsPatch {
   name?: string;
   cwd?: string;
-  // Bare port ("5173") or a full "scheme://host:port" URL — see schema.ts.
-  // `null` clears a previously-set value.
-  devServerUrl?: string | null;
-  // Per-project auto-fetch override — null means "inherit from global setting"
-  // (src/plugins/git-fetcher.ts). The GET /api/projects response already
-  // includes this column via the project row spread.
-  autoFetch?: boolean | null;
-  // Phase 6 Task Master (6.2/#215) — per-project override of
-  // launchers.defaultAgent / the optional advisory review agent. `null`
-  // clears a previously-set value (falls back to the next precedence
-  // tier — see task-agent-resolve.ts).
-  defaultAgent?: string | null;
-  defaultReviewAgent?: string | null;
-  // Issue #2245 — the setup recipe (a shell command string) run in a fresh
-  // worktree or clone; `null` clears it.
-  setupRecipe?: string | null;
-  // Issue #1723 / roadmap 8.9 — the placement mode: "pinned" (the default —
-  // every session runs on the project's own host) or "auto" (an eligible
-  // host is chosen per session; see services/placement.ts). The opt-in is
-  // explicit and per project: nothing changes until someone sets it.
-  placement?: PlacementMode;
-  // Issue #1724 / roadmap 8.10 — where this project lives on OTHER hosts, as
-  // `{ "<hostId>": "<absolute path>" }`. `null` clears the map (the project
-  // lives on its own host and nowhere else). The paths are ABSOLUTE paths ON
-  // THAT HOST — the same directory the session will be spawned in.
-  hostCwds?: Record<string, string> | null;
-  // Issue #2241 — placement steering flags; `null` clears them.
-  placementConstraints?: PlacementConstraintsBody | null;
-  // Checkouts to clone ahead of the first placement: "none" (default), "all", or host ids.
-  preProvision?: PreProvision | null;
-  gitIdentity?: GitIdentityBody | null;
-  // Per-project only, no install-wide tier — same posture as
-  // defaultReviewAgent above. `null`/`false` = off; default-off matters,
-  // see schema.ts's own doc comment on these two columns.
-  mergeOnApprove?: boolean | null;
-  autoApprove?: boolean | null;
-  pushTaskBranchOnFailure?: boolean;
-  // Issue #2110 — this project's sessions may spawn children in other
-  // projects. Per-project, `null`/`false` = off (the default).
-  allowCrossProjectSpawn?: boolean | null;
-  // Issue #2123 — the projects a coordinator may reach; `null` or empty = all.
-  crossProjectTargets?: number[] | null;
-  // Issue #2124 — whether other projects' coordinators may start children here:
-  // `any` (default, `null`), `listed` (only `acceptsChildrenFromList`) or `none`.
-  acceptsChildrenFrom?: AcceptsChildrenFrom | null;
-  acceptsChildrenFromList?: number[] | null;
-  // Issue #2270 — whether other projects' coordinators may message a running
-  // session here: `none` (the default, `null`), `listed` or `any`.
-  acceptsMessagesFrom?: AcceptsChildrenFrom | null;
-  acceptsMessagesFromList?: number[] | null;
-  // #756 — per-project override of the resolved auto-return round cap.
-  // `null` clears it (falls back to the install-wide
-  // taskMaster.maxAutoReturnRounds setting via resolveMaxAutoReturnRounds in
-  // task-reconciler.ts); `0` means unlimited — unlike mergeOnApprove/autoApprove above, this HAS
-  // an install-wide default that works for every project, so a global
-  // fallback tier is useful here where it wasn't for those two.
-  maxAutoReturnRounds?: number | null;
-  // Issue #4215 — null clears either: auto-claim on, no project task limit.
-  autoClaim?: boolean | null;
-  maxConcurrentTasks?: number | null;
-  priority?: "high" | "normal" | "low" | null;
-  // #761 — per-project only, no install-wide tier — same posture as
-  // mergeOnApprove/autoApprove above: whether this repo's commit history
-  // follows Conventional Commits is a property of that repo, not a
-  // Mullion-wide default.
-  conventionalCommitTitles?: boolean | null;
-  // #744 — per-project only, no install-wide tier, same posture as
-  // conventionalCommitTitles above.
-  autoTagRelease?: boolean | null;
-  // Issue #884 — per-project override of settings.sessions.injectAgentGuide/
-  // injectProjectBriefing. `null` clears it (falls back to the global
-  // setting) — same nullable-override shape as autoFetch above.
-  injectAgentGuide?: boolean | null;
-  injectProjectBriefing?: boolean | null;
-  // Issue #937 — per-project override of whether the GLOBAL
-  // settings.sessions.workflowConventionsText text gets injected into this
-  // project's sessions. `null` clears it (falls back to `true`, i.e.
-  // inject) — same nullable-override shape as injectAgentGuide/
-  // injectProjectBriefing above. Unlike those two, there is no matching
-  // global BOOLEAN setting to fall back to — the global tier here is the
-  // text itself (settings.ts), which has its own independent "empty means
-  // nothing to inject" gate.
-  injectWorkflowConventions?: boolean | null;
-  // Issue #1208 — a SECOND, independent opt-out from injectWorkflowConventions
-  // above. That flag means "my AGENTS.md is authoritative instead" and feeds
-  // text resolution (resolveWorkflowConventionsText); this one means "the
-  // committed AGENTS.md already carries this install's text, don't deliver
-  // it a second way per-session" and touches only session-lifecycle.ts's
-  // injection gate — never conventionsDrifted or any resolver. See the
-  // schema column's own doc comment for the full invariant.
-  suppressConventionsInjectionAfterScaffold?: boolean | null;
-  // Same confirm-first contract as CreateProjectBody, above.
-  createDir?: boolean;
-  gitInit?: boolean;
-  // Same contract as CreateProjectBody.allowDuplicate.
-  allowDuplicate?: boolean;
 }
 
 /**
@@ -374,7 +228,7 @@ async function findDuplicateProject(
   excludeProjectId?: number,
 ) {
   const originIndexRef = {};
-  const rows = listProjects(app);
+  const rows = withHostFolders(app.db, listProjects(app));
   for (const c of checkouts) {
     const match = await findProjectByRepoIdentity(app, {
       ...c,
@@ -400,36 +254,32 @@ function unknownPlacementHost(
   return unknown ?? null;
 }
 
+const PROJECT_FIELDS_SCHEMA = {
+  name: { type: "string", minLength: 1 },
+  cwd: { type: "string", minLength: 1 },
+  // Absolute paths, because each becomes a session's working directory on THAT
+  // host: a relative one would resolve against the agent's own cwd.
+  hostCwds: {
+    type: ["object", "null"],
+    additionalProperties: { type: "string", minLength: 1, pattern: ABSOLUTE_HOST_PATH_PATTERN },
+    maxProperties: MAX_HOST_CWDS,
+  },
+  placementConstraints: PLACEMENT_CONSTRAINTS_SCHEMA,
+  gitIdentity: GIT_IDENTITY_SCHEMA,
+  createDir: { type: "boolean" },
+  gitInit: { type: "boolean" },
+  allowDuplicate: { type: "boolean" },
+};
+
 const createProjectSchema = {
   body: {
     type: "object",
     required: ["name", "cwd"],
     additionalProperties: false,
     properties: {
-      name: { type: "string", minLength: 1 },
-      cwd: { type: "string", minLength: 1 },
+      ...PROJECT_FIELDS_SCHEMA,
       hostId: { type: "string", minLength: 1 },
-      // Issue #1723 / roadmap 8.9 — "auto" opts the project into automatic
-      // placement; absent means the column's "pinned" default. The modes
-      // come from PLACEMENT_MODES, the shared declaration.
-      placement: { type: "string", enum: [...PLACEMENT_MODES] },
-      // Issue #1724 — the per-host cwd map. An object of ABSOLUTE paths, one
-      // per host; `null` means "this project lives on its own host only".
-      //
-      // The paths are absolute because they become a session's working
-      // directory on THAT host: a relative one would resolve against
-      // whatever the agent's cwd happened to be.
-      hostCwds: {
-        type: ["object", "null"],
-        additionalProperties: { type: "string", minLength: 1, pattern: ABSOLUTE_HOST_PATH_PATTERN },
-        maxProperties: MAX_HOST_CWDS,
-      },
-      placementConstraints: PLACEMENT_CONSTRAINTS_SCHEMA,
-      preProvision: PRE_PROVISION_SCHEMA,
-      gitIdentity: GIT_IDENTITY_SCHEMA,
-      createDir: { type: "boolean" },
-      gitInit: { type: "boolean" },
-      allowDuplicate: { type: "boolean" },
+      ...projectSettingSchemas("create"),
     },
   },
 };
@@ -439,55 +289,7 @@ const updateProjectSchema = {
     type: "object",
     additionalProperties: false,
     minProperties: 1,
-    properties: {
-      name: { type: "string", minLength: 1 },
-      cwd: { type: "string", minLength: 1 },
-      // Issue #1723 / roadmap 8.9 — the placement opt-in; see the column's
-      // own comment in schema.ts.
-      placement: { type: "string", enum: [...PLACEMENT_MODES] },
-      // Issue #1724 — the per-host cwd map; see the column's own comment.
-      hostCwds: {
-        type: ["object", "null"],
-        additionalProperties: { type: "string", minLength: 1, pattern: ABSOLUTE_HOST_PATH_PATTERN },
-        maxProperties: MAX_HOST_CWDS,
-      },
-      placementConstraints: PLACEMENT_CONSTRAINTS_SCHEMA,
-      preProvision: PRE_PROVISION_SCHEMA,
-      gitIdentity: GIT_IDENTITY_SCHEMA,
-      devServerUrl: { type: ["string", "null"], minLength: 1 },
-      autoFetch: { type: ["boolean", "null"] },
-      defaultAgent: { type: ["string", "null"], enum: [...KNOWN_AGENTS, null] },
-      // `hermes` is the external reviewer (#2369) — not a CLI, so not in
-      // KNOWN_AGENTS (CLI detection, host placement).
-      defaultReviewAgent: {
-        type: ["string", "null"],
-        enum: [...KNOWN_AGENTS, HERMES_REVIEW_AGENT, null],
-      },
-      setupRecipe: { type: ["string", "null"], maxLength: SETUP_RECIPE_MAX_LENGTH },
-      mergeOnApprove: { type: ["boolean", "null"] },
-      autoApprove: { type: ["boolean", "null"] },
-      pushTaskBranchOnFailure: { type: "boolean" },
-      allowCrossProjectSpawn: { type: ["boolean", "null"] },
-      crossProjectTargets: PROJECT_ID_LIST_SCHEMA,
-      acceptsChildrenFrom: { type: ["string", "null"], enum: [...ACCEPTS_CHILDREN_FROM, null] },
-      acceptsChildrenFromList: PROJECT_ID_LIST_SCHEMA,
-      acceptsMessagesFrom: { type: ["string", "null"], enum: [...ACCEPTS_CHILDREN_FROM, null] },
-      acceptsMessagesFromList: PROJECT_ID_LIST_SCHEMA,
-      maxAutoReturnRounds: { type: ["integer", "null"], minimum: 0 },
-      autoClaim: { type: ["boolean", "null"] },
-      // Checked in the handler: ajv's `coerceTypes` would turn `true` into 1.
-      maxConcurrentTasks: {},
-      priority: { type: ["string", "null"], enum: ["high", "normal", "low", null] },
-      conventionalCommitTitles: { type: ["boolean", "null"] },
-      autoTagRelease: { type: ["boolean", "null"] },
-      injectAgentGuide: { type: ["boolean", "null"] },
-      injectProjectBriefing: { type: ["boolean", "null"] },
-      injectWorkflowConventions: { type: ["boolean", "null"] },
-      suppressConventionsInjectionAfterScaffold: { type: ["boolean", "null"] },
-      createDir: { type: "boolean" },
-      gitInit: { type: "boolean" },
-      allowDuplicate: { type: "boolean" },
-    },
+    properties: { ...PROJECT_FIELDS_SCHEMA, ...projectSettingSchemas("update") },
   },
 };
 
@@ -608,6 +410,7 @@ export async function projectsRoute(app: FastifyInstance) {
     const globalConventionsText = getStoredSettings(app.db).sessions.workflowConventionsText;
 
     const dockSessionIdsForProject = dockSessionIdsByProject(app);
+    const checkoutsOf = getAllCheckouts(app.db);
 
     return Promise.all(
       rows.map(async (row) => {
@@ -718,19 +521,7 @@ export async function projectsRoute(app: FastifyInstance) {
               resolveWorkflowConventionsText(row.injectWorkflowConventions, globalConventionsText),
             );
         return {
-          ...row,
-          // Issue #1724 — the per-host cwd map, as an OBJECT on the way out
-          // (the column holds JSON; the API speaks the same shape it
-          // accepts, so the client never has to know the column's
-          // encoding).
-          hostCwds: { ...parseHostCwds(row.hostCwds) },
-          // Issue #2090 — which entries were auto-detected, which hosts the
-          // operator declined: an OBJECT on the way out, like hostCwds.
-          hostCwdsMeta: parseHostCwdsMeta(row.hostCwdsMeta),
-          placementConstraints: parsePlacementConstraints(row.placementConstraints),
-          preProvision: parsePreProvision(row.preProvision),
-          gitIdentity: parseProjectGitIdentity(row.gitIdentity) ?? null,
-          ...crossProjectFieldsOut(row),
+          ...projectRowOut(row, checkoutsOf(row.id)),
           currentBranch,
           ruleFiles,
           conventionsDrifted,
@@ -797,15 +588,15 @@ export async function projectsRoute(app: FastifyInstance) {
       // as "already added" must never match a same-path project on a
       // different host, so the match key is (hostId, cwd), not cwd alone.
       const registeredCwds = new Set(listProjectCwdsOnHost(app, hostId));
-      // Issue #2231 — a path mapped in ANOTHER project's hostCwds is
+      // Issue #2231 — a folder ANOTHER project has on this host is
       // registered too, and a candidate whose path or origin matches a project
       // is reported with that project so the UI can attach instead of add.
-      const allProjects = listProjects(app);
+      const allProjects = withHostFolders(app.db, listProjects(app));
       const originIndexRef = {};
 
       const discovered: DiscoveredProject[] = [];
       for (const c of candidates) {
-        const mapped = allProjects.some((p) => projectHasPath(p, hostId, c.cwd));
+        const mapped = allProjects.some((p) => projectHasPath(app, p, hostId, c.cwd));
         const match = await findProjectByRepoIdentity(app, {
           hostId,
           cwd: c.cwd,
@@ -863,10 +654,8 @@ export async function projectsRoute(app: FastifyInstance) {
         cwd,
         createDir,
         gitInit,
-        placement,
         hostCwds,
         placementConstraints,
-        preProvision,
         gitIdentity,
         allowDuplicate,
       } = request.body;
@@ -984,21 +773,16 @@ export async function projectsRoute(app: FastifyInstance) {
         }
       }
 
-      const created = insertProject(app, {
+      const values = {
         name,
         cwd: resolvedCwd,
         hostId,
-        // Issue #1724 — the per-host cwd map, serialized. Null/empty means
-        // "this project lives on its own host and nowhere else".
-        hostCwds: serializeHostCwds(hostCwds),
         // Issue #2241 — the steering flags; null/default flags store as null.
         placementConstraints: serializePlacementConstraints(placementConstraints),
-        preProvision: serializePreProvision(preProvision),
         gitIdentity: serializeProjectGitIdentity(gitIdentity),
-        // Issue #1723 / roadmap 8.9 — absent means "pinned" (the
-        // column's default), so an existing project is untouched.
-        ...(placement === undefined ? {} : { placement }),
-      });
+        ...projectSettingColumns(request.body),
+      };
+      const created = insertProject(app, values, hostCwds ?? {});
       await maybeRegisterProjectWebhook(app, created);
       // Runs after the webhook registration above (order doesn't matter
       // between the two — independent GitHub round trips, both best-effort)
@@ -1009,20 +793,7 @@ export async function projectsRoute(app: FastifyInstance) {
       // own doc comment for the one-shot/human-wins contract.
       const withReleasePleaseDefault = await maybeAutoEnableConventionalTitles(app, created);
       reply.code(201);
-      // Issue #1724 — the per-host cwd map, as an OBJECT (the column holds
-      // JSON; the API speaks the shape it accepts, so the client never has
-      // to know the encoding).
-      const response = {
-        ...withReleasePleaseDefault,
-        hostCwds: { ...parseHostCwds(withReleasePleaseDefault.hostCwds) },
-        hostCwdsMeta: parseHostCwdsMeta(withReleasePleaseDefault.hostCwdsMeta),
-        placementConstraints: parsePlacementConstraints(
-          withReleasePleaseDefault.placementConstraints,
-        ),
-        preProvision: parsePreProvision(withReleasePleaseDefault.preProvision),
-        gitIdentity: parseProjectGitIdentity(withReleasePleaseDefault.gitIdentity) ?? null,
-        ...crossProjectFieldsOut(withReleasePleaseDefault),
-      };
+      const response = projectRowOut(withReleasePleaseDefault, getCheckouts(app.db, created.id));
       return createDir ? { ...response, dirCreated, gitInitialized } : response;
     },
   );
@@ -1048,46 +819,16 @@ export async function projectsRoute(app: FastifyInstance) {
         name,
         cwd,
         devServerUrl,
-        autoFetch,
-        defaultAgent,
         defaultReviewAgent,
-        setupRecipe,
-        placement,
-        mergeOnApprove,
-        autoApprove,
-        pushTaskBranchOnFailure,
-        allowCrossProjectSpawn,
-        crossProjectTargets,
-        acceptsChildrenFrom,
-        acceptsChildrenFromList,
-        acceptsMessagesFrom,
-        acceptsMessagesFromList,
-        maxAutoReturnRounds,
-        autoClaim,
-        maxConcurrentTasks,
-        priority,
-        conventionalCommitTitles,
-        autoTagRelease,
-        injectAgentGuide,
-        injectProjectBriefing,
-        injectWorkflowConventions,
-        suppressConventionsInjectionAfterScaffold,
         createDir,
         gitInit,
         hostCwds,
         placementConstraints,
-        preProvision,
         gitIdentity,
         allowDuplicate,
       } = request.body;
-      const limit: unknown = maxConcurrentTasks;
-      if (
-        limit !== undefined &&
-        limit !== null &&
-        !(typeof limit === "number" && Number.isInteger(limit) && limit >= 1)
-      ) {
-        return reply.badRequest("maxConcurrentTasks must be an integer >= 1, or null for no limit");
-      }
+      const strictProblem = strictSettingProblem(request.body);
+      if (strictProblem) return reply.badRequest(strictProblem);
       // #2369 — naming Hermes as the default reviewer needs it set up first; the
       // resolver re-checks whenever a review agent is picked, since the setting
       // can change afterwards.
@@ -1096,11 +837,9 @@ export async function projectsRoute(app: FastifyInstance) {
       // Issues #2123 / #2124 — the project lists must name real projects, and a
       // "listed" consent needs somebody on the list (an empty "listed" would be
       // "none" under another name).
-      const referenced = [
-        ...(crossProjectTargets ?? []),
-        ...(acceptsChildrenFromList ?? []),
-        ...(acceptsMessagesFromList ?? []),
-      ];
+      const referenced = PROJECT_SETTING_ENTRIES.flatMap(([setting, spec]) =>
+        spec.type === "projects" ? ((request.body[setting] as number[] | null) ?? []) : [],
+      );
       if (referenced.length > 0) {
         const known = new Set(listProjectIds(app));
         const unknown = referenced.find((id) => !known.has(id));
@@ -1112,23 +851,12 @@ export async function projectsRoute(app: FastifyInstance) {
           return reply.badRequest("a project cannot list itself");
         }
       }
-      const effectiveConsent =
-        acceptsChildrenFrom === undefined ? existing.acceptsChildrenFrom : acceptsChildrenFrom;
-      const effectiveConsentList =
-        acceptsChildrenFromList === undefined
-          ? parseProjectIdList(existing.acceptsChildrenFromList)
-          : acceptsChildrenFromList;
-      if (effectiveConsent === "listed" && (effectiveConsentList ?? []).length === 0) {
-        return reply.badRequest("'listed' needs at least one project in acceptsChildrenFromList");
-      }
-      const effectiveMessages =
-        acceptsMessagesFrom === undefined ? existing.acceptsMessagesFrom : acceptsMessagesFrom;
-      const effectiveMessagesList =
-        acceptsMessagesFromList === undefined
-          ? parseProjectIdList(existing.acceptsMessagesFromList)
-          : acceptsMessagesFromList;
-      if (effectiveMessages === "listed" && (effectiveMessagesList ?? []).length === 0) {
-        return reply.badRequest("'listed' needs at least one project in acceptsMessagesFromList");
+      const emptyList = emptyListedSetting({
+        ...projectRowOut(existing, getCheckouts(app.db, projectId)),
+        ...request.body,
+      });
+      if (emptyList) {
+        return reply.badRequest(`'listed' needs at least one project in ${emptyList.list}`);
       }
       const badCwd = Object.entries(hostCwds ?? {}).find(([, c]) => !isStorablePath(c));
       if (badCwd) {
@@ -1180,57 +908,34 @@ export async function projectsRoute(app: FastifyInstance) {
           code: "PROJECT_DIR_REMOTE_UNSUPPORTED",
         });
       }
-      // The schema's `minProperties: 1` only guarantees the body isn't
-      // completely empty — it doesn't guarantee it contains a field that
-      // actually maps to a column. The two guards above already reject a
-      // *truthy* createDir/gitInit with nothing else to act on; this catches
-      // what's left — `{"createDir": false}` (or `{"gitInit": false}`)
-      // alone, which is falsy and so skips both — before it can fall
-      // through to `.update(projects).set({})` with an empty object (every
-      // spread below is conditional on an undefined field), which
-      // the query builder throws on ("No values to set") — a 500, not a 400.
-      if (
-        name === undefined &&
-        cwd === undefined &&
-        devServerUrl === undefined &&
-        autoFetch === undefined &&
-        defaultAgent === undefined &&
-        defaultReviewAgent === undefined &&
-        setupRecipe === undefined &&
-        placement === undefined &&
-        hostCwds === undefined &&
-        placementConstraints === undefined &&
-        preProvision === undefined &&
-        gitIdentity === undefined &&
-        mergeOnApprove === undefined &&
-        autoApprove === undefined &&
-        pushTaskBranchOnFailure === undefined &&
-        allowCrossProjectSpawn === undefined &&
-        crossProjectTargets === undefined &&
-        acceptsChildrenFrom === undefined &&
-        acceptsChildrenFromList === undefined &&
-        acceptsMessagesFrom === undefined &&
-        acceptsMessagesFromList === undefined &&
-        maxAutoReturnRounds === undefined &&
-        autoClaim === undefined &&
-        maxConcurrentTasks === undefined &&
-        priority === undefined &&
-        conventionalCommitTitles === undefined &&
-        autoTagRelease === undefined &&
-        injectAgentGuide === undefined &&
-        injectProjectBriefing === undefined &&
-        injectWorkflowConventions === undefined &&
-        suppressConventionsInjectionAfterScaffold === undefined
-      ) {
-        return reply.badRequest(
-          "At least one of name, cwd, devServerUrl, autoFetch, defaultAgent, defaultReviewAgent, setupRecipe, placement, hostCwds, placementConstraints, preProvision, gitIdentity, mergeOnApprove, autoApprove, pushTaskBranchOnFailure, allowCrossProjectSpawn, crossProjectTargets, acceptsChildrenFrom, acceptsChildrenFromList, acceptsMessagesFrom, acceptsMessagesFromList, maxAutoReturnRounds, autoClaim, maxConcurrentTasks, priority, conventionalCommitTitles, autoTagRelease, injectAgentGuide, injectProjectBriefing, injectWorkflowConventions, or suppressConventionsInjectionAfterScaffold must be provided.",
-        );
-      }
-
       const resolvedCwd =
         cwd !== undefined && existing.hostId === LOCAL_HOST_ID
           ? path.resolve(expandHome(cwd))
           : cwd;
+
+      const patch: ProjectPatch = {
+        ...projectSettingColumns(request.body),
+        ...(name !== undefined ? { name } : {}),
+        ...(cwd !== undefined ? { cwd: resolvedCwd } : {}),
+        ...(placementConstraints !== undefined
+          ? { placementConstraints: serializePlacementConstraints(placementConstraints) }
+          : {}),
+        ...(gitIdentity !== undefined
+          ? { gitIdentity: serializeProjectGitIdentity(gitIdentity) }
+          : {}),
+        // A human PATCHing this setting, on or explicitly off, must permanently
+        // outrank the release-please auto-enable sweep
+        // (project-release-please.ts), also before its first pass. See the
+        // column's own doc comment in schema.ts.
+        ...(request.body.conventionalCommitTitles !== undefined
+          ? { conventionalCommitTitlesResolvedAt: new Date() }
+          : {}),
+      };
+      // `{"createDir": false}` alone passes the schema's `minProperties: 1`
+      // and changes nothing.
+      if (Object.keys(patch).length === 0 && hostCwds === undefined) {
+        return reply.badRequest("The request changes no field of the project.");
+      }
 
       // Issue #2231 — same duplicate check as POST, only for what actually
       // changes (the Edit modal always resends `cwd`), excluding this project.
@@ -1240,7 +945,7 @@ export async function projectsRoute(app: FastifyInstance) {
           changed.push({ hostId: existing.hostId, cwd: resolvedCwd });
         }
         if (hostCwds) {
-          const before = parseHostCwds(existing.hostCwds);
+          const before = getCheckouts(app.db, projectId).folders;
           for (const [h, c] of Object.entries(hostCwds)) {
             if (before[h] !== c) changed.push({ hostId: h, cwd: c });
           }
@@ -1285,90 +990,7 @@ export async function projectsRoute(app: FastifyInstance) {
         }
       }
 
-      const updated = updateProject(app, projectId, {
-        ...(name !== undefined ? { name } : {}),
-        ...(cwd !== undefined ? { cwd: resolvedCwd } : {}),
-        ...(devServerUrl !== undefined ? { devServerUrl } : {}),
-        ...(autoFetch !== undefined ? { autoFetch } : {}),
-        ...(defaultAgent !== undefined ? { defaultAgent } : {}),
-        ...(defaultReviewAgent !== undefined ? { defaultReviewAgent } : {}),
-        // A blank recipe is "none": stored as null so nothing runs.
-        ...(setupRecipe !== undefined ? { setupRecipe: setupRecipe?.trim() || null } : {}),
-        // Issue #1723 / roadmap 8.9 — the placement opt-in.
-        ...(placement !== undefined ? { placement } : {}),
-        // Issue #2241 — the steering flags. `null` (or default flags) clears them.
-        ...(placementConstraints !== undefined
-          ? { placementConstraints: serializePlacementConstraints(placementConstraints) }
-          : {}),
-        // Pre-provisioned checkouts. `null` (or "none") clears them.
-        ...(preProvision !== undefined
-          ? { preProvision: serializePreProvision(preProvision) }
-          : {}),
-        // The git identity override. `null` clears it.
-        ...(gitIdentity !== undefined
-          ? { gitIdentity: serializeProjectGitIdentity(gitIdentity) }
-          : {}),
-        // Issue #1724 — the per-host cwd map. `null` clears it.
-        ...(hostCwds !== undefined
-          ? {
-              hostCwds: serializeHostCwds(hostCwds),
-              // Issue #2090 — saving the map is the operator's decision: a
-              // removed host is declined (auto-detect never re-adds it),
-              // every kept one stops being "auto-detected".
-              hostCwdsMeta: serializeHostCwdsMeta(
-                metaAfterOperatorSave(
-                  { hostCwds: existing.hostCwds, meta: existing.hostCwdsMeta },
-                  hostCwds ?? {},
-                  new Set(listHosts(app).map((h) => h.id)),
-                ),
-              ),
-            }
-          : {}),
-        ...(mergeOnApprove !== undefined ? { mergeOnApprove } : {}),
-        ...(autoApprove !== undefined ? { autoApprove } : {}),
-        ...(pushTaskBranchOnFailure !== undefined ? { pushTaskBranchOnFailure } : {}),
-        ...(allowCrossProjectSpawn !== undefined ? { allowCrossProjectSpawn } : {}),
-        ...(crossProjectTargets !== undefined
-          ? { crossProjectTargets: serializeProjectIdList(crossProjectTargets) }
-          : {}),
-        ...(acceptsChildrenFrom !== undefined
-          ? { acceptsChildrenFrom: acceptsChildrenFrom === "any" ? null : acceptsChildrenFrom }
-          : {}),
-        ...(acceptsChildrenFromList !== undefined
-          ? { acceptsChildrenFromList: serializeProjectIdList(acceptsChildrenFromList) }
-          : {}),
-        // Issue #2270 — "none" is the default for messages, so it is stored as null.
-        ...(acceptsMessagesFrom !== undefined
-          ? { acceptsMessagesFrom: acceptsMessagesFrom === "none" ? null : acceptsMessagesFrom }
-          : {}),
-        ...(acceptsMessagesFromList !== undefined
-          ? { acceptsMessagesFromList: serializeProjectIdList(acceptsMessagesFromList) }
-          : {}),
-        ...(maxAutoReturnRounds !== undefined ? { maxAutoReturnRounds } : {}),
-        ...(autoClaim !== undefined ? { autoClaim } : {}),
-        ...(maxConcurrentTasks !== undefined ? { maxConcurrentTasks } : {}),
-        // "normal" is the default, stored as null.
-        ...(priority !== undefined ? { priority: priority === "normal" ? null : priority } : {}),
-        // A human PATCHing this field — on, or explicitly back off — is a
-        // deliberate decision that must permanently outrank the
-        // release-please auto-enable sweep (project-release-please.ts),
-        // including when it hasn't run for this project yet: without
-        // stamping conventionalCommitTitlesResolvedAt here too, an
-        // explicit `false` set before the sweep's first pass would look
-        // identical to "never decided," and the next reconciler tick
-        // would silently flip it back on. See that column's own doc
-        // comment in schema.ts.
-        ...(conventionalCommitTitles !== undefined
-          ? { conventionalCommitTitles, conventionalCommitTitlesResolvedAt: new Date() }
-          : {}),
-        ...(autoTagRelease !== undefined ? { autoTagRelease } : {}),
-        ...(injectAgentGuide !== undefined ? { injectAgentGuide } : {}),
-        ...(injectProjectBriefing !== undefined ? { injectProjectBriefing } : {}),
-        ...(injectWorkflowConventions !== undefined ? { injectWorkflowConventions } : {}),
-        ...(suppressConventionsInjectionAfterScaffold !== undefined
-          ? { suppressConventionsInjectionAfterScaffold }
-          : {}),
-      });
+      const updated = updateProject(app, projectId, patch, hostCwds === null ? {} : hostCwds);
       if (!updated) return reply.notFound();
       // #490b — a cwd change can point this project at a different repo
       // (or a repo for the first time), so re-run registration the same
@@ -1377,18 +999,8 @@ export async function projectsRoute(app: FastifyInstance) {
       // repo is a harmless no-op, not a duplicate hook.
       if (cwd !== undefined) await maybeRegisterProjectWebhook(app, updated);
       // #4490 — the queue order changed: tell the boards.
-      if (priority !== undefined) announceQueueChange(app, updated.id);
-      // Issue #1724 — the per-host cwd map, as an OBJECT (see the create
-      // handler's own comment).
-      const response = {
-        ...updated,
-        hostCwds: { ...parseHostCwds(updated.hostCwds) },
-        hostCwdsMeta: parseHostCwdsMeta(updated.hostCwdsMeta),
-        placementConstraints: parsePlacementConstraints(updated.placementConstraints),
-        preProvision: parsePreProvision(updated.preProvision),
-        gitIdentity: parseProjectGitIdentity(updated.gitIdentity) ?? null,
-        ...crossProjectFieldsOut(updated),
-      };
+      if (request.body.priority !== undefined) announceQueueChange(app, updated.id);
+      const response = projectRowOut(updated, getCheckouts(app.db, projectId));
       return createDir ? { ...response, dirCreated, gitInitialized } : response;
     },
   );

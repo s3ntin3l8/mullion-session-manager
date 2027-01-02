@@ -66,16 +66,13 @@ export async function projectsPlacementRoute(app: FastifyInstance) {
       // project's own when it does not.
       const placement = (request.query.placement ?? project.placement) as PlacementMode;
       const decision = previewPlacement(app, {
-        // Issue #1724 — the project's own path and its per-host map travel
+        // Issue #1724 — the project's own path and its folders on other hosts travel
         // with the question: a host the project is not on cannot host a
         // session for it, so the preview has to know WHERE the project is
         // to answer the same thing the spawn path would.
         project: {
-          hostId: project.hostId,
+          ...project,
           placement,
-          cwd: project.cwd,
-          hostCwds: project.hostCwds,
-          placementConstraints: project.placementConstraints,
         },
         requiredAgent:
           request.query.command === undefined

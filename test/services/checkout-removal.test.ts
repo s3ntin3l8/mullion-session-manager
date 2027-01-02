@@ -116,7 +116,7 @@ describe("checkout removal releases browsers", () => {
     cleanupTaskWorktree(
       app,
       { worktreePath: worktree, sessionId: null, projectId },
-      { id: projectId, cwd: root, hostId: "local", hostCwds: null },
+      { id: projectId, cwd: root, hostId: "local" },
     );
     await vi.waitFor(() => expect(forget).toHaveBeenCalledWith(projectId, "local", worktree));
     expect(fs.existsSync(file)).toBe(false);
@@ -129,7 +129,7 @@ describe("checkout removal releases browsers", () => {
     cleanupMergedTaskBranch(
       app,
       { branchName: "mullion/task-1", worktreePath: worktree, sessionId: null, projectId },
-      { id: projectId, cwd: root, hostId: "local", hostCwds: null },
+      { id: projectId, cwd: root, hostId: "local" },
     );
     await vi.waitFor(() => expect(backend.deleteBranch).toHaveBeenCalled());
     expect(forget).toHaveBeenCalledWith(projectId, "local", worktree);

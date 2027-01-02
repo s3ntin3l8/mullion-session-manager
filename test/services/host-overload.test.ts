@@ -1,5 +1,6 @@
 // Issue #4348 — a task waits for an overloaded host, driven through
 // `dispatchQueuedTasks`.
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -95,17 +96,13 @@ describe("dispatch and an overloaded host (#4348)", () => {
     const ids: string[] = [];
     for (const name of names) ids.push(await addHost(app, name));
     app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, "local")).run();
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name: "overload",
-        cwd: "/srv/proj",
-        hostId: options.pinned ? ids[0]! : "local",
-        placement: options.pinned ? "pinned" : "auto",
-        hostCwds: JSON.stringify(Object.fromEntries(ids.map((id) => [id, "/srv/proj"]))),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name: "overload",
+      cwd: "/srv/proj",
+      hostId: options.pinned ? ids[0]! : "local",
+      placement: options.pinned ? "pinned" : "auto",
+      hostCwds: Object.fromEntries(ids.map((id) => [id, "/srv/proj"])),
+    });
     vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue(
       fakeSessionBackend({
         spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),

@@ -10,7 +10,7 @@ import {
 import { hostSupports, requireOperation } from "./host-agents.js";
 import { LOCAL_HOST_ID, getHostRow } from "./host-registry.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 // Phase 3, issue #182 — the sessionId<->projectId binding table itself
 // (schema.ts) has the full rationale for why this is one row per session
@@ -79,7 +79,7 @@ export function getOrBindEndpoint(
       .run();
     const [binding] = listSessionBrowserBindings(app, sessionId);
     const [project] = app.db.select().from(projects).where(eq(projects.id, target.projectId)).all();
-    const winner = binding && project ? bindingBrowserTarget(project, binding) : null;
+    const winner = binding && project ? bindingBrowserTarget(app, project, binding) : null;
     return winner ?? target;
   } catch (err) {
     app.log.warn({ err, sessionId }, "could not bind the session's browser endpoint");
@@ -174,7 +174,7 @@ function targetInUse(
     )
     .all()
     .some((other) => {
-      const otherTarget = bindingBrowserTarget(project, other);
+      const otherTarget = bindingBrowserTarget(app, project, other);
       return otherTarget !== null && targetKey(otherTarget) === key;
     });
 }
@@ -213,7 +213,7 @@ export function closeSessionBrowserBindings(app: FastifyInstance, sessionId: num
         .where(eq(projects.id, binding.projectId))
         .all();
       if (!project) continue;
-      const target = bindingBrowserTarget(project, binding);
+      const target = bindingBrowserTarget(app, project, binding);
       if (!target) continue;
       if (targetInUse(app, project, target, sessionId)) continue;
       void closeBrowserTarget(app, target);
@@ -258,12 +258,12 @@ export async function closeCheckoutBrowsers(
       .from(sessionBrowsers)
       .where(eq(sessionBrowsers.projectId, projectId))
       .all()) {
-      const bound = bindingBrowserTarget(project, binding);
+      const bound = bindingBrowserTarget(app, project, binding);
       if (bound && bound.hostId === hostId && bound.checkoutRoot === checkoutRoot) {
         app.db.delete(sessionBrowsers).where(eq(sessionBrowsers.id, binding.id)).run();
       }
     }
-    const root = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+    const root = projectCwdOnHost(app.db, project, hostId);
     // The project's own checkout is not "removed" by deleting a worktree.
     if (root === checkoutRoot) return;
     await closeBrowserTarget(

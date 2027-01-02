@@ -1,3 +1,4 @@
+import { getCheckouts } from "../../src/services/project-checkouts.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -104,8 +105,7 @@ describe("host checkout detection routes", () => {
           },
         ],
       });
-      const [row] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
-      expect(row.hostCwds).toBeNull();
+      expect(getCheckouts(app.db, projectId).folders).toEqual({});
     });
 
     it("name-matches a project whose own cwd is a Windows drive path (#2958)", async () => {

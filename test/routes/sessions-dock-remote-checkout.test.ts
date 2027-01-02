@@ -1,9 +1,10 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
 import type * as ChildProcess from "node:child_process";
-import { eq, ne } from "drizzle-orm";
+import { ne } from "drizzle-orm";
 import { hosts, projects, sessions } from "../../src/db/schema.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 import { POST } from "../helpers/inject.js";
@@ -104,11 +105,7 @@ describe("Dock start of a branch on another host (#3620)", () => {
       memory: { totalBytes: 1000, freeBytes: 500 },
       sessions: { tracked: 0, alive: 0 },
     });
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [hostId]: REMOTE_CWD });
     await stubAgent(hostId);
     return { projectId, hostId };
   }

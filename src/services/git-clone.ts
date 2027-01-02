@@ -3,7 +3,7 @@
 // checkout root — the roots validator refuses anything overlapping Mullion's
 // own data, and a root outside PROJECTS_ROOTS would be unreachable by the
 // git/file routes and origin detection. Whether a checkout is Mullion-managed
-// is recorded in `hostCwdsMeta.managed`, not in the path.
+// is recorded in project_checkouts, not in the path.
 //
 // Auth mirrors git-push.ts: the read token rides `-c http.extraHeader=...` on
 // argv for this one invocation, never in the remote URL, so it is never

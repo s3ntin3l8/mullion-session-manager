@@ -1,10 +1,11 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildTestApp } from "../helpers/app.js";
-import { projects, sessions } from "../../src/db/schema.js";
+import { sessions } from "../../src/db/schema.js";
 import {
   clearDevServerHostCache,
   resolveDevServerHostId,
@@ -62,17 +63,12 @@ describe("resolveDevServerHostId and the preview target (#3425)", () => {
     );
     app = await buildTestApp();
     await app.ready();
-    projectId = Number(
-      app.db
-        .insert(projects)
-        .values({
-          name: "p",
-          cwd,
-          devServerUrl: "5173",
-          hostCwds: JSON.stringify({ mac: MAC_CWD }),
-        })
-        .run().lastInsertRowid,
-    );
+    projectId = insertProject(app, {
+      name: "p",
+      cwd,
+      devServerUrl: "5173",
+      hostCwds: { mac: MAC_CWD },
+    })[0].id;
   });
   afterEach(() => {
     fs.rmSync(cwd, { recursive: true, force: true });

@@ -21,6 +21,7 @@ import type {
   CreateProjectDirOptions,
   CreateProjectPlacementOptions,
   CreateProjectResult,
+  ProjectUpdate,
   Device,
   DiscoveredDevice,
   GitBranchesResult,
@@ -170,50 +171,7 @@ export interface ProjectsSlice {
     // bag (see CreateProjectPlacementOptions).
     opts?: CreateProjectDirOptions & CreateProjectPlacementOptions,
   ) => Promise<CreateProjectResult>;
-  updateProject: (
-    id: number,
-    patch: Partial<
-      Pick<
-        Project,
-        | "name"
-        | "cwd"
-        | "devServerUrl"
-        | "defaultAgent"
-        | "defaultReviewAgent"
-        | "mergeOnApprove"
-        | "autoApprove"
-        | "pushTaskBranchOnFailure"
-        | "allowCrossProjectSpawn"
-        | "crossProjectTargets"
-        | "acceptsChildrenFrom"
-        | "acceptsChildrenFromList"
-        | "acceptsMessagesFrom"
-        | "acceptsMessagesFromList"
-        | "maxAutoReturnRounds"
-        | "autoClaim"
-        | "maxConcurrentTasks"
-        | "priority"
-        | "conventionalCommitTitles"
-        | "autoTagRelease"
-        | "injectAgentGuide"
-        | "injectProjectBriefing"
-        | "injectWorkflowConventions"
-        | "suppressConventionsInjectionAfterScaffold"
-        // Issue #1723 / roadmap 8.9 — the placement mode is writable too.
-        | "placement"
-        // Issue #1951 follow-up — per-host paths of the project's checkout.
-        | "hostCwds"
-        // Issue #2241 — the placement steering flags are writable too.
-        | "placementConstraints"
-        | "preProvision"
-        // The per-project git identity override is writable too.
-        | "gitIdentity"
-        // Issue #2245 — the worktree/clone setup recipe is writable too.
-        | "setupRecipe"
-      >
-    > &
-      CreateProjectDirOptions,
-  ) => Promise<CreateProjectResult>;
+  updateProject: (id: number, patch: ProjectUpdate) => Promise<CreateProjectResult>;
   deleteProject: (id: number) => Promise<void>;
   refreshProjectUrls: (projectId: number) => Promise<void>;
   addProjectUrl: (

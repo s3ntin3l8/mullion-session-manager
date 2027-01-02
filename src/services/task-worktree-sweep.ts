@@ -15,14 +15,13 @@ import { projects, tasks } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { pruneCheckouts } from "./checkout-removal.js";
 import { claimHostStep, isHostHeld, withHostSteps } from "./host-holds.js";
-import { getHostRow } from "./host-registry.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { HostRequestError } from "./remote-host-client.js";
 import { isHostTransientError } from "./remote-host-errors.js";
 import { resolveBackend } from "./session-backend.js";
 import { ACTIVE_TASK_STATUSES } from "./task-state.js";
 import { isTaskWorktreeTaken, whileSweepRemoves } from "./task-worktree-busy.js";
 import { sessionsUsingWorktree, type DeadHistoryHint } from "./worktree-usage.js";
+import { projectCwdOnHost, withHostFolders } from "./project-checkouts.js";
 
 /** A project's checkout on one host. */
 export interface ProjectCheckout {
@@ -100,23 +99,10 @@ function isMergedTask(app: FastifyInstance, projectId: number, taskId: number | 
  * registered host the project is mapped to. */
 export function checkoutsByHost(app: FastifyInstance): Map<string, ProjectCheckout[]> {
   const byHost = new Map<string, ProjectCheckout[]>();
-  const rows = app.db
-    .select({
-      id: projects.id,
-      name: projects.name,
-      cwd: projects.cwd,
-      hostId: projects.hostId,
-      hostCwds: projects.hostCwds,
-    })
-    .from(projects)
-    .all();
-  for (const row of rows) {
-    const project = { cwd: row.cwd, hostId: row.hostId || LOCAL_HOST_ID };
-    const hostCwds = parseHostCwds(row.hostCwds);
-    for (const hostId of new Set([project.hostId, ...Object.keys(hostCwds)])) {
-      const registered = hostId === LOCAL_HOST_ID || getHostRow(app, hostId) !== undefined;
-      if (hostId !== project.hostId && !registered) continue;
-      const cwd = projectCwdOnHost(project, hostId, hostCwds);
+  for (const row of withHostFolders(app.db, app.db.select().from(projects).all())) {
+    const project = { ...row, hostId: row.hostId || LOCAL_HOST_ID };
+    for (const hostId of new Set([project.hostId, ...Object.keys(row.hostFolders)])) {
+      const cwd = projectCwdOnHost(app.db, project, hostId);
       if (cwd === null) continue;
       const group = byHost.get(hostId) ?? [];
       group.push({ projectId: row.id, projectName: row.name, hostId, cwd });

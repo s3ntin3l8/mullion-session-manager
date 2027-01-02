@@ -11,6 +11,7 @@
 // fake heartbeat/capacity reading per host, and the GitHub helpers stubbed
 // (the branch-on-origin check is the one thing here that talks to GitHub,
 // and it must never be assumed).
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 // Must come before any import below that could itself trigger loading
 // "node-pty"/"node:child_process" — see test/helpers/mock-pty.ts's header.
@@ -143,19 +144,13 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
       online: opts.replacementOnline !== false,
     });
     const needsCheckout = opts.replacementNeedsCheckout === true;
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name,
-        cwd: needsCheckout ? MAC_CWD : LINUX_CWD,
-        hostId: needsCheckout ? mac : linux,
-        placement: "auto",
-        hostCwds: JSON.stringify(
-          needsCheckout ? { [mac]: MAC_CWD } : { [mac]: MAC_CWD, [linux]: LINUX_CWD },
-        ),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name,
+      cwd: needsCheckout ? MAC_CWD : LINUX_CWD,
+      hostId: needsCheckout ? mac : linux,
+      placement: "auto",
+      hostCwds: needsCheckout ? { [mac]: MAC_CWD } : { [mac]: MAC_CWD, [linux]: LINUX_CWD },
+    });
     const [task] = app.db
       .insert(tasks)
       .values({
@@ -604,7 +599,7 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
 
 // Folded in from tasks-retry-host.test.ts (#3734).
 describe("POST /api/tasks/:id/retry worker host resolution (#3192)", () => {
-  it("resumes on the worker's remote host (with its host_cwds path) rather than the project's local host", async () => {
+  it("resumes on the worker's remote host (with its path there) rather than the project's local host", async () => {
     const REMOTE_CWD = "/Users/dev/remote-repo";
     const BRANCH = "mullion/task-3192";
     const REMOTE_WT = `${REMOTE_CWD}/.mullion-worktrees/mullion-task-3192`;

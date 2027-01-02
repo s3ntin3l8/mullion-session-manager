@@ -16,15 +16,14 @@ import {
 } from "./github-write.js";
 import { isRedCheckConclusion, latestCheckRunsByName } from "./github.js";
 import { resolveHostBaseRef, resolveHostBranchChanges, resolveRepoRef } from "./host-git.js";
-import { parseHostCwds } from "./host-cwds.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { readPrCheckRuns } from "./pr-check-runs.js";
-import { projectCwdOnHost } from "./placement.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { isCountedPath, readPrChangedPaths } from "./task-pr-base-changes.js";
 import { REVIEW_POST_FAILED_MARKER } from "./task-merge-human.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -149,7 +148,7 @@ async function ownChangedPaths(
   project: ProjectRow,
 ): Promise<string[] | null> {
   const hostId = resolveTaskWorkerHost(app, task);
-  const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const cwd = projectCwdOnHost(app.db, project, hostId);
   if (cwd === null || task.baseSha === null) return null;
   const query = {
     cwd,
@@ -234,7 +233,7 @@ async function rebaseOntoBase(
   try {
     const hostId = resolveTaskWorkerHost(app, task);
     // Read where the rebase runs: a placed task's project host may be offline.
-    const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+    const cwd = projectCwdOnHost(app.db, project, hostId);
     if (cwd === null) return false;
     const base = await resolveHostBaseRef(app, hostId, cwd);
     if (!base.ok || base.value.baseRef === "HEAD") return false;

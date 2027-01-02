@@ -1,5 +1,6 @@
 // Issue #4332 — a worktree create that is still pending on one host must not
 // hold up dispatch to the others. Driven through `dispatchQueuedTasks`.
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -101,17 +102,13 @@ describe("dispatch with a slow host (#4332)", () => {
     const app = await buildApp();
     const a = await addHost(app, "host-a");
     const b = await addHost(app, "host-b");
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name: "slow",
-        cwd: "/srv/local-proj",
-        hostId: "local",
-        placement: "auto",
-        hostCwds: JSON.stringify({ [a]: "/srv/a/proj", [b]: "/srv/b/proj" }),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name: "slow",
+      cwd: "/srv/local-proj",
+      hostId: "local",
+      placement: "auto",
+      hostCwds: { [a]: "/srv/a/proj", [b]: "/srv/b/proj" },
+    });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const createWorktree = vi.fn(

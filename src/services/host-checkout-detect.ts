@@ -1,7 +1,6 @@
 import type { FastifyInstance } from "fastify";
-import { eq } from "drizzle-orm";
 import { projects } from "../db/schema.js";
-import { LOCAL_HOST_ID, MAX_HOST_CWDS } from "../shared/constants.js";
+import { LOCAL_HOST_ID } from "../shared/constants.js";
 import {
   ABSOLUTE_HOST_PATH_PATTERN,
   hostPathBasename,
@@ -10,9 +9,8 @@ import {
   sameHostPath,
 } from "../shared/host-path.js";
 import { normalizeGitRemote, readOriginUrl } from "./git-remote.js";
-import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
 import { listHosts, type HostSummary } from "./host-registry.js";
-import { parseHostCwds, serializeHostCwds } from "./placement.js";
+import { addCheckout, getAllCheckouts } from "./project-checkouts.js";
 import { discoverCandidates, type DiscoveredCandidate } from "./project-config.js";
 import { effectiveProjectsRoots } from "./host-settings.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
@@ -21,12 +19,12 @@ import type { HostCheckoutSuggestion, CheckoutCandidate } from "../shared/types.
 export type { HostCheckoutSuggestion, CheckoutCandidate, CheckoutMatch } from "../shared/types.js";
 
 // Issue #2090 — find a project's checkout on OTHER hosts, and (opt-in) record
-// it in `projects.hostCwds`. `hostCwds` is the operator's map of where a
-// project lives on other hosts, and it is also what limits where a
+// it (project-checkouts.ts). Those folders are the operator's map of where a
+// project lives on other hosts, and they are also what limits where a
 // session-scoped child can be sent (control-socket.ts), so everything that
 // WRITES it here is conservative: only on an exact, unambiguous `origin`
 // match; never over an existing entry; never for a host the operator
-// declined; and always visible (logged + flagged `auto` in hostCwdsMeta).
+// declined; and always visible (logged + flagged `auto`).
 
 /** Most mappings one auto-fill run adds, so a first run over a big fleet
  * cannot rewrite the whole project list in one go. */
@@ -148,8 +146,8 @@ export async function detectCheckouts(
   onlyHostId?: string,
 ): Promise<HostCheckoutSuggestion[]> {
   const own = await projectOrigin(app, project, cache);
-  const mapped = parseHostCwds(project.hostCwds);
-  const declined = new Set(parseHostCwdsMeta(project.hostCwdsMeta).declined);
+  const checkoutsOf = getAllCheckouts(app.db);
+  const { folders: mapped, meta } = checkoutsOf(project.id);
   const dirName = hostPathBasename(project.cwd).toLowerCase();
   const out: HostCheckoutSuggestion[] = [];
   // A path some project already owns on a host (a Mullion-managed clone
@@ -157,7 +155,7 @@ export async function detectCheckouts(
   const claimed = new Set<string>();
   for (const other of app.db.select().from(projects).all()) {
     claimed.add(`${other.hostId}\0${hostPathKey(other.cwd)}`);
-    for (const [hostId, cwd] of Object.entries(parseHostCwds(other.hostCwds))) {
+    for (const [hostId, cwd] of Object.entries(checkoutsOf(other.id).folders)) {
       claimed.add(`${hostId}\0${hostPathKey(cwd)}`);
     }
   }
@@ -204,7 +202,7 @@ export async function detectCheckouts(
       hostName: host.name,
       candidates,
       ambiguous: byOrigin.length > 1,
-      declined: declined.has(host.id),
+      declined: meta.declined.includes(host.id),
     });
   }
   return out;
@@ -217,86 +215,6 @@ export interface AutoFilledMapping {
 }
 
 /**
- * Adds `hostId -> cwd` to the project's `hostCwds` and marks it `auto`, in one
- * transaction that RE-READS the row: an entry or a decline that landed since
- * the detection ran wins, and nothing is ever overwritten.
- */
-function commitAutoFill(
-  app: FastifyInstance,
-  projectId: number,
-  hostId: string,
-  cwd: string,
-): boolean {
-  return app.db.transaction((tx) => {
-    const [row] = tx.select().from(projects).where(eq(projects.id, projectId)).all();
-    if (!row) return false;
-    const map = parseHostCwds(row.hostCwds);
-    const meta = parseHostCwdsMeta(row.hostCwdsMeta);
-    if (map[hostId] !== undefined || meta.declined.includes(hostId)) return false;
-    if (Object.keys(map).length >= MAX_HOST_CWDS) return false;
-    tx.update(projects)
-      .set({
-        hostCwds: serializeHostCwds({ ...map, [hostId]: cwd }),
-        hostCwdsMeta: serializeHostCwdsMeta({
-          auto: [...new Set([...meta.auto, hostId])],
-          declined: meta.declined,
-          managed: meta.managed,
-        }),
-      })
-      .where(eq(projects.id, projectId))
-      .run();
-    return true;
-  });
-}
-
-export type AttachCheckoutResult = "attached" | "own-host" | "limit" | "not-found" | "mapped";
-
-/**
- * Operator-initiated attach of `hostId -> cwd` to the project's `hostCwds`
- * (issue #2231): same transaction shape as `commitAutoFill`, but the operator
- * chose it, so it clears an earlier decline for that host and is NOT flagged
- * `auto`. A different path already mapped for the host is never replaced. The project's own host is refused: a second checkout on
- * the same host stays a deliberate `allowDuplicate` project.
- */
-export function attachHostCheckout(
-  app: FastifyInstance,
-  projectId: number,
-  hostId: string,
-  cwd: string,
-): AttachCheckoutResult {
-  return app.db.transaction((tx) => {
-    const [row] = tx.select().from(projects).where(eq(projects.id, projectId)).all();
-    if (!row) return "not-found";
-    if (row.hostId === hostId) return "own-host";
-    const map = parseHostCwds(row.hostCwds);
-    const meta = parseHostCwdsMeta(row.hostCwdsMeta);
-    // A different path already mapped for this host is the operator's, and is
-    // not silently replaced: they edit it in Edit project.
-    if (Object.hasOwn(map, hostId) && !sameHostPath(map[hostId], cwd)) return "mapped";
-    if (!Object.hasOwn(map, hostId) && Object.keys(map).length >= MAX_HOST_CWDS) return "limit";
-    // `hostId` came from a request (the route has checked the host is
-    // registered): it is set through a Map, never as a computed object key, so
-    // it cannot reach the prototype chain. `fromEntries` defines own properties.
-    const entries = new Map(Object.entries(map));
-    // The same location under another spelling keeps the stored one.
-    entries.set(hostId, Object.hasOwn(map, hostId) ? map[hostId] : cwd);
-    const next: Record<string, string> = Object.fromEntries(entries);
-    tx.update(projects)
-      .set({
-        hostCwds: serializeHostCwds(next),
-        hostCwdsMeta: serializeHostCwdsMeta({
-          auto: meta.auto.filter((h) => h !== hostId),
-          declined: meta.declined.filter((h) => h !== hostId),
-          managed: meta.managed.filter((h) => h !== hostId),
-        }),
-      })
-      .where(eq(projects.id, projectId))
-      .run();
-    return "attached";
-  });
-}
-
-/**
  * The opt-in sweep (`settings.autoDetectHostCheckouts`): map each project onto
  * a host that has exactly ONE clone with the project's origin. `hostId`
  * restricts it to one host (the host-came-online trigger and "Detect now").
@@ -305,9 +223,9 @@ export function attachHostCheckout(
  * Trust model: a host's discovery answer, `origin` included, is self-reported by
  * that host's agent. A compromised agent can therefore claim to hold a clone of
  * any project. What that buys it is real: a `hostCwds` entry is what makes its
- * host a placement and spawn candidate for the project (placement.ts
- * `projectCwdOnHost`, task-claim.ts), so a spoofed `origin` can get that
- * project's sessions, and the code they check out, sent to that host. The host
+ * host a placement and spawn candidate for the project (`projectCwdOnHost`), so
+ * a spoofed `origin` can get that project's sessions, and the code they check
+ * out, sent to that host. The host
  * is one the operator registered, and turning this setting on is the operator's
  * only gate; the per-run cap, the ambiguity rule and the path checks bound the
  * blast radius, and every addition is logged, flagged `auto`, and shown with a
@@ -344,11 +262,12 @@ export async function autoFillHostCwds(
       // Exactly one origin match, and a path that is safe to store.
       if (exact.length !== 1 || !isStorablePath(exact[0].cwd)) continue;
       if (added.length >= MAX_AUTOFILL_PER_RUN) break;
-      if (commitAutoFill(app, project.id, s.hostId, exact[0].cwd)) {
+      const filled = addCheckout(app.db, project.id, s.hostId, exact[0].cwd, "auto");
+      if (filled.result === "added") {
         added.push({ projectId: project.id, hostId: s.hostId, cwd: exact[0].cwd });
         app.log.info(
           { projectId: project.id, hostId: s.hostId, cwd: exact[0].cwd },
-          "[host-checkout-detect] auto-filled hostCwds (matching origin)",
+          "[host-checkout-detect] auto-filled a folder (matching origin)",
         );
       }
     }

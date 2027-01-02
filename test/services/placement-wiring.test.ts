@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -83,7 +84,9 @@ describe("placement decides where a session runs (issue #1724)", () => {
     return backend;
   }
 
-  async function setup(options: { placement?: "pinned" | "auto"; hostCwds?: string | null } = {}) {
+  async function setup(
+    options: { placement?: "pinned" | "auto"; hostCwds?: Record<string, string> } = {},
+  ) {
     const project = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -116,9 +119,10 @@ describe("placement decides where a session runs (issue #1724)", () => {
     if (options.placement !== undefined) {
       app.db
         .update(projects)
-        .set({ placement: options.placement, hostCwds: options.hostCwds ?? null })
+        .set({ placement: options.placement })
         .where(eq(projects.id, projectId))
         .run();
+      setHostCwds(app, projectId, options.hostCwds);
     }
 
     const backend = fakeBackend();
@@ -135,8 +139,7 @@ describe("placement decides where a session runs (issue #1724)", () => {
 
   it("puts an AUTO project's session on the decided host, and records why", async () => {
     const { app, projectId, hostId } = await setup({ placement: "auto" });
-    const map = JSON.stringify({ [hostId]: REMOTE_CWD });
-    app.db.update(projects).set({ hostCwds: map }).where(eq(projects.id, projectId)).run();
+    setHostCwds(app, projectId, { [hostId]: REMOTE_CWD });
 
     const res = await createSessionRecord(app, {
       projectId,
@@ -160,11 +163,7 @@ describe("placement decides where a session runs (issue #1724)", () => {
     // so its directory has to be on the remote host too — and cut from the
     // project root AS IT IS THERE (`projects.hostCwds`), not the local one.
     const { app, projectId, hostId, backend } = await setup({ placement: "auto" });
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [hostId]: REMOTE_CWD });
 
     const res = await createSessionRecord(app, {
       projectId,
@@ -186,11 +185,7 @@ describe("placement decides where a session runs (issue #1724)", () => {
 
   it("leaves a PINNED project exactly where it was", async () => {
     const { app, projectId, hostId, backend } = await setup({ placement: "pinned" });
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [hostId]: REMOTE_CWD });
 
     const res = await createSessionRecord(app, {
       projectId,
@@ -244,11 +239,7 @@ describe("placement decides where a session runs (issue #1724)", () => {
     // Task Master's reviewer must run where the task's
     // worktree is, which is not a decision the policy gets to make.
     const { app, projectId, hostId, backend } = await setup({ placement: "auto" });
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [hostId]: REMOTE_CWD });
 
     const res = await createSessionRecord(app, {
       projectId,

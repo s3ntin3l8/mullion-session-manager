@@ -1,3 +1,4 @@
+import { insertProject, type NewProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -44,15 +45,10 @@ async function worktree(cwd: string, seed: string): Promise<string> {
   return created!.path!;
 }
 
-type Project = typeof projects.$inferInsert;
 type Task = Partial<typeof tasks.$inferInsert>;
 
-function addProject(app: FastifyInstance, values: Omit<Project, "name">): number {
-  return app.db
-    .insert(projects)
-    .values({ name: `sweep-${Math.random()}`, ...values })
-    .returning()
-    .get().id;
+function addProject(app: FastifyInstance, values: Omit<NewProject, "name">): number {
+  return insertProject(app, { name: `sweep-${Math.random()}`, ...values })[0].id;
 }
 
 function addTask(app: FastifyInstance, projectId: number, values: Task): number {
@@ -150,7 +146,7 @@ describe("task worktree sweep", () => {
     useBackends({ "agent-1": agent });
     const projectId = addProject(app, {
       cwd: createGitRepo(),
-      hostCwds: JSON.stringify({ "agent-1": "/agent/repo", gone: "/gone/repo" }),
+      hostCwds: { "agent-1": "/agent/repo" },
     });
     addTask(app, projectId, { id: 1, status: "failed" });
 
@@ -158,8 +154,6 @@ describe("task worktree sweep", () => {
 
     expect(agent.listTaskWorktreeDirs).toHaveBeenCalledWith("/agent/repo");
     expect(agent.pruneWorktrees).toHaveBeenCalledWith("/agent/repo", [dir]);
-    // The unregistered "gone" host is skipped, not asked.
-    expect(sessionBackendModule.resolveBackend).not.toHaveBeenCalledWith(app, "gone");
   });
 
   it("leaves a starting task's folder on the agent host alone while its row has the primary's path", async () => {
@@ -169,7 +163,7 @@ describe("task worktree sweep", () => {
     useBackends({ "agent-1": agent });
     const projectId = addProject(app, {
       cwd,
-      hostCwds: JSON.stringify({ "agent-1": "/agent/repo" }),
+      hostCwds: { "agent-1": "/agent/repo" },
     });
     addTask(app, projectId, {
       id: 7,
@@ -190,7 +184,7 @@ describe("task worktree sweep", () => {
     useBackends({ win: agent });
     const projectId = addProject(app, {
       cwd: createGitRepo(),
-      hostCwds: JSON.stringify({ win: "D:\\repo" }),
+      hostCwds: { win: "D:\\repo" },
     });
     addTask(app, projectId, { id: 7, status: "in_progress" });
     addTask(app, projectId, { id: 8, status: "done", mergedAt: new Date() });

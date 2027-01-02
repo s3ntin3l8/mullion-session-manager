@@ -1,6 +1,7 @@
 // A targeted-handoff fixture shared by the handoff route's and the recovery
 // service's suites: two real repositories behind mocked host backends. Each
 // suite mocks node-pty and node:child_process itself.
+import { setHostCwds } from "./project-checkouts.js";
 import { vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -111,14 +112,8 @@ export async function setupTransfer(remoteSource = false) {
     hostId: sourceHostId,
     cwd: sourceCwd,
   });
-  app.db
-    .update(projects)
-    .set({
-      cwd: sourceCwd,
-      hostCwds: JSON.stringify({ [targetHostId]: targetCwd }),
-    })
-    .where(eq(projects.id, project.id))
-    .run();
+  app.db.update(projects).set({ cwd: sourceCwd }).where(eq(projects.id, project.id)).run();
+  setHostCwds(app, project.id, { [targetHostId]: targetCwd });
 
   // Both ends run the real Git operations against separate temporary repos.
   // Mock the transport and PTY launch at the backend boundary.

@@ -324,18 +324,6 @@ export const projects = sqliteTable("projects", {
   // block comment above. The modes come from PLACEMENT_MODES (the shared
   // declaration every other spelling of them uses).
   placement: text("placement", { enum: PLACEMENT_MODES }).notNull().default("pinned"),
-  // Issue #1724 / roadmap 8.10 — WHERE this project lives on OTHER hosts.
-  //
-  // A JSON object: `{ "<hostId>": "<absolute path>" }`. The project's own
-  // host is NOT in it — `projects.cwd` IS its path there, and `projects.hostId`
-  // is its host. This map is only for the hosts an "auto" project may be
-  // PLACED on: a host with no entry here does not have the project, so it is
-  // not a placement candidate (a session cannot run where its code is not).
-  //
-  // Nullable, and an absent/empty map means "this project lives on its own
-  // host and nowhere else" — which is every project as of this migration, so
-  // nothing changes until an operator fills it in.
-  hostCwds: text("host_cwds"),
   // Issue #2241 — placement STEERING flags, a JSON object
   // `{ "platform": ["darwin", ...], "allowBurst": true, "hosts": [...] }`. They bound where
   // AUTOMATIC placement (Auto launches, unattended Task Master) may go:
@@ -346,27 +334,11 @@ export const projects = sqliteTable("projects", {
   // against `platform` and `hosts`. Nullable: null = no flags, which is every project as of
   // this migration. Read it through `parsePlacementConstraints`.
   placementConstraints: text("placement_constraints"),
-  // Pre-provisioning of Mullion-managed checkouts: JSON `"all"` or an array of
-  // host ids whose checkout is materialized ahead of the first placement
-  // (checkout-materialize.ts). Nullable: null = none, which is every project as
-  // of this migration. Read it through `parsePreProvision`.
-  preProvision: text("pre_provision"),
   // A per-project git identity override, a JSON object `{ "name": "...",
   // "email": "..." }`, beating settings.sessions.gitIdentity for this
   // project's sessions and Mullion's own commits in it. Nullable: null = use
   // the global identity (or none). Read it through `parseProjectGitIdentity`.
   gitIdentity: text("git_identity"),
-  // Issue #2090 — bookkeeping for the DETECTED (not hand-entered) side of
-  // `hostCwds`: a JSON object `{ "auto": ["<hostId>", ...], "declined":
-  // ["<hostId>", ...] }`.
-  //   - `auto`: hosts whose entry was filled in by the opt-in auto-detect
-  //     sweep and not yet saved by an operator (drives the "auto-detected"
-  //     badge in Edit project).
-  //   - `declined`: hosts the operator removed an entry for — auto-detect
-  //     never re-adds those (the one-click suggestion still shows them).
-  // Nullable; null/absent means "no auto-filled and no declined hosts", which
-  // is every project as of this migration.
-  hostCwdsMeta: text("host_cwds_meta"),
   // Where this project's dev server listens — issue #28. A bare port
   // ("5173") or a full "scheme://host:port" URL; the preview proxy
   // (src/plugins/preview-proxy.ts) parses this to find the upstream.
@@ -466,7 +438,7 @@ export const projects = sqliteTable("projects", {
   // spawn child sessions in OTHER projects (`spawn_child_session` with a
   // `project`). Per-project only and default-off (null/false), for the same
   // reason as mergeOnApprove above: it is the operator's explicit opt-in,
-  // the way mapping a host under `hostCwds` is the opt-in for host targeting.
+  // the way adding the project to a host is the opt-in for host targeting.
   // Every subprocess of a session inherits its token, so without this gate
   // one compromised or confused session could launch (unattended, with
   // `skipPermissions` inherited) agents in every registered repo.
@@ -621,6 +593,30 @@ export const projects = sqliteTable("projects", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+/**
+ * Where a project lives on hosts other than its own, which is `projects.cwd` on
+ * `projects.hostId` and never has a row here. Read and written only by
+ * services/project-checkouts.ts.
+ */
+export const projectCheckouts = sqliteTable(
+  "project_checkouts",
+  {
+    projectId: integer("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    hostId: text("host_id")
+      .notNull()
+      .references(() => hosts.id, { onDelete: "cascade" }),
+    // An absolute path on that host. Null: the user removed the host, so
+    // auto-detect must not add it again.
+    cwd: text("cwd"),
+    // `auto`: found by auto-detect and not saved by a user since; `managed`:
+    // cloned by Mullion, which may fetch in it.
+    addedBy: text("added_by", { enum: ["user", "auto", "managed"] }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.hostId] })],
+);
 
 // A slug->target registry for the subdomain preview proxy (issue #28). Each
 // row maps an opaque, random `slug` (the "preview-<slug>" subdomain label —

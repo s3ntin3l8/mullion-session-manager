@@ -18,7 +18,7 @@ const { cleanupMergedTaskBranch } = await import("../../src/services/task-approv
 
 const log = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() };
 const app = { log } as never;
-const project = { id: 1, cwd: "/repo", hostId: "local", hostCwds: null };
+const project = { id: 1, cwd: "/repo", hostId: "local", hostFolders: {} };
 const task = { branchName: "mullion/task-1-x", worktreePath: "/repo/.mullion-worktrees/x" };
 
 // The helper is fire-and-forget; let its async chain settle.

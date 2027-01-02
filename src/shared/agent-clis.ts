@@ -154,6 +154,11 @@ export function managedCli(bin: string): AgentCli | undefined {
   return MANAGED_CLIS.find((cli) => cli.bin === bin);
 }
 
+/** The name that picks Hermes (the external reviewer, #2369) as a review
+ * agent, wherever a review agent is named. It is not a CLI, so it is never in
+ * `MANAGED_CLIS`: that list drives CLI detection and host placement. */
+export const HERMES_REVIEW_AGENT = "hermes";
+
 export type AgentCliId = (typeof AGENT_CLIS)[number]["id"];
 
 /** The CLIs whose model goes on the command line. opencode reads its own from

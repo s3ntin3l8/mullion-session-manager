@@ -9,11 +9,11 @@ import type { projects } from "../db/schema.js";
 import { tasks } from "../db/schema.js";
 import { forceRemoveCheckout } from "./checkout-removal.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveBackend } from "./session-backend.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { holdReopenedTaskWorktree, isSweepRemovingTaskWorktree } from "./task-worktree-busy.js";
 import { ensureTaskWorktree } from "./task-worktree-repair.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 export type RecreatedWorktree = {
   path: string;
@@ -43,7 +43,7 @@ export async function recreateDoneTaskWorktree(
   logLabel: string,
 ): Promise<RecreateResult> {
   const hostId = resolveTaskWorkerHost(app, task);
-  const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const cwd = projectCwdOnHost(app.db, project, hostId);
   if (cwd === null) {
     return { ok: false, reason: "The worker's host has no path for this project" };
   }

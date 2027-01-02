@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import { eq } from "drizzle-orm";
@@ -6,7 +7,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { hosts, projects, sessions } from "../../src/db/schema.js";
+import { hosts, sessions } from "../../src/db/schema.js";
 import { resolveExecutionContext } from "../../src/services/execution-context.js";
 import { HostRequestError } from "../../src/services/remote-host-client.js";
 import { seedHostResponse } from "../helpers/hosts.js";
@@ -48,16 +49,12 @@ describe("resolveExecutionContext", () => {
   }
 
   function addProject(values: { cwd: string; hostId?: string; hostCwds?: Record<string, string> }) {
-    return app.db
-      .insert(projects)
-      .values({
-        name: `ec-${++n}`,
-        cwd: values.cwd,
-        hostId: values.hostId ?? "local",
-        hostCwds: values.hostCwds ? JSON.stringify(values.hostCwds) : null,
-      })
-      .returning({ id: projects.id })
-      .get().id;
+    return insertProject(app, {
+      name: `ec-${++n}`,
+      cwd: values.cwd,
+      hostId: values.hostId ?? "local",
+      hostCwds: values.hostCwds ? values.hostCwds : null,
+    })[0].id;
   }
 
   function addSession(projectId: number, cwd: string | null, hostId: string | null) {

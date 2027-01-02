@@ -1,9 +1,10 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { eq, ne } from "drizzle-orm";
+import { ne } from "drizzle-orm";
 import { hosts, projects } from "../../src/db/schema.js";
 import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
@@ -66,11 +67,7 @@ describe("GET /api/projects/:id/git-branches?hostId (#3620)", () => {
       .values({ name: `p-${Math.random()}`, cwd: localCwd })
       .returning()
       .all();
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }) })
-      .where(eq(projects.id, row.id))
-      .run();
+    setHostCwds(app, row.id, { [hostId]: REMOTE_CWD });
     agentUrls = [];
     agent = Fastify();
     agent.get("/internal/git-branches", async (req) => {

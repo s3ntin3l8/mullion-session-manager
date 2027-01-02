@@ -7,7 +7,6 @@ import { sessions, tasks, type projects } from "../db/schema.js";
 import { describePreparing, takeFailedMaterialize } from "./checkout-materialize.js";
 import { codexTrustHold } from "./task-codex-trust-hold.js";
 import { claimHostStep, hostUpdatingReason } from "./host-holds.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { createSessionRecord, killSession } from "./session-lifecycle.js";
 import {
   resolveSessionHostId,
@@ -38,6 +37,7 @@ import { buildFeatureWorkerPrompt } from "./task-feature-context.js";
 import { resolveWorkerDelegation } from "./task-delegation.js";
 import { resolveTaskIssueContextSafe } from "./task-issue-context.js";
 import { type DispatchHooks, type DispatchTaskOutcome } from "./task-claim-types.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 type Task = typeof tasks.$inferSelect;
 type Project = typeof projects.$inferSelect;
@@ -149,7 +149,7 @@ export function readyHost(
   }
   const trustHeld = codexTrustHold(app, task, project, command, hostId);
   if (trustHeld) return { kind: "codex-trust", outcome: trustHeld };
-  return { kind: "ready", cwd: projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds)) };
+  return { kind: "ready", cwd: projectCwdOnHost(app.db, project, hostId) };
 }
 
 /**

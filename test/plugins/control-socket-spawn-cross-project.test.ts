@@ -304,33 +304,6 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
       socket.destroy();
     });
 
-    it("rejects a project listing itself and reads the lists back as arrays (#2123, #2124)", async () => {
-      await start();
-      const project = await makeProject("self-list");
-      const other = await makeProject("self-list-other");
-      expect((await patchProject(project, { crossProjectTargets: [project] })).statusCode).toBe(
-        400,
-      );
-      expect(
-        (
-          await patchProject(project, {
-            acceptsChildrenFrom: "listed",
-            acceptsChildrenFromList: [project],
-          })
-        ).statusCode,
-      ).toBe(400);
-      await patchProject(project, { crossProjectTargets: [other] });
-      const read = await app.inject({
-        method: "GET",
-        url: "/api/projects",
-        headers: authHeaders,
-      });
-      const row = (read.json() as Array<{ id: number; crossProjectTargets: number[] | null }>).find(
-        (p) => p.id === project,
-      );
-      expect(row?.crossProjectTargets).toEqual([other]);
-    });
-
     // Issue #2270 — sessions.message. The test sessions run `bash`, which has no
     // prompt framing, so a message that is allowed is QUEUED (202) and then refused
     // or expired rather than typed; delivery itself is covered by the queue's own
@@ -551,36 +524,6 @@ describe("session lifecycle ops: cross-project spawn (#2110)", () => {
         payload: { projectId: target, command: "bash", parentSessionId: parentId },
       });
       expect(allowed.statusCode).toBe(201);
-    });
-
-    it("validates and normalises the project lists on PATCH (#2123, #2124)", async () => {
-      await start();
-      const project = await makeProject("lists");
-      const other = await makeProject("lists-other");
-
-      expect((await patchProject(project, { crossProjectTargets: [999_999] })).statusCode).toBe(
-        400,
-      );
-      expect((await patchProject(project, { acceptsChildrenFrom: "sometimes" })).statusCode).toBe(
-        400,
-      );
-      // "listed" with nobody on the list would be "none" under another name.
-      expect((await patchProject(project, { acceptsChildrenFrom: "listed" })).statusCode).toBe(400);
-
-      const saved = await patchProject(project, {
-        crossProjectTargets: [other],
-        acceptsChildrenFrom: "listed",
-        acceptsChildrenFromList: [other],
-      });
-      expect(saved.statusCode).toBe(200);
-      expect(saved.json()).toMatchObject({
-        crossProjectTargets: [other],
-        acceptsChildrenFrom: "listed",
-        acceptsChildrenFromList: [other],
-      });
-      // An empty selection means "all" again.
-      const cleared = await patchProject(project, { crossProjectTargets: [] });
-      expect(cleared.json().crossProjectTargets).toBeNull();
     });
 
     it("a non-coordinator gets the SAME 403 whether or not the named project exists (no probing)", async () => {

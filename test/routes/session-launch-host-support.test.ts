@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -143,12 +144,10 @@ describe("launch gating on negotiated agent support (issue #2569)", () => {
     const projectId = projectRes.json().id as number;
     app.db
       .update(projects)
-      .set({
-        placement: placement as "pinned" | "auto",
-        hostCwds: JSON.stringify(Object.fromEntries(remotes.map((r) => [r, REMOTE_CWD]))),
-      })
+      .set({ placement: placement as "pinned" | "auto" })
       .where(eq(projects.id, projectId))
       .run();
+    setHostCwds(app, projectId, Object.fromEntries(remotes.map((r) => [r, REMOTE_CWD])));
     return projectId;
   }
 

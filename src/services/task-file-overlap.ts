@@ -4,14 +4,13 @@ import { projects, tasks } from "../db/schema.js";
 import { FILE_OVERLAP_HOLD_PREFIX, RATE_LIMIT_PARK_REASON } from "../shared/constants.js";
 import { readBranchChanges, type BranchChanges } from "./git-branch-changes.js";
 import { resolveHostBranchChanges } from "./host-git.js";
-import { parseHostCwds } from "./host-cwds.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { stripFencedCode } from "./issue-body-directives.js";
 import { matchesPathPattern } from "./path-pattern.js";
-import { projectCwdOnHost } from "./placement.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
 import { broadcastTaskEvent } from "./task-events.js";
+import { getAllCheckouts, projectCwdOnHost } from "./project-checkouts.js";
 
 /**
  * #4158 — a task whose issue names a file that another task names or has
@@ -91,6 +90,7 @@ interface Holder {
 }
 
 function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
+  const checkoutsOf = getAllCheckouts(app.db);
   return app.db
     .select({
       id: tasks.id,
@@ -108,13 +108,13 @@ function selectHolderRows(app: FastifyInstance, where: SQL | undefined) {
       ciBlockerIssue: tasks.ciBlockerIssue,
       hostId: projects.hostId,
       cwd: projects.cwd,
-      hostCwds: projects.hostCwds,
     })
     .from(tasks)
     .innerJoin(projects, eq(tasks.projectId, projects.id))
     .where(where)
     .orderBy(tasks.id)
-    .all();
+    .all()
+    .map((row) => ({ ...row, hostFolders: checkoutsOf(row.projectId).folders }));
 }
 
 /** The issue a task in review waits on before its CI can pass, or null. */
@@ -156,11 +156,8 @@ async function branchChangedFiles(
   const cached = cache.get(task.id);
   const projectHostId = task.hostId || LOCAL_HOST_ID;
   const hostId = resolveTaskWorkerHost(app, task, { hostId: projectHostId });
-  const cwd = projectCwdOnHost(
-    { hostId: projectHostId, cwd: task.cwd },
-    hostId,
-    parseHostCwds(task.hostCwds),
-  );
+  const project = { ...task, id: task.projectId, hostId: projectHostId };
+  const cwd = projectCwdOnHost(app.db, project, hostId);
   if (cwd === null) return { files: [] };
   const query = {
     cwd,

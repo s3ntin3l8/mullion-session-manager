@@ -1,6 +1,7 @@
 // A session placed on another host has no `sessions.cwd`, and its project's own
 // path does not exist there: the upload must target the project's checkout on
 // the SESSION's host (projects.hostCwds), not `projects.cwd`.
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -73,13 +74,10 @@ describe("upload cwd on the session's own host", () => {
     const sessionId = created.json().id as number;
     app.db
       .update(projects)
-      .set({
-        hostId: LOCAL_HOST_ID,
-        cwd: PRIMARY_CWD,
-        hostCwds: mapped ? JSON.stringify({ [hostId]: REMOTE_CWD }) : null,
-      })
+      .set({ hostId: LOCAL_HOST_ID, cwd: PRIMARY_CWD })
       .where(eq(projects.id, projectId))
       .run();
+    setHostCwds(app, projectId, mapped ? { [hostId]: REMOTE_CWD } : null);
     app.db.update(sessions).set({ hostId, cwd: null }).where(eq(sessions.id, sessionId)).run();
     return { backend, sessionId, hostId, projectId };
   }
@@ -105,7 +103,8 @@ describe("upload cwd on the session's own host", () => {
     const project = {
       hostId: LOCAL_HOST_ID,
       cwd: PRIMARY_CWD,
-      hostCwds: JSON.stringify({ remote: REMOTE_CWD }),
+      id: 1,
+      hostFolders: { remote: REMOTE_CWD },
     };
     const row = { projectId: 1, hostId: null as string | null, cwd: null as string | null };
     expect(sessionCwdOnHost(app, { ...row, cwd: "/own" }, project)).toBe("/own");

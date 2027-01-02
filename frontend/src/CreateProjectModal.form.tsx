@@ -1,6 +1,4 @@
-import type { ProjectPriority } from "./ProjectPrioritySelect.js";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { parseMaxTaskWorkers } from "./settings/sections/maxTaskWorkers.js";
 import { withCurrentReviewAgent } from "./settings/agentOptions.js";
 import { api, ApiError, LOCAL_HOST_ID, MAX_HOST_CWDS, normalizeAgentId } from "./api/index.js";
 import type {
@@ -9,11 +7,16 @@ import type {
   HostCwdsMeta,
   Launcher,
   PlacementConstraints,
-  PlacementMode,
   PlacementPreview,
-  PreProvision,
+  ProjectUpdate,
 } from "./api/index.js";
 import type { PlacementCapability, PlacementPlatform } from "../../src/shared/constants.js";
+import {
+  changedProjectSettings,
+  emptyListedSetting,
+  type ProjectSettingName,
+  type ProjectSettingsPatch,
+} from "../../src/shared/project-settings.js";
 import { isAbsoluteHostPath } from "../../src/shared/host-path.js";
 import { useLocalHostSettings } from "./hooks/useLocalHostSettings.js";
 import { useAsyncData } from "./hooks/useAsyncData.js";
@@ -22,7 +25,6 @@ import {
   fromName,
   normalizeHostPaths,
   sameHostPaths,
-  sameIds,
   slugifyProjectName,
   trailingSegment,
 } from "./createProjectModalUtils.js";
@@ -48,83 +50,14 @@ export const DUPLICATE_CODE = "DUPLICATE_PROJECT";
 export interface CreateProjectModalProps {
   onClose: () => void;
   // `hostId` is only ever passed to `onCreate` in "create" mode (see the
-  // host selector below) — a project's host can't change after creation
-  // (issue #26: cwd is host-specific), so "edit" callers ignore it.
-  // `devServerUrl` is the reverse: only ever meaningful in "edit" mode (see
-  // the field below) — `null` clears a previously-set value, `undefined`
-  // (create mode) means "not applicable, ignore this argument".
-  //
-  // A single options object rather than positional params: `createDir`/
-  // `gitInit` (confirm-first directory creation) made an already-six-deep
-  // positional list untenable.
-  onCreate: (values: {
-    name: string;
-    cwd: string;
-    hostId?: string;
-    devServerUrl?: string | null;
-    // Phase 6 Task Master (6.5/#218) — agent-selection precedence tiers 2
-    // (defaultAgent) and the review agent's only tier (defaultReviewAgent).
-    // Edit mode only, same "not applicable in create mode" framing as
-    // devServerUrl above.
-    defaultAgent?: string | null;
-    defaultReviewAgent?: string | null;
-    // Merge-on-approve / auto-approve — per-project only, no install-wide
-    // tier, same edit-mode-only framing as the two fields above. `null`/
-    // `false` both mean off; the modal always sends a plain boolean.
-    mergeOnApprove?: boolean | null;
-    autoApprove?: boolean | null;
-    pushTaskBranchOnFailure?: boolean;
-    // #2110 — a "coordinator" project: its sessions may start child sessions
-    // in other projects. Per-project, edit-mode only, off by default.
-    allowCrossProjectSpawn?: boolean | null;
-    // #2123 / #2124 — which projects a coordinator reaches (empty = all) and
-    // whether this project takes children from other projects' coordinators.
-    crossProjectTargets?: number[] | null;
-    acceptsChildrenFrom?: "any" | "listed" | "none" | null;
-    acceptsChildrenFromList?: number[] | null;
-    // #2270 — whether other projects' coordinators may message a running session here.
-    acceptsMessagesFrom?: "any" | "listed" | "none" | null;
-    acceptsMessagesFromList?: number[] | null;
-    // #756 — per-project override of the auto-return round cap. `null`
-    // means "use the install default" — the modal sends `null` when the
-    // field is left blank, never `0` (the API rejects a cap below 1).
-    maxAutoReturnRounds?: number | null;
-    // #4215 — edit-mode only, sent only when changed (Settings → Task Master
-    // edits the same two fields).
-    autoClaim?: boolean | null;
-    maxConcurrentTasks?: number | null;
-    priority?: ProjectPriority;
-    // #761 — per-project only, no install-wide tier, same edit-mode-only
-    // framing as mergeOnApprove/autoApprove above.
-    conventionalCommitTitles?: boolean | null;
-    // #744 — per-project only, no install-wide tier, same posture as
-    // conventionalCommitTitles above.
-    autoTagRelease?: boolean | null;
-    // Confirm-first directory creation — only ever sent once the user has
-    // clicked "Create folder" below, in response to a PROJECT_DIR_MISSING
-    // rejection. `gitInit` only has an effect when `createDir` is also set.
-    createDir?: boolean;
-    gitInit?: boolean;
-    // Issue #2231 — set on the retry after a 409 DUPLICATE_PROJECT.
-    allowDuplicate?: boolean;
-    // Issue #1726 / roadmap 8.12 — the placement mode. Sent in BOTH modes:
-    // on create it rides the same opts bag as createDir/gitInit, and on
-    // edit it is a plain patch field. `undefined` means "not applicable"
-    // (the create path passes it through, the edit path patches it).
-    placement?: PlacementMode;
-    // Issue #1951 follow-up — where this project's checkout lives on OTHER
-    // hosts (`projects.hostCwds`). Edit mode only, and only present when the
-    // map actually changed: the API's PATCH REPLACES the whole map, so
-    // `undefined` ("leave it alone") must stay distinguishable from `{}`
-    // ("it lives nowhere else").
-    hostCwds?: Record<string, string>;
-    // Issue #2241 — the placement steering flags. Edit mode only, and only
-    // present when they changed (a PATCH replaces them wholesale).
-    placementConstraints?: PlacementConstraints;
-    // Checkouts to clone ahead of the first placement. Edit mode only, and
-    // only present when changed.
-    preProvision?: PreProvision;
-  }) => Promise<{ dirCreated?: boolean; gitInitialized?: boolean } | undefined>;
+  // host selector below): a project's host can't change after creation
+  // (issue #26: cwd is host-specific). In "edit" mode the values are a patch:
+  // beside `name` and `cwd` they carry only what changed. `hostCwds` and
+  // `placementConstraints` REPLACE the stored value, so leaving one out ("leave
+  // it alone") must stay distinguishable from an empty one.
+  onCreate: (
+    values: ProjectUpdate & { name: string; cwd: string; hostId?: string },
+  ) => Promise<{ dirCreated?: boolean; gitInitialized?: boolean } | undefined>;
   // Phase 4d: this same modal doubles as "Edit project" (kebab menu on a
   // project row), pre-filled with the project's current name/cwd — a
   // project has no edit surface otherwise. `onCreate` still fires with
@@ -132,15 +65,8 @@ export interface CreateProjectModalProps {
   mode?: "create" | "edit";
   initialName?: string;
   initialPath?: string;
-  // Issue #28 — pre-fills the dev-server field, edit mode only (a brand-new
-  // project has nothing running yet to point this at).
-  initialDevServerUrl?: string | null;
-  // Issue #28 phase 7 — a port the backend spotted in a running dock
-  // session's own startup banner. Only ever offered as a one-click
-  // suggestion (see the button below); never written into `devServerUrl`
-  // without the user clicking it, even when this prop changes underneath
-  // an already-open modal.
-  detectedDevServerPort?: string | null;
+  // The project's simple settings as stored, edit mode only.
+  initialSettings?: ProjectSettingsPatch;
   // Registered hosts (issue #26) — the selector only renders in "create"
   // mode, and only once a remote host actually exists, so a single-host
   // deployment sees no extra UI at all.
@@ -149,33 +75,10 @@ export interface CreateProjectModalProps {
   // to fetch this project's own detected agent launchers for the two
   // dropdowns below; a brand-new project has no launchers detected yet.
   projectId?: number;
-  initialDefaultAgent?: string | null;
-  initialDefaultReviewAgent?: string | null;
-  initialMergeOnApprove?: boolean | null;
-  initialAutoApprove?: boolean | null;
-  initialPushTaskBranchOnFailure?: boolean;
-  initialAllowCrossProjectSpawn?: boolean | null;
-  initialCrossProjectTargets?: number[] | null;
-  initialAcceptsChildrenFrom?: "any" | "listed" | "none" | null;
-  initialAcceptsChildrenFromList?: number[] | null;
-  initialAcceptsMessagesFrom?: "any" | "listed" | "none" | null;
-  initialAcceptsMessagesFromList?: number[] | null;
-  initialMaxAutoReturnRounds?: number | null;
-  initialAutoClaim?: boolean | null;
-  initialMaxConcurrentTasks?: number | null;
-  initialPriority?: ProjectPriority | null;
-  initialConventionalCommitTitles?: boolean | null;
-  initialAutoTagRelease?: boolean | null;
-  // Issue #1726 / roadmap 8.12 — the project's placement mode. Defaults to
-  // "pinned", which is every existing project's mode (and the column's
-  // default), so a project opened without this prop behaves exactly as
-  // before.
-  initialPlacement?: PlacementMode;
   // Issue #2241 — the project's steering flags. Absent = none (any platform,
   // no burst hosts).
   initialPlacementConstraints?: PlacementConstraints;
   // Which hosts get a Mullion-managed clone ahead of the first placement.
-  initialPreProvision?: PreProvision;
   // Issue #1951 follow-up — edit mode only. The project's own host (its path
   // is `initialPath`, so it never gets a row of its own) and the per-host
   // paths it already has on others.
@@ -194,6 +97,8 @@ export interface CreateProjectModalProps {
   lead?: ReactNode;
 }
 
+const NO_SETTINGS: ProjectSettingsPatch = {};
+
 export function useCreateProjectModalForm({
   onClose,
   onCreate,
@@ -202,26 +107,8 @@ export function useCreateProjectModalForm({
   initialPath = "",
   hosts = [],
   projectId,
-  initialDefaultAgent = null,
-  initialDefaultReviewAgent = null,
-  initialMergeOnApprove = null,
-  initialAutoApprove = null,
-  initialPushTaskBranchOnFailure = false,
-  initialAllowCrossProjectSpawn = null,
-  initialCrossProjectTargets = null,
-  initialAcceptsChildrenFrom = null,
-  initialAcceptsChildrenFromList = null,
-  initialAcceptsMessagesFrom = null,
-  initialAcceptsMessagesFromList = null,
-  initialMaxAutoReturnRounds = null,
-  initialAutoClaim = null,
-  initialMaxConcurrentTasks = null,
-  initialPriority = null,
-  initialConventionalCommitTitles = null,
-  initialAutoTagRelease = null,
-  initialPlacement = "pinned",
+  initialSettings = NO_SETTINGS,
   initialPlacementConstraints,
-  initialPreProvision = "none",
   projectHostId = LOCAL_HOST_ID,
   initialHostCwds = {},
   initialHostCwdsMeta,
@@ -236,11 +123,13 @@ export function useCreateProjectModalForm({
   const [name, setName] = useState(initialName);
   const [namePlaceholder, setNamePlaceholder] = useState("my-project");
   const [hostId, setHostId] = useState(LOCAL_HOST_ID);
-  // Issue #1726 / roadmap 8.12 — the placement mode ("pinned" | "auto") and
-  // the LIVE preview of where a new session would land. The preview is a
-  // now-reading, not a promise: load moves between the preview and the
-  // spawn, which is why the UI says "right now".
-  const [placement, setPlacement] = useState<PlacementMode>(initialPlacement);
+  // What the user changed, over what is stored: a setting nobody touched keeps
+  // following the project.
+  const [settingEdits, setSettingEdits] = useState<ProjectSettingsPatch>({});
+  const settings = { ...initialSettings, ...settingEdits };
+  const setSetting = <K extends ProjectSettingName>(name: K, value: ProjectSettingsPatch[K]) =>
+    setSettingEdits((edits) => ({ ...edits, [name]: value }));
+  const placement = settings.placement ?? "pinned";
   // Issue #2241 — the steering flags being edited. An empty platform set = any.
   const [flagPlatforms, setFlagPlatforms] = useState<PlacementPlatform[]>(
     initialPlacementConstraints?.platform ?? [],
@@ -253,7 +142,9 @@ export function useCreateProjectModalForm({
   );
   // Issue #4209 — the allowed host ids. None ticked = any host.
   const [flagHosts, setFlagHosts] = useState<string[]>(initialPlacementConstraints?.hosts ?? []);
-  const [preProvision, setPreProvision] = useState<PreProvision>(initialPreProvision);
+  // Issue #1726 / roadmap 8.12 — the LIVE preview of where a new session would
+  // land. It is a now-reading, not a promise: load moves between the preview
+  // and the spawn, which is why the UI says "right now".
   const [preview, setPreview] = useState<PlacementPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   // Issue #1951 follow-up — the per-host paths being edited, keyed by host id.
@@ -261,33 +152,6 @@ export function useCreateProjectModalForm({
   // Issue #2090 — clones of this project the primary found on the other hosts.
   // Purely advisory: a failed or slow lookup just means no "Detected" line.
   const [hostSuggestions, setHostSuggestions] = useState<HostCheckoutSuggestion[]>([]);
-  const [defaultAgent, setDefaultAgent] = useState(initialDefaultAgent ?? UNSET_AGENT);
-  const [defaultReviewAgent, setDefaultReviewAgent] = useState(
-    initialDefaultReviewAgent ?? UNSET_AGENT,
-  );
-  const [mergeOnApprove, setMergeOnApprove] = useState(initialMergeOnApprove ?? false);
-  const [autoApprove, setAutoApprove] = useState(initialAutoApprove ?? false);
-  const [pushTaskBranchOnFailure, setPushTaskBranchOnFailure] = useState(
-    initialPushTaskBranchOnFailure,
-  );
-  const [allowCrossProjectSpawn, setAllowCrossProjectSpawn] = useState(
-    initialAllowCrossProjectSpawn ?? false,
-  );
-  const [crossProjectTargets, setCrossProjectTargets] = useState<number[]>(
-    initialCrossProjectTargets ?? [],
-  );
-  const [acceptsChildrenFrom, setAcceptsChildrenFrom] = useState<"any" | "listed" | "none">(
-    initialAcceptsChildrenFrom ?? "any",
-  );
-  const [acceptsChildrenFromList, setAcceptsChildrenFromList] = useState<number[]>(
-    initialAcceptsChildrenFromList ?? [],
-  );
-  const [acceptsMessagesFrom, setAcceptsMessagesFrom] = useState<"any" | "listed" | "none">(
-    initialAcceptsMessagesFrom ?? "none",
-  );
-  const [acceptsMessagesFromList, setAcceptsMessagesFromList] = useState<number[]>(
-    initialAcceptsMessagesFromList ?? [],
-  );
   // The other projects, for the pickers. The store is the one list of them.
   const allProjects = useDashboardStore((s) => s.projects);
   const otherProjects = useMemo(
@@ -298,28 +162,6 @@ export function useCreateProjectModalForm({
         .sort((a, b) => a.name.localeCompare(b.name)),
     [allProjects, projectId],
   );
-  // String state, not number — an empty field means "use the install
-  // default" (sent as `null`, never `0`/NaN), and a controlled number
-  // input can't natively represent "no value typed yet" the way a string
-  // one can.
-  const [maxAutoReturnRounds, setMaxAutoReturnRounds] = useState(
-    initialMaxAutoReturnRounds !== null && initialMaxAutoReturnRounds !== 0
-      ? String(initialMaxAutoReturnRounds)
-      : "",
-  );
-  // 0 means unlimited, which an empty field cannot say (empty = inherit), so
-  // unlimited is its own checkbox rather than a magic number to type.
-  const [unlimitedRounds, setUnlimitedRounds] = useState(initialMaxAutoReturnRounds === 0);
-  const [autoClaim, setAutoClaim] = useState(initialAutoClaim !== false);
-  // A string for the same reason as maxAutoReturnRounds: empty means no limit.
-  const [maxConcurrentTasks, setMaxConcurrentTasks] = useState(
-    initialMaxConcurrentTasks === null ? "" : String(initialMaxConcurrentTasks),
-  );
-  const [priority, setPriority] = useState<ProjectPriority>(initialPriority ?? "normal");
-  const [conventionalCommitTitles, setConventionalCommitTitles] = useState(
-    initialConventionalCommitTitles ?? false,
-  );
-  const [autoTagRelease, setAutoTagRelease] = useState(initialAutoTagRelease ?? false);
   const [agentLaunchers, setAgentLaunchers] = useState<Launcher[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<{
@@ -585,21 +427,12 @@ export function useCreateProjectModalForm({
         setError({ message: `A project can list at most ${MAX_HOST_CWDS} other hosts.` });
         return;
       }
-      if (
-        acceptsMessagesFrom === "listed" &&
-        !acceptsMessagesFromList.some((id) => otherProjects.some((p) => p.id === id))
-      ) {
+      const emptyList = emptyListedSetting(settings, (id) =>
+        otherProjects.some((p) => p.id === id),
+      );
+      if (emptyList) {
         setError({
-          message: 'Pick at least one project to accept messages from, or choose "None".',
-        });
-        return;
-      }
-      if (
-        acceptsChildrenFrom === "listed" &&
-        !acceptsChildrenFromList.some((id) => otherProjects.some((p) => p.id === id))
-      ) {
-        setError({
-          message: 'Pick at least one project to accept children from, or choose "None".',
+          message: `Pick at least one project to accept ${emptyList.what} from, or choose "None".`,
         });
         return;
       }
@@ -629,8 +462,6 @@ export function useCreateProjectModalForm({
       flagCapabilities.join(",") !== (initialPlacementConstraints?.capabilities ?? []).join(",") ||
       [...flagHosts].sort().join() !==
         [...(initialPlacementConstraints?.hosts ?? [])].sort().join();
-    const preProvisionChanged =
-      JSON.stringify(preProvision) !== JSON.stringify(initialPreProvision);
     setSubmitting(true);
     setError(null);
     try {
@@ -663,70 +494,7 @@ export function useCreateProjectModalForm({
       const result = await onCreate({
         name: finalName,
         cwd: trimmedPath,
-        hostId: isEdit ? undefined : hostId,
-        defaultAgent: isEdit ? (defaultAgent === UNSET_AGENT ? null : defaultAgent) : undefined,
-        defaultReviewAgent: isEdit
-          ? defaultReviewAgent === UNSET_AGENT
-            ? null
-            : defaultReviewAgent
-          : undefined,
-        mergeOnApprove: isEdit ? mergeOnApprove : undefined,
-        autoApprove: isEdit ? autoApprove : undefined,
-        pushTaskBranchOnFailure: isEdit ? pushTaskBranchOnFailure : undefined,
-        allowCrossProjectSpawn: isEdit ? allowCrossProjectSpawn : undefined,
-        // Sent only when changed, so saving an unrelated field never rewrites them. An
-        // empty target selection means "every project" (null on the wire).
-        crossProjectTargets:
-          isEdit &&
-          allowCrossProjectSpawn &&
-          !sameIds(crossProjectTargets, initialCrossProjectTargets)
-            ? crossProjectTargets
-            : undefined,
-        acceptsChildrenFrom:
-          isEdit && acceptsChildrenFrom !== (initialAcceptsChildrenFrom ?? "any")
-            ? acceptsChildrenFrom
-            : undefined,
-        acceptsChildrenFromList:
-          isEdit &&
-          acceptsChildrenFrom === "listed" &&
-          !sameIds(acceptsChildrenFromList, initialAcceptsChildrenFromList)
-            ? acceptsChildrenFromList
-            : undefined,
-        acceptsMessagesFrom:
-          isEdit && acceptsMessagesFrom !== (initialAcceptsMessagesFrom ?? "none")
-            ? acceptsMessagesFrom
-            : undefined,
-        acceptsMessagesFromList:
-          isEdit &&
-          acceptsMessagesFrom === "listed" &&
-          !sameIds(acceptsMessagesFromList, initialAcceptsMessagesFromList)
-            ? acceptsMessagesFromList
-            : undefined,
-        maxAutoReturnRounds: isEdit
-          ? unlimitedRounds
-            ? 0
-            : maxAutoReturnRounds.trim() === ""
-              ? null
-              : Number(maxAutoReturnRounds)
-          : undefined,
-        autoClaim: isEdit && autoClaim !== (initialAutoClaim !== false) ? autoClaim : undefined,
-        // The server rejects anything but a whole number of 1 or more.
-        maxConcurrentTasks:
-          isEdit &&
-          maxConcurrentTasks !==
-            (initialMaxConcurrentTasks === null ? "" : String(initialMaxConcurrentTasks))
-            ? // 0 stands in for an unreadable entry, so the save fails loudly.
-              parseMaxTaskWorkers(maxConcurrentTasks) === undefined
-              ? 0
-              : parseMaxTaskWorkers(maxConcurrentTasks)
-            : undefined,
-        priority: isEdit && priority !== (initialPriority ?? "normal") ? priority : undefined,
-        conventionalCommitTitles: isEdit ? conventionalCommitTitles : undefined,
-        autoTagRelease: isEdit ? autoTagRelease : undefined,
-        // Issue #1726 / roadmap 8.12 — the placement mode rides along in
-        // both modes: on create it goes in the same opts bag as
-        // createDir/gitInit, on edit it is a plain patch field.
-        placement,
+        ...(isEdit ? changedProjectSettings(initialSettings, settings) : { hostId, placement }),
         ...(hostCwdsToSend ? { hostCwds: hostCwdsToSend } : {}),
         ...(isEdit && flagsChanged
           ? {
@@ -738,7 +506,6 @@ export function useCreateProjectModalForm({
               },
             }
           : {}),
-        ...(isEdit && preProvisionChanged ? { preProvision } : {}),
         ...(createDir ? { createDir: true, gitInit } : {}),
         ...(opts?.allowDuplicate ? { allowDuplicate: true } : {}),
       });
@@ -832,25 +599,14 @@ export function useCreateProjectModalForm({
     }
   };
   return {
-    acceptsChildrenFrom,
-    acceptsChildrenFromList,
-    acceptsMessagesFrom,
-    acceptsMessagesFromList,
     agentOptions,
-    allowCrossProjectSpawn,
     attachToExisting,
-    autoApprove,
     autoDetectedHostIds,
-    autoTagRelease,
     browse,
     browseHostId,
     closePicker,
     coarseAtOpen,
     confirm,
-    conventionalCommitTitles,
-    crossProjectTargets,
-    defaultAgent,
-    defaultReviewAgent,
     error,
     errorRef,
     flagAllowBurst,
@@ -873,14 +629,6 @@ export function useCreateProjectModalForm({
     initialPath,
     isEdit,
     launchersLoadError,
-    maxAutoReturnRounds,
-    autoClaim,
-    setAutoClaim,
-    maxConcurrentTasks,
-    setMaxConcurrentTasks,
-    priority,
-    setPriority,
-    mergeOnApprove,
     name,
     nameMade,
     namePathExists,
@@ -892,27 +640,13 @@ export function useCreateProjectModalForm({
     pathInputRef,
     pickerPath,
     placement,
-    preProvision,
     preview,
     previewError,
     previewHostName,
-    projectHostId,
-    pushTaskBranchOnFailure,
     recheckError,
     recheckInFlight,
     relaySettings,
     remoteHosts,
-    setAcceptsChildrenFrom,
-    setAcceptsChildrenFromList,
-    setAcceptsMessagesFrom,
-    setAcceptsMessagesFromList,
-    setAllowCrossProjectSpawn,
-    setAutoApprove,
-    setAutoTagRelease,
-    setConventionalCommitTitles,
-    setCrossProjectTargets,
-    setDefaultAgent,
-    setDefaultReviewAgent,
     setError,
     setFlagAllowBurst,
     setFlagCapabilities,
@@ -922,15 +656,10 @@ export function useCreateProjectModalForm({
     setHostId,
     setHostPaths,
     setLaunchersRetryToken,
-    setMaxAutoReturnRounds,
-    setMergeOnApprove,
     setPickerPath,
-    setPlacement,
-    setPreProvision,
-    setPushTaskBranchOnFailure,
-    setUnlimitedRounds,
+    setSetting,
+    settings,
     submitting,
-    unlimitedRounds,
   };
 }
 

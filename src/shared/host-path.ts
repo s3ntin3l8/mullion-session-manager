@@ -1,4 +1,4 @@
-// Absolute-path rules for a path on ANOTHER host (`projects.hostCwds`). Pure
+// Absolute-path rules for a path on ANOTHER host (project-checkouts.ts). Pure
 // and dependency-free: the backend validators and the Edit project modal share
 // it, so the dialog never refuses what the API accepts (or the reverse).
 

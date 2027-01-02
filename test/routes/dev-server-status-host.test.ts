@@ -1,9 +1,10 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildTestApp } from "../helpers/app.js";
-import { projects, sessions } from "../../src/db/schema.js";
+import { sessions } from "../../src/db/schema.js";
 import { clearDevServerHostCache } from "../../src/services/dev-server-host.js";
 
 const remote = vi.hoisted(() => ({
@@ -48,17 +49,12 @@ describe("GET /api/projects/:id/dev-server-status follows the running preview co
   async function setup(withRemoteSession: boolean) {
     const app = await buildTestApp();
     await app.ready();
-    const projectId = Number(
-      app.db
-        .insert(projects)
-        .values({
-          name: "p",
-          cwd,
-          devServerUrl: "5173",
-          hostCwds: JSON.stringify({ mac: "/Users/x/app" }),
-        })
-        .run().lastInsertRowid,
-    );
+    const projectId = insertProject(app, {
+      name: "p",
+      cwd,
+      devServerUrl: "5173",
+      hostCwds: { mac: "/Users/x/app" },
+    })[0].id;
     if (withRemoteSession) {
       app.db
         .insert(sessions)

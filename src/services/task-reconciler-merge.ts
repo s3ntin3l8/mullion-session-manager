@@ -31,7 +31,6 @@ import { holdForStaleBase, type RefreshOutcome } from "./task-merge-stale-base.j
 import type { RebaseConflictInfo } from "./task-prompt-git.js";
 import { reopenForConflict } from "./task-reopen-done.js";
 import { pushHostBranch, rebaseRemoteHostBranch, resolveRepoRef } from "./host-git.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveTaskWorkerHost, isTaskHostHeld, onTaskHost } from "./session-live-info.js";
 import type { GitHubRepoRef } from "./git-remote.js";
 import { resolveGitHubToken, type GitHubCredentialSource } from "./github-integration.js";
@@ -51,6 +50,7 @@ import { onlyRunningChecks, waitingChecksMessage } from "./task-merge-checks.js"
 import { attemptSelfHealPrTitle } from "./task-pr-title-heal.js";
 import { reopenForPostApproveRedCheck } from "./task-post-approve-ci-fix.js";
 import { endReviewingFromPr } from "./task-reconciler-pr-state.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 // Merge-on-approve sweep — approving a task on a project with
 // projects.mergeOnApprove sets tasks.mergeRequestedAt (routes/tasks.ts's
@@ -240,7 +240,7 @@ async function rebaseBehindPullRequest(
     return "refreshed";
   }
   const workerHostId = resolveTaskWorkerHost(app, task);
-  const workerCwd = projectCwdOnHost(project, workerHostId, parseHostCwds(project.hostCwds));
+  const workerCwd = projectCwdOnHost(app.db, project, workerHostId);
   if (workerCwd === null) {
     recordMergeError(
       app,

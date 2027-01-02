@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { projects, sessions, webhookRegistrations } from "../db/schema.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
+import { saveFolderMap } from "./project-checkouts.js";
 import { notOnPickedPort, notServingBranchPreview } from "./preview-registry.js";
 
 export type ProjectRow = typeof projects.$inferSelect;
@@ -77,32 +78,35 @@ export function getProjectsByIds(app: FastifyInstance, ids: number[]): ProjectRo
   return app.db.select().from(projects).where(inArray(projects.id, ids)).all();
 }
 
-/** The first project OTHER than `projectId` for which `matches` is true. */
-export function findOtherProject(
+/** `hostCwds`: the project's folders on other hosts (see `saveFolderMap`). */
+export function insertProject(
   app: FastifyInstance,
-  projectId: number,
-  matches: (p: ProjectRow) => boolean,
-): ProjectRow | undefined {
-  return app.db
-    .select()
-    .from(projects)
-    .all()
-    .find((p) => p.id !== projectId && matches(p));
+  values: ProjectInsert,
+  hostCwds: Record<string, string>,
+): ProjectRow {
+  return app.db.transaction((tx) => {
+    const [created] = tx.insert(projects).values(values).returning().all();
+    saveFolderMap(tx, created, hostCwds);
+    return created;
+  });
 }
 
-export function insertProject(app: FastifyInstance, values: ProjectInsert): ProjectRow {
-  const [created] = app.db.insert(projects).values(values).returning().all();
-  return created;
-}
-
-/** Updates a project; returns the updated row, or undefined when it does not exist. */
+/** Updates a project, and its folders on other hosts when given; returns the
+ * updated row, or undefined when it does not exist. */
 export function updateProject(
   app: FastifyInstance,
   id: number,
   patch: ProjectPatch,
+  hostCwds?: Record<string, string>,
 ): ProjectRow | undefined {
-  const [updated] = app.db.update(projects).set(patch).where(eq(projects.id, id)).returning().all();
-  return updated;
+  return app.db.transaction((tx) => {
+    const where = eq(projects.id, id);
+    // The query builder throws on an empty patch.
+    if (Object.keys(patch).length > 0) tx.update(projects).set(patch).where(where).run();
+    const updated = tx.select().from(projects).where(where).get();
+    if (updated && hostCwds) saveFolderMap(tx, updated, hostCwds);
+    return updated;
+  });
 }
 
 /** Deletes a project row; returns false when it did not exist. */

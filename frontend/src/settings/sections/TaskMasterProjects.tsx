@@ -5,10 +5,11 @@ import { TextInput, Toggle } from "../../ui/primitives.js";
 import { SettingsGroup } from "../../ui/settingsForm.js";
 import { ProjectPrioritySelect } from "../../ProjectPrioritySelect.js";
 import { parseMaxTaskWorkers } from "./maxTaskWorkers.js";
+import type { ProjectSettingsPatch } from "../../../../src/shared/project-settings.js";
 
 // Issue #4215 — auto-claim and the task limit of each project, saved per row.
 
-type ProjectTaskPatch = Partial<Pick<Project, "autoClaim" | "maxConcurrentTasks" | "priority">>;
+type ProjectTaskPatch = Pick<ProjectSettingsPatch, "autoClaim" | "maxConcurrentTasks" | "priority">;
 
 function ProjectRow({ project }: { project: Project }) {
   const updateProject = useDashboardStore((s) => s.updateProject);

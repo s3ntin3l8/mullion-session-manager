@@ -1,5 +1,6 @@
 // #4652 — a written review verdict is used when the reviewer goes quiet without
 // ever reporting `finished` (broken or lost agent hooks).
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import "../helpers/task-reconciler-mocks.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -18,8 +19,7 @@ import { seedHostResponse } from "../helpers/hosts.js";
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const { QUIET_VERDICT_MS } = await import("../../src/services/task-quiet-verdict.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
-const { tasks, sessions, projects } = await import("../../src/db/schema.js");
-const { eq } = await import("drizzle-orm");
+const { tasks, sessions } = await import("../../src/db/schema.js");
 
 const APPROVED = JSON.stringify({ verdict: "approved", summary: "Fine." });
 const CHANGES = JSON.stringify({
@@ -55,11 +55,7 @@ describe("reconcileTasks — a quiet reviewer's written verdict (#4652)", () => 
         token: "t",
       });
       hostId = res.json().id as string;
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [hostId]: "/remote/proj" }) })
-        .where(eq(projects.id, projectId))
-        .run();
+      setHostCwds(app, projectId, { [hostId]: "/remote/proj" });
     }
     const mk = () =>
       app.db

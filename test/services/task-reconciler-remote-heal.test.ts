@@ -1,6 +1,7 @@
 // #3175 — a remote worker whose agent restarted mid-turn is untracked there
 // (liveStatus answers null). The reconciler polls and heals it through the
 // agent's own RPCs instead of failing a finished worker at the budget.
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import "../helpers/task-reconciler-mocks.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -68,11 +69,7 @@ describe("reconcileTasks — healing an untracked remote session (#3175)", () =>
       })
       .returning()
       .all();
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [hostId]: "/remote/proj" }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [hostId]: "/remote/proj" });
     const realResolveBackend = sessionBackendModule.resolveBackend;
     const fake = { ...inertBackendMembers(), terminate: vi.fn().mockResolvedValue(undefined) };
     vi.spyOn(sessionBackendModule, "resolveBackend").mockImplementation((appArg, id) =>

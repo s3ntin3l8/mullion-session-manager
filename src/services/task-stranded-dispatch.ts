@@ -6,7 +6,6 @@ import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, sessions, tasks } from "../db/schema.js";
 import { resolveHostBranches } from "./host-git.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { killSession } from "./session-lifecycle.js";
 import { CLEARED_BUDGET } from "./task-budget.js";
@@ -16,6 +15,7 @@ import {
 } from "./task-placement-resolve.js";
 import { recordTaskTransition } from "./task-state.js";
 import { runTaskStep } from "./task-slow-work.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 const STRANDED_DISPATCH_REASON = "the server stopped while this task was starting";
 
@@ -106,7 +106,7 @@ async function branchSurvives(
   const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get();
   if (!project) return false;
   const hostId = resolveTaskWorkerHost(app, task, { hostId: project.hostId });
-  const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const cwd = projectCwdOnHost(app.db, project, hostId);
   if (cwd === null) return false;
   const branches = await resolveHostBranches(app, hostId, cwd);
   return branches.ok ? branches.value.some((b) => b.name === task.branchName) : null;

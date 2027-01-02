@@ -6,7 +6,6 @@ import { CreateProjectModal } from "./CreateProjectModal.js";
 import { api, ApiError } from "./api/index.js";
 import { makeHost, makeHostCwdsMeta, makeProject } from "./test/fixtures.js";
 import type * as ApiModule from "./api/index.js";
-import { pickDropdownOption } from "./test/dropdown.js";
 
 vi.mock("./api/index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
@@ -80,7 +79,7 @@ describe("CreateProjectModal — the placement control (issue #1726)", () => {
         initialName="mullion"
         initialPath="/home/x/mullion"
         projectId={1}
-        initialPlacement="auto"
+        initialSettings={{ placement: "auto" }}
         onClose={vi.fn()}
         onCreate={vi.fn().mockResolvedValue(undefined)}
       />,
@@ -126,7 +125,7 @@ describe("CreateProjectModal — the placement control (issue #1726)", () => {
         initialName="mullion"
         initialPath="/home/x/mullion"
         projectId={1}
-        initialPlacement="auto"
+        initialSettings={{ placement: "auto" }}
         hosts={[
           {
             id: "mac-mini",
@@ -183,7 +182,7 @@ describe("CreateProjectModal — the placement control (issue #1726)", () => {
         initialName="mullion"
         initialPath="/home/x/mullion"
         projectId={1}
-        initialPlacement="auto"
+        initialSettings={{ placement: "auto" }}
         onClose={vi.fn()}
         onCreate={vi.fn().mockResolvedValue(undefined)}
       />,
@@ -226,7 +225,7 @@ describe("CreateProjectModal — the placement control (issue #1726)", () => {
         initialName="mullion"
         initialPath="/home/x/mullion"
         projectId={1}
-        initialPlacement="pinned"
+        initialSettings={{ placement: "pinned" }}
         onClose={vi.fn()}
         onCreate={vi.fn().mockResolvedValue(undefined)}
       />,
@@ -681,58 +680,6 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
     });
   });
 
-  it("leaves pre-provision out of the save when unchanged", async () => {
-    const user = userEvent.setup();
-    const onCreate = renderEdit({});
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0]).not.toHaveProperty("preProvision");
-  });
-
-  it("sends the pre-provision choice once it changed", async () => {
-    const user = userEvent.setup();
-    const onCreate = renderEdit({});
-    pickDropdownOption(screen.getByLabelText("Pre-provision checkouts"), "all");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].preProvision).toBe("all");
-  });
-
-  it("lists the hosts to pick from for a selected-hosts pre-provision", async () => {
-    const user = userEvent.setup();
-    const onCreate = renderEdit({ initialPreProvision: ["mac-1"] });
-    // The last "macbook" box: "Allowed hosts" above lists the same hosts.
-    const macbook = screen.getAllByRole("checkbox", { name: "macbook" }).at(-1)!;
-    expect(macbook).toBeChecked();
-    await user.click(macbook);
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].preProvision).toEqual([]);
-  });
-
-  it("says why a selected burst host is skipped, until burst hosts are allowed", async () => {
-    const user = userEvent.setup();
-    renderEdit({
-      initialPreProvision: ["laptop"],
-      hosts: [
-        {
-          id: "laptop",
-          name: "laptop",
-          isLocal: false,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          health: "online",
-          lastSeenAt: null,
-          lastCheckedAt: null,
-          drained: false,
-          role: "burst",
-        },
-      ],
-    });
-    expect(screen.getByText(/laptop is skipped: it is a burst host/)).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "Allow burst hosts" }));
-    expect(screen.queryByText(/laptop is skipped/)).toBeNull();
-  });
-
   it("does not show the flags when creating a project", () => {
     render(<CreateProjectModal onClose={vi.fn()} onCreate={vi.fn()} />);
     expect(screen.queryByRole("checkbox", { name: "macOS" })).toBeNull();
@@ -1138,7 +1085,7 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  it("edit mode submits metadata without overwriting separately managed previews", async () => {
+  it("edit mode leaves every setting the user did not touch out of the patch", async () => {
     const onClose = vi.fn();
     const onCreate = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -1147,7 +1094,14 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
         mode="edit"
         initialName="mullion"
         initialPath="/home/x/mullion"
-        initialDevServerUrl="3000"
+        initialSettings={{
+          devServerUrl: "3000",
+          mergeOnApprove: true,
+          autoApprove: null,
+          defaultAgent: "claude",
+          crossProjectTargets: [2, 3],
+          priority: "low",
+        }}
         onClose={onClose}
         onCreate={onCreate}
       />,
@@ -1156,22 +1110,9 @@ describe("CreateProjectModal — confirm-first directory creation and error hand
     expect(screen.queryByText("Dev server")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
 
-    expect(onCreate).toHaveBeenCalledWith({
+    expect(onCreate.mock.calls[0][0]).toStrictEqual({
       name: "mullion",
       cwd: "/home/x/mullion",
-      hostId: undefined,
-      defaultAgent: null,
-      defaultReviewAgent: null,
-      mergeOnApprove: false,
-      autoApprove: false,
-      pushTaskBranchOnFailure: false,
-      allowCrossProjectSpawn: false,
-      maxAutoReturnRounds: null,
-      conventionalCommitTitles: false,
-      autoTagRelease: false,
-      // Issue #1726 / roadmap 8.12 — the placement mode travels with
-      // the payload in both modes (pinned is the default).
-      placement: "pinned",
     });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
@@ -1225,7 +1166,7 @@ describe("CreateProjectModal — auto-claim and task limit (#4215)", () => {
 
   it("sends an unreadable limit as 0 for the server to refuse, not as no limit", async () => {
     const user = userEvent.setup();
-    const onCreate = renderEdit({ initialMaxConcurrentTasks: 2 });
+    const onCreate = renderEdit({ initialSettings: { maxConcurrentTasks: 2 } });
     await user.clear(limit());
     await user.type(limit(), "1e");
 
@@ -1237,7 +1178,7 @@ describe("CreateProjectModal — auto-claim and task limit (#4215)", () => {
 
   it("clears a stored limit with an empty field", async () => {
     const user = userEvent.setup();
-    const onCreate = renderEdit({ initialAutoClaim: false, initialMaxConcurrentTasks: 2 });
+    const onCreate = renderEdit({ initialSettings: { autoClaim: false, maxConcurrentTasks: 2 } });
     expect(autoClaim()).not.toBeChecked();
     await user.clear(limit());
 

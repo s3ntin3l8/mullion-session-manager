@@ -1,5 +1,6 @@
 // Issue #4016 — the per-host cap on Task Master workers, driven through the
 // dispatch and auto-claim sweeps, not the reservation helper.
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -109,17 +110,13 @@ describe("per-host task worker cap (#4016)", () => {
     app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, "local")).run();
     const hostCwds: Record<string, string> = { [a]: "/srv/a/proj" };
     if (b !== null) hostCwds[b] = "/srv/b/proj";
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name: "slots",
-        cwd: "/srv/local-proj",
-        hostId: "local",
-        placement: "auto",
-        hostCwds: JSON.stringify(hostCwds),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name: "slots",
+      cwd: "/srv/local-proj",
+      hostId: "local",
+      placement: "auto",
+      hostCwds: hostCwds,
+    });
     const backend = fakeSessionBackend({
       spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),
       createWorktree: vi.fn(async (baseCwd: string, _b: string, _r: unknown, name?: string) => ({

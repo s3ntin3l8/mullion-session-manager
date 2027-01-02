@@ -1,3 +1,4 @@
+import { PROJECT_SETTINGS } from "../../src/shared/project-settings.js";
 import { NoSetupRecipeHint } from "./NoSetupRecipeHint.js";
 import { useBusyAction } from "./hooks/useBusyAction.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -640,7 +641,6 @@ function ProjectGitIdentity({ projectId }: { projectId: number }) {
 // Per-project setup recipe (issue #2245): a shell command run in a freshly cut
 // worktree or cloned checkout, on the host that owns it. Saved when the field
 // loses focus; clearing it removes the recipe.
-const SETUP_RECIPE_MAX_LENGTH = 4096;
 
 function ProjectSetupRecipe({ projectId }: { projectId: number }) {
   const saved = useDashboardStore((s) => s.projects.find((p) => p.id === projectId)?.setupRecipe);
@@ -674,7 +674,7 @@ function SetupRecipeField({ projectId, saved }: { projectId: number; saved: stri
         className="project-setup-recipe-input"
         aria-label="Setup recipe"
         rows={2}
-        maxLength={SETUP_RECIPE_MAX_LENGTH}
+        maxLength={PROJECT_SETTINGS.setupRecipe.maxLength}
         spellCheck={false}
         placeholder="No setup recipe"
         value={draft}

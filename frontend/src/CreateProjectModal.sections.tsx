@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { HERMES_REVIEW_OPTION, hermesReviewerAvailable } from "./settings/agentOptions.js";
 import { ProjectTaskSettingsFields } from "./ProjectTaskSettingsFields.js";
 import { ProjectMultiSelect } from "./ui/ProjectMultiSelect.js";
@@ -5,11 +6,7 @@ import { BotIcon, FolderIcon, HostsIcon } from "./ui/icons.js";
 import { LOCAL_HOST_ID } from "./api/index.js";
 import { PLACEMENT_CAPABILITIES, PLACEMENT_PLATFORMS } from "../../src/shared/constants.js";
 import { Dropdown, TextInput } from "./ui/primitives.js";
-import {
-  CAPABILITY_LABELS,
-  PLATFORM_LABELS,
-  preProvisionSkipReason,
-} from "./createProjectModalUtils.js";
+import { CAPABILITY_LABELS, PLATFORM_LABELS } from "./createProjectModalUtils.js";
 import { BrowseButton, FolderPicker } from "./FolderPicker.js";
 import { hostOptionLabel } from "./hostStatus.js";
 import {
@@ -79,11 +76,9 @@ function CreateProjectModalPlacementFields({
   initialHostCwds,
   isEdit,
   placement,
-  preProvision,
   preview,
   previewError,
   previewHostName,
-  projectHostId,
   remoteHosts,
   setError,
   setFlagAllowBurst,
@@ -93,8 +88,7 @@ function CreateProjectModalPlacementFields({
   setHostId,
   setHostPaths,
   setPickerPath,
-  setPlacement,
-  setPreProvision,
+  setSetting,
 }: CreateProjectModalFormState) {
   return (
     <>
@@ -113,7 +107,7 @@ function CreateProjectModalPlacementFields({
               type="radio"
               name="project-placement"
               checked={placement === "pinned"}
-              onChange={() => setPlacement("pinned")}
+              onChange={() => setSetting("placement", "pinned")}
             />
             On a chosen host
           </label>
@@ -122,7 +116,7 @@ function CreateProjectModalPlacementFields({
               type="radio"
               name="project-placement"
               checked={placement === "auto"}
-              onChange={() => setPlacement("auto")}
+              onChange={() => setSetting("placement", "auto")}
             />
             Automatic
           </label>
@@ -225,62 +219,9 @@ function CreateProjectModalPlacementFields({
             yourself. A host that has not reported its capabilities is still tried.
           </span>
           <AllowedHostsField hosts={hosts} selected={flagHosts} onChange={setFlagHosts} />
-          <label className="create-modal-field-hint" htmlFor="pre-provision-mode">
-            Pre-provision checkouts
-          </label>
-          <Dropdown
-            id="pre-provision-mode"
-            value={Array.isArray(preProvision) ? "some" : preProvision}
-            onChange={(v) => setPreProvision(v === "some" ? [] : v)}
-            options={[
-              { value: "none", label: "None — clone on first use" },
-              { value: "all", label: "All eligible hosts" },
-              { value: "some", label: "Selected hosts" },
-            ]}
-          />
-          {Array.isArray(preProvision) &&
-            hosts
-              .filter((h) => h.id !== projectHostId)
-              .map((h) => (
-                <label key={h.id} className="create-modal-dir-confirm-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={preProvision.includes(h.id)}
-                    onChange={(e) =>
-                      setPreProvision(
-                        e.target.checked
-                          ? [...preProvision, h.id]
-                          : preProvision.filter((id) => id !== h.id),
-                      )
-                    }
-                  />
-                  {h.name}
-                </label>
-              ))}
-          {preProvision !== "none" &&
-            hosts
-              .filter(
-                (h) =>
-                  h.id !== projectHostId &&
-                  !initialHostCwds[h.id] &&
-                  (preProvision === "all" || preProvision.includes(h.id)),
-              )
-              .map((h) => {
-                const reason = preProvisionSkipReason(h, {
-                  allowBurst: flagAllowBurst,
-                  hosts: flagHosts,
-                  platforms: flagPlatforms,
-                });
-                return reason === null ? null : (
-                  <span key={h.id} className="create-modal-field-hint" role="status">
-                    {h.id === LOCAL_HOST_ID ? "This machine" : h.name} is skipped: {reason}.
-                  </span>
-                );
-              })}
           <span className="create-modal-field-hint">
-            A git project is cloned onto a host the first time something is placed there.
-            Pre-provision clones it ahead of time, when the host is online. Needs the host's
-            projects roots.
+            A git project is cloned onto a host the first time something is placed there. Needs the
+            host's projects roots.
           </span>
         </fieldset>
       )}
@@ -555,55 +496,74 @@ function CreateProjectModalPathFields({
   );
 }
 
+function MaxRoundsField({
+  settings,
+  setSetting,
+}: Pick<CreateProjectModalFormState, "settings" | "setSetting">) {
+  const unlimited = settings.maxAutoReturnRounds === 0;
+  const [text, setText] = useState(String(settings.maxAutoReturnRounds || ""));
+  return (
+    <label className="create-modal-field">
+      <span className="create-modal-field-label">Max automatic rounds</span>
+      <TextInput
+        type="number"
+        min={1}
+        placeholder="install default"
+        aria-label="Max automatic rounds"
+        value={text}
+        disabled={unlimited}
+        onChange={(e) => {
+          // 0 is valid but means unlimited, which the checkbox below
+          // owns: typing it ticks the checkbox instead of leaving a "0" in
+          // a field that reads as a cap.
+          const typed = e.target.value.trim();
+          const rounds = typed === "" ? null : Number(typed);
+          setText(rounds === 0 ? "" : e.target.value);
+          setSetting("maxAutoReturnRounds", rounds);
+        }}
+      />
+      <label className="create-modal-dir-confirm-checkbox">
+        <input
+          type="checkbox"
+          checked={unlimited}
+          onChange={(e) =>
+            setSetting(
+              "maxAutoReturnRounds",
+              e.target.checked ? 0 : text.trim() === "" ? null : Number(text),
+            )
+          }
+        />
+        Unlimited
+      </label>
+      <span className="create-modal-field-hint">
+        How many times a task may be sent back to its worker automatically — a review that requested
+        changes, a red CI check, or an unresolved PR comment. An approved review&apos;s suggestions
+        are collected for a later sweep and never start a round. Blank uses the install default
+        (Settings → Task Master); tick Unlimited (or type 0) for no cap.
+      </span>
+    </label>
+  );
+}
+
 function CreateProjectModalEditFields({
-  acceptsChildrenFrom,
-  acceptsChildrenFromList,
-  acceptsMessagesFrom,
-  acceptsMessagesFromList,
   agentOptions,
-  allowCrossProjectSpawn,
-  autoApprove,
-  autoTagRelease,
-  conventionalCommitTitles,
-  crossProjectTargets,
-  defaultAgent,
-  defaultReviewAgent,
   globalDefaultReviewAgent,
   handleRecheck,
   isEdit,
   launchersLoadError,
-  maxAutoReturnRounds,
-  autoClaim,
-  setAutoClaim,
-  maxConcurrentTasks,
-  priority,
-  setPriority,
-  setMaxConcurrentTasks,
-  mergeOnApprove,
   optionsWithCurrentValue,
   otherProjects,
-  pushTaskBranchOnFailure,
   recheckError,
   recheckInFlight,
   relaySettings,
-  setAcceptsChildrenFrom,
-  setAcceptsChildrenFromList,
-  setAcceptsMessagesFrom,
-  setAcceptsMessagesFromList,
-  setAllowCrossProjectSpawn,
-  setAutoApprove,
-  setAutoTagRelease,
-  setConventionalCommitTitles,
-  setCrossProjectTargets,
-  setDefaultAgent,
-  setDefaultReviewAgent,
   setLaunchersRetryToken,
-  setMaxAutoReturnRounds,
-  setMergeOnApprove,
-  setPushTaskBranchOnFailure,
-  setUnlimitedRounds,
-  unlimitedRounds,
+  setSetting,
+  settings,
 }: CreateProjectModalFormState) {
+  const defaultAgent = settings.defaultAgent ?? UNSET_AGENT;
+  const defaultReviewAgent = settings.defaultReviewAgent ?? UNSET_AGENT;
+  const acceptsChildrenFrom = settings.acceptsChildrenFrom ?? "any";
+  const acceptsMessagesFrom = settings.acceptsMessagesFrom ?? "none";
   return (
     <>
       {isEdit && (
@@ -613,7 +573,7 @@ function CreateProjectModalEditFields({
             <BotIcon size={15} style={{ color: "var(--muted)", flexShrink: 0 }} />
             <Dropdown
               value={defaultAgent}
-              onChange={setDefaultAgent}
+              onChange={(value) => setSetting("defaultAgent", value || null)}
               options={optionsWithCurrentValue(
                 [{ value: UNSET_AGENT, label: "Use global default" }, ...agentOptions],
                 defaultAgent,
@@ -646,7 +606,7 @@ function CreateProjectModalEditFields({
             <BotIcon size={15} style={{ color: "var(--muted)", flexShrink: 0 }} />
             <Dropdown
               value={defaultReviewAgent}
-              onChange={setDefaultReviewAgent}
+              onChange={(value) => setSetting("defaultReviewAgent", value || null)}
               options={optionsWithCurrentValue(
                 [
                   {
@@ -666,22 +626,7 @@ function CreateProjectModalEditFields({
         </label>
       )}
 
-      {isEdit && (
-        <ProjectTaskSettingsFields
-          mergeOnApprove={mergeOnApprove}
-          onMergeOnApproveChange={setMergeOnApprove}
-          autoApprove={autoApprove}
-          onAutoApproveChange={setAutoApprove}
-          pushTaskBranchOnFailure={pushTaskBranchOnFailure}
-          onPushTaskBranchOnFailureChange={setPushTaskBranchOnFailure}
-          autoClaim={autoClaim}
-          onAutoClaimChange={setAutoClaim}
-          maxConcurrentTasks={maxConcurrentTasks}
-          onMaxConcurrentTasksChange={setMaxConcurrentTasks}
-          priority={priority}
-          onPriorityChange={setPriority}
-        />
-      )}
+      {isEdit && <ProjectTaskSettingsFields settings={settings} setSetting={setSetting} />}
 
       {isEdit && (
         <label className="create-modal-field">
@@ -689,8 +634,8 @@ function CreateProjectModalEditFields({
           <label className="create-modal-dir-confirm-checkbox">
             <input
               type="checkbox"
-              checked={allowCrossProjectSpawn}
-              onChange={(e) => setAllowCrossProjectSpawn(e.target.checked)}
+              checked={settings.allowCrossProjectSpawn ?? false}
+              onChange={(e) => setSetting("allowCrossProjectSpawn", e.target.checked)}
             />
             This project coordinates: its sessions may start child sessions in other projects
           </label>
@@ -700,13 +645,13 @@ function CreateProjectModalEditFields({
             sessions you trust to drive your other projects. It also grants read-only access to the
             sessions and tasks of the projects it reaches that accept it.
           </span>
-          {allowCrossProjectSpawn && (
+          {settings.allowCrossProjectSpawn && (
             <>
               <ProjectMultiSelect
                 ariaLabel="Projects this coordinator may reach"
                 options={otherProjects}
-                selected={crossProjectTargets}
-                onChange={setCrossProjectTargets}
+                selected={settings.crossProjectTargets ?? []}
+                onChange={(ids) => setSetting("crossProjectTargets", ids)}
                 emptyLabel="Every project"
                 clearWarning="Clearing the list lets this coordinator reach EVERY project."
               />
@@ -725,7 +670,7 @@ function CreateProjectModalEditFields({
           <Dropdown<"any" | "listed" | "none">
             ariaLabel="Accepts children from other projects"
             value={acceptsChildrenFrom}
-            onChange={setAcceptsChildrenFrom}
+            onChange={(value) => setSetting("acceptsChildrenFrom", value)}
             options={[
               { value: "any", label: "Any coordinator project" },
               { value: "listed", label: "Only the projects I pick" },
@@ -736,8 +681,8 @@ function CreateProjectModalEditFields({
             <ProjectMultiSelect
               ariaLabel="Projects whose coordinators may start children here"
               options={otherProjects}
-              selected={acceptsChildrenFromList}
-              onChange={setAcceptsChildrenFromList}
+              selected={settings.acceptsChildrenFromList ?? []}
+              onChange={(ids) => setSetting("acceptsChildrenFromList", ids)}
               emptyLabel="Pick at least one project"
             />
           )}
@@ -754,7 +699,7 @@ function CreateProjectModalEditFields({
           <Dropdown<"any" | "listed" | "none">
             ariaLabel="Accepts messages from other projects"
             value={acceptsMessagesFrom}
-            onChange={setAcceptsMessagesFrom}
+            onChange={(value) => setSetting("acceptsMessagesFrom", value)}
             options={[
               { value: "none", label: "None" },
               { value: "listed", label: "Only the projects I pick" },
@@ -765,8 +710,8 @@ function CreateProjectModalEditFields({
             <ProjectMultiSelect
               ariaLabel="Projects whose coordinators may message a running session here"
               options={otherProjects}
-              selected={acceptsMessagesFromList}
-              onChange={setAcceptsMessagesFromList}
+              selected={settings.acceptsMessagesFromList ?? []}
+              onChange={(ids) => setSetting("acceptsMessagesFromList", ids)}
               emptyLabel="Pick at least one project"
             />
           )}
@@ -778,45 +723,7 @@ function CreateProjectModalEditFields({
         </label>
       )}
 
-      {isEdit && (
-        <label className="create-modal-field">
-          <span className="create-modal-field-label">Max automatic rounds</span>
-          <TextInput
-            type="number"
-            min={1}
-            placeholder="install default"
-            aria-label="Max automatic rounds"
-            value={maxAutoReturnRounds}
-            disabled={unlimitedRounds}
-            onChange={(e) => {
-              // 0 is valid but means unlimited, which the checkbox below
-              // owns — so typing it flips the checkbox instead of leaving a
-              // "0" in a field that reads as a cap.
-              if (e.target.value.trim() !== "" && Number(e.target.value) === 0) {
-                setUnlimitedRounds(true);
-                setMaxAutoReturnRounds("");
-                return;
-              }
-              setMaxAutoReturnRounds(e.target.value);
-            }}
-          />
-          <label className="create-modal-dir-confirm-checkbox">
-            <input
-              type="checkbox"
-              checked={unlimitedRounds}
-              onChange={(e) => setUnlimitedRounds(e.target.checked)}
-            />
-            Unlimited
-          </label>
-          <span className="create-modal-field-hint">
-            How many times a task may be sent back to its worker automatically — a review that
-            requested changes, a red CI check, or an unresolved PR comment. An approved
-            review&apos;s suggestions are collected for a later sweep and never start a round. Blank
-            uses the install default (Settings → Task Master); tick Unlimited (or type 0) for no
-            cap.
-          </span>
-        </label>
-      )}
+      {isEdit && <MaxRoundsField settings={settings} setSetting={setSetting} />}
 
       {isEdit && (
         <label className="create-modal-field">
@@ -824,8 +731,8 @@ function CreateProjectModalEditFields({
           <label className="create-modal-dir-confirm-checkbox">
             <input
               type="checkbox"
-              checked={conventionalCommitTitles}
-              onChange={(e) => setConventionalCommitTitles(e.target.checked)}
+              checked={settings.conventionalCommitTitles ?? false}
+              onChange={(e) => setSetting("conventionalCommitTitles", e.target.checked)}
             />
             Let the worker write the PR title
           </label>
@@ -864,8 +771,8 @@ function CreateProjectModalEditFields({
           <label className="create-modal-dir-confirm-checkbox">
             <input
               type="checkbox"
-              checked={autoTagRelease}
-              onChange={(e) => setAutoTagRelease(e.target.checked)}
+              checked={settings.autoTagRelease ?? false}
+              onChange={(e) => setSetting("autoTagRelease", e.target.checked)}
             />
             Trigger release-please automatically after a task's PR merges
           </label>

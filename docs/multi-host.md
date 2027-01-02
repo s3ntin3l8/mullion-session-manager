@@ -192,9 +192,9 @@ returned **exactly once** in `machine_credential`.
 
   `POST /api/hosts/:newId/adopt/:oldId` is the operator's confirmation: it is
   refused (409) unless `oldId` is currently flagged for `newId`; then, in one
-  transaction, it moves `oldId`'s `host_cwds`/`host_cwds_meta` entries and
-  `projects.host_id` to `newId` (an existing path for `newId` wins) and deletes
-  the old row. Settings → Hosts offers it as _Replace old host_ (click again to
+  transaction, it moves what projects have on `oldId` (`project_checkouts` rows
+  and `projects.host_id`) to `newId` (an existing path for `newId` wins) and
+  deletes the old row. Settings → Hosts offers it as _Replace old host_ (click again to
   confirm) next to each flagged row. An agent that lost its state can still be
   offered for cleanup after a long absence, as described below. Settings → Hosts shows "Possible
   duplicate of <name>" on the newer row and offers _Remove stale host_ on the
@@ -711,7 +711,7 @@ clears it; the object replaces the stored one, so send every field):
   eligible without `allowBurst`. The other flags still apply: a host must be in
   the list and match `platform` and `capabilities`. A removed host's id stays in
   the list and matches nothing, so the list never widens (the dialog shows it as
-  "Removed host"). Pre-provisioning skips hosts outside the list too.
+  "Removed host").
 
 The flags steer what Mullion and its agents decide: an Auto launch (including a
 per-launch Auto on a pinned project), unattended Task Master and an agent's child
@@ -760,7 +760,9 @@ each project records where it lives on the hosts it may be placed on:
 { "mgmt": "/srv/checkouts/my-project" }
 ```
 
-That map is `hostCwds` on the project. Set it in the **Edit project** dialog
+That map is `hostCwds` on the project; each entry is one row of the
+`project_checkouts` table, read and written only through
+`src/services/project-checkouts.ts`. Set it in the **Edit project** dialog
 (the **Also lives on** rows, one per other host — leave a host's path empty if
 there is no checkout there yet) or over the API (`POST`/`PATCH /api/projects`; PATCH
 replaces the whole map). The checkout has to exist on that host: either you
@@ -839,13 +841,6 @@ failed`, with `cwd` or `reason`/`detail`) and re-submits the same create, which 
   **held** with the reason "preparing checkout on <host>"; the next sweep tick
   continues once the path exists. A failed job is reported once as a failed attempt
   (the usual dispatch backoff), and the next attempt starts a fresh job.
-- **Pre-provision.** A project's `preProvision` (`none` by default, `all`, or a list of
-  host ids; Edit project → Placement) clones the checkout ahead of time. The primary
-  sweeps every 10 minutes and when a host comes online, starting jobs for the online,
-  un-parked hosts it selects that match the project's platform and capability flags and
-  report projects roots. A burst host is skipped unless the project allows burst hosts
-  or names it in its allowed hosts, whatever `preProvision` says; Edit project shows
-  which selected hosts are skipped and why.
 - Managed clones never come back as a **suggestion** (below): detection skips any path
   that is already some project's `hostCwds` entry.
 - After a successful clone, `runJob` starts the project's setup recipe (#2245) on that host,
@@ -991,7 +986,7 @@ default because `hostCwds` is also where session-scoped children may be sent. Ru
   Replies are validated (a list of well-formed entries, bounded in number and length),
   and a path is only suggested or stored when it is absolute POSIX with no control
   characters or `..`.
-- A project's declined hosts are forgotten when the host is deleted and capped at 64.
+- A project's declined hosts are forgotten when the host is deleted.
 - Saving replaces the whole map. The Edit project dialog therefore re-reads the project
   when you save and keeps a host the sweep added while it was open; a script that PATCHes
   `hostCwds` should read the project first and send the map back whole, or an entry
