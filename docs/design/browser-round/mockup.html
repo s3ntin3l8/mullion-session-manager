@@ -1,0 +1,5258 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>One browser for you and the agent</title>
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --sidebar: #161617;
+        --surface: #1e1e21;
+        --hover: #242427;
+        --border: #3b3b41;
+        --soft: #2b2b30;
+        --fg: #ededed;
+        --muted: #b0b0ba;
+        --dim: #a0a0ab;
+        --fill: #0a7a53;
+        --dot: #34d399;
+        --bad-fill: #c1202b;
+        --ok: #5ec27a;
+        --warn: #d7b06a;
+        --bad: #e76366;
+      }
+      .light {
+        --bg: #fafafa;
+        --sidebar: #f4f4f2;
+        --surface: #ffffff;
+        --hover: #f0f0ed;
+        --border: #c9c9c4;
+        --soft: #dcdcd8;
+        --fg: #171717;
+        --muted: #484848;
+        --dim: #585858;
+        --fill: #0b6e4b;
+        --dot: #1a7f37;
+        --ok: #1a7f37;
+        --warn: #825700;
+        --bad: #c1202b;
+        color: var(--fg);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #050505;
+        color: var(--fg);
+        font:
+          13px/1.45 system-ui,
+          sans-serif;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 4px;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 44px 0 4px;
+      }
+      h3 {
+        font-size: 13px;
+        margin: 20px 0 8px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+      .note {
+        color: var(--muted);
+        margin: 0 0 10px;
+        max-width: 780px;
+      }
+      .row {
+        display: flex;
+        gap: 24px;
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .fr {
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+        background: var(--bg);
+        display: flex;
+        flex: none;
+      }
+      .nav {
+        width: 190px;
+        flex: none;
+        background: var(--sidebar);
+        border-right: 1px solid var(--soft);
+        padding: 12px 8px;
+      }
+      .fold .nav {
+        width: 160px;
+      }
+      .nav b {
+        display: block;
+        font-size: 11px;
+        color: var(--dim);
+        font-weight: 500;
+        padding: 10px 10px 3px;
+      }
+      .nav span {
+        display: block;
+        padding: 6px 10px;
+        border-radius: 7px;
+        color: var(--muted);
+      }
+      .nav .on,
+      .list .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .list {
+        width: 210px;
+        flex: none;
+        border-right: 1px solid var(--soft);
+        padding: 12px 8px;
+      }
+      .list > div {
+        padding: 8px 10px;
+        border-radius: 7px;
+      }
+      .main {
+        flex: 1;
+        min-width: 0;
+        padding: 18px 22px 22px;
+      }
+      .phone .main {
+        padding: 14px 16px 20px;
+      }
+      .h {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 32px;
+        margin-bottom: 6px;
+      }
+      .h strong {
+        flex: 1;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .g {
+        font-size: 12px;
+        color: var(--dim);
+        margin: 20px 0 4px;
+        font-weight: 600;
+      }
+      .r {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 0;
+        border-top: 1px solid var(--soft);
+      }
+      .r > div {
+        flex: 1;
+        min-width: 0;
+      }
+      small {
+        display: block;
+        color: var(--dim);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .b {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 5px 11px;
+        font-size: 12.5px;
+        white-space: nowrap;
+        display: inline-block;
+      }
+      .p {
+        background: var(--fill);
+        border-color: var(--fill);
+        color: #fff;
+      }
+      .full {
+        display: block;
+        text-align: center;
+        margin-top: 14px;
+      }
+      .sw {
+        width: 34px;
+        height: 20px;
+        border-radius: 10px;
+        background: var(--border);
+        flex: none;
+        position: relative;
+      }
+      .sw:after {
+        content: "";
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #fff;
+        top: 2px;
+        left: 2px;
+      }
+      .sw.on {
+        background: var(--fill);
+      }
+      .sw.on:after {
+        left: 16px;
+      }
+      .ck {
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        flex: none;
+        text-align: center;
+        font-size: 12px;
+        line-height: 16px;
+        color: #fff;
+      }
+      .ck.on {
+        background: var(--fill);
+        border-color: var(--fill);
+      }
+      .in {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 8px 10px;
+        color: var(--dim);
+        margin: 4px 0 10px;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .bad {
+        color: var(--bad);
+      }
+      .bar {
+        height: 4px;
+        border-radius: 2px;
+        background: var(--soft);
+        margin-top: 6px;
+      }
+      .bar i {
+        display: block;
+        height: 4px;
+        width: 62%;
+        border-radius: 2px;
+        background: var(--dot);
+      }
+      .t {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+        margin-top: 6px;
+      }
+      .phone .t,
+      .fold .t {
+        grid-template-columns: 1fr 1fr;
+      }
+      .t div {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 7px 10px;
+      }
+      .tabs {
+        display: flex;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+        margin: 6px 0 10px;
+      }
+      .tabs span {
+        flex: 1;
+        text-align: center;
+        padding: 8px 4px;
+        color: var(--muted);
+      }
+      .tabs .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .dlg {
+        width: 500px;
+        min-height: 0;
+      }
+      .ft {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .tablet .b,
+      .fold .b,
+      .phone .b {
+        padding: 12px 14px;
+        font-size: 13px;
+      }
+      .tablet .r,
+      .fold .r,
+      .phone .r {
+        min-height: 54px;
+      }
+      .tablet .nav span,
+      .fold .nav span,
+      .phone .tabs span {
+        padding-top: 11px;
+        padding-bottom: 11px;
+      }
+
+      .fr {
+        position: relative;
+        flex-direction: column;
+      }
+      .desktop {
+        width: 1180px;
+        height: 640px;
+        min-height: 0;
+      }
+      .tablet {
+        width: 900px;
+        height: 600px;
+        min-height: 0;
+      }
+      .fold {
+        width: 720px;
+        height: 640px;
+        min-height: 0;
+      }
+      .phone {
+        width: 390px;
+        height: 760px;
+        min-height: 0;
+      }
+      .auto {
+        height: auto !important;
+      }
+      .ap {
+        display: flex;
+        flex: 1;
+        min-height: 0;
+        min-width: 0;
+      }
+      .term {
+        background: #0d0d0d;
+        color: #ededed;
+        font:
+          12px/1.55 ui-monospace,
+          monospace;
+        padding: 12px;
+        flex: 1;
+        min-width: 0;
+        border-right: 1px solid var(--border);
+        white-space: pre-wrap;
+      }
+      .light .term {
+        background: #fff;
+        color: #171717;
+      }
+      .term i {
+        color: var(--ok);
+        font-style: normal;
+      }
+      .bw {
+        display: flex;
+        flex-direction: column;
+        flex: 1.45;
+        min-width: 0;
+        min-height: 0;
+        background: var(--sidebar);
+        position: relative;
+      }
+      .tablet .bw {
+        flex: 1.2;
+      }
+      .tb {
+        display: flex;
+        gap: 2px;
+        padding: 6px 8px 0;
+        align-items: center;
+        border-bottom: 1px solid var(--soft);
+      }
+      .tb > span {
+        padding: 7px 10px;
+        border-radius: 7px 7px 0 0;
+        color: var(--muted);
+        font-size: 12.5px;
+        white-space: nowrap;
+        display: flex;
+        gap: 7px;
+        align-items: center;
+      }
+      .tb .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .ag {
+        background: var(--fill);
+        color: #fff;
+        border-radius: 4px;
+        font-size: 10.5px;
+        padding: 1px 5px;
+      }
+      .tl {
+        display: flex;
+        gap: 4px;
+        align-items: center;
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--soft);
+      }
+      .ic {
+        width: 30px;
+        height: 30px;
+        border-radius: 7px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        color: var(--muted);
+        position: relative;
+      }
+      .ic svg {
+        width: 17px;
+        height: 17px;
+      }
+      .ic.on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .ic.off {
+        opacity: 0.38;
+      }
+      .tablet .ic,
+      .fold .ic,
+      .phone .ic {
+        width: 44px;
+        height: 44px;
+      }
+      .ad {
+        flex: 1;
+        min-width: 0;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 5px 10px;
+        font-size: 12.5px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .ad em {
+        font-style: normal;
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tablet .ad,
+      .fold .ad,
+      .phone .ad {
+        padding: 11px 10px;
+      }
+      .cnt {
+        position: absolute;
+        top: 1px;
+        right: 0;
+        background: var(--bad-fill);
+        color: #fff;
+        font-size: 10px;
+        border-radius: 8px;
+        padding: 0 4px;
+        line-height: 14px;
+      }
+      .light .cnt {
+        color: #fff;
+      }
+      .op {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 5px 10px;
+        font-size: 12.5px;
+        white-space: nowrap;
+        flex: none;
+      }
+      .op svg {
+        width: 14px;
+        height: 14px;
+      }
+      .tablet .op,
+      .fold .op,
+      .phone .op {
+        min-height: 44px;
+      }
+      .st {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 12px;
+        font-size: 12.5px;
+        border-bottom: 1px solid var(--soft);
+        background: var(--hover);
+      }
+      .st > div {
+        flex: 1;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: var(--dot);
+        flex: none;
+      }
+      .dot.w {
+        background: var(--warn);
+      }
+      .dot.x {
+        background: transparent;
+        border: 1.5px solid var(--dim);
+      }
+      .vw {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+        overflow: hidden;
+        background: var(--bg);
+        display: flex;
+        justify-content: center;
+      }
+      .pg {
+        background: #fff;
+        color: #1b2330;
+        width: 100%;
+        height: 100%;
+        font: 13px/1.4 system-ui;
+        position: relative;
+        overflow: hidden;
+      }
+      .pg .tp {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 12px 18px;
+        border-bottom: 1px solid #e4e6ea;
+      }
+      .pg .tp b {
+        flex: 1;
+        font-size: 15px;
+      }
+      .pg .hero {
+        padding: 20px 18px 6px;
+        font-size: 21px;
+        font-weight: 650;
+      }
+      .pg .gr {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        padding: 12px 18px;
+      }
+      .pg .pd {
+        border: 1px solid #e4e6ea;
+        border-radius: 9px;
+        padding: 9px;
+      }
+      .pg .pd i {
+        display: block;
+        height: 80px;
+        border-radius: 6px;
+        margin-bottom: 8px;
+      }
+      .pg .pd u {
+        display: inline-block;
+        text-decoration: none;
+        background: #2b55d4;
+        color: #fff;
+        border-radius: 6px;
+        padding: 5px 10px;
+        margin-top: 7px;
+        font-size: 12px;
+      }
+      .pg.m .gr {
+        grid-template-columns: 1fr 1fr;
+      }
+      .pg.m .tp span {
+        display: none;
+      }
+      .pg.m .hero {
+        font-size: 18px;
+        padding-top: 14px;
+      }
+      .pg.dk {
+        background: #14171d;
+        color: #e9ebef;
+      }
+      .pg.dk .tp,
+      .pg.dk .pd {
+        border-color: #2d323c;
+      }
+      .dev {
+        width: 300px;
+        height: 96%;
+        margin-top: 10px;
+        border: 7px solid #33343a;
+        border-radius: 24px;
+        overflow: hidden;
+      }
+      .mk {
+        outline: 2px solid #ff7a1a;
+        outline-offset: 3px;
+        border-radius: 6px;
+        position: relative;
+      }
+      .pin {
+        position: absolute;
+        right: -12px;
+        top: -14px;
+        background: #ff7a1a;
+        color: #1b1206;
+        border-radius: 11px;
+        width: 22px;
+        height: 22px;
+        text-align: center;
+        line-height: 22px;
+        font-weight: 700;
+        font-size: 12px;
+      }
+      .pop {
+        position: absolute;
+        background: var(--surface);
+        color: var(--fg);
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        padding: 12px;
+        box-shadow: 0 12px 34px #0009;
+        width: 310px;
+        font-size: 13px;
+        z-index: 3;
+      }
+      .pop .r:first-child {
+        border: 0;
+      }
+      .mn {
+        padding: 5px;
+      }
+      .mn .r {
+        padding: 7px 8px;
+        border: 0;
+        min-height: 0;
+      }
+      .mn .g {
+        padding: 0 8px;
+        margin: 10px 0 2px;
+      }
+      .mn hr {
+        border: 0;
+        border-top: 1px solid var(--soft);
+        margin: 5px 0;
+      }
+      .sel {
+        background: var(--hover);
+        border-radius: 7px;
+      }
+      .ta {
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--bg);
+        padding: 8px 10px;
+        min-height: 58px;
+        margin: 8px 0;
+      }
+      .sh {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: var(--surface);
+        border-top: 1px solid var(--border);
+        border-radius: 16px 16px 0 0;
+        padding: 14px 16px 18px;
+        z-index: 3;
+      }
+      .sh:before {
+        content: "";
+        display: block;
+        width: 36px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--border);
+        margin: -4px auto 10px;
+      }
+      .pb {
+        display: flex;
+        justify-content: space-around;
+        padding: 4px 6px;
+        border-top: 1px solid var(--soft);
+        background: var(--sidebar);
+      }
+      .pb .op {
+        border: 0;
+        background: none;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 11px;
+        color: var(--muted);
+        position: relative;
+        padding: 4px 8px;
+      }
+      .pb svg {
+        width: 19px;
+        height: 19px;
+      }
+      .mb {
+        display: flex;
+        justify-content: space-around;
+        padding: 8px 4px 10px;
+        border-top: 1px solid var(--soft);
+        background: #1c1c1e;
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+      .mb .on {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .er {
+        padding: 9px 12px;
+        border-top: 1px solid var(--soft);
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+      }
+      .er code {
+        font:
+          12px/1.5 ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+        flex: 1;
+      }
+      .er .n {
+        color: var(--dim);
+        white-space: nowrap;
+        font-size: 12px;
+      }
+      .dk2 {
+        padding: 12px 16px;
+      }
+      .dr {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 4px;
+        border-top: 1px solid var(--soft);
+      }
+      .dr .nm {
+        flex: 1;
+        min-width: 0;
+      }
+      .dr .b svg,
+      .b svg {
+        width: 14px;
+        height: 14px;
+        vertical-align: -2px;
+      }
+      .cen {
+        margin: auto;
+        text-align: center;
+        max-width: 380px;
+        padding: 24px;
+        color: var(--muted);
+      }
+      .cen strong {
+        display: block;
+        color: var(--fg);
+        font-size: 15px;
+        margin-bottom: 6px;
+      }
+      .cen .b {
+        margin: 12px 4px 0;
+        color: var(--fg);
+      }
+      .cen .p {
+        color: #fff;
+      }
+      .ax {
+        display: inline-flex;
+        gap: 4px;
+        align-items: center;
+        flex: none;
+      }
+      .ab {
+        width: 30px;
+        height: 30px;
+        border-radius: 7px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        color: var(--muted);
+        border: 1px solid transparent;
+        position: relative;
+        transition:
+          background 0.16s,
+          color 0.16s,
+          scale 0.11s cubic-bezier(0, 0, 0.58, 1);
+      }
+      .ab svg {
+        width: 16px;
+        height: 16px;
+      }
+      .ab.m {
+        background: var(--surface);
+        border-color: var(--border);
+        color: var(--fg);
+      }
+      .ab.p {
+        background: var(--fill);
+        border-color: var(--fill);
+        color: #fff;
+      }
+      .ab:hover,
+      .ab.hv {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .ab.p:hover {
+        filter: brightness(1.12);
+      }
+      .ab:active,
+      .ab.pr0 {
+        scale: 0.96;
+        background: var(--border);
+      }
+      .ab.fc {
+        outline: 2px solid var(--dot);
+        outline-offset: 2px;
+      }
+      .ab.ds {
+        opacity: 0.4;
+      }
+      .ab.ok0 {
+        color: var(--dot);
+      }
+      .tablet .ab,
+      .fold .ab,
+      .phone .ab {
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+      }
+      .tablet .ab svg,
+      .fold .ab svg,
+      .phone .ab svg {
+        width: 20px;
+        height: 20px;
+      }
+      .spin svg {
+        animation: sp 0.8s linear infinite;
+      }
+      @keyframes sp {
+        to {
+          rotate: 360deg;
+        }
+      }
+      .tip {
+        position: absolute;
+        top: calc(100% + 7px);
+        left: 50%;
+        translate: -50% 0;
+        background: var(--fg);
+        color: var(--bg);
+        font-size: 11.5px;
+        border-radius: 5px;
+        padding: 3px 7px;
+        white-space: nowrap;
+        z-index: 4;
+      }
+      .mi {
+        width: 18px;
+        height: 18px;
+        flex: none;
+        color: var(--muted);
+        display: inline-flex;
+      }
+      .mi svg {
+        width: 18px;
+        height: 18px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+      .pc {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-top: 8px;
+      }
+      .tk {
+        width: 150px;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        overflow: hidden;
+      }
+      .tk div {
+        padding: 7px 9px;
+        font-size: 12px;
+        border-top: 1px solid var(--soft);
+      }
+    </style>
+  </head>
+  <body>
+    <h1>One browser for you and the agent</h1>
+    <p class="note">
+      Design record with invented example data. The issue text wins where it differs. Use Mullion's
+      existing components, icons, tokens and light theme, not the exact pixels here.
+    </p>
+    <h2>1. One browser</h2>
+    <p class="note">
+      You and the agent use the same browser. The page takes the size of the pane. Open shows the
+      page&#x27;s wildcard address in your own browser; Copy link copies it. On the phone the
+      browser&#x27;s own bar hides while you scroll down and comes back when you scroll up. The
+      embedded preview, the mode switch and the arrow between the two browsers are gone.
+    </p>
+    <h3>Desktop, from 1100 px: a pane beside the session</h3>
+    <div class="fr desktop" id="browser-desktop">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h3>Tablet, 800 to 1100 px: session left, browser right</h3>
+    <div class="fr tablet" id="browser-tablet">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>☰
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+        </div>
+      </div>
+    </div>
+    <h3>Unfolded foldable, 700 to 800 px: full width</h3>
+    <div class="fr fold" id="browser-fold">
+      <div class="ap">
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h3>Light theme</h3>
+    <div class="fr desktop light" id="browser-desktop-light">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone</h3>
+        <div class="fr phone" id="browser-phone">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>☰
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: tabs</h3>
+        <div class="fr phone" id="browser-phone-tabs">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>☰
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+          <div class="sh">
+            <div class="h"><strong>Tabs</strong><span class="b p">New tab</span></div>
+            <div class="pc">
+              <div class="tk">
+                <i style="display: block; height: 96px; background: #cfe0d6"></i>
+                <div>Aurora shop</div>
+              </div>
+              <div class="tk">
+                <i style="display: block; height: 96px; background: #cdd7ea"></i>
+                <div>Checkout <b class="ag">Claude</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>2. One click to a page</h2>
+    <p class="note">
+      The globe, the main button, opens a page in Mullion&#x27;s browser. The arrow opens its
+      wildcard address in your own browser. Both have a tooltip and sit in the same two columns
+      everywhere: in the Running list (see the dock round), on branches, on pull requests and at a
+      feature build&#x27;s preview stop.
+    </p>
+    <h3>Pull request, branch and preview stop</h3>
+    <div class="fr desktop auto" id="open-page-desktop">
+      <div class="dr" style="padding: 9px 16px">
+        <div class="nm">
+          #214 Easier product cards<small class="ok">feat/product-cards, checks passed</small>
+        </div>
+        <span class="ax"
+          ><span class="ab" role="img" aria-label="Open in your browser"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M14 4h6v6M20 4l-9 9" />
+              <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+          ><span class="ab m" role="img" aria-label="Preview"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="8" />
+              <path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16" /></svg></span
+        ></span>
+      </div>
+      <div class="dr" style="padding: 9px 16px">
+        <div class="nm">feat/cart<small class="">2 commits ahead of main</small></div>
+        <span class="ax"
+          ><span class="ab" role="img" aria-label="Open in your browser"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M14 4h6v6M20 4l-9 9" />
+              <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+          ><span class="ab m" role="img" aria-label="Preview"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="8" />
+              <path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16" /></svg></span
+        ></span>
+      </div>
+      <div class="dr" style="padding: 9px 16px">
+        <div class="nm">
+          Feature build: new checkout<small class="warn">Waiting for you at the preview</small>
+        </div>
+        <span class="ax"
+          ><span class="ab" role="img" aria-label="Open in your browser"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M14 4h6v6M20 4l-9 9" />
+              <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+          ><span class="ab m" role="img" aria-label="Preview"
+            ><svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="8" />
+              <path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16" /></svg></span
+        ></span>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone</h3>
+        <div class="fr phone auto" id="open-page-phone">
+          <div class="dr" style="padding: 9px 14px">
+            <div class="nm">#214 Easier product cards<small>feat/product-cards</small></div>
+            <span class="ax"
+              ><span class="ab" role="img" aria-label="Open in your browser"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14 4h6v6M20 4l-9 9" />
+                  <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+              ><span class="ab m" role="img" aria-label="Preview"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16" /></svg></span
+            ></span>
+          </div>
+          <div class="dr" style="padding: 9px 14px">
+            <div class="nm">feat/cart<small>2 commits ahead of main</small></div>
+            <span class="ax"
+              ><span class="ab" role="img" aria-label="Open in your browser"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14 4h6v6M20 4l-9 9" />
+                  <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+              ><span class="ab m" role="img" aria-label="Preview"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16" /></svg></span
+            ></span>
+          </div>
+          <div class="dr" style="padding: 9px 14px">
+            <div class="nm">Feature build: new checkout<small>Waiting for you</small></div>
+            <span class="ax"
+              ><span class="ab" role="img" aria-label="Open in your browser"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14 4h6v6M20 4l-9 9" />
+                  <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+              ><span class="ab m" role="img" aria-label="Preview"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16" /></svg></span
+            ></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>3. Addresses and page size</h2>
+    <p class="note">
+      One list of addresses everywhere: what is running first, then saved pages. The size follows
+      the panel unless you pick a device. Pinch or Ctrl + wheel zooms.
+    </p>
+    <h3>Address list</h3>
+    <div class="fr desktop" id="addresses-desktop">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pop mn" style="left: 120px; top: 84px; width: 400px">
+            <div class="g">Running</div>
+            <div class="r sel">
+              <div>web<small>localhost:5173, this machine</small></div>
+            </div>
+            <div class="r">
+              <div>admin<small>localhost:3001, this machine</small></div>
+            </div>
+            <div class="r">
+              <div>feat/product-cards<small>Branch preview, this machine</small></div>
+            </div>
+            <div class="g">Saved</div>
+            <div class="r">
+              <div>Staging<small class="">staging.example.com</small></div>
+              ★
+            </div>
+            <div class="r">
+              <div>Design guide<small class="">design.example.com</small></div>
+              ★
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h3>Menu with sizes, iPhone chosen</h3>
+    <div class="fr desktop" id="size-desktop">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="dev">
+              <div class="pg m dk">
+                <div class="tp">
+                  <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>☰
+                </div>
+                <div class="hero">New this week</div>
+                <div class="gr">
+                  <div class="pd">
+                    <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                      >Add to cart</u
+                    >
+                  </div>
+                  <div class="pd">
+                    <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                      >Add to cart</u
+                    >
+                  </div>
+                  <div class="pd">
+                    <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                      >Add to cart</u
+                    >
+                  </div>
+                  <div class="pd">
+                    <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                      >Add to cart</u
+                    >
+                  </div>
+                  <div class="pd">
+                    <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                      >Add to cart</u
+                    >
+                  </div>
+                  <div class="pd">
+                    <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                      >Add to cart</u
+                    >
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pop mn" style="right: 10px; top: 84px; width: 270px">
+            <div class="r">
+              <div>Fit to panel</div>
+              <span style="color: var(--dim)">676 × 548</span>
+            </div>
+            <div class="r sel">
+              <div>iPhone</div>
+              <span style="color: var(--dim)">393 × 852</span>
+            </div>
+            <div class="r">
+              <div>Android phone</div>
+              <span style="color: var(--dim)">412 × 915</span>
+            </div>
+            <div class="r">
+              <div>Foldable, open</div>
+              <span style="color: var(--dim)">720 × 812</span>
+            </div>
+            <div class="r">
+              <div>Tablet</div>
+              <span style="color: var(--dim)">820 × 1180</span>
+            </div>
+            <div class="r">
+              <div>Laptop</div>
+              <span style="color: var(--dim)">1280 × 800</span>
+            </div>
+            <div class="r">
+              <div>Turn sideways</div>
+              <span style="color: var(--dim)"></span>
+            </div>
+            <hr />
+            <div class="r">
+              <div>Appearance</div>
+              <span class="b">Dark ▾</span>
+            </div>
+            <hr />
+            <div class="r"><div>Copy logins…</div></div>
+            <div class="r">
+              <div>Downloads</div>
+              1
+            </div>
+            <div class="r"><div>Close this browser</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: menu as a sheet</h3>
+        <div class="fr phone" id="size-phone">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>☰
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+          <div class="sh">
+            <div class="r">
+              <div>Page size</div>
+              <span class="b">Fit to screen ▾</span>
+            </div>
+            <div class="r">
+              <div>Appearance</div>
+              <span class="b">Light ▾</span>
+            </div>
+            <div class="r"><div>Save this page</div></div>
+            <div class="r"><div>Copy logins…</div></div>
+            <div class="r">
+              <div>Downloads</div>
+              1
+            </div>
+            <div class="r"><div>Close this browser</div></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Also open on your desktop: the last one you touched sets the size</h3>
+        <div class="fr phone" id="size-phone-other">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="st">
+            <span class="dot w"></span>
+            <div>Sized for your desktop</div>
+            <span class="b">Fit here</span>
+          </div>
+          <div class="vw">
+            <div
+              style="
+                width: 100%;
+                height: 230px;
+                margin: auto 0;
+                position: relative;
+                overflow: hidden;
+              "
+            >
+              <div
+                style="width: 780px; height: 460px; transform: scale(0.5); transform-origin: 0 0"
+              >
+                <div class="pg">
+                  <div class="tp">
+                    <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>
+                  </div>
+                  <div class="hero">New this week</div>
+                  <div class="gr">
+                    <div class="pd">
+                      <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                        >Add to cart</u
+                      >
+                    </div>
+                    <div class="pd">
+                      <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                        >Add to cart</u
+                      >
+                    </div>
+                    <div class="pd">
+                      <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                        >Add to cart</u
+                      >
+                    </div>
+                    <div class="pd">
+                      <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                        >Add to cart</u
+                      >
+                    </div>
+                    <div class="pd">
+                      <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                        >Add to cart</u
+                      >
+                    </div>
+                    <div class="pd">
+                      <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                        >Add to cart</u
+                      >
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>4. You and the agent</h2>
+    <p class="note">
+      The agent works in its own tab, marked with its name. You can watch any tab. Touching the
+      agent&#x27;s tab pauses it at once; it goes on a few seconds after your last input, or when
+      you hand back. Your own tabs are never moved by the agent.
+    </p>
+    <h3>Watching the agent&#x27;s tab</h3>
+    <div class="fr desktop" id="control-agent-desktop">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="">Aurora shop</span
+            ><span class="on">Checkout<b class="ag">Claude</b> ×</span><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/checkout</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="st">
+            <span class="dot"></span>
+            <div>Claude is using this tab</div>
+            <span class="ab m" role="img" aria-label="Pause"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5.500v13M15 5.500v13" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg">
+              <div class="tp"><b>Aurora</b><span>Cart (2)</span></div>
+              <div class="hero" style="padding-bottom: 14px">Checkout</div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">Name</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  Alex Example
+                </div>
+              </div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">Street</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  12 Sample Street
+                </div>
+              </div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">City</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  Exampletown
+                </div>
+              </div>
+              <div style="margin: 6px 18px; font-weight: 650">Total € 153</div>
+              <div class="gr" style="display: block; padding-top: 4px">
+                <u
+                  style="
+                    display: inline-block;
+                    text-decoration: none;
+                    background: #2b55d4;
+                    color: #fff;
+                    border-radius: 6px;
+                    padding: 8px 16px;
+                  "
+                  >Pay now</u
+                >
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h3>You touched it</h3>
+    <div class="fr desktop" id="control-you-desktop">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="">Aurora shop</span
+            ><span class="on">Checkout<b class="ag">Claude</b> ×</span><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/checkout</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="st">
+            <span class="dot w"></span>
+            <div>You are in control. Claude goes on in 4 seconds</div>
+            <span class="b">Keep control</span><span class="b p">Hand back</span>
+          </div>
+          <div class="vw">
+            <div class="pg">
+              <div class="tp"><b>Aurora</b><span>Cart (2)</span></div>
+              <div class="hero" style="padding-bottom: 14px">Checkout</div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">Name</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  Alex Example
+                </div>
+              </div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">Street</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  12 Sample Street
+                </div>
+              </div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">City</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  Exampletown
+                </div>
+              </div>
+              <div style="margin: 6px 18px; font-weight: 650">Total € 153</div>
+              <div class="gr" style="display: block; padding-top: 4px">
+                <u
+                  style="
+                    display: inline-block;
+                    text-decoration: none;
+                    background: #2b55d4;
+                    color: #fff;
+                    border-radius: 6px;
+                    padding: 8px 16px;
+                  "
+                  >Pay now</u
+                >
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: the agent works</h3>
+        <div class="fr phone" id="control-agent-phone">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/checkout</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="st">
+            <span class="dot"></span>
+            <div>Claude is using this tab</div>
+            <span class="ab m" role="img" aria-label="Pause"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5.500v13M15 5.500v13" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp"><b>Aurora</b><span>Cart (2)</span>☰</div>
+              <div class="hero" style="padding-bottom: 14px">Checkout</div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">Name</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  Alex Example
+                </div>
+              </div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">Street</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  12 Sample Street
+                </div>
+              </div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">City</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  Exampletown
+                </div>
+              </div>
+              <div style="margin: 6px 18px; font-weight: 650">Total € 153</div>
+              <div class="gr" style="display: block; padding-top: 4px">
+                <u
+                  style="
+                    display: inline-block;
+                    text-decoration: none;
+                    background: #2b55d4;
+                    color: #fff;
+                    border-radius: 6px;
+                    padding: 8px 16px;
+                  "
+                  >Pay now</u
+                >
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: you are in control</h3>
+        <div class="fr phone" id="control-you-phone">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/checkout</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="st">
+            <span class="dot w"></span>
+            <div>You are in control</div>
+            <span class="b p">Hand back</span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp"><b>Aurora</b><span>Cart (2)</span>☰</div>
+              <div class="hero" style="padding-bottom: 14px">Checkout</div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">Name</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  Alex Example
+                </div>
+              </div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">Street</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  12 Sample Street
+                </div>
+              </div>
+              <div style="margin: 0 18px 12px">
+                <div style="font-size: 12px; color: #5b6472">City</div>
+                <div
+                  style="
+                    border: 1px solid #cfd4dc;
+                    border-radius: 6px;
+                    padding: 8px 10px;
+                    margin-top: 3px;
+                  "
+                >
+                  Exampletown
+                </div>
+              </div>
+              <div style="margin: 6px 18px; font-weight: 650">Total € 153</div>
+              <div class="gr" style="display: block; padding-top: 4px">
+                <u
+                  style="
+                    display: inline-block;
+                    text-decoration: none;
+                    background: #2b55d4;
+                    color: #fff;
+                    border-radius: 6px;
+                    padding: 8px 16px;
+                  "
+                  >Pay now</u
+                >
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>5. Point and comment</h2>
+    <p class="note">
+      Press Comment, pick an element or drag an area, write, send. Several comments can go together.
+      The page does not react while you pick. The source file is shown only when the page says where
+      it comes from.
+    </p>
+    <h3>Desktop</h3>
+    <div class="fr desktop" id="comment-desktop">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>☆ ▾</span
+            ><span class="ic on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="st">
+            <span class="dot w"></span>
+            <div>Pick an element or drag an area</div>
+            <span class="ab m" role="img" aria-label="Done"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 12.500l5 5L20 6.500" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class="mk"
+                    >Add to cart<b class="pin">1</b></u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pop" style="right: 12px; top: 372px">
+            <strong>Comment 1</strong><small>Button "Add to cart", ProductCard.tsx:42</small>
+            <div class="ta">Make this full width and move the price next to the name.</div>
+            <small>Sends the comment, this element and a picture of the page.</small>
+            <div class="r">
+              <div>Send to</div>
+              <span class="b">Improve the product page ▾</span>
+            </div>
+            <div class="ft"><span class="b">Add another</span><span class="b p">Send</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: pick</h3>
+        <div class="fr phone" id="comment-phone-pick">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="st">
+            <span class="dot w"></span>
+            <div>Tap an element. Drag to adjust</div>
+            <span class="ab m" role="img" aria-label="Cancel"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M18 6L6 18M6 6l12 12" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>☰
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class="mk"
+                    >Add to cart<b class="pin">1</b></u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style="color: var(--fg)"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: write</h3>
+        <div class="fr phone" id="comment-phone-write">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>☰
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class="mk"
+                    >Add to cart<b class="pin">1</b></u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+          <div class="sh">
+            <strong>Comment 1</strong><small>Button "Add to cart", ProductCard.tsx:42</small>
+            <div class="ta">Make this full width and move the price next to the name.</div>
+            <small>Sends the comment, this element and a picture of the page.</small>
+            <div class="r">
+              <div>Send to</div>
+              <span class="b">Improve the product page ▾</span>
+            </div>
+            <div class="ft"><span class="b">Add another</span><span class="b p">Send</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>6. Errors</h2>
+    <p class="note">
+      Counts console errors and failed requests of the open page since it loaded. No number when
+      there are none.
+    </p>
+    <h3>Desktop</h3>
+    <div class="fr desktop" id="errors-desktop">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              ><b class="cnt">2</b></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div style="background: var(--surface); border-top: 1px solid var(--border)">
+            <div class="h" style="padding: 8px 12px 0; margin: 0">
+              <strong style="font-size: 13.5px">2 problems on this page</strong
+              ><span class="ab" role="img" aria-label="Clear"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg></span
+              ><span class="b p"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a8 8 0 0 1-11.600 7.100L4 20l1-4.600A8 8 0 1 1 21 12z" />
+                </svg>
+                Send to agent</span
+              >
+            </div>
+            <div class="er">
+              <span class="bad">●</span
+              ><code
+                >TypeError: Cannot read properties of undefined (reading &#x27;price&#x27;)<small
+                  >ProductCard.tsx:42</small
+                ></code
+              ><span class="n">×3</span>
+            </div>
+            <div class="er">
+              <span class="bad">●</span><code>GET /api/stock 500<small>Products page</small></code
+              ><span class="n">×1</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone</h3>
+        <div class="fr phone" id="errors-phone">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="pg m">
+              <div class="tp">
+                <b>Aurora</b><span>Shop</span><span>Journal</span><span>Cart (2)</span>☰
+              </div>
+              <div class="hero">New this week</div>
+              <div class="gr">
+                <div class="pd">
+                  <i style="background: #cfe0d6"></i>Trail jacket<br />€ 129<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #e9d9c6"></i>Wool beanie<br />€ 24<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #cdd7ea"></i>Day pack<br />€ 79<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #ead2cf"></i>Camp mug<br />€ 18<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #d5d3e8"></i>Rain shell<br />€ 149<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+                <div class="pd">
+                  <i style="background: #dbe3c9"></i>Hiking socks<br />€ 16<br /><u class=""
+                    >Add to cart</u
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors<b class="cnt">2</b></span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+          <div class="sh">
+            <div class="h"><strong>2 problems on this page</strong></div>
+            <div class="er">
+              <span class="bad">●</span
+              ><code
+                >TypeError: Cannot read properties of undefined (reading &#x27;price&#x27;)<small
+                  >ProductCard.tsx:42</small
+                ></code
+              ><span class="n">×3</span>
+            </div>
+            <div class="er">
+              <span class="bad">●</span><code>GET /api/stock 500<small>Products page</small></code
+              ><span class="n">×1</span>
+            </div>
+            <div class="ft">
+              <span class="ab" role="img" aria-label="Clear"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg></span
+              ><span class="b p"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a8 8 0 0 1-11.600 7.100L4 20l1-4.600A8 8 0 1 1 21 12z" />
+                </svg>
+                Send to agent</span
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>7. Copy logins</h2>
+    <p class="note">
+      From the browser menu, and from Project settings. You pick the sites. Logins are kept per
+      project and can be removed there. Chrome on the Mac is the only source; Windows explains why
+      not. The Mac approval still has to be tested with Mullion in the background.
+    </p>
+    <div class="row">
+      <div>
+        <h3>1. Choose sites</h3>
+        <div class="fr dlg auto" id="logins-choose">
+          <div class="main">
+            <div class="h"><strong>Copy logins</strong></div>
+            <div class="r">
+              <div>From</div>
+              <span class="b">MacBook, Chrome ▾</span>
+            </div>
+            <div class="r">
+              <div>Profile</div>
+              <span class="b">Personal ▾</span>
+            </div>
+            <div class="in">Search sites</div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>github.com</div>
+            </div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>admin.example.com</div>
+            </div>
+            <div class="r">
+              <span class="ck"></span>
+              <div>figma.com</div>
+            </div>
+            <div class="r">
+              <span class="ck"></span>
+              <div>linear.app</div>
+            </div>
+            <small style="margin-top: 8px"
+              >Agents in aurora-web can use every login you copy. Nothing else is copied.</small
+            >
+            <div class="ft"><span class="b">Cancel</span><span class="b p">Copy 2 sites</span></div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>2. Approve</h3>
+        <div class="fr dlg auto" id="logins-approve">
+          <div class="main">
+            <div class="h"><strong>Copy logins</strong></div>
+            <div class="cen">
+              <strong>Approve on your MacBook</strong>macOS asks there whether Mullion may read
+              Chrome's saved logins. Choose Allow.<br /><span class="b">Cancel</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>3. Stored logins</h3>
+        <div class="fr dlg auto" id="logins-stored">
+          <div class="main">
+            <div class="h">
+              <strong>Logins in aurora-web</strong><span class="b">Copy more</span>
+            </div>
+            <div class="r">
+              <div>github.com<small class="">Copied from MacBook today</small></div>
+              <span class="ic"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+              ></span>
+            </div>
+            <div class="r">
+              <div>admin.example.com<small class="">Signed in here</small></div>
+              <span class="ic"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+              ></span>
+            </div>
+            <div class="r">
+              <div>
+                figma.com<small class="warn">Signed out. Copy it again or sign in here</small>
+              </div>
+              <span class="b">Copy again</span>
+            </div>
+            <small style="margin-top: 8px"
+              >Stored encrypted. Used on every host this project runs on.</small
+            >
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Windows</h3>
+        <div class="fr dlg auto" id="logins-windows">
+          <div class="main">
+            <div class="h"><strong>Copy logins</strong></div>
+            <div class="r">
+              <div>From</div>
+              <span class="b">Windows PC, Chrome ▾</span>
+            </div>
+            <div class="cen">
+              <strong>Chrome on Windows cannot be copied</strong>Chrome locks its logins to itself
+              there. Copy from your MacBook, or sign in once in Mullion's browser.<br /><span
+                class="b p"
+                >Use MacBook</span
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Host offline</h3>
+        <div class="fr dlg auto" id="logins-offline">
+          <div class="main">
+            <div class="h"><strong>Copy logins</strong></div>
+            <div class="r">
+              <div>From</div>
+              <span class="b">MacBook, Chrome ▾</span>
+            </div>
+            <div class="cen">
+              <strong>MacBook is offline</strong>Wake it up and try again. Logins you copied before
+              keep working.<br /><span class="b">Try again</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone</h3>
+        <div class="fr phone auto" id="logins-phone">
+          <div class="main">
+            <div class="h"><strong>Copy logins</strong></div>
+            <div class="r">
+              <div>From</div>
+              <span class="b">MacBook, Chrome ▾</span>
+            </div>
+            <div class="r">
+              <div>Profile</div>
+              <span class="b">Personal ▾</span>
+            </div>
+            <div class="in">Search sites</div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>github.com</div>
+            </div>
+            <div class="r">
+              <span class="ck on">✓</span>
+              <div>admin.example.com</div>
+            </div>
+            <div class="r">
+              <span class="ck"></span>
+              <div>figma.com</div>
+            </div>
+            <div class="r">
+              <span class="ck"></span>
+              <div>linear.app</div>
+            </div>
+            <small style="margin-top: 8px"
+              >Agents in aurora-web can use every login you copy. Nothing else is copied.</small
+            ><span class="b p full">Copy 2 sites</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>8. When something is missing</h2>
+    <p class="note">
+      The pane always says what to do next. A lost connection keeps the last picture, dimmed, and
+      reconnects by itself.
+    </p>
+    <h3>Host without Chromium</h3>
+    <div class="fr desktop" id="missing-chromium-desktop">
+      <div class="ap">
+        <!-- prettier-ignore -->
+        <div class="term"><i>●</i> Improve the product page
+
+&gt; Make the product cards easier to scan
+
+I'll open the shop and look first.
+
+  Browser  localhost:5173/products
+  Edit     src/ProductCard.tsx
+  Browser  checked at 390 px and 1280 px
+
+The cards now line up. Anything else
+on this page?
+
+▌</div>
+        <div class="bw">
+          <div class="tb">
+            <span class="on">Aurora shop ×</span
+            ><span class="">Checkout<b class="ag">Claude</b></span
+            ><span>+</span>
+          </div>
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ic off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 5l7 7-7 7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ad"><em>localhost:5173, Windows PC</em>☆ ▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path
+                  d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500"
+                /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="cen">
+              <strong>No browser on Windows PC</strong>Mullion needs Chromium on that host to show
+              pages here. Opening the page in your own browser works without it.<br /><span
+                class="b p"
+                >Install Chromium</span
+              ><span class="b"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14 4h6v6M20 4l-9 9" />
+                  <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+                </svg>
+                Open in your browser</span
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <h3>Phone: no Chromium</h3>
+        <div class="fr phone" id="missing-chromium-phone">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="cen">
+              <strong>No browser on Windows PC</strong>Mullion needs Chromium on that host to show
+              pages here. Opening the page in your own browser works without it.<br /><span
+                class="b p"
+                >Install Chromium</span
+              ><span class="b"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M14 4h6v6M20 4l-9 9" />
+                  <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+                </svg>
+                Open in your browser</span
+              >
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: not running</h3>
+        <div class="fr phone" id="missing-server-phone">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>docs</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="cen">
+              <strong>docs is not running</strong>npm run docs, on this machine<br /><span
+                class="b p"
+                >Start &amp; preview</span
+              >
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: page closed</h3>
+        <div class="fr phone" id="missing-page-phone">
+          <div class="tl">
+            <span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><span class="ad"><em>localhost:5173/products</em>▾</span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg></span
+            ><span class="ic"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v.1M12 12v.1M12 19v.1" stroke-width="2.800" /></svg
+            ></span>
+          </div>
+          <div class="vw">
+            <div class="cen">
+              <strong>The page closed unexpectedly</strong>Chromium ran out of memory on this
+              machine.<br /><span class="b p">Reload</span>
+            </div>
+          </div>
+          <div class="pb">
+            <span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="4" y="8" width="12" height="12" rx="2" />
+                <path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-3" /></svg
+              >2 tabs</span
+            ><span class="op" style=""
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 5h16v11H10l-5 4v-4H4z" /></svg
+              >Comment</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 4l9 16H3z" />
+                <path d="M12 10v4M12 17v.1" /></svg
+              >Errors</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.500 1.500" />
+                <path d="M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.500-1.500" /></svg
+              >Copy link</span
+            ><span class="op"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 4h6v6M20 4l-9 9" />
+                <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg
+              >Open</span
+            >
+          </div>
+          <div class="mb">
+            <span class="on">Workspace</span><span>Tasks</span><span>New</span><span>Inbox</span
+            ><span>More</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
