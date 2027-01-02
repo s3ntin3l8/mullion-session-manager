@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -21,8 +22,6 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { previewPlacement, resolveTargetHost, parsePlacementConstraints } =
   await import("../../src/services/placement.js");
-const projectOrigin = await import("../../src/services/project-origin.js");
-const { preProvisionTargets } = await import("../../src/services/pre-provision.js");
 
 // Issue #4209 — a project's `hosts` allow-list.
 
@@ -71,19 +70,15 @@ describe("a project's allowed hosts (issue #4209)", () => {
   }
 
   function addProject(hostIds: string[], constraints: object, extra: object = {}) {
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name: `list-${Math.random()}`,
-        cwd: LOCAL_CWD,
-        hostId: "local",
-        placement: "auto",
-        hostCwds: JSON.stringify(Object.fromEntries(hostIds.map((id) => [id, REMOTE_CWD]))),
-        placementConstraints: JSON.stringify(constraints),
-        ...extra,
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name: `list-${Math.random()}`,
+      cwd: LOCAL_CWD,
+      hostId: "local",
+      placement: "auto",
+      hostCwds: Object.fromEntries(hostIds.map((id) => [id, REMOTE_CWD])),
+      placementConstraints: JSON.stringify(constraints),
+      ...extra,
+    });
     return project;
   }
 
@@ -91,7 +86,7 @@ describe("a project's allowed hosts (issue #4209)", () => {
     hostId: project.hostId,
     placement: project.placement,
     cwd: project.cwd,
-    hostCwds: project.hostCwds,
+    id: project.id,
     placementConstraints: project.placementConstraints,
   });
   // Unattended: the local host gets no interactive preference, load decides.
@@ -188,26 +183,6 @@ describe("a project's allowed hosts (issue #4209)", () => {
     });
 
     expect(result).toMatchObject({ ok: true, decision: { hostId: a } });
-  });
-
-  it("pre-provisions listed hosts only, burst ones included", async () => {
-    const listed = await addHost();
-    const burst = await addHost(0, "burst");
-    const unlisted = await addHost();
-    const project = addProject(
-      [],
-      { hosts: [listed, burst] },
-      { preProvision: JSON.stringify("all") },
-    );
-    vi.spyOn(projectOrigin, "cachedProjectOrigin").mockReturnValue(
-      "git@github.com:example/repo.git",
-    );
-    vi.spyOn(projectOrigin, "hostProjectsRoots").mockReturnValue(["/roots"]);
-
-    const targets = preProvisionTargets(app, project);
-
-    expect(targets.sort()).toEqual([listed, burst].sort());
-    expect(targets).not.toContain(unlisted);
   });
 
   describe("through the API", () => {

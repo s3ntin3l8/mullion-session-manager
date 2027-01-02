@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -46,7 +47,7 @@ import { markStart } from "../helpers/task-claim.js";
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
-const { tasks, projects, sessions } = await import("../../src/db/schema.js");
+const { tasks, sessions } = await import("../../src/db/schema.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
 const hostGitModule = await import("../../src/services/host-git.js");
 
@@ -96,17 +97,13 @@ describe("a task's Capability: requirement (#3151)", () => {
     const app = await buildApp();
     const mac = await addHost(app, `${name}-mac`, "darwin", 3);
     const linux = await addHost(app, `${name}-linux`, "linux", 0);
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name,
-        cwd: "/srv/local-proj",
-        hostId: "local",
-        placement: "auto",
-        hostCwds: JSON.stringify({ [linux]: LINUX_CWD, [mac]: MAC_CWD }),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name,
+      cwd: "/srv/local-proj",
+      hostId: "local",
+      placement: "auto",
+      hostCwds: { [linux]: LINUX_CWD, [mac]: MAC_CWD },
+    });
     app.hostAgentTracker?.record("local", NO_CAPS);
     app.hostAgentTracker?.record(linux, NO_CAPS);
     app.hostAgentTracker?.record(mac, { ...NO_CAPS, capabilities: macCapabilities });

@@ -18,7 +18,7 @@ import { buildReviewPrompt } from "../services/task-prompt.js";
 import { getIngestedCurrentRunId } from "../services/task-review-handle.js";
 import { ACTIVE_TASK_STATUSES } from "../services/task-state.js";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
-import { projectRootOnHost, resolveSessionHostId } from "../services/session-host.js";
+import { resolveSessionHostId } from "../services/session-host.js";
 import { getGitStatus } from "../services/git-status.js";
 import { isWithinAnyWorktree, listWorktrees, resolveRepoRoot } from "../services/git-refs.js";
 import { resolveRepoRefResult } from "../services/host-git.js";
@@ -263,7 +263,7 @@ async function trustedLiveCwd(projectCwd: string, liveCwd: string): Promise<stri
  *
  * "Owns it" means the SESSION's host (`sessions.hostId`, else the project's),
  * and the directory is the session's own cwd or else the project's checkout ON
- * THAT host (`hostCwds`) — not the project's host and path: a session placed
+ * THAT host (`projectCwdOnHost`) — not the project's host and path: a session placed
  * on another host has no row cwd, and the project's own path does not exist
  * there. A project with no path on the session's host has no branch to find.
  *
@@ -272,11 +272,11 @@ async function trustedLiveCwd(projectCwd: string, liveCwd: string): Promise<stri
  */
 async function resolveSessionBranch(
   app: FastifyInstance,
-  project: { id: number; cwd: string; hostId: string; hostCwds: string | null },
+  project: { id: number; cwd: string; hostId: string },
   session: { id: number; projectId: number; cwd: string | null; hostId: string | null },
 ): Promise<string | null> {
   const hostId = resolveSessionHostId(app, session);
-  const root = projectRootOnHost(project, hostId);
+  const root = projectCwdOnHost(app.db, project, hostId);
   const cwd = session.cwd ?? root;
   if (cwd === null) {
     app.log.warn(
@@ -1088,6 +1088,7 @@ import {
   reviewerStandingVerdict,
 } from "../services/relay-review-state.js";
 import { slowHostSentenceIn } from "../services/remote-host-errors.js";
+import { projectCwdOnHost } from "../services/project-checkouts.js";
 export { getRelayReviewState, pruneLandedMemo } from "../services/relay-review-state.js";
 export type { RelayReviewState } from "../shared/types.js";
 

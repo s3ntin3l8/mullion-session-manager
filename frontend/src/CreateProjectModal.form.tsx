@@ -8,7 +8,6 @@ import type {
   Launcher,
   PlacementConstraints,
   PlacementPreview,
-  PreProvision,
   ProjectUpdate,
 } from "./api/index.js";
 import type { PlacementCapability, PlacementPlatform } from "../../src/shared/constants.js";
@@ -80,7 +79,6 @@ export interface CreateProjectModalProps {
   // no burst hosts).
   initialPlacementConstraints?: PlacementConstraints;
   // Which hosts get a Mullion-managed clone ahead of the first placement.
-  initialPreProvision?: PreProvision;
   // Issue #1951 follow-up — edit mode only. The project's own host (its path
   // is `initialPath`, so it never gets a row of its own) and the per-host
   // paths it already has on others.
@@ -111,7 +109,6 @@ export function useCreateProjectModalForm({
   projectId,
   initialSettings = NO_SETTINGS,
   initialPlacementConstraints,
-  initialPreProvision = "none",
   projectHostId = LOCAL_HOST_ID,
   initialHostCwds = {},
   initialHostCwdsMeta,
@@ -145,7 +142,6 @@ export function useCreateProjectModalForm({
   );
   // Issue #4209 — the allowed host ids. None ticked = any host.
   const [flagHosts, setFlagHosts] = useState<string[]>(initialPlacementConstraints?.hosts ?? []);
-  const [preProvision, setPreProvision] = useState<PreProvision>(initialPreProvision);
   // Issue #1726 / roadmap 8.12 — the LIVE preview of where a new session would
   // land. It is a now-reading, not a promise: load moves between the preview
   // and the spawn, which is why the UI says "right now".
@@ -466,8 +462,6 @@ export function useCreateProjectModalForm({
       flagCapabilities.join(",") !== (initialPlacementConstraints?.capabilities ?? []).join(",") ||
       [...flagHosts].sort().join() !==
         [...(initialPlacementConstraints?.hosts ?? [])].sort().join();
-    const preProvisionChanged =
-      JSON.stringify(preProvision) !== JSON.stringify(initialPreProvision);
     setSubmitting(true);
     setError(null);
     try {
@@ -512,7 +506,6 @@ export function useCreateProjectModalForm({
               },
             }
           : {}),
-        ...(isEdit && preProvisionChanged ? { preProvision } : {}),
         ...(createDir ? { createDir: true, gitInit } : {}),
         ...(opts?.allowDuplicate ? { allowDuplicate: true } : {}),
       });
@@ -647,11 +640,9 @@ export function useCreateProjectModalForm({
     pathInputRef,
     pickerPath,
     placement,
-    preProvision,
     preview,
     previewError,
     previewHostName,
-    projectHostId,
     recheckError,
     recheckInFlight,
     relaySettings,
@@ -666,7 +657,6 @@ export function useCreateProjectModalForm({
     setHostPaths,
     setLaunchersRetryToken,
     setPickerPath,
-    setPreProvision,
     setSetting,
     settings,
     submitting,

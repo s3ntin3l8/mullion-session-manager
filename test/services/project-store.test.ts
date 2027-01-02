@@ -6,7 +6,6 @@ import { LOCAL_HOST_ID } from "../../src/services/host-registry.js";
 import {
   deleteProject,
   dockSessionIdsByProject,
-  findOtherProject,
   getProjectById,
   getProjectOrThrow,
   getProjectsByIds,
@@ -35,7 +34,7 @@ describe("project-store", () => {
   });
 
   const add = (name: string, cwd = `/tmp/${name}`, hostId = "local") =>
-    insertProject(app, { name, cwd, hostId });
+    insertProject(app, { name, cwd, hostId }, {});
 
   it("inserts, reads, updates and deletes a project", () => {
     const created = add("alpha");
@@ -60,13 +59,6 @@ describe("project-store", () => {
     expect(listOtherProjectLocations(app, a.id)).toEqual([
       { id: b.id, cwd: "/tmp/banana", hostId: "local" },
     ]);
-  });
-
-  it("findOtherProject skips the excluded id and applies the predicate", () => {
-    const a = add("a");
-    const b = add("b");
-    expect(findOtherProject(app, a.id, () => true)?.id).toBe(b.id);
-    expect(findOtherProject(app, a.id, (p) => p.id === a.id)).toBeUndefined();
   });
 
   it("groups active dock sessions by project and lists a project's sessions", () => {

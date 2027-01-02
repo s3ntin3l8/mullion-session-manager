@@ -143,7 +143,7 @@ export function listActiveSessionsWithProject(db: Db): {
   hostId: string | null;
   projectCwd: string | null;
   projectHostId: string | null;
-  projectHostCwds: string | null;
+  projectId: number;
 }[] {
   return db
     .select({
@@ -152,7 +152,7 @@ export function listActiveSessionsWithProject(db: Db): {
       hostId: sessions.hostId,
       projectCwd: projects.cwd,
       projectHostId: projects.hostId,
-      projectHostCwds: projects.hostCwds,
+      projectId: sessions.projectId,
     })
     .from(sessions)
     .leftJoin(projects, eq(sessions.projectId, projects.id))

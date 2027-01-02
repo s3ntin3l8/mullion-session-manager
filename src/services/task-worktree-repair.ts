@@ -9,12 +9,12 @@ import { checkHostTaskWorktree, repairHostTaskWorktree } from "./host-git.js";
 import { deriveTaskBranchName } from "./git-worktree.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { isHostTransientError } from "./remote-host-errors.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveBackend } from "./session-backend.js";
 import { closeCheckoutBrowsers, closeSessionBrowserBindings } from "./session-browsers.js";
 import { resolveSessionHostId, resolveTaskWorkerHost } from "./session-live-info.js";
 import { getStoredSettings } from "./settings.js";
 import { refreshSessionUsage } from "./task-usage.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
@@ -94,7 +94,7 @@ async function ensure(
   const ready: EnsuredWorktree = { outcome: "ready", repaired: false };
   if (!worktreePath) return ready;
   const hostId = opts.hostId ?? resolveTaskWorkerHost(app, task);
-  const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const cwd = projectCwdOnHost(app.db, project, hostId);
   const checked = await checkHostTaskWorktree(app, hostId, worktreePath, cwd ?? undefined);
   if (!checked.ok) {
     if (checked.reason !== "unsupported") return { outcome: "unknown", detail: checked.detail };

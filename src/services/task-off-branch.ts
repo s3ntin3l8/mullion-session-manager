@@ -8,13 +8,13 @@ import { projects, tasks } from "../db/schema.js";
 import { reattachTaskBranch, type ReattachResult } from "./git-reattach-task-branch.js";
 import { checkHostTaskWorktree, reattachHostTaskBranch, resolveHostBranches } from "./host-git.js";
 import { deriveWorktreePath } from "./git-worktree.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { isUnusableWorktreeNote } from "./task-worktree-repair.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
 import { broadcastTaskEvent } from "./task-events.js";
 import { CLEARED_MERGE_ERROR } from "./task-merge-human.js";
 import { CLEARED_REVIEW_RUN } from "./task-review-handle.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 type TaskRow = typeof tasks.$inferSelect;
 type Refusal = Extract<ReattachResult, { outcome: "refused" }>;
@@ -131,7 +131,7 @@ async function unusableWorktreeIsGone(app: FastifyInstance, task: TaskRow): Prom
   const project = app.db.select().from(projects).where(eq(projects.id, task.projectId)).get();
   if (!project) return false;
   const hostId = resolveTaskWorkerHost(app, task);
-  const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const cwd = projectCwdOnHost(app.db, project, hostId);
   if (cwd === null) return false;
   const worktreePath = task.worktreePath ?? deriveWorktreePath(cwd, task.branchName);
   const checked = await checkHostTaskWorktree(app, hostId, worktreePath, cwd);

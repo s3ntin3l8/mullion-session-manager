@@ -84,7 +84,7 @@ describe("resolvePlacement — the candidate set comes from the live trackers (i
         cwd: LOCAL_CWD,
         // Issue #1724 — the project has to BE on the remote host for the
         // remote host to be a candidate at all.
-        hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }),
+        hostFolders: { [hostId]: REMOTE_CWD },
       },
       unattended: true,
     });
@@ -144,7 +144,7 @@ describe("resolvePlacement — the candidate set comes from the live trackers (i
         hostId: "local",
         placement: "auto",
         cwd: LOCAL_CWD,
-        hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }),
+        hostFolders: { [hostId]: REMOTE_CWD },
       },
       unattended: true,
     });
@@ -168,7 +168,7 @@ describe("resolvePlacement — the candidate set comes from the live trackers (i
         hostId: "local",
         placement: "auto",
         cwd: LOCAL_CWD,
-        hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }),
+        hostFolders: { [hostId]: REMOTE_CWD },
       },
       unattended: true,
     });
@@ -290,7 +290,7 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
       hostId: "local",
       placement: "auto",
       cwd: LOCAL_CWD,
-      hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }),
+      hostFolders: { [hostId]: REMOTE_CWD },
     } as const;
     const announced = resolvePlacement(app, { project, unattended: true });
     const previewed = previewPlacement(app, { project, unattended: true });
@@ -390,7 +390,7 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
     const project = {
       hostId: "remote-x",
       placement: "auto" as const,
-      hostCwds: JSON.stringify({ [lacking]: REMOTE_CWD, [unknown]: REMOTE_CWD }),
+      hostFolders: { [lacking]: REMOTE_CWD, [unknown]: REMOTE_CWD },
     };
 
     const decision = previewPlacement(app, { project, requiredAgent: "codex" });
@@ -453,7 +453,7 @@ describe("previewPlacement — the same decision, announced to nobody (issue #17
         hostId: "local",
         placement: "auto" as const,
         cwd: LOCAL_CWD,
-        hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }),
+        hostFolders: { [hostId]: REMOTE_CWD },
       };
       const held = resolveTargetHost(app, {
         project,

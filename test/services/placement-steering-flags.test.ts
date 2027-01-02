@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -76,18 +77,14 @@ describe("a project's placement steering flags (issue #2241)", () => {
     constraints: object | null,
     placement: "pinned" | "auto" = "auto",
   ) {
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name: `steer-${Math.random()}`,
-        cwd: LOCAL_CWD,
-        hostId: "local",
-        placement,
-        hostCwds: JSON.stringify(hostCwds),
-        placementConstraints: constraints === null ? null : JSON.stringify(constraints),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name: `steer-${Math.random()}`,
+      cwd: LOCAL_CWD,
+      hostId: "local",
+      placement,
+      hostCwds: hostCwds,
+      placementConstraints: constraints === null ? null : JSON.stringify(constraints),
+    });
     vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue({
       createWorktree: vi.fn(async () => ({ created: true, path: WT, branch: "b" })),
       removeWorktree: vi.fn().mockResolvedValue(true),
@@ -176,7 +173,7 @@ describe("a project's placement steering flags (issue #2241)", () => {
         hostId: project.hostId,
         placement: project.placement,
         cwd: project.cwd,
-        hostCwds: project.hostCwds,
+        id: project.id,
         placementConstraints: project.placementConstraints,
       },
       target,
@@ -216,7 +213,7 @@ describe("a project's placement steering flags (issue #2241)", () => {
         hostId: project.hostId,
         placement: "auto",
         cwd: project.cwd,
-        hostCwds: project.hostCwds,
+        id: project.id,
         placementConstraints: project.placementConstraints,
       },
     });
@@ -257,7 +254,7 @@ describe("a project's placement steering flags (issue #2241)", () => {
         hostId: project.hostId,
         placement: "auto",
         cwd: project.cwd,
-        hostCwds: project.hostCwds,
+        id: project.id,
         placementConstraints: project.placementConstraints,
       },
     });
@@ -289,7 +286,7 @@ describe("a project's placement steering flags (issue #2241)", () => {
           hostId: project.hostId,
           placement: "auto",
           cwd: project.cwd,
-          hostCwds: project.hostCwds,
+          id: project.id,
           placementConstraints: project.placementConstraints,
         },
       });
@@ -298,7 +295,7 @@ describe("a project's placement steering flags (issue #2241)", () => {
         hostId: project.hostId,
         placement: project.placement,
         cwd: project.cwd,
-        hostCwds: project.hostCwds,
+        id: project.id,
         placementConstraints: project.placementConstraints,
       },
       unattended: true,

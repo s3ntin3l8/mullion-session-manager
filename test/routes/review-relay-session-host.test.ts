@@ -4,6 +4,7 @@
 // ceiling. Only the network/host edges are mocked; the session -> project ->
 // repo -> branch resolution runs for real, and the lookup of the PR by branch
 // is where each case stops, since that call carries the resolved branch.
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -50,7 +51,7 @@ vi.mock("../../src/services/remote-host-client.js", async (orig) => ({
 
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { projects, sessions } from "../../src/db/schema.js";
+import { sessions } from "../../src/db/schema.js";
 import { resetRepoRefMemo } from "../../src/routes/review-relay.js";
 
 const tmpDb = path.join(os.tmpdir(), `review-relay-session-host-${process.pid}.db`);
@@ -93,16 +94,12 @@ describe("review-request: the session's branch is read on the session's host (#3
     sessionHostId: string,
     sessionCwd: string | null = null,
   ) {
-    const [proj] = app.db
-      .insert(projects)
-      .values({
-        name: `p-${projectHostId}-${sessionHostId}`,
-        cwd: PROJECT_CWD,
-        hostId: projectHostId,
-        hostCwds: hostCwds ? JSON.stringify(hostCwds) : null,
-      })
-      .returning()
-      .all();
+    const [proj] = insertProject(app, {
+      name: `p-${projectHostId}-${sessionHostId}`,
+      cwd: PROJECT_CWD,
+      hostId: projectHostId,
+      hostCwds: hostCwds,
+    });
     const [sess] = app.db
       .insert(sessions)
       .values({ projectId: proj.id, command: "bash", hostId: sessionHostId, cwd: sessionCwd })

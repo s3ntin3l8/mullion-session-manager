@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeEach, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -104,16 +105,12 @@ describe("browser execution targets", () => {
     });
   }
   function addProject(cwd: string, hostId: string, hostCwds?: Record<string, string>) {
-    return app.db
-      .insert(projects)
-      .values({
-        name: `bt-${++n}`,
-        cwd,
-        hostId,
-        hostCwds: hostCwds ? JSON.stringify(hostCwds) : null,
-      })
-      .returning({ id: projects.id })
-      .get().id;
+    return insertProject(app, {
+      name: `bt-${++n}`,
+      cwd,
+      hostId,
+      hostCwds: hostCwds,
+    })[0].id;
   }
   function addSession(projectId: number, cwd: string | null, hostId: string | null) {
     return app.db
@@ -277,7 +274,11 @@ describe("browser execution targets", () => {
     const projectId = addProject("/work/p", a);
     const [project] = app.db.select().from(projects).where(eq(projects.id, projectId)).all();
     expect(
-      bindingBrowserTarget(project, { projectId, targetHostId: null, targetCheckoutRoot: null }),
+      bindingBrowserTarget(app, project, {
+        projectId,
+        targetHostId: null,
+        targetCheckoutRoot: null,
+      }),
     ).toEqual({ projectId, hostId: a, checkoutRoot: "/work/p", legacy: true });
   });
 

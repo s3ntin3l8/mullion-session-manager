@@ -25,17 +25,12 @@ import { LOCAL_HOST_ID, getHostRow, isHostApproved } from "./host-registry.js";
 import { HOST_AWAITING_APPROVAL_MESSAGE } from "./remote-host-errors.js";
 import { isOutcomeUnknown, slowHostDetail, unknownOutcomeText } from "./remote-host-errors.js";
 import { buildHandoffSeed } from "./session-handoff.js";
-import { projectRootOnHost } from "./session-host.js";
 import { resolveHostBaseRef } from "./host-git.js";
 import { worktreeIncludeAllowed } from "./worktree-include-policy.js";
 import { commandRequiredBin } from "./hook-adapters/index.js";
-import {
-  parseHostCwds,
-  projectCwdOnHost,
-  resolvePlacement,
-  resolveTargetHost,
-} from "./placement.js";
+import { resolvePlacement, resolveTargetHost } from "./placement.js";
 import { workerSlotWaitDetail } from "./task-worker-slots.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 // Issue #271 — resolves a WorktreeIntent into an actual worktree path,
 // routed to whichever host owns `baseCwd`'s filesystem (resolveBackend).
@@ -181,7 +176,7 @@ function preparingCheckout(app: FastifyInstance, project: ProjectRow, hostId: st
  *
  * The cwd is the project's root ON THE CHOSEN HOST: `projects.cwd` for the
  * project's own host, and the operator's per-host map
- * (`projects.hostCwds`) for any other. A caller-supplied `params.cwd` is a
+ * (project-checkouts.ts) for any other. A caller-supplied `params.cwd` is a
  * path the CALLER chose on a host it knows (Task Master's reviewer,
  * pointing at an existing worktree), so it is used as-is and the map is not
  * consulted for it.
@@ -211,8 +206,6 @@ export function resolveSessionPlacement(
       missingCli?: { hostId: string; cli: string };
     }
   | { ok: false; reason: "preparing-checkout"; projectId: number; hostId: string; detail: string } {
-  const hostCwds = parseHostCwds(project.hostCwds);
-
   if (params.target !== undefined && params.hostId === undefined) {
     if (params.target.hostId !== undefined && isKnownHostUnapproved(app, params.target.hostId)) {
       return {
@@ -223,10 +216,7 @@ export function resolveSessionPlacement(
     }
     const targeted = resolveTargetHost(app, {
       project: {
-        hostId: project.hostId,
-        placement: project.placement,
-        cwd: project.cwd,
-        hostCwds: project.hostCwds,
+        ...project,
         // The flags bound what Mullion and its agents decide: a child session
         // is held to them, a host a person names is not.
         placementConstraints:
@@ -260,7 +250,7 @@ export function resolveSessionPlacement(
         hostId: targeted.decision.hostId,
         // resolveTargetHost only picks a host the project IS on (its
         // eligibility rule), so this is never null here.
-        cwd: projectCwdOnHost(project, targeted.decision.hostId, hostCwds) ?? project.cwd,
+        cwd: projectCwdOnHost(app.db, project, targeted.decision.hostId) ?? project.cwd,
         reason: targeted.decision.reason,
       },
     };
@@ -277,7 +267,7 @@ export function resolveSessionPlacement(
     // neither is available there is NO directory for this session on that
     // host, and the project's own path is not an answer: it does not exist
     // there. So the session is refused, with a reason.
-    const mapped = projectCwdOnHost(project, params.hostId, hostCwds);
+    const mapped = projectCwdOnHost(app.db, project, params.hostId);
     if (mapped === null && params.cwd === undefined) {
       return {
         ok: false,
@@ -299,14 +289,11 @@ export function resolveSessionPlacement(
 
   const decision = resolvePlacement(app, {
     project: {
-      hostId: project.hostId,
+      ...project,
       // Issue #2237 — a per-launch Auto; the stored mode is left alone. A dock
       // launch that names no host is for the checkout and containers on the
       // project's own host, which Auto must not move it off.
       placement: params.placement ?? (params.kind === "dock" ? "pinned" : project.placement),
-      cwd: project.cwd,
-      hostCwds: project.hostCwds,
-      placementConstraints: project.placementConstraints,
     },
     unattended: params.unattended === true,
     requiredAgent: commandRequiredBin(params.command) ?? undefined,
@@ -333,7 +320,7 @@ export function resolveSessionPlacement(
       hostId: decision.hostId,
       // The policy only ever picks a host the project IS on (that is an
       // eligibility rule), so this is never null here.
-      cwd: projectCwdOnHost(project, decision.hostId, hostCwds) ?? project.cwd,
+      cwd: projectCwdOnHost(app.db, project, decision.hostId) ?? project.cwd,
       reason: decision.reason,
     },
   };
@@ -348,7 +335,7 @@ export async function prepareHandoffWorktree(
   rb: CreateRollback,
 ): Promise<Step<{ cwd: string; seed: string }>> {
   const { sourceHostId, sourceCwd, seedInput } = handoff;
-  const cwd = sourceCwd ?? projectRootOnHost(project, sourceHostId);
+  const cwd = sourceCwd ?? projectCwdOnHost(app.db, project, sourceHostId);
   if (cwd === null) {
     return {
       ok: false,

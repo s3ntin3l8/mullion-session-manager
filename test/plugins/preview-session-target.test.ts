@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import os from "node:os";
@@ -7,7 +8,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { previews, projects, sessions } from "../../src/db/schema.js";
+import { previews, sessions } from "../../src/db/schema.js";
 import {
   bindBranchPreview,
   getOrCreateProjectPreview,
@@ -57,17 +58,13 @@ describe("preview proxy session targets", () => {
   }
 
   function addProject(hostCwds: Record<string, string> = {}) {
-    return app.db
-      .insert(projects)
-      .values({
-        name: `st-${++n}`,
-        cwd: "/tmp/st-project",
-        hostId: "local",
-        devServerUrl: String(stubPort),
-        hostCwds: JSON.stringify(hostCwds),
-      })
-      .returning()
-      .get();
+    return insertProject(app, {
+      name: `st-${++n}`,
+      cwd: "/tmp/st-project",
+      hostId: "local",
+      devServerUrl: String(stubPort),
+      hostCwds: hostCwds,
+    })[0];
   }
 
   function addSession(projectId: number, hostId: string | null) {

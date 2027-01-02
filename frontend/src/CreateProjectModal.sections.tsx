@@ -6,11 +6,7 @@ import { BotIcon, FolderIcon, HostsIcon } from "./ui/icons.js";
 import { LOCAL_HOST_ID } from "./api/index.js";
 import { PLACEMENT_CAPABILITIES, PLACEMENT_PLATFORMS } from "../../src/shared/constants.js";
 import { Dropdown, TextInput } from "./ui/primitives.js";
-import {
-  CAPABILITY_LABELS,
-  PLATFORM_LABELS,
-  preProvisionSkipReason,
-} from "./createProjectModalUtils.js";
+import { CAPABILITY_LABELS, PLATFORM_LABELS } from "./createProjectModalUtils.js";
 import { BrowseButton, FolderPicker } from "./FolderPicker.js";
 import { hostOptionLabel } from "./hostStatus.js";
 import {
@@ -80,11 +76,9 @@ function CreateProjectModalPlacementFields({
   initialHostCwds,
   isEdit,
   placement,
-  preProvision,
   preview,
   previewError,
   previewHostName,
-  projectHostId,
   remoteHosts,
   setError,
   setFlagAllowBurst,
@@ -94,7 +88,6 @@ function CreateProjectModalPlacementFields({
   setHostId,
   setHostPaths,
   setPickerPath,
-  setPreProvision,
   setSetting,
 }: CreateProjectModalFormState) {
   return (
@@ -226,62 +219,9 @@ function CreateProjectModalPlacementFields({
             yourself. A host that has not reported its capabilities is still tried.
           </span>
           <AllowedHostsField hosts={hosts} selected={flagHosts} onChange={setFlagHosts} />
-          <label className="create-modal-field-hint" htmlFor="pre-provision-mode">
-            Pre-provision checkouts
-          </label>
-          <Dropdown
-            id="pre-provision-mode"
-            value={Array.isArray(preProvision) ? "some" : preProvision}
-            onChange={(v) => setPreProvision(v === "some" ? [] : v)}
-            options={[
-              { value: "none", label: "None — clone on first use" },
-              { value: "all", label: "All eligible hosts" },
-              { value: "some", label: "Selected hosts" },
-            ]}
-          />
-          {Array.isArray(preProvision) &&
-            hosts
-              .filter((h) => h.id !== projectHostId)
-              .map((h) => (
-                <label key={h.id} className="create-modal-dir-confirm-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={preProvision.includes(h.id)}
-                    onChange={(e) =>
-                      setPreProvision(
-                        e.target.checked
-                          ? [...preProvision, h.id]
-                          : preProvision.filter((id) => id !== h.id),
-                      )
-                    }
-                  />
-                  {h.name}
-                </label>
-              ))}
-          {preProvision !== "none" &&
-            hosts
-              .filter(
-                (h) =>
-                  h.id !== projectHostId &&
-                  !initialHostCwds[h.id] &&
-                  (preProvision === "all" || preProvision.includes(h.id)),
-              )
-              .map((h) => {
-                const reason = preProvisionSkipReason(h, {
-                  allowBurst: flagAllowBurst,
-                  hosts: flagHosts,
-                  platforms: flagPlatforms,
-                });
-                return reason === null ? null : (
-                  <span key={h.id} className="create-modal-field-hint" role="status">
-                    {h.id === LOCAL_HOST_ID ? "This machine" : h.name} is skipped: {reason}.
-                  </span>
-                );
-              })}
           <span className="create-modal-field-hint">
-            A git project is cloned onto a host the first time something is placed there.
-            Pre-provision clones it ahead of time, when the host is online. Needs the host's
-            projects roots.
+            A git project is cloned onto a host the first time something is placed there. Needs the
+            host's projects roots.
           </span>
         </fieldset>
       )}

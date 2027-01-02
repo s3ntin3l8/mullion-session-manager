@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import {
   describe,
   it,
@@ -1022,11 +1023,7 @@ describe("project-files routes", () => {
           payload: { allowDuplicate: true, name: "pf-auto", cwd: localDir },
         })
       ).json().id as number;
-      primary.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [hostId]: projectCwd }) })
-        .where(eq(projects.id, projectId))
-        .run();
+      setHostCwds(primary, projectId, { [hostId]: projectCwd });
       const placed = primary.db
         .insert(sessions)
         .values({ projectId, name: "placed", command: "bash", cwd: projectCwd, hostId })

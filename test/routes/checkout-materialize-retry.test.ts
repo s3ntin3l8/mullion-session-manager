@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { eq } from "drizzle-orm";
 import { projects } from "../../src/db/schema.js";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 
@@ -14,7 +13,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const projectOrigin = await import("../../src/services/project-origin.js");
 const setupRecipe = await import("../../src/services/setup-recipe.js");
-const { parseHostCwds } = await import("../../src/services/placement.js");
+const { getCheckouts } = await import("../../src/services/project-checkouts.js");
 
 // A failed clone followed by a retry, through the materialize route and the real
 // `cloneCheckout`, with a fake `git` whose first `clone` fails part way.
@@ -75,10 +74,7 @@ ${realGit} -C "$dest" commit -q --allow-empty -m one
       .returning()
       .all();
     const url = `/api/projects/${project.id}/host-checkouts/local/materialize`;
-    const recorded = () =>
-      parseHostCwds(
-        app.db.select().from(projects).where(eq(projects.id, project.id)).all()[0].hostCwds,
-      ).local;
+    const recorded = () => getCheckouts(app.db, project.id).folders.local;
     const settle = async (state: string) =>
       vi.waitFor(async () => expect((await app.inject({ url })).json()).toMatchObject({ state }), {
         timeout: 10_000,

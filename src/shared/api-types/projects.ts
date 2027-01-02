@@ -30,8 +30,6 @@ export interface ScaffoldConflict {
 
 export type SetupStatus = "running" | "ok" | "failed" | "timeout";
 
-export type PreProvision = "none" | "all" | string[];
-
 export interface HostCheckoutSuggestion {
   hostId: string;
   hostName: string;

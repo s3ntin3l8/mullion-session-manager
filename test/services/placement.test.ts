@@ -2,10 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   chooseHost,
   notOnlineReason,
-  parseHostCwds,
   parsePlacementConstraints,
-  projectCwdOnHost,
-  serializeHostCwds,
   serializePlacementConstraints,
   type PlacementCandidate,
   type PlacementContext,
@@ -353,69 +350,6 @@ describe("a host the project is not on is not a candidate (issue #1724)", () => 
     const decision = chooseHost([candidate({ projectCwd: "/repo" })], context());
     expect(decision.hostId).toBe("remote-a");
     expect(decision.fellBack).toBe(false);
-  });
-});
-
-describe("the per-host cwd map (issue #1724)", () => {
-  it("reads the map as a JSON object", () => {
-    const map = parseHostCwds('{"remote-a":"/srv/repo"}');
-    expect(map["remote-a"]).toBe("/srv/repo");
-  });
-
-  it("treats a missing or malformed map as an empty one", () => {
-    // An unparseable map must not make a host eligible: the safest reading
-    // of "I cannot tell where the project is" is "nowhere".
-    expect(Object.keys(parseHostCwds(null))).toEqual([]);
-    expect(Object.keys(parseHostCwds(""))).toEqual([]);
-    expect(Object.keys(parseHostCwds("not json"))).toEqual([]);
-    expect(Object.keys(parseHostCwds("[1,2]"))).toEqual([]);
-    expect(Object.keys(parseHostCwds('{"a":1}'))).toEqual([]);
-  });
-
-  it("keeps a __proto__ key as an ordinary own property", () => {
-    // The map's KEYS are operator-supplied and become property names, so
-    // __proto__ must never reach a prototype setter.
-    const map = parseHostCwds('{"__proto__":"/srv/repo"}');
-    expect(Object.prototype).not.toHaveProperty("/srv/repo");
-    expect(Object.getPrototypeOf(map)).toBeNull();
-    expect(map["__proto__"]).toBe("/srv/repo");
-  });
-
-  it("round-trips through the column", () => {
-    const serialized = serializeHostCwds({ "remote-a": "/srv/repo" });
-    expect(serialized).toBe('{"remote-a":"/srv/repo"}');
-    expect(parseHostCwds(serialized)["remote-a"]).toBe("/srv/repo");
-  });
-
-  it("drops empty paths and an empty map serializes to null", () => {
-    expect(serializeHostCwds({ "remote-a": "" })).toBeNull();
-    expect(serializeHostCwds({})).toBeNull();
-    expect(serializeHostCwds(null)).toBeNull();
-  });
-
-  it("resolves the project's own path on its own host, and the map's on another", () => {
-    const project = { hostId: "local", cwd: "/home/x/repo", hostCwds: '{"remote-a":"/srv/repo"}' };
-    const map = parseHostCwds(project.hostCwds);
-    expect(projectCwdOnHost(project, "local", map)).toBe("/home/x/repo");
-    expect(projectCwdOnHost(project, "remote-a", map)).toBe("/srv/repo");
-    // A host with no entry does not have the project — and there is
-    // deliberately NO variant that falls back to the project's own root:
-    // that path does not exist on the other host, and using it would put a
-    // session in a directory that is not there.
-    expect(projectCwdOnHost(project, "remote-b", map)).toBeNull();
-  });
-
-  it("keeps the project's own host ELIGIBLE when its path is not known yet", () => {
-    // A project that does not exist yet (the create-project preview) lives on
-    // the host it is being created on, and its path is not chosen until it is
-    // saved. The answer must NOT be null: null means "the project is not
-    // here", which would make the host ineligible and empty the preview.
-    const project = { hostId: "local" };
-    const cwd = projectCwdOnHost(project, "local", {});
-    expect(cwd).not.toBeNull();
-    // And it must not be the OTHER hosts' answer either — a host with no map
-    // entry still does not have the project.
-    expect(projectCwdOnHost(project, "remote-a", {})).toBeNull();
   });
 });
 

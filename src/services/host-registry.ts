@@ -15,8 +15,7 @@ import {
 import { forgetHostWarnings } from "./host-warn-throttle.js";
 import { timingSafeTokenMatch } from "./crypto-utils.js";
 import { MACHINE_FINGERPRINT_RE } from "./machine-fingerprint.js";
-import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
-import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
+import { moveCheckoutsToHost } from "./project-checkouts.js";
 // Used only inside listHosts (call time). The constant lives in its own
 // module because the pairing flow needs it too, and importing host-pairing.ts
 // from here was an import cycle between two services with nothing else to do
@@ -479,9 +478,6 @@ export function deleteHost(app: FastifyInstance, id: string, opts: { cascade?: b
     const deleted = tx.delete(hosts).where(eq(hosts.id, id)).returning().all();
     if (deleted.length === 0) throw new UnknownHostError(id);
 
-    // Mappings are JSON rather than foreign keys, including declined hosts
-    // that have no cwd entry. Remove those references atomically with the host.
-    relocateHostMappings(tx, id, null);
     // A task's host choice (Task Details → Host) names the host by id too. A
     // stale one would make the task's claim refuse "no such host" forever;
     // clearing it returns the task to the usual placement.
@@ -510,95 +506,6 @@ export function deleteHost(app: FastifyInstance, id: string, opts: { cascade?: b
   // The unreachable-host log throttle keys by host id; a removed host never
   // recovers, so nothing else would ever clear its entries.
   forgetHostWarnings(id);
-}
-
-type HostTx = Parameters<Parameters<FastifyInstance["db"]["transaction"]>[0]>[0];
-
-/**
- * Moves (`toId` set) or prunes (`toId` null) every JSON reference to `fromId`
- * in `projects.host_cwds` and `projects.host_cwds_meta` (all three lists), and,
- * when moving, repoints `projects.host_id`. Shared by host delete (prune) and
- * adopt (move) so neither can leave an id behind in the meta lists. Must run
- * inside the caller's transaction.
- *
- * A move never overwrites: if the project already has a path for `toId`, that
- * path wins and `fromId`'s is dropped. A project whose own host is `fromId`
- * becomes `toId`'s; its `cwd` is the path it had there, unless `toId` already
- * had an entry, whose path then becomes the `cwd` (the own host is never in the
- * map). Returns the number of projects changed.
- */
-function relocateHostMappings(tx: HostTx, fromId: string, toId: string | null): number {
-  const rows = tx
-    .select({
-      id: projects.id,
-      hostId: projects.hostId,
-      cwd: projects.cwd,
-      hostCwds: projects.hostCwds,
-      hostCwdsMeta: projects.hostCwdsMeta,
-    })
-    .from(projects)
-    .where(
-      or(
-        eq(projects.hostId, fromId),
-        isNotNull(projects.hostCwds),
-        isNotNull(projects.hostCwdsMeta),
-      ),
-    )
-    .all();
-  let changed = 0;
-  for (const project of rows) {
-    const map = parseHostCwds(project.hostCwds);
-    const meta = parseHostCwdsMeta(project.hostCwdsMeta);
-    const ownedByFrom = toId !== null && project.hostId === fromId;
-    const hasMapping = Object.hasOwn(map, fromId);
-    const hasMeta =
-      meta.auto.includes(fromId) || meta.declined.includes(fromId) || meta.managed.includes(fromId);
-    if (!hasMapping && !hasMeta && !ownedByFrom) continue;
-
-    // A Map, not an object keyed by host id: the ids are caller-supplied, so a
-    // plain-object write by id is a property-injection sink.
-    const nextMap = new Map<string, string>();
-    for (const [hostId, cwd] of Object.entries(map)) {
-      if (hostId !== fromId) nextMap.set(hostId, cwd);
-    }
-    let cwd = project.cwd;
-    const ownerAfter = ownedByFrom ? toId : project.hostId;
-    if (toId !== null) {
-      if (nextMap.has(toId)) {
-        // toId already has a path for this project: it wins.
-        if (ownerAfter === toId) {
-          cwd = nextMap.get(toId) as string;
-          nextMap.delete(toId);
-        }
-      } else if (hasMapping && ownerAfter !== toId) {
-        nextMap.set(toId, Object.entries(map).find(([h]) => h === fromId)?.[1] as string);
-      }
-    }
-    const swap = (list: string[]): string[] => {
-      const out = list.filter((h) => h !== fromId);
-      if (toId !== null && list.includes(fromId) && !out.includes(toId)) out.push(toId);
-      return out;
-    };
-    let declined = swap(meta.declined);
-    // An entry exists for toId now, so it is not declined.
-    if (toId !== null && (nextMap.has(toId) || ownerAfter === toId)) {
-      declined = declined.filter((h) => h !== toId);
-    }
-    tx.update(projects)
-      .set({
-        hostCwds: serializeHostCwds(nextMap),
-        hostCwdsMeta: serializeHostCwdsMeta({
-          auto: swap(meta.auto),
-          declined,
-          managed: swap(meta.managed),
-        }),
-        ...(ownedByFrom ? { hostId: toId, cwd } : {}),
-      })
-      .where(eq(projects.id, project.id))
-      .run();
-    changed++;
-  }
-  return changed;
 }
 
 export type AdoptHostResult = { projectsMoved: number };
@@ -636,7 +543,7 @@ export function adoptHost(
   }
   let projectsMoved = 0;
   app.db.transaction((tx) => {
-    projectsMoved = relocateHostMappings(tx, oldId, newId);
+    projectsMoved = moveCheckoutsToHost(tx, oldId, newId);
     // Not foreign keys (or not enforced): a task's host choice, historical
     // sessions placed there, and any emulator rows follow the machine.
     tx.update(tasks).set({ hostOverride: newId }).where(eq(tasks.hostOverride, oldId)).run();

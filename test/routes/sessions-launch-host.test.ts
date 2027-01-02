@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -92,11 +93,7 @@ describe("launcher host target: placement:auto and targetHostId (issue #2237)", 
       sessions: { tracked: 0, alive: 0 },
     });
     if (options.mapped !== false) {
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }) })
-        .where(eq(projects.id, projectId))
-        .run();
+      setHostCwds(app, projectId, { [hostId]: REMOTE_CWD });
     }
 
     const backend = fakeBackend();

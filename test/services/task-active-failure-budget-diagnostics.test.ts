@@ -1,5 +1,6 @@
 // A worker failed on its budget keeps its scrollback tail in failureDiagnostics
 // (#3155). Its own file: the reconciler's test file is at its file-size ceiling.
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { seedHostResponse } from "../helpers/hosts.js";
 import {
@@ -17,7 +18,7 @@ vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const scrollbackRender = await import("../../src/services/scrollback-render.js");
-const { tasks, sessions, projects } = await import("../../src/db/schema.js");
+const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const workingInfo = () => fakeInfo({ activity: "working" });
@@ -169,11 +170,7 @@ describe("budget failure keeps the worker's scrollback tail", () => {
       })
       .returning()
       .all();
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [remoteHostId]: remoteCwd }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [remoteHostId]: remoteCwd });
 
     const sessionBackendModule = await import("../../src/services/session-backend.js");
     const realResolveBackend = sessionBackendModule.resolveBackend;

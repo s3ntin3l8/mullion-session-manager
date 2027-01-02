@@ -39,7 +39,6 @@ import {
 import { getHostRow, LOCAL_HOST_ID } from "../services/host-registry.js";
 import { claimHostStep, hostUpdatingReason, withHostSteps } from "../services/host-holds.js";
 import { removeCheckoutForced } from "../services/checkout-removal.js";
-import { parseHostCwds, projectCwdOnHost } from "../services/placement.js";
 import type { SessionInfo } from "../services/pty-manager.js";
 import { isValidDevServerUrl } from "./projects-dev-status.js";
 import { addressForAgent, previewForAddress } from "../services/browser-handoff.js";
@@ -88,6 +87,7 @@ import { noteHostReachable, warnHostThrottled } from "../services/host-warn-thro
 import { worktreeIncludeAllowed } from "../services/worktree-include-policy.js";
 import { readRateLimitResetAt } from "../services/rate-limit-reset.js";
 import { replacementLaunchOptions } from "./sessions-restore.js";
+import { projectCwdOnHost } from "../services/project-checkouts.js";
 
 // Throttled per (host, message) — see services/host-warn-throttle.ts.
 const LIVE_STATUS_BUSY_MESSAGE = "host busy, reporting default live status for its sessions";
@@ -1089,7 +1089,7 @@ export async function sessionsRoute(app: FastifyInstance) {
         const name = getHostRow(app, srcHostId)?.name || srcHostId;
         return reply.conflict(hostUpdatingReason(name));
       }
-      const rootOnSrcHost = projectCwdOnHost(project, srcHostId, parseHostCwds(project.hostCwds));
+      const rootOnSrcHost = projectCwdOnHost(app.db, project, srcHostId);
       // The project's path on that host is only needed to anchor a session that
       // sits inside the project. A session whose own cwd is another repo keeps
       // the cross-repo behaviour above (it is cut from its own cwd), whether or

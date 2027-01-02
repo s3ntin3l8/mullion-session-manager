@@ -1,3 +1,4 @@
+import { insertProject, type NewProject } from "../helpers/project-checkouts.js";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -47,12 +48,8 @@ function leftover(cwd: string, name: string): string {
   return dir;
 }
 
-function addProject(values: Omit<typeof projects.$inferInsert, "name">): number {
-  return app.db
-    .insert(projects)
-    .values({ name: `p-${Math.random()}`, ...values })
-    .returning()
-    .get().id;
+function addProject(values: Omit<NewProject, "name">): number {
+  return insertProject(app, { name: `p-${Math.random()}`, ...values })[0].id;
 }
 
 const list = async () =>
@@ -109,7 +106,7 @@ describe("GET /api/storage/leftover-worktrees", () => {
       }),
     });
     const hostCwds = { win: "D:\\repo", down: "/d", stale: "/s", broke: "/b" };
-    addProject({ cwd, hostCwds: JSON.stringify(hostCwds) });
+    addProject({ cwd, hostCwds });
 
     const checkouts = await list();
     expect(
@@ -148,7 +145,7 @@ describe("POST /api/storage/leftover-worktrees/remove", () => {
   it("asks the remote host that owns the folder", async () => {
     const host = agent();
     useBackends({ win: host });
-    const projectId = addProject({ cwd: repo(), hostCwds: JSON.stringify({ win: "D:\\repo" }) });
+    const projectId = addProject({ cwd: repo(), hostCwds: { win: "D:\\repo" } });
     const res = await remove(projectId, "old", { hostId: "win", force: true });
     expect(res.json()).toEqual({ removed: true });
     expect(host.removeLeftoverWorktree).toHaveBeenCalledWith("D:\\repo", "old", true);
@@ -302,7 +299,7 @@ describe("POST /api/storage/leftover-worktrees/remove", () => {
       liveness: vi.fn().mockRejectedValue(new Error("no")),
     });
     useBackends({ win: host });
-    const projectId = addProject({ cwd: repo(), hostCwds: JSON.stringify({ win: "D:\\repo" }) });
+    const projectId = addProject({ cwd: repo(), hostCwds: { win: "D:\\repo" } });
     app.db
       .insert(sessions)
       .values({ projectId, hostId: "win", command: "x", status: "active", cwd: "D:\\repo" })
@@ -323,7 +320,7 @@ describe("POST /api/storage/leftover-worktrees/remove", () => {
     });
     const projectId = addProject({
       cwd: repo(),
-      hostCwds: JSON.stringify({ stale: "/s", down: "/d" }),
+      hostCwds: { stale: "/s", down: "/d" },
     });
     expect((await remove(projectId, "old", { hostId: "stale" })).json()).toEqual({
       removed: false,

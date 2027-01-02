@@ -7,9 +7,8 @@ import {
 } from "../shared/project-settings.js";
 import { parseProjectIdList, serializeProjectIdList } from "./cross-project.js";
 import { parseProjectGitIdentity } from "./git-identity.js";
-import { parseHostCwdsMeta } from "./host-cwds-meta.js";
-import { parseHostCwds, parsePlacementConstraints } from "./placement.js";
-import { parsePreProvision } from "./pre-provision.js";
+import { parsePlacementConstraints } from "./placement.js";
+import type { ProjectCheckouts } from "./project-checkouts.js";
 import type { ProjectRow } from "./project-store.js";
 
 // A table entry without a column fails to compile here.
@@ -32,7 +31,7 @@ export function projectSettingColumns(body: ProjectSettingsPatch): SettingColumn
 }
 
 /** A project row the way the API returns it. */
-export function projectRowOut(row: ProjectRow) {
+export function projectRowOut(row: ProjectRow, checkouts: ProjectCheckouts) {
   const lists = Object.fromEntries(
     PROJECT_SETTING_ENTRIES.filter(([, spec]) => spec.type === "projects").map(([name]) => [
       name,
@@ -41,11 +40,10 @@ export function projectRowOut(row: ProjectRow) {
   );
   return {
     ...row,
-    hostCwds: { ...parseHostCwds(row.hostCwds) },
+    hostCwds: { ...checkouts.folders },
     // Issue #2090 — which entries were auto-detected, which hosts the operator declined.
-    hostCwdsMeta: parseHostCwdsMeta(row.hostCwdsMeta),
+    hostCwdsMeta: checkouts.meta,
     placementConstraints: parsePlacementConstraints(row.placementConstraints),
-    preProvision: parsePreProvision(row.preProvision),
     gitIdentity: parseProjectGitIdentity(row.gitIdentity) ?? null,
     ...lists,
   };

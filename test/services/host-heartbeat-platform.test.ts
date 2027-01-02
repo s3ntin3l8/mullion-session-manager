@@ -1,10 +1,11 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import type * as RemoteHostClientModule from "../../src/services/remote-host-client.js";
 import type { HostCapacityReport } from "../../src/services/host-capacity.js";
 import { buildTestApp } from "../helpers/app.js";
-import { hosts, projects, sessions } from "../../src/db/schema.js";
+import { hosts, sessions } from "../../src/db/schema.js";
 import { createPairedHost } from "../../src/services/host-registry.js";
 import { startHostHeartbeat } from "../../src/services/host-heartbeat.js";
 import { resolveExecutionContext } from "../../src/services/execution-context.js";
@@ -100,16 +101,12 @@ describe("heartbeat sweep fills a host's platform from its capacity report", () 
 
     // The consumer: path flavour. A lower-cased session cwd is only "inside"
     // the checkout under win32 rules; with a NULL platform it was not.
-    const projectId = app.db
-      .insert(projects)
-      .values({
-        name: "runway",
-        cwd: "/home/x/runway",
-        hostId: "local",
-        hostCwds: JSON.stringify({ [id]: "D:\\Projects\\runway" }),
-      })
-      .returning({ id: projects.id })
-      .get().id;
+    const projectId = insertProject(app, {
+      name: "runway",
+      cwd: "/home/x/runway",
+      hostId: "local",
+      hostCwds: { [id]: "D:\\Projects\\runway" },
+    })[0].id;
     const sessionId = app.db
       .insert(sessions)
       .values({

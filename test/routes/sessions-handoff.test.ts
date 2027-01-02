@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -362,7 +363,7 @@ describe("POST /api/sessions/:id/handoff", () => {
     if (reason === "checkout") {
       // This project could be cloned for an ordinary launch, but a handoff requires an existing path.
       git(sourceCwd, "remote", "add", "origin", "https://github.com/example/project.git");
-      app.db.update(projects).set({ hostCwds: null }).where(eq(projects.id, project.id)).run();
+      setHostCwds(app, project.id, null);
     }
     if (reason === "cli")
       app.hostAgentTracker?.record(remoteId, { ...agent, clis: detectedClis(["codex"]) });

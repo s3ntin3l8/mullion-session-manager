@@ -1,3 +1,5 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
+import { getCheckouts } from "../../src/services/project-checkouts.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,8 +25,6 @@ import {
 } from "../../src/db/schema.js";
 import { createPairedHost } from "../../src/services/host-registry.js";
 import { findDuplicateGroups, mergeProjects } from "../../src/services/project-merge.js";
-import { parseHostCwds, serializeHostCwds } from "../../src/services/placement.js";
-import { parseHostCwdsMeta } from "../../src/services/host-cwds-meta.js";
 import { MAX_HOST_CWDS } from "../../src/shared/constants.js";
 import * as taskEvents from "../../src/services/task-events.js";
 import * as sessionLifecycle from "../../src/services/session-lifecycle.js";
@@ -174,24 +174,16 @@ describe("project-merge", () => {
     });
 
     it("maps the duplicate's host+cwd, clears a decline, and deletes the duplicate", () => {
-      app.db
-        .update(projects)
-        .set({ hostCwdsMeta: JSON.stringify({ auto: [macId], declined: [macId] }) })
-        .where(eq(projects.id, survivorId))
-        .run();
+      setHostCwds(app, survivorId, {}, { auto: [macId], declined: [macId] });
       expect(merge().ok).toBe(true);
       const s = app.db.select().from(projects).where(eq(projects.id, survivorId)).get()!;
-      expect(parseHostCwds(s.hostCwds)[macId]).toBe(dupCwd);
-      expect(parseHostCwdsMeta(s.hostCwdsMeta)).toEqual({ auto: [], declined: [], managed: [] });
+      expect(getCheckouts(app.db, s.id).folders[macId]).toBe(dupCwd);
+      expect(getCheckouts(app.db, s.id).meta).toEqual({ auto: [], declined: [], managed: [] });
       expect(app.db.select().from(projects).where(eq(projects.id, dupId)).get()).toBeUndefined();
     });
 
     it("accepts an identical existing mapping", () => {
-      app.db
-        .update(projects)
-        .set({ hostCwds: serializeHostCwds({ [macId]: dupCwd }) })
-        .where(eq(projects.id, survivorId))
-        .run();
+      setHostCwds(app, survivorId, { [macId]: dupCwd });
       expect(merge().ok).toBe(true);
     });
 
@@ -329,21 +321,11 @@ describe("project-merge", () => {
     });
 
     it("folds in the duplicate's other host mappings; the survivor's entries win", () => {
-      app.db
-        .update(projects)
-        .set({ hostCwds: serializeHostCwds({ third: "/s/third" }) })
-        .where(eq(projects.id, survivorId))
-        .run();
-      app.db
-        .update(projects)
-        .set({
-          hostCwds: serializeHostCwds({ third: "/d/third", fourth: "/d/fourth", local: "/x" }),
-        })
-        .where(eq(projects.id, dupId))
-        .run();
+      setHostCwds(app, survivorId, { third: "/s/third" });
+      setHostCwds(app, dupId, { third: "/d/third", fourth: "/d/fourth", local: "/x" });
       expect(merge().ok).toBe(true);
       const s = app.db.select().from(projects).where(eq(projects.id, survivorId)).get()!;
-      expect(parseHostCwds(s.hostCwds)).toEqual({
+      expect(getCheckouts(app.db, s.id).folders).toEqual({
         third: "/s/third",
         fourth: "/d/fourth",
         [macId]: dupCwd,
@@ -575,11 +557,7 @@ describe("project-merge", () => {
       });
 
       it("a different path already mapped for the host, changing nothing", () => {
-        app.db
-          .update(projects)
-          .set({ hostCwds: serializeHostCwds({ [macId]: "/elsewhere" }) })
-          .where(eq(projects.id, survivorId))
-          .run();
+        setHostCwds(app, survivorId, { [macId]: "/elsewhere" });
         task(dupId, { status: "ready" });
         expect(merge()).toMatchObject({ ok: false, refusal: { code: "HOST_PATH_CONFLICT" } });
         expect(app.db.select().from(tasks).get()?.projectId).toBe(dupId);
@@ -595,11 +573,7 @@ describe("project-merge", () => {
         const full = Object.fromEntries(
           Array.from({ length: MAX_HOST_CWDS }, (_, i) => [`h${i}`, `/p${i}`]),
         );
-        app.db
-          .update(projects)
-          .set({ hostCwds: serializeHostCwds(full) })
-          .where(eq(projects.id, survivorId))
-          .run();
+        setHostCwds(app, survivorId, full);
         expect(merge()).toMatchObject({ ok: false, refusal: { code: "HOST_CWDS_LIMIT" } });
       });
 

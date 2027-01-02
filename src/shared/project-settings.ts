@@ -2,7 +2,7 @@
 // API types, what the server stores and what the edit form sends derive from
 // this table. A new setting needs its column (src/db/schema.ts, which says what
 // the setting does), an entry here and a row in the UI; removing one is the
-// reverse. `name`, `cwd`, `hostCwds`, `placementConstraints`, `preProvision`
+// reverse. `name`, `cwd`, `hostCwds`, `placementConstraints`
 // and `gitIdentity` have shapes of their own and stay hand-written. No
 // Node-only imports: the frontend bundles this file.
 

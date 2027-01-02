@@ -23,10 +23,9 @@ import path from "node:path";
 import { and, desc, eq } from "drizzle-orm";
 import { sessions } from "../db/schema.js";
 import type { DockControl } from "../shared/types.js";
-import { parseHostCwds } from "./host-cwds.js";
 import { isHostRejection, resolveHostDockControls } from "./host-git.js";
 import { LOCAL_HOST_ID } from "./host-registry.js";
-import { projectCwdOnHost, resolveTargetHost } from "./placement.js";
+import { resolveTargetHost } from "./placement.js";
 import { getProjectRow } from "./session-host.js";
 import { killSession } from "./session-lifecycle.js";
 import { withLiveStatus } from "./session-live-info.js";
@@ -38,6 +37,7 @@ import type { DockerDockControl } from "./docker-service-detect.js";
 import { createKeyedLock } from "./keyed-lock.js";
 import { findActiveDockSession } from "./project-records.js";
 import { hostUnreachableText } from "./remote-host-errors.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 export interface DockControlView {
   id: string;
@@ -70,13 +70,14 @@ interface LaunchBase {
  * the project is not on is refused rather than guessed at: `dock.json` is read
  * from the checkout there, and the session runs in it. */
 function resolveLaunchBase(
-  project: { hostId: string; cwd: string; hostCwds: string | null },
+  app: FastifyInstance,
+  project: { id: number; hostId: string; cwd: string },
   hostId: string | undefined,
 ): DockControlResult<LaunchBase> {
   if (hostId === undefined || hostId === project.hostId) {
     return { ok: true, value: { hostId: project.hostId, cwd: project.cwd } };
   }
-  const cwd = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const cwd = projectCwdOnHost(app.db, project, hostId);
   if (cwd === null) {
     return fail(409, `The project has no checkout on host ${hostId}`, {
       code: "no_checkout_on_host",
@@ -95,7 +96,7 @@ export async function configuredControls(
 ): Promise<DockControlResult<DockControl[]>> {
   const project = getProjectRow(app, projectId);
   if (!project) return fail(404, "Project not found");
-  const base = resolveLaunchBase(project, hostId);
+  const base = resolveLaunchBase(app, project, hostId);
   if (!base.ok) return base;
   const { hostId: host, cwd } = base.value;
   const read = await resolveHostDockControls(app, host, cwd);
@@ -361,7 +362,7 @@ async function validateTarget(
     return { ok: false, error: fail(400, "pass either branch or worktreePath, not both") };
   }
   const project = getProjectRow(app, projectId)!;
-  const base = resolveLaunchBase(project, target.hostId);
+  const base = resolveLaunchBase(app, project, target.hostId);
   if (!base.ok) return { ok: false, error: base };
   // The launch carries no parent session, so it reads as a person's and skips
   // the project's placement flags: an agent's host is held to them here. An

@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, vi, type MockedFunction } from "vitest";
 // Must precede any import that could load "node-pty"/"node:child_process" —
 // see mock-pty.ts's header comment.
@@ -185,13 +186,10 @@ describe("POST /api/sessions — dock port conflict", () => {
       const id = await projectFor();
       app.db
         .update(projects)
-        .set({
-          hostId: "remote-1",
-          cwd: "/nonexistent/remote/path",
-          hostCwds: hostCwds ? JSON.stringify(hostCwds) : null,
-        })
+        .set({ hostId: "remote-1", cwd: "/nonexistent/remote/path" })
         .where(eq(projects.id, id))
         .run();
+      setHostCwds(app, id, hostCwds);
       return id;
     }
 
@@ -272,11 +270,7 @@ describe("POST /api/sessions — dock port conflict", () => {
 
     it("reads the checkout path on the TARGET host, not the project's home host", async () => {
       const id = await remoteProject();
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ mac: "/mac/checkout" }) })
-        .where(eq(projects.id, id))
-        .run();
+      setHostCwds(app, id, { mac: "/mac/checkout" });
       remoteDock.dockPortCheck.mockResolvedValueOnce(null);
       await checkDockPortConflict(app, id, "npm run dev", "mac");
       expect(remoteDock.dockPortCheck).toHaveBeenLastCalledWith(

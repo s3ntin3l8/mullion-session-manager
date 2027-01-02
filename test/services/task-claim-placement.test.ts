@@ -1,3 +1,4 @@
+import { insertProject, setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -152,17 +153,13 @@ describe("claimTask", () => {
       const linux = await addHost(app, `${name}-linux`, "linux", 0);
       const hostCwds: Record<string, string> = { [linux]: LINUX_CWD };
       if (opts.mapMac !== false) hostCwds[mac] = MAC_CWD;
-      const [project] = app.db
-        .insert(projects)
-        .values({
-          name,
-          cwd: "/srv/local-proj",
-          hostId: "local",
-          placement: opts.placement ?? "auto",
-          hostCwds: JSON.stringify(hostCwds),
-        })
-        .returning()
-        .all();
+      const [project] = insertProject(app, {
+        name,
+        cwd: "/srv/local-proj",
+        hostId: "local",
+        placement: opts.placement ?? "auto",
+        hostCwds: hostCwds,
+      });
       const task = insertReadyTask(app, project.id, 90 + Math.floor(Math.random() * 1000), body);
       const fakeBackend = fakeSessionBackend({
         spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),
@@ -204,13 +201,10 @@ describe("claimTask", () => {
       );
       app.db
         .update(projects)
-        .set(
-          placement === "pinned"
-            ? { hostId: mac, cwd: MAC_CWD, hostCwds: null }
-            : { hostCwds: JSON.stringify({ [mac]: MAC_CWD }), hostId: mac, cwd: MAC_CWD },
-        )
+        .set({ hostId: mac, cwd: MAC_CWD })
         .where(eq(projects.id, project.id))
         .run();
+      setHostCwds(app, project.id, null);
       if (body !== null) {
         app.db
           .update(tasks)
@@ -557,18 +551,14 @@ describe("claimTask", () => {
       };
       const mac = await addHost("flag-mac", "darwin", 3);
       const linux = await addHost("flag-linux", "linux", 0);
-      const [project] = app.db
-        .insert(projects)
-        .values({
-          name: "flags",
-          cwd: "/srv/local-proj",
-          hostId: "local",
-          placement: "auto",
-          hostCwds: JSON.stringify({ [mac]: MAC_CWD, [linux]: LINUX_CWD }),
-          placementConstraints: JSON.stringify(constraints),
-        })
-        .returning()
-        .all();
+      const [project] = insertProject(app, {
+        name: "flags",
+        cwd: "/srv/local-proj",
+        hostId: "local",
+        placement: "auto",
+        hostCwds: { [mac]: MAC_CWD, [linux]: LINUX_CWD },
+        placementConstraints: JSON.stringify(constraints),
+      });
       const task = insertReadyTask(app, project.id, 90 + Math.floor(Math.random() * 1000), body);
       const fakeBackend = fakeSessionBackend({
         spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),
@@ -731,17 +721,13 @@ describe("claimTask", () => {
         memory: { totalBytes: 1000, freeBytes: 500 },
         sessions: { tracked: 0, alive: 0 },
       });
-      const [project] = app.db
-        .insert(projects)
-        .values({
-          name: "held",
-          cwd: "/srv/local-proj",
-          hostId: "local",
-          placement: "auto",
-          hostCwds: JSON.stringify({ [mac]: MAC_CWD }),
-        })
-        .returning()
-        .all();
+      const [project] = insertProject(app, {
+        name: "held",
+        cwd: "/srv/local-proj",
+        hostId: "local",
+        placement: "auto",
+        hostCwds: { [mac]: MAC_CWD },
+      });
       const task = insertReadyTask(app, project.id, 90 + Math.floor(Math.random() * 1000), body);
       const fakeBackend = fakeSessionBackend({
         spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),
@@ -1012,16 +998,12 @@ describe("claimTask", () => {
     const MAC_CWD = "/Users/me/proj";
 
     function remoteProject(app: Awaited<ReturnType<typeof buildApp>>, name: string) {
-      const [project] = app.db
-        .insert(projects)
-        .values({
-          name,
-          cwd: "/remote/project",
-          hostId: "remote-host-1",
-          hostCwds: JSON.stringify({ "mac-1": MAC_CWD }),
-        })
-        .returning()
-        .all();
+      const [project] = insertProject(app, {
+        name,
+        cwd: "/remote/project",
+        hostId: "remote-host-1",
+        hostCwds: { "mac-1": MAC_CWD },
+      });
       return project;
     }
 

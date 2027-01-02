@@ -24,6 +24,7 @@
 // nothing about the branch, so it must not withdraw the confirmation —
 // otherwise the give-up fires on the LOOKUP's failure, against the original
 // clock, and the task is failed the moment GitHub has a bad minute.
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -250,17 +251,13 @@ describe("the 6-hour give-up and the retry's original-host wait (#3194)", () => 
       sessions: { tracked: 0, alive: 0 },
     });
 
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name,
-        cwd: LINUX_CWD,
-        hostId: linux,
-        placement: "auto",
-        hostCwds: JSON.stringify({ [mac]: MAC_CWD, [linux]: LINUX_CWD }),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name,
+      cwd: LINUX_CWD,
+      hostId: linux,
+      placement: "auto",
+      hostCwds: { [mac]: MAC_CWD, [linux]: LINUX_CWD },
+    });
     const [task] = app.db
       .insert(tasks)
       .values({
@@ -570,19 +567,15 @@ describe("the 6-hour give-up and the retry's original-host wait (#3194)", () => 
         sessions: { tracked: 0, alive: 0 },
       });
 
-      const [project] = app.db
-        .insert(projects)
-        .values({
-          name: "checkout-wait",
-          // The project lives on the Mac; the Linux host is neither the
-          // project's own host nor in `hostCwds`, so it needs a checkout.
-          cwd: MAC_CWD,
-          hostId: mac,
-          placement: "auto",
-          hostCwds: JSON.stringify({ [mac]: MAC_CWD }),
-        })
-        .returning()
-        .all();
+      const [project] = insertProject(app, {
+        name: "checkout-wait",
+        // The project lives on the Mac; the Linux host is neither the
+        // project's own host nor in `hostCwds`, so it needs a checkout.
+        cwd: MAC_CWD,
+        hostId: mac,
+        placement: "auto",
+        hostCwds: { [mac]: MAC_CWD },
+      });
       const [task] = app.db
         .insert(tasks)
         .values({

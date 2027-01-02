@@ -144,7 +144,7 @@ function sessionBrowser(app: FastifyInstance, row: typeof sessions.$inferSelect)
   const [binding] = listSessionBrowserBindings(app, row.id);
   if (!binding) return undefined;
   const [project] = app.db.select().from(projects).where(eq(projects.id, row.projectId)).all();
-  const target = project ? bindingBrowserTarget(project, binding) : null;
+  const target = project ? bindingBrowserTarget(app, project, binding) : null;
   return target ? app.browser.get(target) : undefined;
 }
 

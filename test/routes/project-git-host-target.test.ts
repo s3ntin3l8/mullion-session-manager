@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -123,11 +124,8 @@ describe("host-targeted git and file routes", () => {
   function addProject(hostCwds: Record<string, string>) {
     localCwd = fs.mkdtempSync(path.join(os.tmpdir(), "host-target-"));
     fs.writeFileSync(path.join(localCwd, "a.ts"), "primary");
-    return app.db
-      .insert(projects)
-      .values({ name: `p-${Math.random()}`, cwd: localCwd, hostCwds: JSON.stringify(hostCwds) })
-      .returning({ id: projects.id })
-      .get().id;
+    return insertProject(app, { name: `p-${Math.random()}`, cwd: localCwd, hostCwds: hostCwds })[0]
+      .id;
   }
 
   function addSession(projectId: number, hostId: string, cwd: string | null) {
@@ -234,9 +232,9 @@ describe("host-targeted git and file routes", () => {
   it("answers 400 for an unknown host or one without a checkout, touching nothing", async () => {
     const hostId = await addHost();
     const bare = await addHost();
-    const projectId = addProject({ [hostId]: REMOTE, gone: "/srv/gone" });
+    const projectId = addProject({ [hostId]: REMOTE });
     await connectAgent(hostId);
-    for (const target of ["nowhere", bare, "gone", "__proto__"]) {
+    for (const target of ["nowhere", bare, "__proto__"]) {
       for (const call of [...ALL_CALLS, ...LOCAL_ONLY]) {
         const res = await send(call, projectId, `hostId=${target}`);
         expect(res.statusCode, `${target} ${label(call)} ${res.body}`).toBe(400);

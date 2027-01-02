@@ -62,7 +62,6 @@ import type {
   BackgroundTask,
   SetupStatus,
   StoredEventRow,
-  PreProvision,
   GitHubIssueOrPr,
   GitHubActionsRun,
   GitHubJob,
@@ -193,9 +192,6 @@ export interface Project extends ProjectSettingsPatch {
   // Optional only so a response from an older server (and hand-built test
   // fixtures) still type-checks; the current API always sends it.
   placementConstraints?: PlacementConstraints;
-  // Which hosts get a Mullion-managed clone ahead of the first placement.
-  // Optional for older servers and fixtures; absent reads as "none".
-  preProvision?: PreProvision;
   // Per-project git identity override (beats settings.sessions.gitIdentity);
   // null = use the global one. Optional for older servers and fixtures.
   gitIdentity?: { name: string; email: string } | null;
@@ -816,7 +812,6 @@ export type {
   BackgroundTask,
   SetupStatus,
   StoredEventRow,
-  PreProvision,
   HostCheckoutSuggestion,
   MergeCounts,
   GitHubIssueOrPr,
@@ -1795,12 +1790,7 @@ export interface CreateProjectDirOptions {
 /** What PATCH /api/projects/:id takes: only what changes. A setting that is
  * left out stays as it is, and null puts it back to unset. */
 export type ProjectUpdate = ProjectSettingsPatch &
-  Partial<
-    Pick<
-      Project,
-      "name" | "cwd" | "hostCwds" | "placementConstraints" | "preProvision" | "gitIdentity"
-    >
-  > &
+  Partial<Pick<Project, "name" | "cwd" | "hostCwds" | "placementConstraints" | "gitIdentity">> &
   CreateProjectDirOptions;
 
 // The placement mode as an OPT-IN on creation — issue #1723 / roadmap 8.9.

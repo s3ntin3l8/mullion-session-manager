@@ -169,7 +169,7 @@ export async function removeFailedTaskWorktree(
 ): Promise<RemoveIfCleanResult | null> {
   if (!task.worktreePath) return null;
   // Issue #3193 — the worktree is on the worker's host, so the project root
-  // passed as the parent cwd must be that host's path (`projects.hostCwds`),
+  // passed as the parent cwd must be that host's path (`projectCwdOnHost`),
   // not the primary's `project.cwd`. When the project has no path on that
   // host there is nothing to remove — skip with a warning rather than send a
   // path the agent there will reject (as retryTask already does).

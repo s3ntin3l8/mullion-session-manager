@@ -22,6 +22,7 @@
 import type { FastifyInstance } from "fastify";
 import type { PlacementMode } from "../shared/constants.js";
 import type { TaskPlacementPreview } from "../shared/types.js";
+import type { LocatedProject } from "./project-checkouts.js";
 import { describeTarget, previewPlacement, resolveTargetHost } from "./placement.js";
 import { commandRequiredBin } from "./hook-adapters/index.js";
 import { resolveAgentCommand, resolveReviewAgentCommand } from "./task-agent-resolve.js";
@@ -47,11 +48,10 @@ export function previewTaskPlacement(
     body: string | null;
     hostOverride: string | null;
   },
-  project: {
-    hostId: string;
+  project: LocatedProject & {
+    id: number;
     placement: PlacementMode;
     cwd: string;
-    hostCwds: string | null;
     placementConstraints: string | null;
     defaultAgent: string | null;
     defaultReviewAgent: string | null;
@@ -86,19 +86,11 @@ export function previewTaskPlacement(
   const requiredAgent = [command, reviewCommand]
     .map((c) => (c === null ? null : commandRequiredBin(c)))
     .filter((bin, i, all): bin is string => bin !== null && all.indexOf(bin) === i);
-  const placementProject = {
-    hostId: project.hostId,
-    placement: project.placement,
-    cwd: project.cwd,
-    hostCwds: project.hostCwds,
-    placementConstraints: project.placementConstraints,
-  };
-
   const requirement = effectivePlacementRequirement(task);
   if (requirement !== null) {
     const source = task.hostOverride !== null ? "override" : "issue";
     const targeted = resolveTargetHost(app, {
-      project: placementProject,
+      project,
       target: requirement,
       unattended: true,
       requestedBy: source === "override" ? "the task's host choice" : "the task's requirement",
@@ -137,7 +129,7 @@ export function previewTaskPlacement(
   }
 
   const decision = previewPlacement(app, {
-    project: placementProject,
+    project,
     unattended: true,
     requiredAgent,
     ...TASK_LAUNCH_NEEDS,

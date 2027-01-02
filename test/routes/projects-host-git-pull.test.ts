@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import os from "node:os";
@@ -5,7 +6,6 @@ import path from "node:path";
 import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { projects } from "../../src/db/schema.js";
 import { HostRequestError } from "../../src/services/remote-host-client.js";
 import { isCloneBusy, markCloneBusy, releaseClone } from "../../src/services/git-clone-busy.js";
 import { seedHostResponse } from "../helpers/hosts.js";
@@ -35,17 +35,13 @@ describe("host-targeted project git pull", () => {
     };
     primary = await addHost("pull-primary");
     extra = await addHost("pull-extra");
-    projectId = app.db
-      .insert(projects)
-      .values({
-        name: "multi-host-pull",
-        hostId: primary,
-        cwd: primaryPath,
-        // A stale map entry for the primary must never override projects.cwd.
-        hostCwds: JSON.stringify({ [extra]: extraPath, [primary]: "/stale" }),
-      })
-      .returning({ id: projects.id })
-      .get().id;
+    projectId = insertProject(app, {
+      name: "multi-host-pull",
+      hostId: primary,
+      cwd: primaryPath,
+      // A stale map entry for the primary must never override projects.cwd.
+      hostCwds: { [extra]: extraPath, [primary]: "/stale" },
+    })[0].id;
   });
   afterEach(() => {
     vi.restoreAllMocks();
