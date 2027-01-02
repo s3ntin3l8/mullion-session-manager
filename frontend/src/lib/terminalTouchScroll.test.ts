@@ -5,13 +5,13 @@ import type { Terminal } from "@xterm/xterm";
 
 // jsdom (v30 here) implements the `TouchEvent` constructor but not `Touch`,
 // so a real `new TouchEvent(..., { touches: [new Touch(...)] })` throws.
-// The handler under test only ever reads `touches[0].clientY`,
+// The handler under test only ever reads `touches[0]`'s clientX/clientY,
 // `touches.length`, `cancelable`, and calls `preventDefault()` — a plain
 // Event with those fields bolted on round-trips through dispatchEvent fine
 // and keeps this test independent of jsdom's Touch support.
 function touchEvent(
   type: "touchstart" | "touchmove" | "touchend" | "touchcancel",
-  touches: { clientY: number }[],
+  touches: { clientX?: number; clientY: number }[],
   opts: { cancelable?: boolean } = {},
 ): Event {
   return Object.assign(new Event(type, { bubbles: true, cancelable: opts.cancelable ?? true }), {
@@ -101,8 +101,7 @@ describe("attachTerminalTouchScroll", () => {
     detach();
   });
 
-  // Mouse-tracking and alt-screen TUIs (Claude Code among them — see this
-  // module's own header comment for the live-session evidence) get
+  // Mouse-tracking and alt-screen TUIs get
   // scrollLines()'d nothing: there's no scrollback to move (alt-screen) or
   // the scrollback that matters lives inside the TUI, not xterm (mouse
   // tracking). A synthetic wheel event on term.element is the same input a
@@ -117,12 +116,16 @@ describe("attachTerminalTouchScroll", () => {
     container.dispatchEvent(touchEvent("touchstart", [{ clientY: 0 }]));
     // Finger drags down 40px — scrolls up, i.e. negative deltaY (same sign
     // convention as the scrollLines path's own negation).
-    const move = touchEvent("touchmove", [{ clientY: 40 }]);
+    const move = touchEvent("touchmove", [{ clientX: 25, clientY: 40 }]);
     const prevented = !container.dispatchEvent(move);
 
     expect(term.scrollLines).not.toHaveBeenCalled();
     expect(wheelListener).toHaveBeenCalledTimes(1);
-    expect((wheelListener.mock.calls[0]![0] as WheelEvent).deltaY).toBe(-40);
+    expect(wheelListener.mock.calls[0]![0]).toMatchObject({
+      deltaY: -40,
+      clientX: 25,
+      clientY: 40,
+    });
     // Committed once past the movement threshold, same as the scrollLines
     // path — the page must not also handle this drag (pull-to-refresh, a
     // background scroll) once xterm owns it.
@@ -298,14 +301,22 @@ describe("attachTerminalTouchScroll", () => {
     detach();
   });
 
-  it("stops handling events after detach", () => {
+  it("keeps touches from xterm's own handler on document until detached", () => {
     const term = createFakeTerm();
     const detach = attachTerminalTouchScroll({ term, element: container });
+    const types = ["touchstart", "touchmove", "touchend", "touchcancel"] as const;
+    const onDocument = vi.fn();
+    for (const type of types) document.addEventListener(type, onDocument);
+    const touch = () => {
+      for (const type of types) container.dispatchEvent(touchEvent(type, [{ clientY: 40 }]));
+    };
+
+    touch();
+    expect(onDocument).not.toHaveBeenCalled();
     detach();
-
-    container.dispatchEvent(touchEvent("touchstart", [{ clientY: 0 }]));
-    container.dispatchEvent(touchEvent("touchmove", [{ clientY: 40 }]));
-
+    touch();
+    expect(onDocument).toHaveBeenCalledTimes(types.length);
     expect(term.scrollLines).not.toHaveBeenCalled();
+    for (const type of types) document.removeEventListener(type, onDocument);
   });
 });

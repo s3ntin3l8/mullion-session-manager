@@ -288,7 +288,7 @@ use:
 
 - A dashboard that opens a session nobody else is showing sets the size, as does one whose pane is
   resized while the size is still the one it set.
-- Clicking, tapping or typing in a terminal shown at another size takes it over. Opening, scrolling,
+- Clicking, tapping or typing in a terminal takes its size over. Opening, scrolling,
   hovering or restoring a workspace does not.
 - The other screens show the terminal at that size: with a smaller font if it does not fit (down to
   8px, then it is cut off), with empty space if there is room to spare.

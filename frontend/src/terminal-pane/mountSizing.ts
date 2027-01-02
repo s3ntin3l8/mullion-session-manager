@@ -97,15 +97,17 @@ export function attachMountSizing(bag: MountBag, deps: MountSizingDeps) {
     if (!held && !tooSmall) fitAndSend();
   };
 
-  // The user is working in this pane: it takes the size, once, if its own
-  // differs. `owns` then keeps later key presses from sending again.
+  // The user is working in this pane: it takes the size over, and sends its own
+  // if that differs. `owns` then keeps later key presses from sending again.
   const claim = () => {
     if (bag.owns || !bag.serverGrid) return;
     fitFont(bag.floor);
     const proposed = fitAddon.proposeDimensions();
     if (!isUsableGridProposal(proposed)) return;
-    if (same(floored(clampTerminalGridSize(proposed.cols, proposed.rows)), bag.serverGrid)) return;
     bag.owns = true;
+    // Already this pane's size: nothing to send, but its next resize counts (a
+    // phone's keyboard opening right after the tap).
+    if (same(floored(clampTerminalGridSize(proposed.cols, proposed.rows)), bag.serverGrid)) return;
     // Below the floor the fit can land on the old cols/rows: send regardless.
     if (!fitAndSend()) sendSize();
   };
