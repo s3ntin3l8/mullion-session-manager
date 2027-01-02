@@ -2309,7 +2309,7 @@ sweep claims; it never raises `maxConcurrent` or a host's worker limit.
   have a rate-limit reset in the future, nothing new is claimed for it until
   fewer do.
 
-A paced task stays in Ready and its "Next:" line says why, for example
+A paced task stays in Ready and its card and "Next:" line say why, for example
 "Claiming slowed: host load 1.3 per core". Only new claims are paced: a manual
 claim, a Retry, a rate-limit park's resume, reviews and follow-up rounds are not.
 

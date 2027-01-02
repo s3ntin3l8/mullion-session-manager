@@ -215,6 +215,11 @@ function rateLimitParkNextLead(until: string, phase: RateLimitParkPhase): string
     : "Hit the provider's usage limit. The reset has passed; waiting for a free slot to resume.";
 }
 
+/** Why claim pacing passes a ready task over, for its card and next step. */
+export function claimPacingText(task: Task): string | null {
+  return task.claimPacingReason ? `Claiming slowed: ${task.claimPacingReason}` : null;
+}
+
 export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextStep {
   const paused = opts.autoClaimPaused === true;
   const parkPhase = rateLimitParkPhase(task);
@@ -265,9 +270,8 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       if (task.failureReason) return { lead: `Waiting: ${task.failureReason}` };
       if (task.queuedAt || task.resumeQueued || task.waitKind === "slot")
         return { lead: "Queued. Waiting for a free slot." };
-      if (!paused && !projectOff && task.claimPacingReason) {
-        return { lead: `Claiming slowed: ${task.claimPacingReason}.` };
-      }
+      const pacing = claimPacingText(task);
+      if (!paused && !projectOff && pacing) return { lead: `${pacing}.` };
       return {
         lead: paused
           ? "Queued. Auto-claim is paused, so it will not start by itself."
