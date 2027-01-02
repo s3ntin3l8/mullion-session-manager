@@ -245,6 +245,8 @@ describe("POST /api/sessions/:id/handoff", () => {
   });
   afterEach(removeTransferRoots);
   afterEach(async () => {
+    // The settings row is shared by the whole file.
+    if (openApp) applySettingsPatch(openApp, { launchers: { skipPermissionsAgents: [] } });
     await openApp?.close();
     openApp = undefined;
     vi.restoreAllMocks();

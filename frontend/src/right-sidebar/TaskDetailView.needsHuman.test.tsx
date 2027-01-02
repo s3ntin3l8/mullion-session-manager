@@ -214,7 +214,10 @@ describe("TaskDetailView needs a human", () => {
   });
 
   it.each([
-    ["rebase-exhausted", /Needs a human: auto-rebase gave up, the PR still conflicts with main/],
+    [
+      "rebase-exhausted",
+      /Needs a human: the conflict repair round gave up, the PR still conflicts with main/,
+    ],
     ["blocked-threads", /Needs a human: merge blocked on unresolved review conversations/],
     ["pr-closed", /Needs a human: the PR was closed without merging/],
     ["review-comments-incomplete", /Needs a human: too many review comments/],

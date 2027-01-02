@@ -596,9 +596,9 @@ export const schema = {
     // an unattended agent bypassing every permission prompt is a deliberate
     // opt-in, not the safe default — same posture as
     // MULLION_TASK_MASTER_ENABLED above.
-    // Distinct from settings.launchers.skipPermissionsAgents, which only
-    // drives the frontend's manual-launch CommandPalette and never reaches
-    // task-claim.ts's spawns. Like the rest of this
+    // Distinct from settings.launchers.skipPermissionsAgents, which drives the
+    // frontend's manual-launch CommandPalette and the Continue-in handoff
+    // route, and never reaches task-claim.ts's spawns. Like the rest of this
     // envelope it is copied into the settings once (settings-upgrade.ts).
     MULLION_TASK_SKIP_PERMISSIONS: {
       type: "boolean",

@@ -806,7 +806,7 @@ describe("UnifiedBoard task columns", () => {
   });
 
   describe("a reviewing task with no live review session", () => {
-    it("explains the auto-rebase hold-back instead of looking idle", () => {
+    it("explains the rebase hold-back instead of looking idle", () => {
       tasks = [
         makeTask({
           id: 1,
@@ -818,7 +818,7 @@ describe("UnifiedBoard task columns", () => {
       ];
       render(<UnifiedBoard onOpenSession={vi.fn()} onSessionEnded={vi.fn()} />);
       expect(screen.getByRole("status")).toHaveTextContent(
-        /Reviewed, then conflicted with main — auto-rebasing; re-review starts in 10m at the latest/,
+        /Reviewed, then conflicted with main — conflict repair round running; re-review starts in 10m at the latest/,
       );
     });
 
@@ -1235,7 +1235,10 @@ describe("UnifiedBoard task columns", () => {
   });
 
   it.each([
-    ["rebase-exhausted", /Needs a human: auto-rebase gave up, the PR still conflicts with main/],
+    [
+      "rebase-exhausted",
+      /Needs a human: the conflict repair round gave up, the PR still conflicts with main/,
+    ],
     ["blocked-threads", /Needs a human: merge blocked on unresolved review conversations/],
     // #2904 — a stuck non-Actions status must read as a Codecov-side stall, not
     // as a task that is merely reviewing.
