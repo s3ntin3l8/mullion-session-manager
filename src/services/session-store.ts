@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { getDb } from "../db/client.js";
 import { projects, sessionEvents, sessions } from "../db/schema.js";
 
@@ -135,9 +135,18 @@ export function lastSessionTitles(
   return titles;
 }
 
-/** Makes a child an ordinary session of its own, as the end of its parent does. */
-export function detachSessionRow(db: DbOrTx, id: number): void {
-  db.update(sessions).set({ parentSessionId: null }).where(eq(sessions.id, id)).run();
+/**
+ * Makes a child a session of its own, as the end of its parent does. With
+ * `keepSlot` it still counts against its parent (`detachedFromSessionId`).
+ */
+export function detachSessionRow(db: DbOrTx, id: number, keepSlot: boolean): void {
+  db.update(sessions)
+    .set({
+      parentSessionId: null,
+      ...(keepSlot ? { detachedFromSessionId: sql`parent_session_id` } : {}),
+    })
+    .where(and(eq(sessions.id, id), isNotNull(sessions.parentSessionId)))
+    .run();
 }
 
 /** Records an attach (the "last attached" timestamp). */

@@ -685,8 +685,8 @@ const detachChildSession = {
     "Make a child session an ordinary session of its own, like 'Detach from parent' in the " +
     "dashboard: it keeps running, but no longer counts as your child, no longer wakes you, and " +
     "you can no longer prompt, read or kill it. This cannot be undone. Use it when the human " +
-    "takes a child over or asks for it, not to make room for more children. A child of a Task " +
-    "Master session is refused with 409.",
+    "takes a child over or asks for it: until it ends, it still counts against your limit of " +
+    "running children. A child of a Task Master session is refused with 409.",
   inputSchema: {
     type: "object",
     required: ["sessionId"],

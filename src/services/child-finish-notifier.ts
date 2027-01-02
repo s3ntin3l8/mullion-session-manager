@@ -160,6 +160,8 @@ export interface ChildFinishNotifier {
   resultReturned(childId: number, info: { gone: boolean; turnEndedAt: number | null }): void;
   /** The child was killed: whatever is queued about it is moot. */
   childKilled(childId: number): void;
+  /** The child is no longer this parent's: nothing queued about it is for it. */
+  childDetached(childId: number): void;
   /** A `sessions.wait` on `childId` returned its API error: the parent has every
    * event up to `eventSeq`, the child's event head then. */
   errorReturned(childId: number, eventSeq: number): void;
@@ -245,6 +247,11 @@ export function noteMessageRetried(app: FastifyInstance, messageId: string): voi
 /** Called when a session is killed. No-op without a notifier. */
 export function noteChildKilled(app: FastifyInstance, childId: number): void {
   notifiers.get(app.pty)?.childKilled(childId);
+}
+
+/** Called when a child is detached from its parent. No-op without a notifier. */
+export function noteChildDetached(app: FastifyInstance, childId: number): void {
+  notifiers.get(app.pty)?.childDetached(childId);
 }
 
 /** One line: control and line-break characters gone, cut by code points, as JSON. */
@@ -887,6 +894,10 @@ export function startChildFinishNotifier(
       if (!isKilledByParent(childId)) return;
       returned.delete(childId);
       dropChild(childId);
+    },
+    childDetached(childId) {
+      dropChild(childId);
+      cancelGateWakes((w) => w.childId === childId);
     },
     messageRetried(messageId) {
       for (const wakes of pending.values()) {

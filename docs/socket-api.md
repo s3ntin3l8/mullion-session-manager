@@ -770,7 +770,9 @@ locally), and a hard cap on that parent's LIVE children
 (`settings.sessions.maxChildSessionsPerParent`, default 5, checked and the
 new row inserted inside one transaction so concurrent spawns can't both
 slip past the same check) — each violation is a clean 4xx (`400` for the
-first three, `429` for the cap), never a `500`. The cap bounds the worst
+first three, `429` for the cap), never a `500`. A child its parent detached
+itself (`sessions.detach_child`) still takes its place under the cap and may
+have no children; one a human detached does not count. The cap bounds the worst
 case (every child staying busy at once) but not a sustained low-rate abuse
 pattern (spawn to the cap, wait for a child to exit, spawn again) — a rate
 limiter would be the real fix for that, tracked as a follow-up. Every spawn
@@ -1053,7 +1055,8 @@ different session is silently ignored — the same isolation
 `resolveTargetSessionId` gives the request/response ops. Pass
 `body.includeChildren: true` to also receive the events of the caller's own
 children (replayed and live, including children spawned after the subscribe —
-each id is classified on its first event with one DB lookup). This only widens
+each id is looked up when one of its events arrives; a child that is detached
+meanwhile drops out). This only widens
 what is _received_: an `events.seen` naming a child is still ignored, so a
 parent can't advance its child's read cursor. The caller's row must be active
 when subscribing (else 403); unlike `events.query`, the stream is not

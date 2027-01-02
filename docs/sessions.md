@@ -330,7 +330,8 @@ several sessions can be cleaned up one after another.
 **Detach from parent** in a child's pane or row menu, or **Detach N children** in its parent's, makes
 a child an ordinary session: it keeps running, moves out from under its parent, no longer wakes it
 and is not ended with it. Agents use `mullion session detach-child <id>` or the
-`detach_child_session` tool. It keeps the lower priority it was started with, as it does when its
+`detach_child_session` tool; a child an agent lets go that way still counts against its limit of
+running children, and can have none of its own. It keeps the lower priority it was started with, as it does when its
 parent ends. A child of a Task Master session cannot be detached, since its restrictions come from
 that task.
 

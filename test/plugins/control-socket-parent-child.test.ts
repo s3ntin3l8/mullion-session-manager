@@ -221,6 +221,15 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
       result: { detached: Number(childId) },
     });
     expect(await detach(childId)).toMatchObject({ ok: false, status: 403 });
+
+    // Its place under the child cap (5) stays taken, and it may have no children.
+    const full = await fullScopeSocket(app);
+    const spawn = (parentSessionId: unknown) =>
+      ask(full, "sessions.spawn_child", { parentSessionId, command: "bash" });
+    for (let i = 0; i < 4; i++) expect(await spawn(sessionId)).toMatchObject({ ok: true });
+    expect(await spawn(sessionId)).toMatchObject({ ok: false, status: 429 });
+    expect(await spawn(childId)).toMatchObject({ ok: false, status: 400 });
+    full.destroy();
     socket.destroy();
   });
 

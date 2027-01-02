@@ -767,7 +767,8 @@ export const sessionOps: Record<string, OpSpec> = {
       return {
         method: "PATCH",
         url: `/api/sessions/${enc(target.id)}`,
-        payload: json({ parentSessionId: null }),
+        // An agent letting go of its own child does not get its place back.
+        payload: json({ parentSessionId: null, keepSlot: conn.scope === "session" }),
         // Not the whole row: its command and env can carry credentials.
         shape: () => ({ detached: Number(target.id) }),
       };
