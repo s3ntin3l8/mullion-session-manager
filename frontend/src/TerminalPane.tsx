@@ -53,6 +53,7 @@ import { attachMountClipboard } from "./terminal-pane/mountClipboard.js";
 import { themePushSequence, useThemeCatchUp } from "./terminal-pane/themePush.js";
 import { attachMountConnection } from "./terminal-pane/mountConnection.js";
 import { attachMountSizing, isFontPending } from "./terminal-pane/mountSizing.js";
+import { useAutocorrect } from "./terminal-pane/useAutocorrect.js";
 import { attachMountLinks } from "./terminal-pane/mountLinks.js";
 import { attachMountUploads } from "./terminal-pane/mountUploads.js";
 import { attachMountVoiceHotkey } from "./terminal-pane/mountVoiceHotkey.js";
@@ -1759,6 +1760,7 @@ export function TerminalPane(props: {
     wsRef,
     heardRef: themeHeardRef,
   });
+  useAutocorrect(termRef, props.params.sessionId);
 
   // U7 fix — clicking a pane's tab (or activating it via keyboard pane-
   // switching, a deep link, a push-notification open, or auto-focus-on-
