@@ -386,8 +386,8 @@ signature, exact line references), has checkable Scope items and an
 explicit "Out of scope" list, and puts no PR/merge/cleanup step in the
 worker's Scope. Its `ReviewAgent:` names a local CLI; `ReviewAgent: hermes`
 is the other valid shape, but only on an install with "Task Master reviews"
-turned on; Hermes's model is the Review relay →
-Review policy → Model setting.
+turned on; Hermes's model is set in Settings →
+GitHub & reviews → Reviews → Policy → Model.
 
 ## Common mistakes
 

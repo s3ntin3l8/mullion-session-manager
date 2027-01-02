@@ -308,7 +308,7 @@ export function ReviewRelaySection() {
             </Row>
             <Row
               label="Task Master reviews"
-              desc="Let Task Master use Hermes as a review agent: it then appears as “Hermes” in the review-agent pickers (Settings → Task Master, project settings, task drawer). The Hermes model is the Model setting under Review policy below."
+              desc="Let Task Master use Hermes as a review agent: it then appears as “Hermes” in the review-agent pickers (Settings → Task Master, project settings, task drawer). The Hermes model is the Model setting under Policy below."
             >
               <Toggle
                 ariaLabel="Task Master reviews"

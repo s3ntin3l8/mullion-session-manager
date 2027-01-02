@@ -44,8 +44,9 @@ export function ListPage({
   const stack = layout === "stack";
   const shown = entries.find((e) => e.id === open?.id) ?? (stack ? undefined : entries[0]);
   // A wide layout always shows a page, so it counts as opened: folding keeps it.
+  // A link opens a page by id alone, so its title is filled in here too.
   useEffect(() => {
-    if (shown?.id !== open?.id) onOpen(shown ?? null);
+    if (shown?.id !== open?.id || shown?.title !== open?.title) onOpen(shown ?? null);
   }, [shown, open, onOpen]);
 
   // The page keeps its place in the tree in every layout, and so what is typed in it.

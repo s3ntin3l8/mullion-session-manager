@@ -7,7 +7,13 @@ import type { FastifyInstance } from "fastify";
 import { hosts } from "../db/schema.js";
 import { MANAGED_CLIS, managedCli, type AgentCli } from "../shared/agent-clis.js";
 import { isOlderVersion } from "../shared/agent-versions.js";
-import { isCliChanging, openCliSessions, sessionsInTurn, startCliJob } from "./cli-jobs.js";
+import {
+  cliChangeBlocker,
+  isCliChanging,
+  openCliSessions,
+  sessionsInTurn,
+  startCliJob,
+} from "./cli-jobs.js";
 import { cliRelease, latestCliVersions } from "./cli-latest-versions.js";
 import { gateOperation, refreshLocalAgents } from "./host-agents.js";
 import { isHostHeld } from "./host-holds.js";
@@ -68,7 +74,8 @@ async function consider(app: FastifyInstance, hostId: string, cli: AgentCli, now
   // Any open job on the host: behind it, this one would start at a time when
   // nobody has checked for a turn.
   const held = () => MANAGED_CLIS.some(({ bin }) => isCliChanging(app, hostId, bin));
-  if (held()) return;
+  // The blocker first: most of its reasons are known without asking the host.
+  if (held() || (await cliChangeBlocker(app, hostId, cli))) return;
   const { working, unknown } = await sessionsInTurn(app, hostId, openCliSessions(app, hostId, cli));
   // Again after the `await`: the button may have started a job meanwhile.
   if (working + unknown > 0 || held()) return;

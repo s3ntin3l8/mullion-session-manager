@@ -476,7 +476,7 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   `POST /api/sessions/:id/triage-request` for a triage run — see
   [`github-integration.md`](github-integration.md)), `reviews` (`GET /api/reviews` — the
   operator-facing list of the review runs THIS Mullion dispatched (Settings →
-  GitHub & reviews → Review relay → Recent reviews); unlike the per-session ops
+  GitHub & reviews → Reviews → Recent reviews); unlike the per-session ops
   in `review-relay`, this is not pinned to a session, so the operator can
   stop any tracked run), `task-push` (`POST /api/sessions/:id/task-push` —
   the push a Task Master worker makes THROUGH Mullion instead of with its own

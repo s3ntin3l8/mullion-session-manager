@@ -171,6 +171,14 @@ describe("Settings phone polish", () => {
     rerender(<Settings onClose={vi.fn()} />);
     expect(document.querySelector(".settings-modal-title")).toHaveTextContent("Settings");
   });
+
+  it("phone header and back button name a page that a link opened by id", () => {
+    render(<Settings onClose={vi.fn()} initialSection="runway" phone />);
+    expect(document.querySelector(".settings-modal-title")).toHaveTextContent("Usage limits");
+    expect(
+      screen.getByLabelText("Back to Agents — currently viewing Usage limits"),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("Settings on the phone", () => {

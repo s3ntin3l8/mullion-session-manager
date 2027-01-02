@@ -1933,8 +1933,8 @@ claim pacing count the task on its new provider.
    Default review agent) only while that switch is on and the relay has a
    Hermes URL; a stored `hermes` still shows as "Hermes (Task Master reviews
    off)" after the switch is turned off. Hermes is not a model CLI, so
-   Settings → Agents never lists it: its model is Review relay → Review
-   policy → Model.
+   Settings → Agents never lists it: its model is Settings → GitHub &
+   reviews → Reviews → Policy → Model.
 
    The task detail's Agent and Review agent pickers show the effective choice in
    resolution order: a task value, else the issue body's `Agent:` /

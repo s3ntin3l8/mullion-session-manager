@@ -41,11 +41,13 @@ vi.mock("../../src/services/agent-detect.js", async (orig) => ({
 let live: Record<string, unknown> | null = null;
 /** What the next reads for a decision answer instead, one each. */
 let reads: Record<string, unknown>[] = [];
-const liveStatus = async (ids: string[], _idleMs: number, _projects: unknown, opts?: object) => {
-  const decides = (opts as { fresh?: boolean } | undefined)?.fresh;
-  const info = decides && reads.length > 0 ? reads.shift() : live;
-  return Object.fromEntries(ids.map((id) => [id, info]));
-};
+const liveStatus = vi.fn(
+  async (ids: string[], _idleMs: number, _projects: unknown, opts?: object) => {
+    const decides = (opts as { fresh?: boolean } | undefined)?.fresh;
+    const info = decides && reads.length > 0 ? reads.shift() : live;
+    return Object.fromEntries(ids.map((id) => [id, info]));
+  },
+);
 vi.mock("../../src/services/session-backend.js", async (orig) => {
   const real = await orig<typeof SessionBackendModule>();
   return {
@@ -155,9 +157,9 @@ describe("automatic CLI updates and sign-in", () => {
     await insertSessionRow(app, { projectId, command: "codex", status: "active" });
     const idle = { alive: true, activity: "idle", turnMayBeOpen: false };
     for (let i = 0; i < 3; i++) {
-      // Idle when the tick looks and when the job is made; in a turn after that.
+      // Idle for the tick's two looks and when the job is made; in a turn after that.
       live = { ...idle, turnMayBeOpen: true };
-      reads = [idle, idle];
+      reads = [idle, idle, idle];
       await cliAutomationTick(app);
       await ended(app, "codex");
       expect((await status(app, "codex")).job?.reason).toMatch(/^Codex is working in 1 session/);
@@ -186,7 +188,7 @@ describe("automatic CLI updates and sign-in", () => {
     await ended(app);
   });
 
-  it("counts an open sign-in session as one of the CLI's", async () => {
+  it("is blocked by an open sign-in session, and does not ask the host each tick", async () => {
     const app = await ready();
     const projectId = await createProject(app);
     await insertSessionRow(app, {
@@ -196,6 +198,12 @@ describe("automatic CLI updates and sign-in", () => {
     });
     const res = await POST(app, "/api/hosts/local/agents/codex/update");
     expect(res.statusCode).toBe(409);
+    release(app, 25, "codex");
+    await auto(app, true, {}, "local", "codex");
+    liveStatus.mockClear();
+    await cliAutomationTick(app);
+    expect(liveStatus).not.toHaveBeenCalled();
+    expect((await status(app, "codex")).job).toBeNull();
   });
 
   it("updates a remote host through its agent, and spends no try on an unreachable one", async () => {
