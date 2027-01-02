@@ -239,8 +239,6 @@ const TASK_ROW_COLUMNS = {
   mergeError: tasks.mergeError,
   mergeWaiting: tasks.mergeWaiting,
   mergeBlockedThreads: tasks.mergeBlockedThreads,
-  // A worker's rate-limit hold: read only to derive `reviewPhase`, so the card
-  // says the review waits for the quota rather than "waiting for the review to start".
   releaseRequestedAt: tasks.releaseRequestedAt,
   releaseError: tasks.releaseError,
   failureReason: tasks.failureReason,

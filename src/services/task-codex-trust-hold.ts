@@ -18,8 +18,11 @@ export function isCodexTrustHoldDetail(reason: string | null): boolean {
   return reason?.startsWith(CODEX_TRUST_HOLD_DETAIL) ?? false;
 }
 
-/** How old a held remote host's CLI list may get before it is read again. */
-const HELD_REREAD_MS = 60_000;
+/**
+ * How old a held remote host's CLI list may get before it is read again. Well
+ * above the task poll interval, so a hold does not read the host on every sweep.
+ */
+const HELD_REREAD_MS = 5 * 60_000;
 
 /** Codex's hook trust on the host; undefined when that host has not reported it. */
 function hostCodexTrust(app: FastifyInstance, hostId: string): CodexHookTrust | undefined {

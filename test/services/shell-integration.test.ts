@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import {
   ensureShellIntegrationFiles,
   applyShellIntegrationEnv,
 } from "../../src/services/shell-integration.js";
+import { PATH_PREPEND_SNIPPET } from "../../src/services/shell-workers-snippet.js";
 
 const tmpDirs: string[] = [];
 
@@ -41,6 +43,46 @@ describe("ensureShellIntegrationFiles", () => {
     ensureShellIntegrationFiles(sessionsDir);
 
     expect(fs.lstatSync(file).isFile()).toBe(true);
+  });
+
+  it("restores the PATH order after the user's own file, in all four shim files", () => {
+    const zdotdir = ensureShellIntegrationFiles(mkTmpDir("shell-integration-prepend-"));
+    for (const file of [".zshenv", ".zprofile", ".zlogin", ".zshrc"]) {
+      const content = fs.readFileSync(path.join(zdotdir, file), "utf8");
+      const source = content.indexOf(`/${file}"\n`);
+      expect(source, file).toBeGreaterThan(-1);
+      expect(content.indexOf(PATH_PREPEND_SNIPPET), file).toBeGreaterThan(source);
+    }
+  });
+
+  const hasZsh = (process.env.PATH ?? "")
+    .split(":")
+    .some((d) => fs.existsSync(path.join(d, "zsh")));
+  it.skipIf(process.platform === "win32" || !hasZsh).each([
+    [".zlogin", ["-lc"]],
+    [".zshrc", ["-i", "-c"]],
+  ])("keeps the wrapper ahead of a PATH set in %s", (file, flags) => {
+    const home = mkTmpDir("shell-integration-late-file-");
+    fs.writeFileSync(path.join(home, file), 'export PATH="/from-profile:$PATH"\n');
+    const env: NodeJS.ProcessEnv = {
+      HOME: home,
+      PATH: process.env.PATH,
+      MULLION_PATH_PREPEND: "/wrapper",
+    };
+    applyShellIntegrationEnv("zsh", env, home);
+    const out = execFileSync("zsh", [...flags, 'printf %s "$PATH"'], { env, encoding: "utf8" });
+    expect(out).toContain("/wrapper:/from-profile:");
+  });
+
+  it.skipIf(process.platform === "win32")("does not add a directory that is already first", () => {
+    const run = (PATH: string) =>
+      execFileSync(
+        "/bin/sh",
+        ["-c", PATH_PREPEND_SNIPPET + PATH_PREPEND_SNIPPET + 'printf %s "$PATH"'],
+        { env: { PATH, MULLION_PATH_PREPEND: "/wrapper:/mic-bin" }, encoding: "utf8" },
+      );
+    expect(run("/wrapper:/mic-bin:/usr/bin")).toBe("/wrapper:/mic-bin:/usr/bin");
+    expect(run("/usr/bin")).toBe("/wrapper:/mic-bin:/usr/bin");
   });
 
   it(".zshrc restores ZDOTDIR to the user's real dotfiles dir before sourcing their real .zshrc", () => {

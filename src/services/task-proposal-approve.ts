@@ -7,6 +7,7 @@ import { getTaskById, updateTask } from "./task-store.js";
 import { recordTaskTransition, type TaskStatus } from "./task-state.js";
 import { proposalContentSha } from "./task-proposal.js";
 import { hasManualDirective } from "./issue-body-directives.js";
+import { hasOpenSubIssues } from "../shared/epic-rules.js";
 
 /** `tasks.approvedVia` for the nit sweep's own approval, which no human made. */
 export const AUTO_APPROVED_NIT_SWEEP = "auto-approved-nit-sweep";
@@ -18,9 +19,8 @@ export function approveProposal(app: FastifyInstance, taskId: number, { via }: {
   if (!existing || existing.proposalState !== "proposed" || existing.status !== "backlog") {
     return null;
   }
-  const openChildren = (existing.subIssueTotal ?? 0) - (existing.subIssueCompleted ?? 0) > 0;
   const target: TaskStatus =
-    openChildren || hasManualDirective(existing.body) ? "backlog" : "ready";
+    hasOpenSubIssues(existing) || hasManualDirective(existing.body) ? "backlog" : "ready";
   const updated = updateTask(
     app,
     taskId,

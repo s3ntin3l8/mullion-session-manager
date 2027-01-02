@@ -713,9 +713,9 @@ export interface AppSettings {
     // should pass skipPermissions through to the agent's own flag (e.g.
     // `--dangerously-skip-permissions`) — see getSkipPermissionFlag in
     // pty-manager.ts for the per-agent mapping. Distinct from
-    // `launchers.skipPermissionsAgents` above, which only drives the
-    // frontend's CommandPalette manual-launch UI and never reaches the
-    // claim/retry/review spawns.
+    // `launchers.skipPermissionsAgents` above, which drives the frontend's
+    // CommandPalette manual launch and the Continue-in handoff route to
+    // another CLI, and never reaches the claim/retry/review spawns.
     skipPermissions: "on" | "off";
     // #738 follow-up — how long the review-agent spawn (task-reconciler.ts's
     // processPendingReviewSpawns) waits for CI to reach a terminal state on

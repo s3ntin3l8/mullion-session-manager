@@ -426,6 +426,8 @@ describe("worker slots of a feature build (#4629)", () => {
       fakeSessionBackend({ liveStatus: vi.fn().mockRejectedValue(new Error("gone")) }),
     );
     expect(await held()).toBe(false);
+    // The slot is free, but the stall check still counts the unread child as busy.
+    expect(await hasBusyChildren(app, ctx.orchestrator.id)).toBe(true);
   });
 
   it("stops counting a killed child at once", async () => {

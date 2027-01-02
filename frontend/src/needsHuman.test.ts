@@ -88,10 +88,10 @@ describe("reviewPhaseText", () => {
 
   it("explains the rebase hold-back, with the re-review time when known", () => {
     expect(reviewPhaseText("rebasing", Date.now() + 12 * 60_000, true)).toBe(
-      "Reviewed, then conflicted with main — auto-rebasing; re-review starts in 12m at the latest",
+      "Reviewed, then conflicted with main — conflict repair round running; re-review starts in 12m at the latest",
     );
     expect(reviewPhaseText("rebasing", null, false)).toBe(
-      "Conflicted with main — auto-rebasing; re-review starts",
+      "Conflicted with main — conflict repair round running; re-review starts",
     );
   });
 });

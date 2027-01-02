@@ -192,7 +192,7 @@ export function needsHumanText(
     case "finding-persisted":
       return "same finding still open after two rounds";
     case "rebase-exhausted":
-      return "auto-rebase gave up, the PR still conflicts with main";
+      return "the conflict repair round gave up, the PR still conflicts with main";
     case "blocked-threads":
       return "merge blocked on unresolved review conversations";
     case "workflow-merge":
@@ -291,7 +291,7 @@ export function reviewPhaseText(
     // The hold-back can end early, so the window's end is the latest the
     // re-review can start, not the time.
     const when = reReviewAt ? ` ${formatRelativeUntil(reReviewAt)} at the latest` : "";
-    return `${hadReview ? "Reviewed, then conflicted with main — " : "Conflicted with main — "}auto-rebasing; re-review starts${when}`;
+    return `${hadReview ? "Reviewed, then conflicted with main — " : "Conflicted with main — "}conflict repair round running; re-review starts${when}`;
   }
   if (phase === "head-diverged") return `Needs a human: ${needsHumanText(phase)}`;
   if (phase === "push-failed") {

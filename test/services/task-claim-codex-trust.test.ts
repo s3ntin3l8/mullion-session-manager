@@ -34,6 +34,11 @@ vi.mock("node:child_process", async (importOriginal) => {
     }),
   };
 });
+const mockRefreshRemoteHostAgents = vi.fn<() => Promise<void>>(() => Promise.resolve());
+vi.mock("../../src/services/host-agents.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  refreshRemoteHostAgents: mockRefreshRemoteHostAgents,
+}));
 vi.mock("../../src/services/task-github-sync.js", () => ({
   syncTaskTransition: vi.fn().mockResolvedValue(undefined),
 }));
@@ -333,6 +338,20 @@ describe("codex /hooks trust gate at task dispatch", () => {
     }
   });
 
+  /** Fills a cap of 1, so a dispatch stops right after the trust gate. */
+  async function fillCap(app: Awaited<ReturnType<typeof buildApp>>, projectId: number) {
+    await app.inject({
+      method: "PATCH",
+      url: "/api/settings",
+      payload: { taskMaster: { maxConcurrent: 1 } },
+    });
+    return app.db
+      .insert(tasks)
+      .values({ projectId, issueNumber: 199, title: "running", status: "in_progress" })
+      .returning()
+      .all()[0];
+  }
+
   async function remoteSetup() {
     const app = await buildApp();
     const res = await seedHostResponse(app, {
@@ -383,11 +402,13 @@ describe("codex /hooks trust gate at task dispatch", () => {
       app.db.delete(tasks).where(eq(tasks.projectId, project.id)).run();
       await app.close();
     };
-    return { app, hostName: res.json().name as string, report, insert, readRow, close };
+    const name = res.json().name as string;
+    const capped = () => fillCap(app, project.id);
+    return { app, hostId, hostName: name, report, insert, readRow, capped, close };
   }
 
   it("holds a remote claim while its host reports pending, and releases it once trusted", async () => {
-    const { app, hostName, report, insert, readRow, close } = await remoteSetup();
+    const { app, hostName, report, insert, readRow, capped, close } = await remoteSetup();
     const task = insert(109);
     try {
       expect((await markStart(app, task.id)).ok).toBe(true);
@@ -400,28 +421,67 @@ describe("codex /hooks trust gate at task dispatch", () => {
         failureReason: `${CODEX_TRUST_HOLD_DETAIL} on host ${hostName}`,
       });
       expect(mockGetCodexHookTrust).not.toHaveBeenCalled();
+      expect(isCodexTrustHoldDetail(`${CODEX_TRUST_HOLD_DETAIL} on host mac`)).toBe(true);
 
+      await capped();
       report("trusted");
-      await dispatchClaimedTask(app, task.id);
-      expect(isCodexTrustHoldDetail(readRow(task.id).failureReason)).toBe(false);
+      expect(await dispatchClaimedTask(app, task.id)).toMatchObject({ reason: "cap" });
+      expect(readRow(task.id)).toMatchObject({ failureReason: null, dispatchHeld: false });
     } finally {
       await close();
     }
   });
 
   it("holds and releases a remote queued retry the same way", async () => {
-    const { app, report, insert, readRow, close } = await remoteSetup();
+    const { app, report, insert, readRow, capped, close } = await remoteSetup();
     const task = insert(116, { resumeQueued: true, branchName: "mullion/task-116" });
     try {
       report("pending");
       const held = await dispatchQueuedRetry(app, task.id);
       expect(held).toMatchObject({ ok: false, reason: "codex-trust-held" });
 
+      await capped();
       report("trusted");
-      const released = await dispatchQueuedRetry(app, task.id);
-      expect(released).not.toMatchObject({ reason: "codex-trust-held" });
-      expect(isCodexTrustHoldDetail(readRow(task.id).failureReason)).toBe(false);
+      expect(await dispatchQueuedRetry(app, task.id)).toMatchObject({ reason: "cap" });
+      expect(readRow(task.id)).toMatchObject({ failureReason: null, dispatchHeld: false });
     } finally {
+      await close();
+    }
+  });
+
+  it("re-reads a held host only once its CLI list is old, without waiting for it", async () => {
+    const { app, hostId, report, insert, close } = await remoteSetup();
+    const task = insert(118);
+    try {
+      expect((await markStart(app, task.id)).ok).toBe(true);
+      const readAt = (ageMs: number) =>
+        app.hostAgentTracker?.record(
+          hostId,
+          { ...app.hostAgentTracker.get(hostId)!, clisReadAt: Date.now() },
+          Date.now() - ageMs,
+        );
+      report("pending");
+      mockRefreshRemoteHostAgents.mockClear();
+      // A read that never settles: dispatch must not wait for it.
+      mockRefreshRemoteHostAgents.mockReturnValue(new Promise<void>(() => {}));
+
+      readAt(60_000);
+      await dispatchClaimedTask(app, task.id);
+      expect(mockRefreshRemoteHostAgents).not.toHaveBeenCalled();
+
+      readAt(5 * 60_000);
+      const held = await dispatchClaimedTask(app, task.id);
+      expect(held).toMatchObject({ reason: "codex-trust-held" });
+      expect(mockRefreshRemoteHostAgents).toHaveBeenCalledTimes(1);
+
+      report("trusted");
+      readAt(5 * 60_000);
+      mockRefreshRemoteHostAgents.mockClear();
+      await fillCap(app, task.projectId);
+      await dispatchClaimedTask(app, task.id);
+      expect(mockRefreshRemoteHostAgents).not.toHaveBeenCalled();
+    } finally {
+      mockRefreshRemoteHostAgents.mockReturnValue(Promise.resolve());
       await close();
     }
   });
