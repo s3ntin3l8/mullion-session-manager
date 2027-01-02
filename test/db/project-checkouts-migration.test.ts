@@ -9,7 +9,7 @@ import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
 import { migrationsBefore } from "../helpers/migrations.js";
 
-// drizzle/0225 moves `projects.host_cwds` and `host_cwds_meta` to
+// drizzle/0226 moves `projects.host_cwds` and `host_cwds_meta` to
 // `project_checkouts` (#4983). The old columns are free text, so every shape
 // below must let Mullion start, and no host may appear that was not in a map.
 const file = path.join(os.tmpdir(), `project-checkouts-migration-${process.pid}.db`);
@@ -75,7 +75,7 @@ describe("project_checkouts migration (0225)", () => {
 
   beforeAll(async () => {
     fs.rmSync(file, { force: true });
-    const before = migrationsBefore("0225_short_betty_brant");
+    const before = migrationsBefore("0226_short_betty_brant");
     const sqlite = new Database(file);
     migrate(drizzle(sqlite), { migrationsFolder: before });
     fs.rmSync(before, { recursive: true, force: true });
