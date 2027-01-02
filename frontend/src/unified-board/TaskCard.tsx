@@ -57,6 +57,7 @@ import {
   rateLimitParkStripText,
   providerChangeNote,
   reviewRunState,
+  claimPacingText,
 } from "../taskStatusModel.js";
 import {
   AUTO_APPROVED_FOLLOW_UP,
@@ -777,6 +778,18 @@ export function TaskCard({
                 : {task.failureReason}
               </>
             )}
+          </div>
+        )}
+      {/* #4159 — any other hold above says more than pacing does. */}
+      {task.status === "ready" &&
+        task.claimPacingReason &&
+        !task.failureReason &&
+        !rateLimitStrip &&
+        task.blockedState === "clear" &&
+        !isFeatureHeld(task) && (
+          <div className="task-card-dispatch-reason" title={claimPacingText(task)!}>
+            <ClockIcon size={11} />
+            {claimPacingText(task)}
           </div>
         )}
       {/* A reviewing task with no live review session is waiting, not stuck:

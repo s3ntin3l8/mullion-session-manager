@@ -5,7 +5,7 @@ import { and, eq, gt, isNull, notInArray } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks } from "../db/schema.js";
 import { listHosts } from "./host-registry.js";
-import { LOCAL_HOST_ID } from "../shared/constants.js";
+import { isSlotWaitDetail, LOCAL_HOST_ID } from "../shared/constants.js";
 import { agentQuotaPercent } from "./runway-quarantine.js";
 import { getStoredSettings } from "./settings.js";
 import { resolveAgentCommand } from "./task-agent-resolve.js";
@@ -156,6 +156,15 @@ export function startClaimPacing(app: FastifyInstance, remaining: number) {
               allowance !== undefined && (claimedByAgent.get(agent) ?? 0) >= allowance.allowed,
           )?.allowance;
       if (limit) {
+        // The start check never runs for a paced task, so an old slot wait is dropped here.
+        if (isSlotWaitDetail(task.failureReason)) {
+          app.db
+            .update(tasks)
+            .set({ failureReason: null, dispatchHeld: false, dispatchFailingSince: null })
+            .where(and(eq(tasks.id, taskId), eq(tasks.status, "ready")))
+            .run();
+          broadcastTaskEvent({ taskId, projectId: task.projectId, kind: "dispatch", ts: now });
+        }
         held.set(taskId, { projectId: task.projectId, reason: limit.reason });
         return { held: true, claimed: () => {} };
       }

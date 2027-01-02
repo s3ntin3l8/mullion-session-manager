@@ -81,7 +81,8 @@ const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { applyRunwaySnapshot, resetRunwayQuarantine } =
   await import("../../src/services/runway-quarantine.js");
 const { claimPacingReason } = await import("../../src/services/task-claim-pacing-sweep.js");
-const { RATE_LIMIT_PARK_REASON } = await import("../../src/shared/constants.js");
+const { PROJECT_SLOT_WAIT_DETAIL, RATE_LIMIT_PARK_REASON } =
+  await import("../../src/shared/constants.js");
 const { eq } = await import("drizzle-orm");
 
 const tmpDb = path.join(os.tmpdir(), `task-watcher-pacing-test-${process.pid}.db`);
@@ -268,6 +269,12 @@ describe("auto-claim pacing (#4159)", () => {
       });
     parkedFor(HOUR);
     parkedFor(2 * HOUR);
+    // A slot wait from before pacing took over is dropped.
+    app.db
+      .update(tasks)
+      .set({ failureReason: PROJECT_SLOT_WAIT_DETAIL, dispatchHeld: true })
+      .where(eq(tasks.id, ready[0]))
+      .run();
     const due = parkedFor(-HOUR);
     // Another agent is not held back.
     const other = insertTask(projectId, { agent: "codex", boardOrder: 9 });
@@ -277,6 +284,17 @@ describe("auto-claim pacing (#4159)", () => {
     expect(statuses(ready)).toEqual(["ready", "ready"]);
     expect(statuses([due, other])).toEqual(["in_progress", "in_progress"]);
     expect(claimPacingReason(app, ready[0])).toBe("2 claude tasks waiting on a rate limit");
+    expect(app.db.select().from(tasks).where(eq(tasks.id, ready[0])).get()!.dispatchHeld).toBe(
+      false,
+    );
+    cleanup?.();
+    cleanup = null;
+    vi.useRealTimers();
+    const one = await app.inject({ method: "GET", url: `/api/tasks/${ready[0]}` });
+    expect(one.json()).toMatchObject({
+      failureReason: null,
+      claimPacingReason: "2 claude tasks waiting on a rate limit",
+    });
   });
 
   it("does not count a cancelled task's leftover park", async () => {
