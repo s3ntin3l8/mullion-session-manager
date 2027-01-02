@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f907672a-6046-4186-bb1b-b470bb4fea56",
+  "id": "56841b86-6b54-4b36-ae66-a5bea33300f8",
   "prevId": "eba4141c-9f2a-4c00-a410-6e9f4224eee2",
   "tables": {
     "automation_tokens": {
@@ -1096,13 +1096,6 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
-          "autoincrement": false
-        },
-        "settings": {
-          "name": "settings",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
           "autoincrement": false
         }
       },
@@ -3042,13 +3035,6 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
-        },
-        "env_imported_at": {
-          "name": "env_imported_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
         }
       },
       "indexes": {},
@@ -3961,14 +3947,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "rebase_attempts": {
-          "name": "rebase_attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
         "nudge_count": {
           "name": "nudge_count",
           "type": "integer",
@@ -4050,27 +4028,6 @@
           "autoincrement": false,
           "default": false
         },
-        "rebase_started_at": {
-          "name": "rebase_started_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "rebase_spawn_head_sha": {
-          "name": "rebase_spawn_head_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "rebase_spawn_base_sha": {
-          "name": "rebase_spawn_base_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "last_pushed_head_sha": {
           "name": "last_pushed_head_sha",
           "type": "text",
@@ -4099,14 +4056,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "rebase_aborted_attempts": {
-          "name": "rebase_aborted_attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
         "rebase_outrun_count": {
           "name": "rebase_outrun_count",
           "type": "integer",
@@ -4118,20 +4067,6 @@
         "conflict_return_progress": {
           "name": "conflict_return_progress",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "rebase_push_contained_base_tip": {
-          "name": "rebase_push_contained_base_tip",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "rebase_interrupted_by": {
-          "name": "rebase_interrupted_by",
-          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

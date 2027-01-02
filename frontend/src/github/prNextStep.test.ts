@@ -46,9 +46,6 @@ describe("nextStep", () => {
   describe("for a Task Master task's PR", () => {
     const task = (over = {}) => ({
       status: "reviewing" as const,
-      rebaseStartedAt: null,
-      mergeError: null,
-      mergeWaiting: false,
       ...over,
     });
 
@@ -71,28 +68,10 @@ describe("nextStep", () => {
       ).toMatchObject({ kind: "openWorker", disabled: false });
     });
 
-    it("says auto-rebase owns a done task's conflicts", () => {
-      const done = (over = {}) => ({
-        task: task({ status: "done", ...over }),
-        workerLive: false,
-      });
-      expect(nextStep("conflicts", 0, done({ rebaseStartedAt: "2026-01-01" }))).toEqual({
-        kind: "none",
-        label: "Auto-rebase in progress",
-        disabled: true,
-      });
-      expect(nextStep("conflicts", 0, done({ mergeError: "conflicts" }))).toMatchObject({
-        label: "Auto-rebase will retry",
-        disabled: true,
-      });
-      const waiting = done({ mergeError: "Waiting for 1 check: e2e", mergeWaiting: true });
-      expect(nextStep("conflicts", 0, waiting)).toMatchObject({
-        label: "Auto-rebase will fix conflicts",
-      });
-      expect(nextStep("conflicts", 0, done())).toMatchObject({
-        label: "Auto-rebase will fix conflicts",
-        disabled: true,
-      });
+    it("offers no session for a done task's conflicts", () => {
+      expect(
+        nextStep("conflicts", 0, { task: task({ status: "done" }), workerLive: false }),
+      ).toEqual({ kind: "none", label: "Task Master owns this PR", disabled: true });
     });
 
     it("never offers an ad-hoc session for any other task state", () => {

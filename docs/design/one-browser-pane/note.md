@@ -1,5 +1,8 @@
 # One Browser pane: Preview and the agent's browser
 
+**Superseded** by [`docs/design/browser-round`](../browser-round/mockup.html), which merges both into
+one browser. This note describes the version in the app until that round is built.
+
 Design note for [#3218](https://github.com/s3ntin3l8/mullion-session-manager/issues/3218).
 It proposes a presentation only. Neither browser engine changes, and no code
 changes with this note. It describes `feat-tasks-mode` as of 7090fce9.

@@ -97,9 +97,6 @@ const TASK_ROW_COLUMNS = {
     string | null
   >`(select command from sessions where sessions.id = ${tasks.reviewProviderLimitedSessionId})`,
   reviewFindings: tasks.reviewFindings,
-  // Left from the former rebase worker, like its start time below: only the
-  // frontend still reads them.
-  rebaseAttempts: tasks.rebaseAttempts,
   // #756 — renamed from reviewRounds: this counter is no longer
   // review-verdict-only (a red CI check and an unresolved PR
   // review comment are later auto-return triggers on the same model — see
@@ -242,7 +239,6 @@ const TASK_ROW_COLUMNS = {
   mergeError: tasks.mergeError,
   mergeWaiting: tasks.mergeWaiting,
   mergeBlockedThreads: tasks.mergeBlockedThreads,
-  rebaseStartedAt: tasks.rebaseStartedAt,
   // A worker's rate-limit hold: read only to derive `reviewPhase`, so the card
   // says the review waits for the quota rather than "waiting for the review to start".
   releaseRequestedAt: tasks.releaseRequestedAt,

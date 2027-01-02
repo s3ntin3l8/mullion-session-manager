@@ -1580,15 +1580,12 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   /** Why the sweep is holding an `auto-pending` approval; null before its first attempt. */
   autoApproveHold?: AutoApproveHoldReason | null;
   // Derived server-side (services/task-approval-state.ts deriveReviewPhase):
-  // a `reviewing` task with no live review session. `rebasing` = an
-  // auto-rebase worker is (or was just) resolving a merge conflict and the
-  // fresh reviewer is held back until `reReviewAt` (epoch ms); `awaiting-review`
+  // a `reviewing` task with no live review session. `rebasing` is no longer
+  // set by the server (`reReviewAt` is its countdown, epoch ms); `awaiting-review`
   // = no reviewer yet and nothing holding it back; `no-reviewer` = no review agent
   // resolves for this task, so nothing will start one. `null` otherwise.
   reviewPhase: ReviewPhase | null;
   reReviewAt: number | null;
-  // How many auto-rebase workers this task has had.
-  rebaseAttempts: number;
   // Issue #1038 — a capped task is NOT yet "parked for a human" the instant
   // autoReturnCapped flips true: autoReturnRounds reaches the cap at the
   // START of the last permitted round, while a worker session is still
@@ -1725,8 +1722,6 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
   // JSON of the foreign review threads blocking the merge (`blocked-threads`
   // only; parse with parseMergeBlockedThreads). Null when unknown.
   mergeBlockedThreads?: string | null;
-  // When the current auto-rebase attempt started (attemptAutoRebase); null when none is running.
-  rebaseStartedAt: string | null;
   // #744 — set once this task's own PR merges, on a project with
   // autoTagRelease on. The autorelease sweep clears this once the release PR
   // merges (or the toggle turns out to be pointing at a repo with no
