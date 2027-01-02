@@ -1,4 +1,4 @@
-// The MCP tools for settings, hosts and host software (issue #5062).
+// The MCP tools for settings, hosts and host software (issues #5062, #5088).
 
 const tool = (name, op, description, properties, required = []) => ({
   name,
@@ -40,9 +40,27 @@ export const SETTINGS_TOOLS = [
   tool(
     "list_hosts",
     "hosts.list",
-    "List Mullion's hosts with their agent CLIs and versions. With hostId, also that host's " +
-      "install and update jobs.",
+    "List Mullion's hosts with their agent CLIs, versions and own settings (hostSettings). " +
+      "With hostId, also that host's install and update jobs and which CLIs auto-update.",
     { hostId },
+  ),
+  tool(
+    "set_host_setting",
+    "hosts.set",
+    "Change one host's own setting (browserEnabled, emulatorGpu), or turn a CLI's " +
+      "auto-update on or off there. A host's project folders stay with the user.",
+    {
+      hostId,
+      key: {
+        type: "string",
+        description: "browserEnabled, emulatorGpu, or autoUpdate.<cli> (e.g. autoUpdate.claude).",
+      },
+      value: {
+        type: ["boolean", "string"],
+        description: "true or false; for emulatorGpu, the graphics mode.",
+      },
+    },
+    ["hostId", "key", "value"],
   ),
   tool(
     "update_host_software",

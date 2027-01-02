@@ -124,7 +124,7 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `show-html` / `show_html`                                                                                | full or session; your own session; static HTML, max 512 KiB               |
 | `models.list` / `mullion models` / `list_spawn_models`                                                   | full or session; the primary host's CLIs                                  |
 | `settings get/set` / `get_settings` / `set_setting`                                                      | full or session; see "Settings and hosts"                                 |
-| `hosts list/install/update` / `list_hosts` / `update_host_software`                                      | full or session; see "Settings and hosts"                                 |
+| `hosts list/set/install/update` / `list_hosts` / `set_host_setting` / `update_host_software`             | full or session; see "Settings and hosts"                                 |
 | `issue lint` / `lint_issue`                                                                              | full or session; checks an issue before filing it                         |
 | `project actions`                                                                                        | full or session                                                           |
 | `project targets` / `list_spawn_targets`                                                                 | full or session; coordinators only                                        |
@@ -205,7 +205,11 @@ You can do what the settings pages do, through the same routes:
   the whole install. A value out of range is refused, and the change is recorded
   on your session's events.
 - `list_hosts` / `mullion hosts list [<hostId>]` lists the hosts with their agent
-  CLIs and versions; with a host id, also its install and update jobs.
+  CLIs, versions and own settings (`hostSettings`); with a host id, also its
+  install and update jobs and which CLIs auto-update.
+- `set_host_setting` / `mullion hosts set <hostId> <key> <value>` changes one
+  host: `browserEnabled` (from the host's next start), `emulatorGpu`, or
+  `autoUpdate.<cli>` to turn a CLI's auto-update on or off.
 - `update_host_software` / `mullion hosts install|update <hostId> <cli|mullion>`
   installs or updates an agent CLI, or updates Mullion (which restarts it).
 
@@ -214,8 +218,8 @@ These stay with the user and are refused: signing in, tokens and other secrets
 links and stored keys are sent, the command a
 new shell runs, and agents' own permissions (skipping prompts,
 unattended runs and their limits, child limits, which projects work together),
-instructions injected into every session, event history retention and the disk
-cleanup opt-ins.
+instructions injected into every session, event history retention, the disk
+cleanup opt-ins and a host's project folders (`projectsRoots`).
 
 ## Checking your own scope
 

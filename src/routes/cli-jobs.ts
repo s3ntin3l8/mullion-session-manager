@@ -23,7 +23,7 @@ export async function cliJobsRoute(app: FastifyInstance) {
   });
 
   // The HTTP API takes a person's credential only: a session's token is for the
-  // control socket, which has no such operation.
+  // control socket, whose `hosts.set` calls this route.
   app.put<{ Params: { id: string; cli: string }; Body: { on: boolean } }>(
     "/api/hosts/:id/agents/:cli/auto-update",
     {

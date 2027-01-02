@@ -93,6 +93,7 @@ mullion mcp
 mullion models [--agent <claude|codex|opencode|agy|mcode|grok>]
 mullion settings get [<key>] | set <key> <value>
 mullion hosts list [<hostId>] | install|update <hostId> <cli|mullion>
+mullion hosts set <hostId> <key> <value>
 mullion show-html <file> --title <title>   # static HTML/CSS/inline SVG, max 512 KiB
 mullion config
 ```
@@ -820,7 +821,9 @@ socket-wide posture from `docs/socket-api.md`.
 `mullion settings get [<key>]` and `mullion settings set <key> <value>` read and
 change settings; the value is read as JSON, else as a plain string.
 `mullion hosts list [<hostId>]` and `mullion hosts install|update <hostId>
-<cli|mullion>` list hosts and change their software. Secrets and agents'
+<cli|mullion>` list hosts and change their software. `mullion hosts set <hostId>
+<key> <value>` sets a host's `browserEnabled` or `emulatorGpu`, or
+`autoUpdate.<cli>`. Secrets, a host's project folders and agents'
 permissions stay with the user (see the agent guide, "Settings and hosts").
 
 ## Models

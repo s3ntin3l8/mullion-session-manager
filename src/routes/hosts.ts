@@ -598,7 +598,8 @@ export async function hostsRoute(app: FastifyInstance) {
   // lists them as `hostSettings`. A remote host decides itself: what it refuses
   // is not stored and comes back in `refused`. For a host that is offline the
   // change is stored (`pending`) and sent when it connects. The HTTP API takes
-  // a person's credential only, never a session's token.
+  // a person's credential only; an agent comes through `hosts.set`, which
+  // leaves `projectsRoots` out.
   app.put<{ Params: { id: string }; Body: HostValues }>(
     "/api/hosts/:id/settings",
     {

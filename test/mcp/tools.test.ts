@@ -136,6 +136,7 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
       "get_settings",
       "set_setting",
       "list_hosts",
+      "set_host_setting",
       "update_host_software",
     ]);
   });
