@@ -143,6 +143,16 @@ How this repo applies the conventions above — facts and commands, not rules.
   The merge base decides every verdict (nothing is committed as a reference
   shot), and the drift check on `main` flags a change no PR showed. Details:
   `CONTRIBUTING.md`, "Demo instance and screenshots".
+- **Actions are icon buttons, and rows line up.** Use an icon with a tooltip and
+  an accessible name (`IconButton`) wherever a familiar icon exists. Words stay
+  on the main button of a form, on confirmations ("Restart prod") and where no
+  icon is clear. In a list, every row has the same height; the main action and
+  the menu each have a fixed column on every row (an action that is not possible
+  is dimmed, not left out), and a state change or a long message moves nothing.
+  Action buttons in a list share one box: 30 px with a mouse, 36 px drawn in a
+  44 px target on touch. Word buttons in one column have one width. Check it in
+  the rendered list, not button by button. Pictures:
+  `docs/design/devices-round/rows-*.png`.
 - **Spikes must be fully isolated from the host's real agent state.** A probe
   that points an agent CLI at a copy or symlink farm of its real data directory
   can fence the live runtime and abort the user's other sessions (observed with
