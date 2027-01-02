@@ -20,7 +20,7 @@ const NOT_CONFIGURED_APP = {
   keyRotatedAt: null,
 };
 
-describe("Settings -> Review relay", () => {
+describe("Settings -> GitHub & reviews -> reviewer", () => {
   let hermes: { hasKey: boolean; updatedAt: string | null };
   let testResponse: () => Response;
   let modelOptions: () => Response;

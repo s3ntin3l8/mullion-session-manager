@@ -116,7 +116,7 @@ export const schema = {
     },
     // Pins an AGENT's PROJECTS_ROOTS: when true, the roots can only come from
     // the env value above and the primary's Settings → Hosts → config dialog
-    // cannot override them (PUT /internal/projects-roots answers 409, and a
+    // cannot override them (PUT /internal/host-settings refuses them, and a
     // previously saved override is ignored). Enforced on the agent itself, not
     // in the UI — PROJECTS_ROOTS is the containment barrier for the file and
     // git routes, and the host's own operator decides whether the primary may
@@ -173,20 +173,6 @@ export const schema = {
       type: "string",
       default: "",
       pattern: `^(?:${MEMORY_HIGH_PATTERN.source.slice(1, -1)})?$`,
-    },
-    // Seconds between the primary's liveness sweeps of every registered
-    // remote host (issue #246 / roadmap 7.2) — a poll of each host's
-    // already-unauthenticated /health route, independent of the
-    // request-auth mode a given host uses. Feeds the Settings Hosts list's
-    // health dot (see src/services/host-heartbeat.ts); does not affect
-    // reconciler behavior for sessions on an unreachable host, which stays
-    // "unknown, never exited" regardless of heartbeat status. 0 disables
-    // the poller entirely (no background timer at all, same "0 = off"
-    // convention as MULLION_TASK_BUDGET_MINUTES above).
-    HOST_HEARTBEAT_INTERVAL_SECONDS: {
-      type: "number",
-      default: 30,
-      minimum: 0,
     },
     // Issue #2240 — how long a host's detected agent CLIs (and its Mullion
     // version) are trusted before the heartbeat sweep re-reads them.
@@ -612,9 +598,8 @@ export const schema = {
     // MULLION_TASK_MASTER_ENABLED above.
     // Distinct from settings.launchers.skipPermissionsAgents, which only
     // drives the frontend's manual-launch CommandPalette and never reaches
-    // task-claim.ts's spawns. Overridable at runtime via
-    // settings.taskMaster.skipPermissions, same two-layer contract as the
-    // rest of this envelope (see task-config.ts).
+    // task-claim.ts's spawns. Like the rest of this
+    // envelope it is copied into the settings once (settings-upgrade.ts).
     MULLION_TASK_SKIP_PERMISSIONS: {
       type: "boolean",
       default: false,
@@ -622,8 +607,8 @@ export const schema = {
     // Comma-separated GitHub logins (e.g. bot accounts, whose
     // author_association is never OWNER/MEMBER/COLLABORATOR) whose issues and
     // comments Task Master trusts in addition to repo owners/members/
-    // collaborators. Unioned with settings.taskMaster.trustedLogins — see
-    // task-trust.ts.
+    // collaborators. Copied into settings.taskMaster.trustedLogins
+    // once (settings-upgrade.ts).
     MULLION_TASK_TRUSTED_LOGINS: {
       type: "string",
       default: "",
@@ -640,8 +625,8 @@ export const schema = {
     },
     // Issue #2597 — the primary's public origin (e.g. https://mullion.example.com),
     // used for the pairing link instead of the request's Host header, which a
-    // reverse proxy may rewrite. Empty = derive from the request. The stored
-    // hosts.publicUrl / hosts.agentUrl settings override it.
+    // reverse proxy may rewrite. Empty = derive from the request. Copied
+    // into hosts.publicUrl once (settings-upgrade.ts).
     MULLION_PUBLIC_URL: {
       type: "string",
       default: "",
@@ -652,31 +637,6 @@ export const schema = {
     MULLION_WEBHOOK_SECRET: {
       type: "string",
       default: "",
-    },
-    // Seconds between refreshes of a repository with open PRs or recent
-    // activity. Lower = more responsive, higher = less GitHub API quota burn.
-    GITHUB_POLL_INTERVAL_ACTIVE: {
-      type: "number",
-      default: 15,
-    },
-    // Seconds between refreshes of a quiet repository with no webhook seen.
-    // Matches the original 60s poll interval.
-    GITHUB_POLL_INTERVAL_QUIET: {
-      type: "number",
-      default: 60,
-    },
-    // Refresh interval for a quiet repo that has delivered a webhook since the
-    // server started: its changes arrive by webhook, so this is a safety net.
-    GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: {
-      type: "number",
-      default: 300,
-    },
-    // Seconds without a webhook delivery before an active repo is considered
-    // stalled and polled at twice the active interval. Never speeds up a quiet
-    // repo.
-    GITHUB_POLL_STALE_THRESHOLD: {
-      type: "number",
-      default: 300,
     },
     // Phase 3 (#179) — gates the whole Playwright-driven Controllable
     // Browser feature: BrowserManager refuses to launch Chromium (every
@@ -689,20 +649,6 @@ export const schema = {
     BROWSER_ENABLED: {
       type: "boolean",
       default: false,
-    },
-    // Bounds concurrent Chromium processes in the pool (one per project,
-    // reused across pane open/close — see src/services/browser-manager.ts).
-    // Each headless Chromium instance is real host memory even at idle.
-    BROWSER_MAX_INSTANCES: {
-      type: "number",
-      default: 4,
-    },
-    // Target frames-per-second for the CDP screenshot stream (#180) —
-    // configurable since it trades bandwidth/CPU against perceived
-    // responsiveness.
-    BROWSER_FRAMERATE: {
-      type: "number",
-      default: 10,
     },
     // Where per-project Playwright storage state (cookies/localStorage —
     // what lets a project's browser "persist across restarts", per #179) is
@@ -890,40 +836,12 @@ export const schema = {
     // login shell: the emulator inherits the service process environment via
     // systemd-run --user --scope. See docs/device-panel.md. Common values: auto,
     // host, swiftshader_indirect, swangle_indirect, guest.
-    // Deliberately not an enum: newer emulators add modes. Settings → Devices
-    // can override this for the next emulator start (settings.devices.emulatorGpu);
-    // changing this env var still needs a restart to become the new default.
+    // Deliberately not an enum: newer emulators add modes. Only the starting
+    // value: what the primary stores for the host counts (#4988).
     DEVICE_EMULATOR_GPU: {
       type: "string",
       default: DEFAULT_DEVICE_EMULATOR_GPU,
       pattern: DEVICE_EMULATOR_GPU_PATTERN,
-    },
-    // Pass `-no-window` when launching an emulator. Default true: Mullion
-    // streams the guest through scrcpy, so a host window is usually useless
-    // and, on a headless service, fails the boot. Set false only when a
-    // workflow needs the emulator's own window on the host display (camera,
-    // AR, visual debugging). Settings → Devices can override this for the
-    // next emulator start without a restart.
-    DEVICE_EMULATOR_HEADLESS: {
-      type: "boolean",
-      default: true,
-    },
-    // mDNS scanner for the physical-device pairing flow (src/services/
-    // device-discovery.ts). When enabled, the backend binds a Bonjour/
-    // multicast-DNS socket and listens for `_adb-tls-pairing._tcp` /
-    // `_adb-tls-connect._tcp` advertisements from nearby Android phones.
-    // Discovered phones surface in the new "Pair a phone" modal so the
-    // user no longer has to type the phone's IP+pairing-port by hand.
-    // Default on: discovery is purely additive — disabling just falls the
-    // UI back to the manual address+code entry form. mDNS doesn't always
-    // reach segmented networks (corporate VLANs, mDNS-reflector-less
-    // bridges, etc.) — set this to false there to avoid opening a UDP
-    // socket that has no useful traffic. Also requires DEVICE_ENABLED
-    // (the manager-level switch) — see src/plugins/device.ts's combined
-    // gate, which keeps the default-deploy posture unchanged.
-    DEVICE_DISCOVERY_ENABLED: {
-      type: "boolean",
-      default: true,
     },
     // Absolute path to a unix socket implementing the SSH agent protocol,
     // injected as SSH_AUTH_SOCK into every spawned session (see
@@ -1161,7 +1079,6 @@ declare module "fastify" {
       PROJECTS_ROOTS_LOCKED: boolean;
       CRS_CONFIG_DIR: string;
       MULLION_ROLE: "primary" | "agent";
-      HOST_HEARTBEAT_INTERVAL_SECONDS: number;
       HOST_AGENTS_TTL_SECONDS: number;
       MULLION_UPLOAD_RETENTION_DAYS: number;
       FILE_TRANSFER_MAX_BYTES: number;
@@ -1203,8 +1120,6 @@ declare module "fastify" {
       MULLION_TASK_SKIP_PERMISSIONS: boolean;
       MULLION_TASK_TRUSTED_LOGINS: string;
       BROWSER_ENABLED: boolean;
-      BROWSER_MAX_INSTANCES: number;
-      BROWSER_FRAMERATE: number;
       BROWSER_DATA_DIR: string;
       DEVICE_ENABLED: boolean;
       DEVICE_ADB_PATH: string;
@@ -1219,14 +1134,12 @@ declare module "fastify" {
       DEVICE_VIDEO_MAX_FPS: number;
       DEVICE_VIDEO_BIT_RATE: number;
       DEVICE_EMULATOR_GPU: string;
-      DEVICE_EMULATOR_HEADLESS: boolean;
       DEVICE_AVDMANAGER_PATH: string;
       DEVICE_SDKMANAGER_PATH: string;
       DEVICE_ANDROID_SDK_ROOT: string;
       DEVICE_ANDROID_AUTODETECT: boolean;
       ANDROID_HOME: string;
       ANDROID_SDK_ROOT: string;
-      DEVICE_DISCOVERY_ENABLED: boolean;
       MULLION_SOCKET_PATH: string;
       MULLION_SSH_AUTH_SOCK: string;
       SESSION_ENV_RECOVER_KEYS: string;
@@ -1235,10 +1148,6 @@ declare module "fastify" {
       MULLION_WEBHOOK_BASE_URL: string;
       MULLION_PUBLIC_URL: string;
       MULLION_WEBHOOK_SECRET: string;
-      GITHUB_POLL_INTERVAL_ACTIVE: number;
-      GITHUB_POLL_INTERVAL_QUIET: number;
-      GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: number;
-      GITHUB_POLL_STALE_THRESHOLD: number;
     };
   }
 }

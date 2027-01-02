@@ -10,7 +10,7 @@ import { jsonResponse } from "../../test/jsonResponse.js";
 // Same fake-server-over-global-fetch pattern as Settings.reviewRelay.test.tsx:
 // the admin key is write-only, so nothing here may ever read it back.
 
-describe("Settings -> Runway quota", () => {
+describe("Settings -> Agents -> Runway usage limits", () => {
   let runway: { hasKey: boolean; updatedAt: string | null };
   let settingsPatches: Array<Record<string, unknown>>;
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -81,7 +81,6 @@ describe("Settings -> Runway quota", () => {
 
   it("renders the section", async () => {
     await renderSection();
-    expect(screen.getByText("Runway quota")).toBeInTheDocument();
     expect(screen.getByText(/separate AI-usage tracker/)).toBeInTheDocument();
   });
 

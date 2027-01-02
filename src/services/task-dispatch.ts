@@ -1,6 +1,6 @@
 // The one start sweep: walks the `ready` tasks in queue order
 // (shared/task-queue-order.ts) and starts each one that can start now, within
-// MULLION_TASK_MAX_CONCURRENT. Which of them are in the queue at all is
+// settings.taskMaster.maxConcurrent. Which of them are in the queue at all is
 // task-start-check.ts's isInStartQueue.
 //
 // Two triggers call `dispatchQueuedTasks`:

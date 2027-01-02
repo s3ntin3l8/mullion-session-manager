@@ -32,7 +32,7 @@ import { CommandPalette } from "./CommandPalette.js";
 import { SessionLauncherHost } from "./launchers/SessionLauncher.js";
 import { ProjectSettingsHost } from "./project-settings/ProjectSettingsDialog.js";
 import { launchIntoWorkspace } from "./lib/launchIntoWorkspace.js";
-import type { SettingsSection } from "./Settings.js";
+import type { SettingsSectionLink } from "./Settings.js";
 import { SettingsLoadingFallback } from "./SettingsLoadingFallback.js";
 import { Dock } from "./Dock.js";
 import { GridIcon, RefreshIcon, ServerRackIcon, WarningTriangleIcon } from "./ui/icons.js";
@@ -221,7 +221,7 @@ export function App() {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [phoneInboxOpen, setPhoneInboxOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("appearance");
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionLink>("general");
   // Bumped on the Settings ErrorBoundary's own reset — see loadSettings'
   // header comment for why a fresh lazy() payload (not just remounting)
   // is what actually lets a later reopen retry a chunk-load failure.
@@ -475,7 +475,7 @@ export function App() {
   const { dockviewRef } = useDockviewDrop({ dockviewApi });
   useBalanceOnDrop({ dockviewApi, enabled: settings.balancePanesOnDrop });
 
-  const openSettings = useCallback((section: SettingsSection = "appearance") => {
+  const openSettings = useCallback((section: SettingsSectionLink = "general") => {
     setSettingsSection(section);
     setSettingsOpen(true);
   }, []);
@@ -832,9 +832,9 @@ export function App() {
   );
 
   // #3048 — the launcher's project management closes a deleted project's
-  // panes and can send an empty discovery to Settings → Projects.
+  // panes and can send an empty discovery to Settings → Hosts.
   const launcherProjectActions = useMemo(
-    () => ({ onSessionEnded, onOpenSettingsProjects: () => openSettings("projects") }),
+    () => ({ onSessionEnded, onOpenSettingsProjects: () => openSettings("hosts") }),
     [onSessionEnded, openSettings],
   );
 
@@ -1269,7 +1269,7 @@ export function App() {
       onOpenSessionAsFloat={onOpenSessionAsFloat}
       onSessionEnded={onSessionEnded}
       onOpenProjectLauncher={openProjectLauncher}
-      onOpenSettingsProjects={() => openSettings("projects")}
+      onOpenSettingsProjects={() => openSettings("hosts")}
       onOpenGit={onOpenGit}
       onOpenProjectSetup={onOpenProjectSetup}
     />
@@ -1414,7 +1414,7 @@ export function App() {
           icon={<RefreshIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />}
           title="Codex hooks not yet trusted"
           subtext="Run /hooks in a Codex session to enable status updates · Click for details"
-          onOpen={() => openSettings("launchers")}
+          onOpen={() => openSettings("agents")}
           onDismiss={() => useDashboardStore.getState().dismissCodexHookTrust()}
           dismissTitle="Dismiss until next version"
         />
@@ -1460,7 +1460,7 @@ export function App() {
           the command box, bell and settings are the rail's bottom cluster,
           the sidebar toggle sits under the mode switch, New session is each
           sidebar project's "+" (the launcher, #3013) and the command box (the
-          ⌘K palette), and the theme is in Settings → Appearance.
+          ⌘K palette), and the theme is in Settings → General.
           The top bar's version label is in Settings → Server. */}
       {/* Not in the phone's Tasks mode (#4386): the board's own row, with the
           host status, is the top row there. */}

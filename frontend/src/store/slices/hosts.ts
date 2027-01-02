@@ -1,6 +1,7 @@
 import { endedRowsChanged } from "../helpers.js";
 import type { StateCreator } from "zustand";
 import { api } from "../../api/index.js";
+import type { HostSettingsState } from "../../../../src/shared/types.js";
 import type { DashboardState, HostsSlice } from "../types.js";
 
 export const createHostsSlice: StateCreator<DashboardState, [], [], HostsSlice> = (set, get) => ({
@@ -29,6 +30,28 @@ export const createHostsSlice: StateCreator<DashboardState, [], [], HostsSlice> 
   updateHost: async (id, patch) => {
     await api.updateHost(id, patch);
     await get().refreshHosts();
+  },
+
+  updateHostSettings: async (id, change) => {
+    const show = (next: Partial<HostSettingsState>) =>
+      set(({ hosts }) => ({
+        hosts: hosts.map((host) =>
+          host.id === id && host.hostSettings
+            ? { ...host, hostSettings: { ...host.hostSettings, ...next } }
+            : host,
+        ),
+      }));
+    show(change);
+    try {
+      const saved = await api.setHostSettings(id, change);
+      show(saved);
+      return saved;
+    } catch (err) {
+      void get()
+        .refreshHosts()
+        .catch(() => undefined);
+      throw err;
+    }
   },
 
   deleteHost: async (id, opts) => {

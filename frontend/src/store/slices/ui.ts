@@ -2,12 +2,11 @@ import type { StateCreator } from "zustand";
 import { api, DEFAULT_SETTINGS } from "../../api/index.js";
 import type { AppSettings, SettingsPatch } from "../../api/index.js";
 import {
-  deepMerge,
   mergePartialPatch,
   withWholeMcpServers,
   withWholeProviderMap,
 } from "../../settingsMerge.js";
-import { resolveTaskMaster } from "../../taskConfig.js";
+import { deepMerge } from "../../../../src/shared/settings-defaults.js";
 import { withWholeModelTiers } from "../../../../src/shared/model-tiers.js";
 import {
   STORAGE_KEYS,
@@ -25,7 +24,6 @@ import {
 import { isDockPreviewPath } from "../../dock/dockHelpers.js";
 import {
   DEFAULT_RIGHT_SIDEBAR_VIEW,
-  FALLBACK_TASK_MASTER_ENV,
   HIGHLIGHT_DURATION_MS,
   SETTINGS_PATCH_DEBOUNCE_MS,
 } from "../constants.js";
@@ -274,22 +272,9 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
       terminalPrefs: shareUnchanged(get().terminalPrefs, deriveTerminalPrefs(next)),
       hideEndedSessions: next.sessions.hideEndedSessions,
       showTaskSessions: next.sessions.showTaskSessions,
-      // Task Master Settings UI follow-up — recomputed on every settings
-      // change (hydrate AND every updateSettings patch), not just once on
-      // env load, so toggling Settings -> Task Master's Enable switch takes
-      // effect immediately rather than only after the next refreshTasks()
-      // tick. Order-independent w.r.t. when taskMasterEnv itself loads: this
-      // runs against whatever's cached so far (real value or the fallback),
-      // and TasksSlice's own refreshTasks env-load path re-triggers this
-      // same computation against the settings already in state at that
-      // point. Cross-slice write — taskMasterEnabled belongs to TasksSlice,
-      // not UiSlice, but `set`/`get` here are typed against the full
-      // DashboardState (StateCreator<DashboardState, [], [], UiSlice>), so
-      // this is a normal, type-checked write, not a workaround.
-      taskMasterEnabled: resolveTaskMaster(
-        next.taskMaster,
-        get().taskMasterEnv ?? FALLBACK_TASK_MASTER_ENV,
-      ).enabled,
+      // On every settings change, so the switch in Settings -> Task Master takes
+      // effect at once.
+      taskMasterEnabled: next.taskMaster.enabled === "on",
     });
     writeString(STORAGE_KEYS.themeHint, resolveTheme(next.theme));
   }
@@ -298,7 +283,7 @@ export const createUiSlice: StateCreator<DashboardState, [], [], UiSlice> = (set
     // DEFAULT_SETTINGS passed explicitly (not the default `defaults = base`
     // param) — `base` has already drifted from the defaults once one patch is
     // on it, so deepMerge can't infer a field's nullability from it alone. See
-    // deepMerge's own doc comment (settingsMerge.ts) for the null <-> value
+    // the doc comments in src/shared/settings-defaults.ts for the null <-> value
     // transition bug this fixes.
     return withWholeModelTiers(
       withWholeMcpServers(

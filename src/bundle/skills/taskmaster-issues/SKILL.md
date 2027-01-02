@@ -279,7 +279,7 @@ claude`") is deliberately not picked up, only a line matching exactly
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Manual: true`                | Ingests to `backlog`, not `ready` — never auto-claimed. Still claimable by hand. Deleting the line later moves a still-parked task to `ready` on the next sync; otherwise `backlog` → `ready` is a human action. Closed by a merged PR → task `done`; closed otherwise → `failed`. |
 | `Agent: <name>`               | Which worker agent claims this task.                                                                                                                                                                                                                                               |
-| `ReviewAgent: <name>`         | Which agent reviews the diff. `hermes` runs it on the Hermes server (offered once Settings → Review relay → "Task Master reviews" is on). `none`/`false` disables review.                                                                                                          |
+| `ReviewAgent: <name>`         | Which agent reviews the diff. `hermes` runs it on the Hermes server (offered once Settings → GitHub & reviews → "Task Master reviews" is on). `none`/`false` disables review.                                                                                                      |
 | `Model: <tier or model>`      | Worker model: `max`, `high`, `medium`, `low` or an exact name. Prefer a tier (see below). Not the reviewer's.                                                                                                                                                                      |
 | `Platform: <os>`              | The task must run on a host of that platform (`darwin`, `linux`, `win32`).                                                                                                                                                                                                         |
 | `Host: <host id>`             | The task must run on exactly that host. With `Platform:`, both must hold.                                                                                                                                                                                                          |
@@ -386,8 +386,8 @@ signature, exact line references), has checkable Scope items and an
 explicit "Out of scope" list, and puts no PR/merge/cleanup step in the
 worker's Scope. Its `ReviewAgent:` names a local CLI; `ReviewAgent: hermes`
 is the other valid shape, but only on an install with "Task Master reviews"
-turned on; Hermes's model is the Review relay →
-Review policy → Model setting.
+turned on; Hermes's model is set in Settings →
+GitHub & reviews → Reviews → Policy → Model.
 
 ## Common mistakes
 

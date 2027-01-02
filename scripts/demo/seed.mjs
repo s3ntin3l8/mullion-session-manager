@@ -323,7 +323,7 @@ export async function seedDemo({
   // A third repo, deliberately never registered as a project below — the
   // sidebar's project-discovery panel (Sidebar.tsx's "Configure search
   // roots" empty state) needs at least one genuinely undiscovered
-  // candidate under projectRoots to show real "add this project" content
+  // candidate under the project folders to show real "add this project" content
   // instead of an empty/unconfigured state.
   await seedGitRepo(path.join(scratchRoot, "beacon-cli"), {
     readme: "# Beacon CLI\n\nA demo project used only to generate PWA install screenshots.\n",
@@ -363,7 +363,6 @@ export async function seedDemo({
   await api("/api/settings", {
     method: "PATCH",
     body: JSON.stringify({
-      projectRoots: [scratchRoot],
       // The Tasks board's saved views (tasks-saved-views scene).
       taskBoard: {
         savedViews: [
@@ -686,6 +685,8 @@ export async function seedDemo({
     // fixture (tasks-queued scene) waiting: dispatch must never start it.
     body: JSON.stringify({
       taskMaster: { enabled: "on", autoClaimPaused: true, maxConcurrent: 1 },
+      // A model only one of the demo's hosts offers (settings-agent scenes).
+      models: { tiers: { codex: { max: "gpt-6-astra" } } },
     }),
   });
   const { taskMaster } = await api("/api/settings");

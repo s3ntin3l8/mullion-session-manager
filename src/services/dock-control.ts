@@ -158,7 +158,7 @@ export function dockerLogsSessionName(control: DockerDockControl): string {
   return `docker-logs:${control.docker.containerName}`;
 }
 
-/** The project's Docker log-monitor controls: none while Settings → Dock →
+/** The project's Docker log-monitor controls: none while Settings → Projects & previews →
  * Docker services is off (the same kill-switch the operator's Dock and the
  * docker routes honour). Throws when the project's host cannot be asked. */
 async function dockerLogControls(

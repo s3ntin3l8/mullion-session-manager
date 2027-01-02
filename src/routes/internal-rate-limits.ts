@@ -8,6 +8,7 @@ export const INTERNAL_RATE_LIMIT = { config: { rateLimit: { max: 1000, timeWindo
 
 // Issue #4881 — a forced CLI detection runs a login shell and version probes,
 // so it gets the limit of the primary's own POST /api/hosts/:id/agents/refresh.
+// Issue #4994: an install or update of a CLI gets the same.
 export const AGENTS_REFRESH_RATE_LIMIT = {
   config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
 };
@@ -22,7 +23,7 @@ export const AGENTS_REFRESH_RATE_LIMIT = {
 // enforces. Module-scope, same as INTERNAL_RATE_LIMIT above — every other
 // per-route rate-limit export const in this file lives here, not inside
 // internalRoutes() itself.
-// Issue #1951 follow-up — PUT /internal/projects-roots moves the containment
+// PUT /internal/host-settings and /internal/projects-roots move the containment
 // barrier of this agent's file and git routes, so it gets its own tight limit
 // instead of INTERNAL_RATE_LIMIT's 1000/min: a person edits this a few times,
 // never in a loop.

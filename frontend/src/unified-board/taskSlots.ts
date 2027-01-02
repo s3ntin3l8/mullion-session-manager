@@ -10,7 +10,7 @@ import { isSlotWaitDetail } from "../../../src/shared/constants.js";
 import type { Host, Task } from "../api/index.js";
 import type { TaskWorkingPart } from "../../../src/shared/api-types/tasks.js";
 import { WORKER_SLOT_WAIT_PREFIX } from "../../../src/shared/constants.js";
-import type { ResolvedTaskMasterConfig } from "../../../src/shared/types.js";
+import type { AppSettings } from "../../../src/shared/types.js";
 import { formatCapacityAge, formatHostCapacity } from "../hostCapacity.js";
 import { repairChip } from "../hostStatus.js";
 import { namedHostStatus } from "../lib/hostStatusWords.js";
@@ -73,7 +73,7 @@ export interface TaskSlots extends SlotCounts {
   waitingTasks: { task: Task; reason: string }[];
 }
 
-type SlotConfig = Pick<ResolvedTaskMasterConfig, "maxConcurrent" | "autoClaimPaused">;
+export type SlotConfig = Pick<AppSettings["taskMaster"], "maxConcurrent" | "autoClaimPaused">;
 
 const UNKNOWN: MeterValue = { percent: null, text: "unknown" };
 

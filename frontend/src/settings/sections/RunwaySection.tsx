@@ -1,18 +1,16 @@
-import { SettingsGroup, SettingsHelp } from "../SettingsForm.js";
+import {
+  SettingsForm,
+  SettingsGroup,
+  SettingsHelp,
+  SettingsNumber,
+  SettingsText,
+} from "../../ui/settingsForm.js";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../api/index.js";
 import type { RunwayIntegration, RunwayQuota } from "../../api/index.js";
 import { useDashboardStore } from "../../store/index.js";
 import { settleSettingsPatch } from "../../store/slices/ui.js";
-import {
-  GroupHeading,
-  ListRow,
-  NumberField,
-  Row,
-  SecondaryButton,
-  StyledList,
-  TextInput,
-} from "../../ui/primitives.js";
+import { ListRow, Row, SecondaryButton, StyledList, TextInput } from "../../ui/primitives.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 
 // Runway quota (issue #29): Runway is a SEPARATE AI-usage tracker that
@@ -22,75 +20,6 @@ import { ErrorText } from "../../ui/ErrorText.js";
 // the admin key is write-only and never round-trips through this client
 // (same shape as the Hermes review relay's key), so it is managed here with
 // its own fetch rather than through the settings store.
-
-function TextSettingRow({
-  label,
-  desc,
-  value,
-  placeholder,
-  onCommit,
-}: {
-  label: string;
-  desc: string;
-  value: string;
-  placeholder?: string;
-  onCommit: (v: string) => void;
-}) {
-  // Call sites pass `key={value}`, so a value changed from outside (e.g. the
-  // settings refetch) remounts this with a fresh draft — no effect needed to
-  // sync state from props.
-  const [draft, setDraft] = useState(value);
-  const commit = () => {
-    const next = draft.trim();
-    if (next !== value) onCommit(next);
-  };
-  return (
-    <Row label={label} desc={desc} align="start">
-      <TextInput
-        className="ui-input-fill"
-        autoComplete="off"
-        placeholder={placeholder}
-        value={draft}
-        aria-label={label}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-      />
-    </Row>
-  );
-}
-
-// Local draft so typing doesn't PATCH on every keystroke; remounted via `key`
-// when the committed value changes (same reasoning as TextSettingRow).
-function PollField({ value, onCommit }: { value: number; onCommit: (v: number) => void }) {
-  const [draft, setDraft] = useState(value);
-  return (
-    <NumberField
-      value={draft}
-      onChange={setDraft}
-      onCommit={onCommit}
-      min={5}
-      max={3600}
-      suffix="seconds"
-    />
-  );
-}
-
-function HeadroomField({ value, onCommit }: { value: number; onCommit: (v: number) => void }) {
-  const [draft, setDraft] = useState(value);
-  return (
-    <NumberField
-      value={draft}
-      onChange={setDraft}
-      onCommit={onCommit}
-      min={0}
-      max={50}
-      suffix="%"
-    />
-  );
-}
 
 // A provider map is a JSON object of "runway provider id" -> "Mullion agent
 // name" ("anthropic" -> "claude"). It is edited as TEXT because the
@@ -238,11 +167,12 @@ export function RunwaySection() {
   }, [ready, mapKey]);
 
   return (
-    <div className="settings-form" data-testid="runway-section">
-      <GroupHeading
-        title="Runway quota"
-        desc="Runway is a separate AI-usage tracker. Mullion polls it to learn each provider's remaining quota and will not claim a task onto an agent whose provider is out of quota. Agents never see the API key."
-      />
+    <SettingsForm testId="runway-section">
+      <div className="settings-row-desc">
+        Runway is a separate AI-usage tracker. Mullion polls it to learn each provider's remaining
+        quota and will not claim a task onto an agent whose provider is out of quota. Agents never
+        see the API key.
+      </div>
       <SettingsGroup title="Connection">
         <StyledList>
           <ListRow
@@ -259,16 +189,12 @@ export function RunwaySection() {
             }
           />
         </StyledList>
-        <TextSettingRow
+        <SettingsText
           label="Runway server URL"
           desc="Base URL of the Runway server — the base URL with no trailing path, e.g. https://runway.example.com"
-          // The key is prefixed rather than being the raw value: an empty
-          // value would make the key "" and collide with a sibling row's
-          // (React rejects duplicate keys).
-          key={`runway-url:${runway.apiUrl}`}
-          value={runway.apiUrl}
+          stored={runway.apiUrl}
           placeholder="https://runway.example.com"
-          onCommit={(v) => updateSettings({ runway: { apiUrl: v } })}
+          onSave={(v) => updateSettings({ runway: { apiUrl: v } })}
         />
         <Row
           label="Admin key"
@@ -299,8 +225,9 @@ export function RunwaySection() {
           label="Poll interval (seconds)"
           desc="How often Mullion asks Runway for fresh quota readings."
         >
-          <PollField
-            key={`runway-poll:${runway.pollSeconds}`}
+          <SettingsNumber
+            setting="runway.pollSeconds"
+            suffix="seconds"
             value={runway.pollSeconds}
             onCommit={(v) => updateSettings({ runway: { pollSeconds: v } })}
           />
@@ -309,8 +236,9 @@ export function RunwaySection() {
           label="Quota headroom (%)"
           desc="Skip claiming when less than N% of the quota is left."
         >
-          <HeadroomField
-            key={`runway-headroom:${runway.headroomPercent}`}
+          <SettingsNumber
+            setting="runway.headroomPercent"
+            suffix="%"
             value={runway.headroomPercent}
             onCommit={(v) => updateSettings({ runway: { headroomPercent: v } })}
           />
@@ -347,6 +275,6 @@ export function RunwaySection() {
         )}
       </SettingsGroup>
       {error && <ErrorText style={{ marginTop: 8 }}>{error}</ErrorText>}
-    </div>
+    </SettingsForm>
   );
 }

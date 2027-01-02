@@ -91,7 +91,7 @@ describe("HostStatusLabel (issue #1892)", () => {
     render(<HostStatusLabel host={makeHost({ health: "pending", needsRepair: true })} />);
     const chip = screen.getByText("needs re-pair");
     expect(chip).toHaveAttribute("title", expect.stringMatching(/no machine identity/));
-    expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair in the host row menu/));
+    expect(chip).toHaveAttribute("title", expect.stringMatching(/Re-pair on the host's page/));
   });
 
   it("shows no needs re-pair chip for a paired host", () => {

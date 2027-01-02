@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { UnifiedBoard } from "../UnifiedBoard.js";
 import type { Host } from "../api/index.js";
-import { makeAppSettings, makeHost, makeTaskMaster, makeTaskMasterEnv } from "../test/fixtures.js";
+import { makeAppSettings, makeHost, makeTaskMaster } from "../test/fixtures.js";
 import { resetStore } from "../test/resetStore.js";
 import { expectNameHasVisibleText } from "../test/a11y.js";
 
@@ -22,8 +22,7 @@ function mount({
     hosts,
     tasksLoaded: true,
     taskMasterEnabled: enabled,
-    taskMasterEnv: makeTaskMasterEnv({ maxConcurrent: 10 }),
-    settings: makeAppSettings({ taskMaster: makeTaskMaster() }),
+    settings: makeAppSettings({ taskMaster: makeTaskMaster({ maxConcurrent: 10 }) }),
     refreshTasks: vi.fn(async () => {}),
     refreshHosts,
   });

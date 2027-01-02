@@ -418,7 +418,7 @@ describe("hermesReviewAgentRefusal (#2369)", () => {
 
   it("refuses 'hermes' while Hermes isn't usable, and says where to fix it", () => {
     mockHermesUsable.mockReturnValue(false);
-    expect(hermesReviewAgentRefusal(mockApp(), "hermes")).toContain("Settings → Review relay");
+    expect(hermesReviewAgentRefusal(mockApp(), "hermes")).toContain("Settings → GitHub & reviews");
   });
 
   it("lets 'hermes' through while Hermes is usable", () => {

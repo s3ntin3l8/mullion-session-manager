@@ -9,7 +9,7 @@ import { __flushPendingSettingsPatchForTests } from "../store/slices/ui.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import { jsonResponse } from "../test/jsonResponse.js";
 
-const stored = { ...DEFAULT_SETTINGS, projectRoots: ["/stored"] };
+const stored = { ...DEFAULT_SETTINGS, externalReadRoots: ["/stored"] };
 const failure = () => jsonResponse(500, { error: "boom" });
 
 describe("settings load and save failures (#4424)", () => {
@@ -26,7 +26,11 @@ describe("settings load and save failures (#4424)", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-        if (String(input) !== "/api/settings") return Promise.resolve(jsonResponse(200, []));
+        // Context & tools also mounts the bundle panel, which reads a status object.
+        if (String(input) !== "/api/settings") {
+          const url = String(input);
+          return Promise.resolve(jsonResponse(200, url.includes("bundle") ? { clis: [] } : []));
+        }
         if (init?.method === "PATCH") {
           patches.push(String(init.body));
           return patch();
@@ -64,7 +68,7 @@ describe("settings load and save failures (#4424)", () => {
     await advance(0);
     expect(useDashboardStore.getState().settingsLoaded).toBe(false);
     await advance(500);
-    expect(useDashboardStore.getState().settings.projectRoots).toEqual(["/stored"]);
+    expect(useDashboardStore.getState().settings.externalReadRoots).toEqual(["/stored"]);
   });
 
   it("starts a new round when the browser comes online, after giving up", async () => {
@@ -105,7 +109,7 @@ describe("settings load and save failures (#4424)", () => {
   });
 
   it("does not send a patch made before the settings were loaded", () => {
-    useDashboardStore.getState().updateSettings({ projectRoots: ["/new"] });
+    useDashboardStore.getState().updateSettings({ externalReadRoots: ["/new"] });
     __flushPendingSettingsPatchForTests();
     expect(patches).toEqual([]);
   });
@@ -117,7 +121,7 @@ describe("settings load and save failures (#4424)", () => {
     let reject!: (r: Response) => void;
     patch = () => new Promise((resolve) => (reject = resolve));
 
-    useDashboardStore.getState().updateSettings({ projectRoots: ["/unsaved"] });
+    useDashboardStore.getState().updateSettings({ externalReadRoots: ["/unsaved"] });
     __flushPendingSettingsPatchForTests();
     useDashboardStore.getState().updateSettings({ theme: "light" });
     reject(failure());
@@ -125,7 +129,7 @@ describe("settings load and save failures (#4424)", () => {
 
     const { settings, toasts } = useDashboardStore.getState();
     expect(toasts[0]?.message).toContain("Could not save settings.");
-    expect(settings.projectRoots).toEqual(["/stored"]);
+    expect(settings.externalReadRoots).toEqual(["/stored"]);
     expect(settings.theme).toBe("light");
   });
 });

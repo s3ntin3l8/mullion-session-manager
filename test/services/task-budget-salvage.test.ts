@@ -75,7 +75,7 @@ const {
   resetBudgetSalvageDeferralsForTests,
   UNKNOWN_VERDICT_DEFER_TICKS,
 } = await import("../../src/services/task-budget-salvage.js");
-const { sessions, tasks } = await import("../../src/db/schema.js");
+const { sessions, settings, tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 const tmpDb = path.join(os.tmpdir(), `task-budget-salvage-${process.pid}.db`);
@@ -153,6 +153,7 @@ describe("#2459 — the budget gate defers an unreadable worktree, bounded", () 
     // A task left in_progress would be swept by the next test's reconcile.
     try {
       getDb().delete(tasks).run();
+      getDb().delete(settings).run();
     } catch {
       // No DB yet.
     }

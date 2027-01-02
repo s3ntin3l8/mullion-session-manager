@@ -1318,8 +1318,7 @@ export async function tasksRoute(app: FastifyInstance) {
   // only marks the task and returns 202, so it never fails on a full queue: the
   // start sweep spawns the worker, and the board sees it over /ws/tasks.
   //
-  // Task-Master-enabled-gated (independent review, PR #471; settings
-  // override added by the Settings UI follow-up — see task-config.ts):
+  // Task-Master-enabled-gated (independent review, PR #471):
   // claiming queues real autonomous work — the roadmap's Flag semantics
   // decision names this endpoint explicitly as autonomous behavior the gate
   // must cover, unlike the local board's create/edit/drag routes above.

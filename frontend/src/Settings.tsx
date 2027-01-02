@@ -5,7 +5,6 @@ import { SettingsLoadGate } from "./settings/SettingsLoadGate.js";
 import {
   SECTIONS,
   filterSettingsSections,
-  phoneSections,
   resolveSettingsSection,
   type SettingsSection,
   type SettingsSectionLink,
@@ -14,14 +13,12 @@ import { AppearanceSection } from "./settings/sections/AppearanceSection.js";
 import { TerminalSection } from "./settings/sections/TerminalSection.js";
 import { ProjectsSection } from "./settings/sections/ProjectsSection.js";
 import { HostsSection } from "./settings/sections/HostsSection.js";
-import { LaunchersSection } from "./settings/sections/LaunchersSection.js";
-import { ModelsSection } from "./settings/sections/ModelsSection.js";
+import { AgentsSection } from "./settings/sections/AgentsSection.js";
 import { NotificationsSection } from "./settings/sections/NotificationsSection.js";
 import { DockSection } from "./settings/sections/DockSection.js";
 import { SessionsSection } from "./settings/sections/SessionsSection.js";
 import { TaskMasterSection } from "./settings/sections/TaskMasterSection.js";
 import { ReviewRelaySection } from "./settings/sections/ReviewRelaySection.js";
-import { RunwaySection } from "./settings/sections/RunwaySection.js";
 import { GitHubSection } from "./settings/sections/GitHubSection.js";
 import { ServerInfoSection } from "./settings/sections/ServerInfoSection.js";
 import { StorageSection } from "./settings/sections/StorageSection.js";
@@ -31,7 +28,12 @@ import { InputSection } from "./settings/sections/InputSection.js";
 import { AgentContextSection } from "./settings/sections/AgentContextSection.js";
 import { McpServersSection } from "./settings/sections/McpServersSection.js";
 import { BrowserSection } from "./settings/sections/BrowserSection.js";
+import { HostAddressSettings } from "./settings/HostAddressSettings.js";
+import { SettingsForm, SettingsGroup } from "./ui/settingsForm.js";
 import { SearchInput } from "./ui/primitives.js";
+import { useLayoutBand } from "./lib/layoutTier.js";
+import { useDashboardStore } from "./store/index.js";
+import type { ListPageLayout, OpenPage } from "./settings/ListPage.js";
 
 export type { SettingsSection, SettingsSectionLink } from "./settings/settingsSections.js";
 
@@ -40,7 +42,7 @@ export type { SettingsSection, SettingsSectionLink } from "./settings/settingsSe
 // `initialSection` is read once via a lazy useState initializer.
 export function Settings({
   onClose,
-  initialSection: initialSectionLink = "appearance",
+  initialSection: initialSectionLink = "general",
   phone = false,
   backStack = false,
   onPairPhone,
@@ -58,15 +60,24 @@ export function Settings({
   // the right sidebar's Devices view (#3744).
   onPairPhone?: () => void;
 }) {
-  const initialSection = resolveSettingsSection(initialSectionLink);
-  const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [initial] = useState(() => resolveSettingsSection(initialSectionLink));
+  const [section, setSection] = useState<SettingsSection>(initial.section);
   const [query, setQuery] = useState("");
+  // The open page of a section that is a list with a page per entry.
+  const [page, setPage] = useState<OpenPage | null>(
+    // The list knows the page's title; it is filled in when it shows.
+    initial.page ? { id: initial.page, title: "" } : null,
+  );
+  const band = useLayoutBand(useDashboardStore((s) => s.settings.layoutMode));
+  const goTo = (id: SettingsSection) => {
+    if (phone || id !== section) setPage(null);
+    setSection(id);
+  };
   const meta = SECTIONS.find((s) => s.id === section)!;
 
-  const visibleSections = useMemo(() => {
-    const base = phone ? phoneSections() : SECTIONS;
-    return filterSettingsSections(base, query);
-  }, [query, phone]);
+  const visibleSections = useMemo(() => filterSettingsSections(SECTIONS, query), [query]);
+  const isList = section === "agents" || section === "hosts";
+  const layout: ListPageLayout = phone ? "stack" : band === "rails-halves" ? "menu" : "columns";
 
   return (
     <SettingsShell
@@ -75,13 +86,16 @@ export function Settings({
       listLabel="settings list"
       sections={visibleSections}
       active={meta}
-      onSelect={setSection}
+      onSelect={goTo}
+      // Too narrow for three columns: this section's list takes the nav's place.
+      navAway={isList && !phone && band === "rails-full"}
+      listPage={isList ? { open: page, onBack: () => setPage(null) } : undefined}
       onClose={onClose}
       // A deep link (e.g. the server-status pill's `openSettings("server")`)
       // starts on its content; a generic open (⌘, / the toolbar gear, both
-      // defaulting to "appearance") starts on the phone's nav list. A deep
-      // link that targets Appearance itself starts on the list: one extra tap.
-      startOnContent={initialSection !== "appearance"}
+      // defaulting to "general") starts on the phone's nav list. A deep link
+      // that targets General itself starts on the list: one extra tap.
+      startOnContent={initial.section !== "general"}
       // The phone's tab bar stays on screen and usable under Settings.
       modal={!phone}
       phone={phone}
@@ -98,29 +112,66 @@ export function Settings({
       }
       navEmpty={<div className="settings-nav-empty">No matching settings.</div>}
     >
-      {section === "account" && <AccountSection />}
-      {section !== "account" && (
+      {section === "general" && (
+        <SettingsForm>
+          {/* Outside the load gate: signing out needs no stored settings. */}
+          <SettingsGroup title="Account">
+            <AccountSection />
+          </SettingsGroup>
+          <SettingsLoadGate>
+            <AppearanceSection />
+          </SettingsLoadGate>
+        </SettingsForm>
+      )}
+      {section !== "general" && (
         <SettingsLoadGate>
-          {section === "appearance" && <AppearanceSection />}
-          {section === "terminal" && <TerminalSection />}
-          {section === "input" && <InputSection />}
+          {section === "terminal" && (
+            <SettingsForm>
+              <TerminalSection />
+              <InputSection />
+            </SettingsForm>
+          )}
           {section === "notifications" && <NotificationsSection />}
           {section === "sessions" && <SessionsSection />}
-          {section === "launchers" && <LaunchersSection />}
-          {section === "models" && <ModelsSection />}
-          {section === "agent-context" && <AgentContextSection />}
-          {section === "mcp-servers" && <McpServersSection />}
-          {section === "tasks" && <TaskMasterSection onOpenModels={() => setSection("models")} />}
-          {section === "projects" && <ProjectsSection />}
-          {section === "dock" && <DockSection />}
-          {section === "browser" && <BrowserSection />}
+          {section === "agents" && (
+            <AgentsSection onClose={onClose} layout={layout} open={page} onOpen={setPage} />
+          )}
+          {section === "context" && (
+            <SettingsForm>
+              <AgentContextSection />
+              <McpServersSection />
+            </SettingsForm>
+          )}
+          {section === "tasks" && <TaskMasterSection onOpenAgents={() => goTo("agents")} />}
+          {section === "projects" && (
+            <SettingsForm>
+              <ProjectsSection />
+              <DockSection />
+              <BrowserSection />
+            </SettingsForm>
+          )}
           {section === "devices" && <DevicesSection onPairPhone={onPairPhone} />}
-          {section === "hosts" && <HostsSection />}
-          {section === "github" && <GitHubSection />}
-          {section === "review-relay" && <ReviewRelaySection />}
-          {section === "runway" && <RunwaySection />}
+          {section === "hosts" && (
+            <HostsSection
+              onOpenAgents={() => goTo("agents")}
+              layout={layout}
+              open={page}
+              onOpen={setPage}
+            />
+          )}
+          {section === "github" && (
+            <SettingsForm>
+              <GitHubSection />
+              <ReviewRelaySection />
+            </SettingsForm>
+          )}
           {section === "storage" && <StorageSection />}
-          {section === "server" && <ServerInfoSection />}
+          {section === "server" && (
+            <SettingsForm>
+              <ServerInfoSection />
+              <HostAddressSettings />
+            </SettingsForm>
+          )}
         </SettingsLoadGate>
       )}
     </SettingsShell>

@@ -371,7 +371,7 @@
   }
 
   /* Mobile handling for create-modal dialogs (CreateProjectModal,
-     CreateGroupModal, CreateHostModal, HostConfigModal, PromoteDialog) —
+     CreateGroupModal, CreateHostModal, PromoteDialog) —
      compact padding and full width on phone screens so modals don't lose
      usable height to desktop top-anchoring or width to fixed margins. */
   .create-modal-backdrop {

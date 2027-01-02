@@ -23,7 +23,7 @@ let seq = 0;
 
 async function seed(app: Awaited<ReturnType<typeof buildApp>>) {
   // The heartbeat tracker is created in the app's onReady hook (and, with the
-  // test env's HOST_HEARTBEAT_INTERVAL_SECONDS=0, never swept), so make the app
+  // test env's heartbeat turned off, never swept), so make the app
   // ready first; a tracker assigned earlier would be replaced by it.
   await app.ready();
   const hostId = `off-host-${++seq}`;

@@ -17,8 +17,7 @@ export const TASK_WORKTREE_FIRST_SWEEP_DELAY_MS = 2 * 60_000;
 // Settings UI follow-up (Task Master enable/disable is now runtime-
 // toggleable, see task-config.ts): the plugin always registers so a toggle
 // flip takes effect without a restart. The timer still always starts;
-// startTaskWatcher's pollOnce() checks the *resolved* enabled state
-// (env default, overridable via settings.taskMaster.enabled) at the top of
+// startTaskWatcher's pollOnce() checks settings.taskMaster.enabled at the top of
 // every sweep and skips GitHub ingest + auto-claim entirely when it's off,
 // same short-circuit shape as the pre-existing autoClaimPaused check. This
 // is a deliberate behavior change from the old "flag off = plugin never

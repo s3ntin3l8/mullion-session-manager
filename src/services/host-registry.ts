@@ -394,7 +394,7 @@ export function findPossibleDuplicateMatches(
 
 /** Internal use only (session-backend.ts, remote-host-client.ts) — includes
  * the encrypted credentials. Never send this row shape back over the API. */
-export function getHostRow(app: FastifyInstance, id: string): HostRow | undefined {
+export function getHostRow(app: Pick<FastifyInstance, "db">, id: string): HostRow | undefined {
   const [row] = app.db.select().from(hosts).where(eq(hosts.id, id)).all();
   return row;
 }

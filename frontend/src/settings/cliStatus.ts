@@ -1,31 +1,32 @@
-// What one CLI's state is on one host, and the summary of a CLI over every
-// host (#4884). Used by the Agents page and the host dialog.
+// What one agent's state is on one host, and its worst state over every host
+// (#4884, #4996): the one source of Settings → Agents' list and pages.
 import { cliUpdates } from "../../../src/shared/agent-versions.js";
 import { LOCAL_HOST_ID, normalizeAgentId } from "../api/index.js";
+import type { CliJob, CliJobStatus } from "../../../src/shared/types.js";
 import type { Agent, Host } from "../api/index.js";
 
 export type CliStatusKind =
   | "cant-launch"
   | "couldnt-check"
   | "update"
+  | "signed-out"
   | "up-to-date"
   | "latest-unknown"
   | "installed"
   | "not-reported"
+  | "not-checked"
   | "not-installed";
 
 export interface CliStatus {
   kind: CliStatusKind;
   text: string;
   tone: "warn" | "ok" | "dim";
-  /** The host's own entry; absent for "not-reported". */
+  /** A newer release is known, also where another state is told first. */
+  update?: boolean;
+  /** Known to be at the latest release. */
+  current?: boolean;
+  /** The host's own entry; absent when it reported none. */
   entry?: Agent;
-}
-
-export interface Cli {
-  id: string;
-  title: string;
-  kind: Agent["kind"];
 }
 
 export const HOOK_TRUST_TEXT =
@@ -33,16 +34,6 @@ export const HOOK_TRUST_TEXT =
 
 export const hostLabel = (host: Host): string =>
   host.id === LOCAL_HOST_ID ? "This machine" : host.name;
-
-/** Every CLI any host reports, in the order first seen. */
-export function listClis(hosts: readonly Host[]): Cli[] {
-  const found = new Map<string, Cli>();
-  for (const entry of hosts.flatMap((host) => host.clis ?? [])) {
-    const id = normalizeAgentId(entry.id);
-    if (!found.has(id)) found.set(id, { id, title: entry.title, kind: entry.kind });
-  }
-  return [...found.values()];
-}
 
 function blockedReason({ blocked, command }: Agent): string {
   // The only reason there is: "windows-script".
@@ -52,7 +43,11 @@ function blockedReason({ blocked, command }: Agent): string {
 
 export function cliStatus(host: Host, id: string, fleet: readonly Host[]): CliStatus {
   const entry = host.clis?.find((c) => normalizeAgentId(c.id) === id);
-  if (!entry) return { kind: "not-reported", text: "Not reported", tone: "dim" };
+  if (!entry) {
+    return host.clis
+      ? { kind: "not-reported", text: "Not reported", tone: "dim" }
+      : { kind: "not-checked", text: "Not checked yet", tone: "dim" };
+  }
   const at = (kind: CliStatusKind, text: string, tone: CliStatus["tone"]) => ({
     kind,
     text,
@@ -73,12 +68,16 @@ export function cliStatus(host: Host, id: string, fleet: readonly Host[]): CliSt
         fleet.map((other) => other.agentVersions),
       )
     : [];
-  if (update) {
-    const where = update.published ? "" : ", on another host";
-    return at("update", `Update available (${update.latest}${where})`, "warn");
+  const newer =
+    update && `Update available (${update.latest}${update.published ? "" : ", on another host"})`;
+  const current = !newer && !!entry.version && !!host.latestCliVersions?.[entry.command];
+  if (entry.signIn === "signed-out") {
+    const text = newer ? `Not signed in · ${newer}` : "Installed, not signed in";
+    return { ...at("signed-out", text, "warn"), update: !!newer, current };
   }
-  return entry.version && host.latestCliVersions?.[entry.command]
-    ? at("up-to-date", "Up to date", "ok")
+  if (newer) return { ...at("update", newer, "warn"), update: true };
+  return current
+    ? { ...at("up-to-date", "Up to date", "ok"), current }
     : at("latest-unknown", "Latest version unknown", "dim");
 }
 
@@ -88,66 +87,123 @@ export function cliNote(entry: Agent | undefined): { badge: string; text: string
   return entry?.versionWarning ? { badge: "update needed", text: entry.versionWarning } : null;
 }
 
-/** Sort key: problems first (the worst on top), then installed, unknown, and "Not installed" last. */
-export function cliRank(status: CliStatus): number {
-  if (status.kind === "cant-launch") return -2;
-  if (status.kind === "couldnt-check") return -1;
-  if (status.tone === "warn" || cliNote(status.entry)) return 0;
-  if (status.kind === "not-installed") return 3;
-  return status.kind === "not-reported" ? 2 : 1;
+type StateKey =
+  | CliStatusKind
+  | "install failed"
+  | "update failed"
+  | "update needed"
+  | "trust pending"
+  | "offline";
+
+export interface HostLine {
+  host: Host;
+  status: Omit<CliStatus, "kind"> & { kind: StateKey; note?: ReturnType<typeof cliNote> };
+  /** Its last install or update failed, and the CLI is not up to date by now. */
+  failed?: "install failed" | "update failed";
 }
 
-export interface CliSummary {
-  problems: string;
-  rest: string;
-  tone: CliStatus["tone"];
-}
+// Worst first. Each says it for every host, then for some ("… on 2 hosts").
+const STATES: ReadonlyArray<[StateKey, string, string?]> = [
+  ["cant-launch", "Can't launch"],
+  ["couldnt-check", "Couldn't check"],
+  ["install failed", "Install failed"],
+  ["update failed", "Update failed"],
+  ["signed-out", "Not signed in"],
+  ["update", "Update available", "Update"],
+  ["update needed", "Update needed"],
+  ["trust pending", "Trust pending"],
+  ["not-checked", "Not checked yet", "Not checked"],
+  ["not-reported", "Not reported"],
+  ["not-installed", "Not installed", "Missing"],
+  ["offline", "Offline"],
+  ["latest-unknown", "Latest version unknown"],
+  ["installed", "Installed"],
+  ["up-to-date", "Up to date"],
+];
 
-export function cliSummary(statuses: readonly CliStatus[]): CliSummary {
-  const count = (...kinds: CliStatusKind[]) =>
-    statuses.filter((s) => kinds.includes(s.kind)).length;
-  const badged = (badge: string) =>
-    statuses.filter((s) => cliNote(s.entry)?.badge === badge).length;
-  const problems = [
-    ["can't launch", count("cant-launch")],
-    ["couldn't check", count("couldnt-check")],
-    ["update available", count("update")],
-    ["update needed", badged("update needed")],
-    ["trust pending", badged("trust pending")],
-  ]
-    .filter(([, n]) => n)
-    .map(([text, n]) => (statuses.length === 1 ? `${text}` : `${text} on ${n}`))
-    .join(" · ");
-
-  const total = statuses.length;
-  const installed = count("installed", "up-to-date", "latest-unknown", "update", "cant-launch");
-  // Hosts that answered for this CLI: an unknown one is never counted as missing it.
-  const answered = installed + count("not-installed");
-  const unreported = count("not-reported");
-  const latestUnknown = count("latest-unknown") > 0 && count("update") === 0;
-
-  let rest: string;
-  if (answered === 0) {
-    rest = unreported === 0 ? "" : total === 1 ? "not reported" : "not reported by any host";
-  } else if (count("up-to-date") === total && !problems) {
-    rest = total === 1 ? "up to date" : `up to date on all ${total} hosts`;
-  } else {
-    rest =
-      total === 1
-        ? installed
-          ? "installed"
-          : "not installed"
-        : installed === 0 && answered === total
-          ? "not installed on any host"
-          : `installed on ${installed} of ${answered}`;
-    if (latestUnknown) rest += " · latest version unknown";
-    if (unreported > 0 && total > 1) rest += ` · not reported by ${unreported}`;
+/** An offline host's last answer may be old, so it is told as that, not as its state now. */
+function hostLine(
+  host: Host,
+  id: string,
+  fleet: readonly Host[],
+  job: CliJob | null | undefined,
+): HostLine {
+  const status = cliStatus(host, id, fleet);
+  if (host.health === "offline") {
+    const last = host.clis ? `Last check: ${status.text}` : status.text;
+    return {
+      host,
+      status: { ...status, kind: "offline", text: `Offline. ${last}`, tone: "dim" },
+    };
   }
+  const failed =
+    job?.state === "failed" && !status.current ? (`${job.action} failed` as const) : undefined;
+  return { host, status: { ...status, note: cliNote(status.entry) }, failed };
+}
 
-  const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-  return {
-    problems: capitalise(problems),
-    rest: problems ? rest : capitalise(rest),
-    tone: problems ? "warn" : count("up-to-date", "installed") === total ? "ok" : "dim",
-  };
+/**
+ * An agent's state on each host, in the hosts' own order, and the worst of them.
+ * An offline host counts only when all are.
+ */
+export function agentState(
+  hosts: readonly Host[],
+  id: string,
+  jobs: Record<string, Record<string, CliJobStatus> | undefined> = {},
+): { text: string; tone: CliStatus["tone"]; lines: HostLine[] } {
+  const lines = hosts.map((host) => hostLine(host, id, hosts, jobs[host.id]?.[id]?.job));
+  // The worst of a host's state, its note and its failed job.
+  const stateOf = ({ status: { kind, note }, failed }: HostLine) =>
+    Math.min(
+      ...[kind, note?.badge, failed]
+        .map((key) => STATES.findIndex(([k]) => k === key))
+        .filter((i) => i >= 0),
+    );
+  const online = lines.filter((line) => line.status.kind !== "offline");
+  const counted = online.length ? online : lines;
+  const worst = Math.min(...counted.map(stateOf));
+  const at = counted.filter((line) => stateOf(line) === worst);
+  if (!at[0]) return { text: "Not checked yet", tone: "dim", lines };
+  const [, everywhere, some = everywhere] = STATES[worst]!;
+  const text =
+    at.length === counted.length
+      ? everywhere
+      : `${some} on ${at.length} host${at.length === 1 ? "" : "s"}`;
+  const warn = at[0].status.note || at[0].failed;
+  return { text, tone: warn ? "warn" : at[0].status.tone, lines };
+}
+
+const isOpen = (job: CliJob | null | undefined) =>
+  job?.state === "queued" || job?.state === "running";
+
+export const reachable = (host: Host) =>
+  host.health !== "offline" && !host.approvalPending && !host.machineIdentityRevoked;
+
+export interface HostMainAction {
+  kind: "install" | "update" | "sign-in" | "check";
+  label: string;
+  /** A job is queued or running. */
+  busy?: boolean;
+}
+
+/** The update a host's row offers, as its button or, under Sign in, in its menu. */
+export function updateOffer({ host, status }: HostLine, job: CliJob | null | undefined) {
+  return status.update && reachable(host) ? { busy: isOpen(job) } : null;
+}
+
+/** The one button of a host's row. */
+export function mainAction(line: HostLine, job: CliJob | null | undefined): HostMainAction {
+  const { kind } = line.status;
+  const check: HostMainAction = { kind: "check", label: "Check" };
+  if (!reachable(line.host)) return check;
+  // Signing in comes before anything else, also before an update.
+  if (kind === "signed-out") return { kind: "sign-in", label: "Sign in" };
+  if (isOpen(job)) {
+    const label = job!.action === "install" ? "Installing…" : "Updating…";
+    return { kind: job!.action, label, busy: true };
+  }
+  const needed = kind === "not-installed" ? "install" : kind === "update" ? "update" : null;
+  if (!needed) return check;
+  const failed = job?.state === "failed" && job.action === needed;
+  const label = needed === "install" ? "Install" : "Update";
+  return { kind: needed, label: failed ? "Try again" : label };
 }

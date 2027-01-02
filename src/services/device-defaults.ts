@@ -9,9 +9,17 @@ export const DEFAULT_DEVICE_VIDEO_BIT_RATE = 8_000_000;
 export const DEFAULT_DEVICE_EMULATOR_GPU = "swiftshader_indirect";
 // One non-whitespace token, bounded so neither the env var nor a settings
 // override can store an unbounded string that is later passed as `-gpu`.
-// Shared with sanitizeEmulatorGpu: a settings override must be able to
-// reproduce any value this env var accepts.
+// Shared with cleanEmulatorGpu: a stored mode must be able to reproduce any
+// value this env var accepts.
 export const DEVICE_EMULATOR_GPU_PATTERN = "^\\S{1,64}$";
+const EMULATOR_GPU_TOKEN = new RegExp(DEVICE_EMULATOR_GPU_PATTERN);
+
+/** A usable `-gpu` mode, or undefined. "inherit" was the old UI's word for "use
+ * the env value", never a mode. */
+export function cleanEmulatorGpu(value: unknown): string | undefined {
+  const mode = typeof value === "string" ? value.trim() : "";
+  return EMULATOR_GPU_TOKEN.test(mode) && mode.toLowerCase() !== "inherit" ? mode : undefined;
+}
 
 // scrcpy server's own CONTROL_MSG_CLIPBOARD_TEXT_MAX_LENGTH ((1 << 18) - 14):
 // a longer SET_CLIPBOARD payload makes the server drop the message, and an

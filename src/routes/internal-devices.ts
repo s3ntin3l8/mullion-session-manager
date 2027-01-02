@@ -202,7 +202,7 @@ export function registerDeviceRoutes(app: FastifyInstance, rateLimit: { config: 
     "/internal/devices/discovered",
     rateLimit,
     async () => ({
-      devices: app.bootDeviceDiscoveryEnabled ? app.deviceDiscovery.getDiscovered() : [],
+      devices: app.deviceDiscovery.getDiscovered(),
     }),
   );
 

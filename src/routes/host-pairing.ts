@@ -182,8 +182,8 @@ export async function hostPairingRoute(app: FastifyInstance) {
           automationToken.label,
         );
       }
-      // A configured address wins (the hosts.agentUrl setting, else
-      // MULLION_PUBLIC_URL): behind a proxy the Host header and scheme may
+      // A configured address wins (hosts.agentUrl, else
+      // hosts.publicUrl): behind a proxy the Host header and scheme may
       // not be what a Helper can reach.
       const url = resolvePairingUrl(app, request).value;
       const created: HostPairingCreated = {

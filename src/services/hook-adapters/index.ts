@@ -293,6 +293,11 @@ export function commandAgentBin(command: string): string | null {
   return agentCli(findAdapter(command)?.name)?.bin ?? null;
 }
 
+/** Like `commandAgentBin`, but also knows Pi, which has no adapter. */
+export function commandCliBin(command: string): string | null {
+  return commandAgentBin(command) ?? (/^\s*(?:\S*\/)?pi(?:\s|$)/.test(command) ? "pi" : null);
+}
+
 /** The CLI placement must find on a host's PATH to run `command` there: none
  * for a command that names its program by path. */
 export function commandRequiredBin(command: string): string | null {

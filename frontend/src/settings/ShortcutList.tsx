@@ -3,7 +3,7 @@ import { SHORTCUTS, shortcutLabels } from "../lib/shortcutCatalog.js";
 import type { ShortcutScope } from "../lib/shortcutCatalog.js";
 import { Eyebrow, Row } from "../ui/primitives.js";
 
-// Settings → Keyboard & input. Renders SHORTCUTS rather than its own copy
+// Settings → Terminal & input. Renders SHORTCUTS rather than its own copy
 // of the chords: shortcutLabels reads the same bindings matchShortcut does,
 // so the chips cannot describe a key the listener no longer fires. A
 // fragment, not a wrapper — `.settings-row:last-child` is how the section

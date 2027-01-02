@@ -82,9 +82,8 @@ import type {
 } from "../../../src/shared/types.js";
 import type { NeedsHumanReason } from "../needsHuman.js";
 import type { ClearDoneBranchResult } from "./clearDoneTypes.js";
-import type { UpdateStatus } from "../../../src/shared/types.js";
-import type { HostUpdateRun } from "../../../src/shared/api-types/hosts.js";
-export type { HostUpdateRun } from "../../../src/shared/api-types/hosts.js";
+export type { HostUpdateRun, HostUpdateStatus } from "../../../src/shared/api-types/hosts.js";
+export type { ModelList } from "../../../src/shared/api-types/agents.js";
 import type { DevicePlatform } from "./deviceTypes.js";
 import type { PlacementMode, TaskStatus } from "../../../src/shared/constants.js";
 export type {
@@ -362,14 +361,14 @@ export interface HostConfig {
   browserEnabled: boolean;
   // #819/#822 SSH-agent follow-up. Optional (not just nullable): absent
   // entirely means the responding host predates this field, which
-  // HostConfigModal.tsx renders as "unknown" rather than "not configured"
+  // HostPage.tsx renders as "unknown" rather than "not configured"
   // (null) or "socket missing" ({ present: false }) — those are three
   // distinct states, not one.
   //
   // PR7a/PR7c: `source` is itself optional within the object, one level
   // down from the field's own optionality — a host on a build between PR5d
   // (this field's introduction) and PR7a (the source tag) reports
-  // `{path, present}` with no `source` key, which HostConfigModal.tsx
+  // `{path, present}` with no `source` key, which HostPage.tsx
   // renders as a fourth "unknown which tier" state rather than guessing.
   sshAuthSock?: { path: string; present: boolean; source?: SshAuthSockSource } | null;
 }
@@ -387,32 +386,6 @@ export interface BridgePairingResponse {
   /** The full one-paste payload a user pastes into the Mullion desktop app. */
   pairing_payload: string;
   expires_at: string;
-}
-
-// Mirrors GET /api/hosts/:id/update's response (src/routes/hosts.ts) —
-// issue #647 / roadmap 7.8. `status` reuses the shared UpdateStatus (the
-// same shape self-update.sh's own
-// .update-status.json already produces on the primary), proxied from the
-// agent's own /internal/updates/status.
-export interface HostUpdateStatus {
-  hostVersion: string;
-  primaryVersion: string;
-  upToDate: boolean;
-  // False whenever upToDate, OR the primary's own release has no
-  // downloadable asset yet (see unavailableReason) — never true just
-  // because a version differs.
-  updatable: boolean;
-  unavailableReason: string | null;
-  // Why the update is unavailable, as a code the host row words itself.
-  // Optional: an older backend sends neither field.
-  unavailableCode?: "agent-too-old" | "no-asset" | "github-rate-limited" | "lookup-failed" | null;
-  // When a GitHub rate limit ends (epoch ms); set only for "github-rate-limited".
-  unavailableRetryAt?: number | null;
-  assetUrl: string | null;
-  checksumUrl: string | null;
-  status: UpdateStatus;
-  // Issue #4351 — the safe update under way, or the last one not dismissed.
-  run?: HostUpdateRun;
 }
 
 // #514 — PUT /api/integrations/github/app's response: it now verifies the
@@ -1424,7 +1397,6 @@ export interface ServerInfo {
   dbPath: string;
   uptimeSeconds: number;
   rateLimit: { max: number; window: string };
-  projectsRoots: string;
   crsConfigDir: string;
   // Issue #28 — whether the subdomain preview proxy is configured at all
   // (PREVIEW_BASE_HOST set server-side), and if so the base host a browser
@@ -1439,51 +1411,10 @@ export interface ServerInfo {
   // Phase 2.5 Task Master (Thin Slice) — the single source of truth for
   // whether autonomous behavior (claim/approve/reject) is available; the
   // Tasks panel and local board always render regardless (see
-  // src/routes/tasks.ts's own doc comment). Settings UI follow-up: this is
-  // now the *resolved* value (env default, overridable via
-  // settings.taskMaster.enabled — see taskConfig.ts), not the raw env var,
-  // so it changes without a page reload once settings hydrate.
+  // src/routes/tasks.ts's own doc comment).
   taskMasterEnabled: boolean;
-  // Read-only Task Master deploy-time env values, mirroring
-  // src/routes/server-info.ts's taskMasterEnv 1:1 — used by Settings' Task
-  // Master section for its "Environment default: N" hints and by
-  // taskConfig.ts's resolver. issueLabel/pollIntervalSeconds are shown
-  // read-only in the section (see settings.ts's taskMaster doc comment for
-  // why they're not settings-overridable).
-  taskMasterEnv: {
-    enabled: boolean;
-    maxConcurrent: number;
-    budgetMinutes: number;
-    progressCommentMinutes: number;
-    rateLimitGraceMinutes: number;
-    rateLimitMaxParkHours: number;
-    skipPermissions: boolean;
-    issueLabel: string;
-    pollIntervalSeconds: number;
-  };
-  // Env defaults for the settings below that override them at runtime
-  // (src/services/runtime-config.ts), shown as "Server default: N".
-  runtimeEnv: {
-    githubPollActiveSeconds: number;
-    githubPollQuietSeconds: number;
-    githubPollQuietWebhookSeconds: number;
-    githubPollStaleThresholdSeconds: number;
-    hostHeartbeatSeconds: number;
-    browserFramerate: number;
-    browserMaxInstances: number;
-    browserEnabled: boolean;
-    deviceDiscoveryEnabled: boolean;
-    deviceEmulatorHeadless: boolean;
-    deviceEmulatorGpu: string;
-    logLevel: LogLevel;
-  };
-  // What this process booted with for the restart-required settings; a saved
-  // value that differs takes effect after a restart.
-  running: {
-    browserEnabled: boolean;
-    browserMaxInstances: number;
-    deviceDiscoveryEnabled: boolean;
-  };
+  // The label a task issue needs (MULLION_TASK_LABEL).
+  taskMasterEnv: { issueLabel: string };
   // Host-level feature gates, set by the server administrator.
   features: {
     browser: boolean;
@@ -1917,13 +1848,12 @@ export interface Task extends TaskWorkerSlot, TaskWorkerRound, TaskFeatureSlots 
 
 // LOG_LEVELS is a runtime value, so it is shared through
 // src/shared/constants.ts rather than the type-only src/shared/types.ts.
-import type { LogLevel } from "../../../src/shared/constants.js";
 export { LOG_LEVELS, type LogLevel } from "../../../src/shared/constants.js";
 
 // A recursive partial — every level of AppSettings is independently
 // patchable (e.g. `{ terminal: { fontSize: 18 } }` without also sending
 // `terminal.cursorStyle`), matching the backend's deep-merge PATCH. Arrays
-// (projectRoots) are a leaf, not recursed into — the backend replaces them
+// (externalReadRoots) are a leaf, not recursed into — the backend replaces them
 // outright rather than merging element-wise.
 type DeepPartial<T> =
   T extends Array<unknown> ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;

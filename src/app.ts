@@ -8,7 +8,6 @@ import { securityPlugin } from "./plugins/security.js";
 import { dbPlugin } from "./plugins/db.js";
 import { ptyPlugin } from "./plugins/pty.js";
 import { browserPlugin } from "./plugins/browser.js";
-import { runtimeSettingsPlugin } from "./plugins/runtime-settings.js";
 import { devicePlugin } from "./plugins/device.js";
 import { warmCapabilitiesOnReady } from "./services/host-capabilities.js";
 import { withoutOpenReviewPoints } from "./services/task-store.js";
@@ -24,6 +23,7 @@ import { controlSocketPlugin } from "./plugins/control-socket.js";
 import { githubPRPollerPlugin } from "./plugins/github-pr-poller.js";
 import { taskUsagePlugin } from "./plugins/task-usage.js";
 import { taskWatcherPlugin } from "./plugins/task-watcher.js";
+import { cliAutomationPlugin } from "./plugins/cli-automation.js";
 import { webhookReconcilerPlugin } from "./plugins/webhook-reconciler.js";
 import { gitFetcherPlugin } from "./plugins/git-fetcher.js";
 import { githubApiBasePlugin } from "./plugins/github-api-base.js";
@@ -79,6 +79,7 @@ import { issueLintRoute } from "./routes/issue-lint.js";
 import { pushRoute } from "./routes/push.js";
 import { internalRoutes } from "./routes/internal.js";
 import { hostsRoute } from "./routes/hosts.js";
+import { cliJobsRoute } from "./routes/cli-jobs.js";
 import { agentLatestRoute } from "./routes/agent-latest.js";
 import { hostAdoptionRoute } from "./routes/host-adoption.js";
 import { enrollmentRoute } from "./routes/enrollment.js";
@@ -545,9 +546,8 @@ export async function buildApp() {
   // Issue #3619 — warn once per process if any host row has no machine
   // identity and so cannot connect until it is re-paired.
   warnHostsNeedingRepairAtBoot(app);
-  await app.register(runtimeSettingsPlugin);
   // browserPlugin before ptyPlugin/hooksPlugin: they read app.browserEnabled,
-  // resolved once at boot from the env default + the stored Settings override.
+  // resolved once at boot from this host's stored setting.
   await app.register(browserPlugin);
   await app.register(ptyPlugin);
   // How much CPU each background session and everything else use.
@@ -589,6 +589,7 @@ export async function buildApp() {
   await app.register(sshAgentPlugin);
   await app.register(githubPRPollerPlugin);
   await app.register(taskWatcherPlugin);
+  await app.register(cliAutomationPlugin);
   // Must run before the app starts (see registerDispatchCleanup's own doc
   // comment — `app.addHook` throws once Fastify considers the instance
   // "started", which happens on the very first request/inject) — not a
@@ -694,6 +695,7 @@ export async function buildApp() {
   await app.register(pushRoute);
   await app.register(hostsRoute);
   await app.register(agentLatestRoute);
+  await app.register(cliJobsRoute);
   await app.register(hostAdoptionRoute);
   await app.register(enrollmentRoute);
   await app.register(hostPairingRoute);

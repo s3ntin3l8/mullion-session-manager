@@ -235,7 +235,7 @@ no longer available.
 
 If you want the preview worktree to stay in sync with commits an agent makes
 in the main checkout, set `"worktreeRefresh": true` on the control (or enable
-"Refresh worktree on agent commits" in Settings → Dock). The backend polls
+"Refresh worktree on agent commits" in Settings → Projects & previews). The backend polls
 `git reset --hard` against the branch's local tip every 5 seconds — no fetch,
 no network — so HMR dev servers pick up local commits live. The detached HEAD
 is what makes this safe to run even while that same branch is checked out
@@ -407,7 +407,7 @@ Each discovered monitor:
   the header still tracks (a plain, non-Docker monitor keeps the older
   "on"/"off" wording, since it has no separate container-state dot to
   disambiguate from).
-- **Settings → Dock → "Auto-attach Docker logs"** (default off): when on, a
+- **Settings → Projects & previews → "Auto-attach Docker logs"** (default off): when on, a
   discovered monitor whose container is `running` and has no log session
   attached starts one automatically, and re-attaches after a stopped
   service comes back up. It never fights a manual "logs off" — the log
@@ -453,7 +453,7 @@ on the project's own host, so `branch`, `worktreePath` and `hostId` are
 refused, and `docks.switch` does not apply. An agent can only tail logs: the
 per-service and stack actions above (restart, stop, start, pull, apply,
 rebuild — the `docker-stack:` sessions) stay with the operator, and their ids
-are a 404 through `docks.*`. With **Settings → Dock → Docker services** off,
+are a 404 through `docks.*`. With **Settings → Projects & previews → Docker services** off,
 an agent sees no log monitors either.
 
 Discovery computes two independent facts per service, `buildable` (does it
@@ -585,7 +585,7 @@ run of the matching action). These same id prefixes are also how the
 frontend groups an ephemeral stack-action monitor under the right stack
 header — see `frontend/src/dock/dockHelpers.ts`'s `composeProjectForControl`.
 
-Turn this off entirely in **Settings → Dock → "Docker Compose services"**;
+Turn this off entirely in **Settings → Projects & previews → "Docker Compose services"**;
 discovered monitors are still just monitors, so switching it off/on never
 starts or stops anything already running.
 
@@ -674,7 +674,7 @@ port — see "Branch previews and `PORT`" above.) Instead, accepting:
 The plain session itself is left completely alone.
 
 This background scan is throttled (a fixed ~10s sweep, independent of
-`sessions.reconcileIntervalSeconds`) and only considers sessions that are
+the reconcile timer) and only considers sessions that are
 NOT dock sessions and whose project has no `devServerUrl` set yet. For the
 life of this Mullion process, each distinct (session, port) pair is only
 ever offered once: dismissing an offer, or a dev server restart that
@@ -692,7 +692,7 @@ so anything that merely prints or pastes a `Local: http://localhost:PORT/`
 dismissible notification. This is bounded: nothing is ever auto-applied,
 and worst case is one extra notification to dismiss.
 
-Controlled by **Settings -> Dock -> "Detect dev servers in plain
+Controlled by **Settings -> Projects & previews -> "Detect dev servers in plain
 sessions"** (`dock.autoDetectDevServer`, default `"ask"`). Set it to
 `"off"` to disable the background scan entirely. There is deliberately no
 `"always"` option that would silently rewrite `devServerUrl` from PTY
@@ -877,7 +877,7 @@ stack action's rows, the selection and an armed kill.
   (`docker inspect <container> --format
 '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'`) is
   the project's own directory or a subdirectory of it, that `dockerServices`
-  is on in Settings → Dock, and that `docker` itself is reachable from the
+  is on in Settings → Projects & previews, and that `docker` itself is reachable from the
   Mullion process (its own user must be in the `docker` group, or
   equivalent). Discovery is best-effort: `docker` missing or unreachable
   degrades to no Docker monitors at all, never an error.

@@ -1,4 +1,4 @@
-import type { SettingsSection } from "./settings/settingsSections.js";
+import type { SettingsSectionLink } from "./settings/settingsSections.js";
 import type { ComponentType, CSSProperties } from "react";
 import {
   BotIcon,
@@ -83,7 +83,7 @@ export interface PaletteCommandOpeners {
   skills: (projectId: number) => void;
   browser: (projectId: number) => void;
   browserUrl: (projectId: number, url: string, label: string) => void;
-  settingsSection: (section: SettingsSection) => void;
+  settingsSection: (section: SettingsSectionLink) => void;
   blankBrowser: () => void;
   // Absent where there is no right sidebar (phone) — the command is then
   // omitted rather than shown dead.
@@ -411,16 +411,22 @@ export function buildPaletteCommands({
         [
           "github",
           "GitHub settings",
+          "GitHub & reviews",
           ["github", "account", "webhooks", "settings", "integrations"],
         ],
-        ["review-relay", "Review relay", ["review relay", "hermes", "reviewer", "settings"]],
-        ["runway", "Runway", ["runway", "quota", "settings"]],
+        [
+          "review-relay",
+          "Review relay",
+          "GitHub & reviews",
+          ["review relay", "hermes", "reviewer", "settings"],
+        ],
+        ["runway", "Runway", "Agents", ["runway", "quota", "settings"]],
       ] as const
-    ).map(([section, title, keywords]): PaletteCommand => ({
+    ).map(([section, title, page, keywords]): PaletteCommand => ({
       id: `settings-${section}`,
       movesFocus: true,
       title,
-      subtitle: `Settings → ${title}`,
+      subtitle: `Settings → ${page}`,
       icon: GearIcon,
       keywords: [...keywords],
       placement: "search",

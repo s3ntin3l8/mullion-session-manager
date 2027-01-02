@@ -20,6 +20,9 @@ vi.mock("../../src/services/settings.js", async (importOriginal) => {
 });
 
 import { HostHeartbeatTracker, startHostHeartbeat } from "../../src/services/host-heartbeat.js";
+import { heartbeatTiming } from "../../src/services/fixed-timing.js";
+
+heartbeatTiming.intervalSeconds = 30; // test/setup.ts turns it off
 
 describe("outbound host heartbeat after a primary restart (#3183)", () => {
   afterEach(() => {
@@ -36,7 +39,7 @@ describe("outbound host heartbeat after a primary restart (#3183)", () => {
     ]);
     const app = {
       log: { error: vi.fn(), warn: vi.fn() },
-      config: { HOST_HEARTBEAT_INTERVAL_SECONDS: 30 },
+      config: {},
       agentChannels: new Map(),
     } as unknown as FastifyInstance;
     const tracker = new HostHeartbeatTracker();

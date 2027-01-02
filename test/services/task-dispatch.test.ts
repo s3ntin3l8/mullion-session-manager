@@ -61,7 +61,7 @@ const {
 const { applySettingsPatch } = await import("../../src/services/settings.js");
 const { recordTaskTransition } = await import("../../src/services/task-state.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
-const { tasks, projects, hosts } = await import("../../src/db/schema.js");
+const { tasks, projects, hosts, settings } = await import("../../src/db/schema.js");
 const { autoReturnTask } = await import("../../src/services/task-reconciler-auto-return.js");
 const { RATE_LIMIT_PARK_REASON } = await import("../../src/shared/constants.js");
 
@@ -110,6 +110,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
     // MULLION_TASK_MAX_CONCURRENT budget. Clear the slate between tests.
     getDb().delete(tasks).run();
     getDb().delete(projects).run();
+    getDb().delete(settings).run();
   });
 
   async function createProject(app: Awaited<ReturnType<typeof buildApp>>, cwd: string) {

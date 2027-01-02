@@ -22,6 +22,7 @@ import { seedHostResponse } from "../helpers/hosts.js";
 import { fakeSessionBackend, type TestApp } from "../helpers/tasks-routes-harness.js";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 
 vi.mock("node-pty", () => plainNodePtyMock());
 vi.mock("node:child_process", async (importOriginal) =>
@@ -54,7 +55,7 @@ const BRANCH = "mullion/task-9001-retry-replaces";
 
 beforeAll(() => {
   process.env.MULLION_TASK_MASTER_ENABLED = "true";
-  process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
+  process.env.MULLION_TASK_MAX_CONCURRENT = "20";
 });
 
 afterAll(() => {
@@ -588,22 +589,16 @@ describe("a retry that re-places onto a matching host (#3194)", () => {
   }
 
   it("Start fresh is refused while Task Master is disabled", async () => {
-    // The flag is read when the app is built, so it has to be off BEFORE the
-    // app exists.
-    const previous = process.env.MULLION_TASK_MASTER_ENABLED;
-    process.env.MULLION_TASK_MASTER_ENABLED = "false";
-    try {
-      const { app, task } = await setup("retry-start-fresh-disabled", {
-        originalOnline: false,
-        branchOnOrigin: false,
-      });
-      // The action starts a session, so it is gated exactly like every other
-      // Task Master action.
-      const res = await POST(app, `/api/tasks/${task.id}/start-fresh`);
-      expect(res.statusCode).toBe(403);
-    } finally {
-      process.env.MULLION_TASK_MASTER_ENABLED = previous;
-    }
+    const { app, task } = await setup("retry-start-fresh-disabled", {
+      originalOnline: false,
+      branchOnOrigin: false,
+    });
+    await storeTaskMaster(app, { enabled: "off" });
+    // The action starts a session, so it is gated exactly like every other
+    // Task Master action.
+    const res = await POST(app, `/api/tasks/${task.id}/start-fresh`);
+    expect(res.statusCode).toBe(403);
+    await storeTaskMaster(app, { enabled: "on" });
   });
 });
 

@@ -41,6 +41,7 @@ const PROJECT = makeProject({ id: 5, name: "mullion", hostCwds: { mac: "/m", box
 
 let unexpectedCalls: string[] = [];
 let posted: Record<string, unknown>[] = [];
+let jobs: Record<string, unknown>;
 let refreshed: () => Response;
 let createSession: () => Response | null;
 let actions: Launcher[];
@@ -52,11 +53,16 @@ function setup(hosts: Host[] = [LOCAL, MAC, PI_BOX], project = PROJECT, stored =
     "GET /api/projects/:id/actions": () => jsonResponse(200, actions),
     "GET /api/projects/:id/git-branches": () => new Response(null, { status: 204 }),
     "GET /api/projects/discover": empty,
-    "GET /api/mcode/models": empty,
+    "GET /api/models/mcode": empty,
     "GET /api/sessions": empty,
     "GET /api/groups": empty,
     "GET /api/hosts": () => jsonResponse(200, hosts),
     "POST /api/hosts/:id/agents/refresh": () => refreshed(),
+    "GET /api/hosts/:id/agents/jobs": () => jsonResponse(200, jobs),
+    "POST /api/hosts/:id/agents/:cli/:action": () => {
+      jobs = { mcode: { job: { action: "install", state: "done" }, blocked: null } };
+      return jsonResponse(202, {});
+    },
     "POST /api/sessions": ({ init }) => {
       posted.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       return createSession() ?? jsonResponse(201, { id: 42, projectId: 5, command: "mcode" });
@@ -80,6 +86,7 @@ beforeEach(() => {
   createSession = () => null;
   actions = [agent("claude")];
   refreshed = found(["claude"]);
+  jobs = {};
   resetStore({ sessions: [], settings: DEFAULT_SETTINGS, viewMode: "list", activePanelId: null });
 });
 
@@ -137,6 +144,15 @@ describe("SessionLauncher — which hosts have the CLI (#4885)", () => {
     const user = setup();
     await user.click(await screen.findByRole("radio", { name: /mcode/ }));
     await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ command: "mcode" });
+  });
+
+  it("Install runs the host's install, then looks again and launches", async () => {
+    refreshed = found(["claude", "mcode"]);
+    const user = setup();
+    await user.click(await screen.findByRole("radio", { name: /mcode/ }));
+    await user.click(screen.getByRole("button", { name: "Install" }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({ command: "mcode" });
   });

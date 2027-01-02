@@ -15,13 +15,13 @@ import { useSdkLicenses } from "../../hooks/useSdkLicenses.js";
 import { DEVICES_POLL_MS } from "../../SidebarDevices.js";
 import {
   AddButton,
-  GroupHeading,
   ListRow,
   Row,
   SecondaryButton,
   StyledList,
   TextInput,
 } from "../../ui/primitives.js";
+import { SettingsForm, SettingsGroup } from "../../ui/settingsForm.js";
 import { ConfirmButton } from "../../ui/ConfirmButton.js";
 import { ErrorText } from "../../ui/ErrorText.js";
 import { PlusIcon, TrashIcon } from "../../ui/icons.js";
@@ -29,11 +29,6 @@ import { DeviceCreateForm } from "./DeviceCreateForm.js";
 import { SdkSystemImages } from "./SdkSystemImages.js";
 import { findReconnectSuggestions } from "./deviceReconnect.js";
 import { emulatorsOn, useServerInfo } from "../useServerInfo.js";
-import {
-  DeviceDiscoverySetting,
-  EmulatorGpuSetting,
-  EmulatorWindowSetting,
-} from "../RuntimeSettings.js";
 
 // Settings -> Devices (issue #1326) — the full-lifecycle management surface
 // (create / edit address / start / stop / delete; pairing hands over to the
@@ -246,8 +241,6 @@ export function DevicesSection({
   const discoveryOn = Boolean(serverInfo?.features.devices && serverInfo.features.deviceDiscovery);
   // Emulators are hidden only when the server positively lists its kinds and
   // "emulator" is not among them (emulatorsOn, shared with the sidebar's ＋).
-  const deviceKinds = serverInfo?.features.deviceKinds;
-  const noAndroidKind = deviceKinds?.length === 0;
   const emulatorOn = emulatorsOn(serverInfo);
   const hasPhysical = devices.some(
     (d) => d.platform !== "ios" && d.kind === "physical" && d.status === "active",
@@ -423,7 +416,7 @@ export function DevicesSection({
           subtitle={rowSubtitle}
           unavailable={device.status === "killed" || device.hostUnreachable === true}
           trailing={
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <>
               <span style={{ fontSize: "0.65625rem", color: "var(--dim)" }}>
                 {describeDevice(device)}
               </span>
@@ -477,7 +470,7 @@ export function DevicesSection({
                 <TrashIcon size={13} aria-hidden="true" />
                 Delete
               </ConfirmButton>
-            </div>
+            </>
           }
         />
         {editingId !== device.id && reconnectSuggestions.has(device.id) && (
@@ -587,16 +580,11 @@ export function DevicesSection({
   );
 
   return (
-    <>
+    <SettingsForm>
       {serverInfo && !serverInfo.features.devices && (
         <div className="settings-footer-note" style={{ marginTop: 0, marginBottom: 12 }}>
           Android devices are turned off on this server. The server administrator can enable them.
         </div>
-      )}
-      {/* An iOS-only host (no Android kind, #3436) has no discovery socket, so
-          the row would be inert. An older server omits deviceKinds: keep it. */}
-      {serverInfo && (serverInfo.features.deviceDiscovery || !noAndroidKind) && (
-        <DeviceDiscoverySetting />
       )}
       {!loaded && <div className="settings-readonly-value">Loading…</div>}
       {loaded && loadError && devices.length === 0 && (
@@ -604,13 +592,11 @@ export function DevicesSection({
       )}
 
       {showAndroid && (
-        <section aria-label="Android" data-testid="devices-android">
-          <GroupHeading
-            title="Android"
-            desc="Emulators and phones whose screens you can open in a panel."
-          />
-          {emulatorOn && <EmulatorWindowSetting />}
-          {emulatorOn && <EmulatorGpuSetting />}
+        <SettingsGroup
+          title="Android"
+          testId="devices-android"
+          desc="Emulators and phones whose screens you can open in a panel."
+        >
           {renderList("android", androidDevices)}
           <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
             {onPairPhone && (
@@ -637,15 +623,15 @@ export function DevicesSection({
             />
           )}
           <SdkSystemImages installOp={installOp} licenseOp={licenseOp} />
-        </section>
+        </SettingsGroup>
       )}
 
       {(showIos || iosHints.length > 0) && (
-        <section aria-label="iOS Simulator" data-testid="devices-ios" style={{ marginTop: 20 }}>
-          <GroupHeading
-            title="iOS Simulator"
-            desc="Xcode simulators on a Mac host, streamed into a panel."
-          />
+        <SettingsGroup
+          title="iOS Simulator"
+          testId="devices-ios"
+          desc="Xcode simulators on a Mac host, streamed into a panel."
+        >
           {showIos && renderList("ios", iosSimulators)}
           {iosHints.length > 0 && (
             <ul role="list" data-testid="devices-ios-unavailable" style={IOS_HINTS_STYLE}>
@@ -680,21 +666,20 @@ export function DevicesSection({
               onSimulatorsLoaded={handleSimulatorsLoaded}
             />
           )}
-        </section>
+        </SettingsGroup>
       )}
 
       {(iphoneHosts.length > 0 || iphones.length > 0) && (
-        <section aria-label="Physical iPhones" style={{ marginTop: 20 }}>
-          <GroupHeading title="Physical iPhones" desc="iPhones connected to Mac hosts over USB." />
+        <SettingsGroup title="Physical iPhones" desc="iPhones connected to Mac hosts over USB.">
           {iphones.length > 0 && <StyledList>{iphones.map(renderDevice)}</StyledList>}
           {iphoneHosts.map((host) => (
             <ConnectedIphones key={host.hostId} hostId={host.hostId} hostName={host.name} />
           ))}
-        </section>
+        </SettingsGroup>
       )}
 
       {deleteError && <ErrorText style={{ marginTop: 8 }}>{deleteError}</ErrorText>}
       {toggleError && <ErrorText style={{ marginTop: 8 }}>{toggleError}</ErrorText>}
-    </>
+    </SettingsForm>
   );
 }

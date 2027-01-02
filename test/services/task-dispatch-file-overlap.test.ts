@@ -13,9 +13,10 @@ import {
 } from "../helpers/tasks-routes-harness.js";
 import { eq } from "drizzle-orm";
 import type * as GitBranchChanges from "../../src/services/git-branch-changes.js";
-import { tasks, settings } from "../../src/db/schema.js";
+import { tasks } from "../../src/db/schema.js";
 import { POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
+import { limitClaims } from "../helpers/stored-settings.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
@@ -43,8 +44,7 @@ describe("file-overlap hold at dispatch (#4354)", () => {
   async function setup({ maxConcurrent = 5 } = {}) {
     const app = await buildTestApp();
     app.db.delete(tasks).run();
-    app.db.delete(settings).run();
-    app.config.MULLION_TASK_MAX_CONCURRENT = maxConcurrent;
+    await limitClaims(maxConcurrent);
     const projectId = await createTaskProject(app, createGitRepo(), "overlap-p");
     const add = (values: Record<string, unknown> = {}) =>
       insertTaskRow(app, {

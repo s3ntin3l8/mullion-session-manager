@@ -8,7 +8,6 @@ import { STATUS_PRESENTATION, isStatusReachable } from "../../sessionStatus.js";
 import { BellIcon } from "../../ui/icons.js";
 import {
   Dropdown,
-  GroupHeading,
   ListRow,
   Row,
   SecondaryButton,
@@ -16,6 +15,8 @@ import {
   StyledList,
   Toggle,
 } from "../../ui/primitives.js";
+import { SettingsForm, SettingsGroup, SettingsMore } from "../../ui/settingsForm.js";
+import { settingRange } from "../../../../src/shared/settings-rules.js";
 
 const SOUND_OPTIONS: Array<{ value: SoundName; label: string }> = [
   { value: "ping", label: "Ping" },
@@ -69,27 +70,25 @@ export function NotificationsSection() {
   ];
 
   return (
-    <>
-      <Row
-        label="Browser permission"
-        desc="If denied, allow notifications in your browser's site settings."
-      >
-        <span className="settings-readonly-value">{permission}</span>
-        {/* Issue #1428 — the browser-channel toggle below defaults to on,
+    <SettingsForm>
+      <SettingsGroup title="Delivery">
+        <Row
+          label="Browser permission"
+          desc="If denied, allow notifications in your browser's site settings."
+        >
+          <span className="settings-readonly-value">{permission}</span>
+          {/* Issue #1428 — the browser-channel toggle below defaults to on,
             so a click here (a real user gesture, unlike the events effect
             in useAttentionNotifications.ts, which now waits for one
             instead of requesting immediately) is often the only place a
             user who never touches that toggle can grant permission at
             all. */}
-        {permission === "default" && (
-          <SecondaryButton onClick={() => requestNotificationPermission(setPermission)}>
-            Enable
-          </SecondaryButton>
-        )}
-      </Row>
-
-      <div style={{ paddingTop: 6 }}>
-        <GroupHeading title="Delivery channels" />
+          {permission === "default" && (
+            <SecondaryButton onClick={() => requestNotificationPermission(setPermission)}>
+              Enable
+            </SecondaryButton>
+          )}
+        </Row>
         <StyledList>
           <ListRow
             icon={<BellIcon size={16} />}
@@ -167,136 +166,139 @@ export function NotificationsSection() {
             }
           />
         </StyledList>
-      </div>
+      </SettingsGroup>
 
-      <div style={{ paddingTop: 12 }}>
-        <GroupHeading
-          title="Status notifications"
+      <SettingsGroup title="When">
+        <SettingsMore
+          label="Status notifications"
           desc="Choose which session states notify you, play a sound, or focus the session. Only states your installed agents report are shown."
-        />
-        <div
-          // Columns live in CSS (.settings-status-matrix) so phone can narrow
-          // them; an inline template would outrank any media query.
-          className="settings-status-matrix"
-          style={{
-            display: "grid",
-            gap: "6px 8px",
-            alignItems: "center",
-            fontSize: "0.6875rem",
-          }}
         >
-          <div /> {/* empty label column */}
-          <div style={{ textAlign: "center", color: "var(--dim)" }}>Notify</div>
-          <div style={{ textAlign: "center", color: "var(--dim)" }}>Sound</div>
-          <div style={{ textAlign: "center", color: "var(--dim)" }}>Focus</div>
-          {statusGroups.map((group) => {
-            const filtered = group.statuses.filter((s) => reachableStatuses.includes(s));
-            if (filtered.length === 0) return null;
-            return (
-              <Fragment key={group.label}>
-                <div
-                  style={{
-                    gridColumn: "1 / -1",
-                    fontSize: "0.625rem",
-                    color: "var(--muted)",
-                    paddingTop: 8,
-                    paddingBottom: 2,
-                    fontWeight: 500,
-                  }}
-                >
-                  {group.label}
-                </div>
-                {filtered.map((status) => {
-                  const pres = STATUS_PRESENTATION[status];
-                  const matrix = n.notificationMatrix?.[status] ?? {
-                    notify: false,
-                    sound: false,
-                    autoFocus: false,
-                  };
-                  return (
-                    <Fragment key={status}>
-                      <div
-                        style={{
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {pres.label}
-                      </div>
-                      <Toggle
-                        size="small"
-                        ariaLabel={`${pres.label}: notify`}
-                        testId={`notif-matrix-${status}-notify`}
-                        on={matrix.notify}
-                        onChange={(v) =>
-                          updateSettings({
-                            notifications: {
-                              notificationMatrix: {
-                                [status]: { ...matrix, notify: v },
+          <div
+            // Columns live in CSS (.settings-status-matrix) so phone can narrow
+            // them; an inline template would outrank any media query.
+            className="settings-status-matrix"
+            style={{
+              display: "grid",
+              gap: "6px 8px",
+              alignItems: "center",
+              fontSize: "0.6875rem",
+            }}
+          >
+            <div /> {/* empty label column */}
+            <div style={{ textAlign: "center", color: "var(--dim)" }}>Notify</div>
+            <div style={{ textAlign: "center", color: "var(--dim)" }}>Sound</div>
+            <div style={{ textAlign: "center", color: "var(--dim)" }}>Focus</div>
+            {statusGroups.map((group) => {
+              const filtered = group.statuses.filter((s) => reachableStatuses.includes(s));
+              if (filtered.length === 0) return null;
+              return (
+                <Fragment key={group.label}>
+                  <div
+                    style={{
+                      gridColumn: "1 / -1",
+                      fontSize: "0.625rem",
+                      color: "var(--muted)",
+                      paddingTop: 8,
+                      paddingBottom: 2,
+                      fontWeight: 500,
+                    }}
+                  >
+                    {group.label}
+                  </div>
+                  {filtered.map((status) => {
+                    const pres = STATUS_PRESENTATION[status];
+                    const matrix = n.notificationMatrix?.[status] ?? {
+                      notify: false,
+                      sound: false,
+                      autoFocus: false,
+                    };
+                    return (
+                      <Fragment key={status}>
+                        <div
+                          style={{
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {pres.label}
+                        </div>
+                        <Toggle
+                          size="small"
+                          ariaLabel={`${pres.label}: notify`}
+                          testId={`notif-matrix-${status}-notify`}
+                          on={matrix.notify}
+                          onChange={(v) =>
+                            updateSettings({
+                              notifications: {
+                                notificationMatrix: {
+                                  [status]: { ...matrix, notify: v },
+                                },
                               },
-                            },
-                          })
-                        }
-                      />
-                      <Toggle
-                        size="small"
-                        ariaLabel={`${pres.label}: sound`}
-                        testId={`notif-matrix-${status}-sound`}
-                        on={matrix.sound}
-                        onChange={(v) =>
-                          updateSettings({
-                            notifications: {
-                              notificationMatrix: {
-                                [status]: { ...matrix, sound: v },
+                            })
+                          }
+                        />
+                        <Toggle
+                          size="small"
+                          ariaLabel={`${pres.label}: sound`}
+                          testId={`notif-matrix-${status}-sound`}
+                          on={matrix.sound}
+                          onChange={(v) =>
+                            updateSettings({
+                              notifications: {
+                                notificationMatrix: {
+                                  [status]: { ...matrix, sound: v },
+                                },
                               },
-                            },
-                          })
-                        }
-                      />
-                      <Toggle
-                        size="small"
-                        ariaLabel={`${pres.label}: focus the window`}
-                        testId={`notif-matrix-${status}-autoFocus`}
-                        on={matrix.autoFocus}
-                        onChange={(v) =>
-                          updateSettings({
-                            notifications: {
-                              notificationMatrix: {
-                                [status]: { ...matrix, autoFocus: v },
+                            })
+                          }
+                        />
+                        <Toggle
+                          size="small"
+                          ariaLabel={`${pres.label}: focus the window`}
+                          testId={`notif-matrix-${status}-autoFocus`}
+                          on={matrix.autoFocus}
+                          onChange={(v) =>
+                            updateSettings({
+                              notifications: {
+                                notificationMatrix: {
+                                  [status]: { ...matrix, autoFocus: v },
+                                },
                               },
-                            },
-                          })
-                        }
-                      />
-                    </Fragment>
-                  );
-                })}
-              </Fragment>
-            );
-          })}
-        </div>
-      </div>
+                            })
+                          }
+                        />
+                      </Fragment>
+                    );
+                  })}
+                </Fragment>
+              );
+            })}
+          </div>
+        </SettingsMore>
 
-      <Row label="Idle threshold" desc="How long a session must be quiet before it counts as idle.">
-        <Slider
-          min={5}
-          max={120}
-          step={5}
-          value={n.idleThresholdSeconds}
-          format={(v) => `${v}s`}
-          onChange={(v) => updateSettings({ notifications: { idleThresholdSeconds: v } })}
-        />
-      </Row>
-      <Row
-        label="Auto-focus on attention"
-        desc="Focus a session as soon as it needs your input. The Focus column above sets which states do this."
-      >
-        <Toggle
-          on={n.autoFocusOnAttention}
-          onChange={(v) => updateSettings({ notifications: { autoFocusOnAttention: v } })}
-        />
-      </Row>
-    </>
+        <Row
+          label="Idle threshold"
+          desc="How long a session must be quiet before it counts as idle."
+        >
+          <Slider
+            {...settingRange("notifications.idleThresholdSeconds")}
+            step={5}
+            value={n.idleThresholdSeconds}
+            format={(v) => `${v}s`}
+            onChange={(v) => updateSettings({ notifications: { idleThresholdSeconds: v } })}
+          />
+        </Row>
+        <Row
+          label="Auto-focus on attention"
+          desc="Focus a session as soon as it needs your input. The Focus column above sets which states do this."
+        >
+          <Toggle
+            on={n.autoFocusOnAttention}
+            onChange={(v) => updateSettings({ notifications: { autoFocusOnAttention: v } })}
+          />
+        </Row>
+      </SettingsGroup>
+    </SettingsForm>
   );
 }

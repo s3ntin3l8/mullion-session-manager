@@ -122,7 +122,7 @@ export interface RateLimitResetRead {
  * signal, does not hide an earlier stated reset. `reset` is null when there is
  * none, or it is already past.
  * Read from `session_events`, so it outlives the session's in-memory error
- * state (which `staleErrorSeconds` clears).
+ * state (which `STALE_ERROR_MS` clears).
  */
 export function readRateLimitReset(
   app: FastifyInstance,

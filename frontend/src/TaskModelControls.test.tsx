@@ -17,16 +17,14 @@ vi.mock("./api/index.js", async (orig) => {
     ...actual,
     api: {
       ...actual.api,
-      listOpenCodeModels: (...a: unknown[]) => fetchers.opencode(...a),
-      listCodexModels: (...a: unknown[]) => fetchers.codex(...a),
-      listAgyModels: (...a: unknown[]) => fetchers.agy(...a),
-      listMcodeModels: (...a: unknown[]) => fetchers.mcode(...a),
-      listGrokModels: (...a: unknown[]) => fetchers.grok(...a),
+      listModels: (cli: "opencode" | "codex" | "agy" | "mcode" | "grok") =>
+        fetchers[cli]().then(modelList),
     },
   };
 });
 
 import { TaskModelControls } from "./TaskModelControls.js";
+import { modelList } from "./test/jsonResponse.js";
 import { taskModelLabel } from "./models/defaultTaskModel.js";
 import { DEFAULT_MODEL_SETTINGS } from "../../src/shared/model-tiers.js";
 import {

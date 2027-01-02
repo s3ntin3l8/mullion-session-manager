@@ -7,7 +7,7 @@ import {
 import { replyReviewError } from "./review-relay.js";
 
 // Operator-facing view of the review runs this Mullion dispatched (Settings →
-// Integrations → Review relay → Recent reviews). Behind the normal auth gate;
+// GitHub & reviews → Reviews → Recent reviews). Behind the normal auth gate;
 // unlike the per-session ops in review-relay.ts this isn't pinned to a
 // session, so the operator can stop any tracked run.
 

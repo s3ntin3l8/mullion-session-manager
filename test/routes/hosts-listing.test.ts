@@ -39,7 +39,13 @@ describe("hosts route: ping and health (issue #2702)", () => {
 // Issue #2569 — the update probe asks the negotiated protocol before it asks
 // the host: an agent that never listed "updates" is not updatable from here.
 describe("per-host update probe, gated on negotiated support (issue #2569)", () => {
-  it("reports updatable: false without asking a host that did not negotiate updates", async () => {
+  it.each([
+    [
+      "did not negotiate updates",
+      { protocolVersion: 0, legacy: true, operations: ["sessions"], launchOptions: [] },
+    ],
+    ["has no protocol read yet", null],
+  ])("reports updatable: false without asking a host that %s", async (_title, protocol) => {
     const hits: string[] = [];
     const agent = Fastify();
     agent.get("/internal/config", async () => ({
@@ -48,6 +54,10 @@ describe("per-host update probe, gated on negotiated support (issue #2569)", () 
       projectsRoots: [],
       sessionsDir: "/x",
     }));
+    // Read an unread protocol as unread (test/helpers/default-host-protocol.ts),
+    // and keep a background read from replacing what is recorded below.
+    vi.stubEnv("MULLION_TEST_REAL_PROTOCOL", "1");
+    agent.get("/internal/protocol", async (_req, reply) => reply.code(500).send({}));
     agent.addHook("onRequest", async (req) => {
       hits.push(req.url);
     });
@@ -55,14 +65,14 @@ describe("per-host update probe, gated on negotiated support (issue #2569)", () 
     app.hostAgentTracker?.record(id, {
       clis: null,
       capabilities: null,
-      mullionVersion: null,
-      protocol: { protocolVersion: 0, legacy: true, operations: ["sessions"], launchOptions: [] },
+      mullionVersion: "0.0.1",
+      protocol,
     });
 
-    const res = await app.inject({ method: "GET", url: `/api/hosts/${id}/update` });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json()).toMatchObject({ updatable: false, status: { phase: "unavailable" } });
+    expect((await listedHost(app, id))?.update).toMatchObject({
+      updatable: false,
+      unavailableCode: "agent-too-old",
+    });
     expect(hits).not.toContain("/internal/updates/status");
   });
 });

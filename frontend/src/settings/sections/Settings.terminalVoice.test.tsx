@@ -14,7 +14,7 @@ import { dropdownValue, pickDropdownOption } from "../../test/dropdown.js";
 // updateSettings straight off the store, same as every other section) with
 // initialSection="input", and asserts both the immediate optimistic
 // store write and the debounced PATCH body.
-describe("Settings -> Terminal -> Voice dictation", () => {
+describe("Settings -> Terminal & input -> Voice dictation", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -40,7 +40,7 @@ describe("Settings -> Terminal -> Voice dictation", () => {
     await screen.findByText("Voice dictation");
     expect(screen.getByText("Enable dictation")).toBeInTheDocument();
     expect(screen.getByText("Dictation hotkey")).toBeInTheDocument();
-    expect(dropdownValue(screen.getByRole("combobox"))).toBe("");
+    expect(dropdownValue(screen.getByRole("combobox", { name: "Dictation language" }))).toBe("");
   });
 
   it.each([
@@ -202,7 +202,7 @@ describe("Settings -> Terminal -> Voice dictation", () => {
     render(<Settings onClose={vi.fn()} initialSection="input" />);
 
     await screen.findByText("Dictation language");
-    pickDropdownOption(screen.getByRole("combobox"), "de-DE");
+    pickDropdownOption(screen.getByRole("combobox", { name: "Dictation language" }), "de-DE");
 
     expect(useDashboardStore.getState().settings.terminal.voice.lang).toBe("de-DE");
     __flushPendingSettingsPatchForTests();

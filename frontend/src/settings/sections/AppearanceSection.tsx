@@ -1,10 +1,12 @@
 import { useDashboardStore } from "../../store/index.js";
-import { GroupHeading, Row, Segmented, Toggle } from "../../ui/primitives.js";
+import { Row, Segmented, Toggle } from "../../ui/primitives.js";
+import { SettingsGroup } from "../../ui/settingsForm.js";
+import { choiceOptions } from "../../../../src/shared/settings-rules.js";
 
 export function AppearanceSection() {
   const { settings, updateSettings } = useDashboardStore();
   return (
-    <>
+    <SettingsGroup title="Appearance">
       <Row label="Theme" desc="System follows your operating system's setting." align="start">
         <Segmented
           value={settings.theme}
@@ -29,10 +31,6 @@ export function AppearanceSection() {
           ]}
         />
       </Row>
-
-      <div style={{ paddingTop: 6 }}>
-        <GroupHeading title="Layout" />
-      </div>
       <Row
         label="Layout mode"
         desc="Auto chooses a phone, tablet, or desktop layout from the window width. Pick one to override it, for example on a foldable device. This is a server-wide setting: forcing Phone here makes every device's workspace layout read-only (issue #1426), the same as viewing one at phone width normally."
@@ -41,12 +39,12 @@ export function AppearanceSection() {
         <Segmented
           value={settings.layoutMode}
           onChange={(v) => updateSettings({ layoutMode: v })}
-          options={[
-            { value: "auto", label: "Auto" },
-            { value: "phone", label: "Phone" },
-            { value: "tablet", label: "Tablet" },
-            { value: "desktop", label: "Desktop" },
-          ]}
+          options={choiceOptions("layoutMode", {
+            auto: "Auto",
+            phone: "Phone",
+            tablet: "Tablet",
+            desktop: "Desktop",
+          })}
         />
       </Row>
       <Row
@@ -58,6 +56,6 @@ export function AppearanceSection() {
           onChange={(v) => updateSettings({ balancePanesOnDrop: v })}
         />
       </Row>
-    </>
+    </SettingsGroup>
   );
 }

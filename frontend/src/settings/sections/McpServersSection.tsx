@@ -15,7 +15,7 @@ import {
   TextInput,
   Toggle,
 } from "../../ui/primitives.js";
-import { SettingsForm, SettingsGroup } from "../SettingsForm.js";
+import { SettingsGroup } from "../../ui/settingsForm.js";
 
 type ServerKind = "command" | "url";
 
@@ -292,254 +292,249 @@ export function McpServersSection() {
   };
 
   return (
-    <div data-testid="mcp-servers-section">
-      <SettingsForm>
-        <SettingsGroup
-          title="Shared MCP servers"
-          desc={
-            "Extra MCP servers added beside Mullion's own server for every agent CLI. " +
-            "Changes apply to newly started sessions."
-          }
-        >
-          <p className="settings-mcp-note">
-            Local server commands run on the session's host (the remote agent host for remote-hosted
-            sessions, not the primary). In environment variables and HTTP headers, prefer{" "}
-            <code>{"${VAR}"}</code> references—resolved from the session host's environment—over
-            literal secrets. The name <code>mullion</code> is reserved.
-          </p>
+    // `contents`: its groups sit directly in the page's form.
+    <div data-testid="mcp-servers-section" style={{ display: "contents" }}>
+      <SettingsGroup
+        title="Shared MCP servers"
+        desc={
+          "Extra MCP servers added beside Mullion's own server for every agent CLI. " +
+          "Changes apply to newly started sessions."
+        }
+      >
+        <p className="settings-mcp-note">
+          Local server commands run on the session's host (the remote agent host for remote-hosted
+          sessions, not the primary). In environment variables and HTTP headers, prefer{" "}
+          <code>{"${VAR}"}</code> references—resolved from the session host's environment—over
+          literal secrets. The name <code>mullion</code> is reserved.
+        </p>
 
-          {names.length === 0 ? (
-            <div className="settings-mcp-empty">No shared MCP servers configured yet.</div>
-          ) : (
-            <StyledList>
-              {names.map((name) => {
-                const entry = servers[name];
-                return (
-                  <ListRow
-                    key={name}
-                    testId={`mcp-server-row-${name}`}
-                    dot={entry.enabled ? "on" : "off"}
-                    title={<span className="settings-mcp-name">{name}</span>}
-                    subtitle={summarizeEntry(entry)}
-                    trailing={
-                      <div className="settings-mcp-actions">
-                        <Toggle
-                          size="small"
-                          on={entry.enabled}
-                          disabled={saving}
-                          ariaLabel={`Enable ${name}`}
-                          onChange={(enabled) => void handleToggle(name, enabled)}
-                        />
-                        <SecondaryButton disabled={saving} onClick={() => openEdit(name)}>
-                          Edit
-                        </SecondaryButton>
-                        <ConfirmButton
-                          variant="danger"
-                          title={`Delete MCP server "${name}"`}
-                          armedLabel="Delete"
-                          disabled={saving}
-                          onConfirm={() => void handleDelete(name)}
-                        >
-                          Delete
-                        </ConfirmButton>
-                      </div>
+        {names.length === 0 ? (
+          <div className="settings-mcp-empty">No shared MCP servers configured yet.</div>
+        ) : (
+          <StyledList>
+            {names.map((name) => {
+              const entry = servers[name];
+              return (
+                <ListRow
+                  key={name}
+                  testId={`mcp-server-row-${name}`}
+                  dot={entry.enabled ? "on" : "off"}
+                  title={<span className="settings-mcp-name">{name}</span>}
+                  subtitle={summarizeEntry(entry)}
+                  trailing={
+                    <div className="settings-mcp-actions">
+                      <Toggle
+                        size="small"
+                        on={entry.enabled}
+                        disabled={saving}
+                        ariaLabel={`Enable ${name}`}
+                        onChange={(enabled) => void handleToggle(name, enabled)}
+                      />
+                      <SecondaryButton disabled={saving} onClick={() => openEdit(name)}>
+                        Edit
+                      </SecondaryButton>
+                      <ConfirmButton
+                        variant="danger"
+                        title={`Delete MCP server "${name}"`}
+                        armedLabel="Delete"
+                        disabled={saving}
+                        onConfirm={() => void handleDelete(name)}
+                      >
+                        Delete
+                      </ConfirmButton>
+                    </div>
+                  }
+                />
+              );
+            })}
+          </StyledList>
+        )}
+
+        {listError && <ErrorText style={{ marginTop: 8 }}>{listError}</ErrorText>}
+
+        {!editing && (
+          <div style={{ marginTop: 12 }}>
+            <AddButton onClick={openAdd}>Add MCP server</AddButton>
+          </div>
+        )}
+      </SettingsGroup>
+
+      {editing && (
+        <SettingsGroup
+          title={editing.originalName ? `Edit "${editing.originalName}"` : "Add MCP server"}
+        >
+          <form onSubmit={(e) => void handleSubmit(e)}>
+            <Row
+              label="Name"
+              desc="Lowercase letters, digits, hyphens, or underscores (1–64 characters)."
+              align="start"
+            >
+              <TextInput
+                aria-label="Name"
+                className="ui-input-fill"
+                placeholder="docs"
+                autoComplete="off"
+                spellCheck={false}
+                value={editing.draft.name}
+                disabled={saving}
+                onChange={(e) =>
+                  setEditing({ ...editing, draft: { ...editing.draft, name: e.target.value } })
+                }
+              />
+            </Row>
+
+            <Row label="Transport" desc="Run a local command or connect to an HTTP(S) URL.">
+              <Segmented<ServerKind>
+                options={[
+                  { value: "command", label: "Command" },
+                  { value: "url", label: "URL" },
+                ]}
+                value={editing.draft.kind}
+                disabled={saving}
+                onChange={(kind) => setEditing({ ...editing, draft: { ...editing.draft, kind } })}
+              />
+            </Row>
+
+            <Row
+              label="Enabled"
+              desc="Disabled servers stay saved but are not passed to new sessions."
+            >
+              <Toggle
+                on={editing.draft.enabled}
+                disabled={saving}
+                onChange={(enabled) =>
+                  setEditing({ ...editing, draft: { ...editing.draft, enabled } })
+                }
+              />
+            </Row>
+
+            {editing.draft.kind === "command" ? (
+              <>
+                <Row label="Command" desc="Executable to run on the session's host." align="start">
+                  <TextInput
+                    aria-label="Command"
+                    className="ui-input-fill"
+                    placeholder="npx"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={editing.draft.command}
+                    disabled={saving}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        draft: { ...editing.draft, command: e.target.value },
+                      })
                     }
                   />
-                );
-              })}
-            </StyledList>
-          )}
+                </Row>
 
-          {listError && <ErrorText style={{ marginTop: 8 }}>{listError}</ErrorText>}
-
-          {!editing && (
-            <div style={{ marginTop: 12 }}>
-              <AddButton onClick={openAdd}>Add MCP server</AddButton>
-            </div>
-          )}
-        </SettingsGroup>
-
-        {editing && (
-          <SettingsGroup
-            title={editing.originalName ? `Edit "${editing.originalName}"` : "Add MCP server"}
-          >
-            <form onSubmit={(e) => void handleSubmit(e)}>
-              <Row
-                label="Name"
-                desc="Lowercase letters, digits, hyphens, or underscores (1–64 characters)."
-                align="start"
-              >
-                <TextInput
-                  aria-label="Name"
-                  className="ui-input-fill"
-                  placeholder="docs"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={editing.draft.name}
-                  disabled={saving}
-                  onChange={(e) =>
-                    setEditing({ ...editing, draft: { ...editing.draft, name: e.target.value } })
-                  }
-                />
-              </Row>
-
-              <Row label="Transport" desc="Run a local command or connect to an HTTP(S) URL.">
-                <Segmented<ServerKind>
-                  options={[
-                    { value: "command", label: "Command" },
-                    { value: "url", label: "URL" },
-                  ]}
-                  value={editing.draft.kind}
-                  disabled={saving}
-                  onChange={(kind) => setEditing({ ...editing, draft: { ...editing.draft, kind } })}
-                />
-              </Row>
-
-              <Row
-                label="Enabled"
-                desc="Disabled servers stay saved but are not passed to new sessions."
-              >
-                <Toggle
-                  on={editing.draft.enabled}
-                  disabled={saving}
-                  onChange={(enabled) =>
-                    setEditing({ ...editing, draft: { ...editing.draft, enabled } })
-                  }
-                />
-              </Row>
-
-              {editing.draft.kind === "command" ? (
-                <>
-                  <Row
-                    label="Command"
-                    desc="Executable to run on the session's host."
-                    align="start"
-                  >
-                    <TextInput
-                      aria-label="Command"
-                      className="ui-input-fill"
-                      placeholder="npx"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={editing.draft.command}
-                      disabled={saving}
-                      onChange={(e) =>
-                        setEditing({
-                          ...editing,
-                          draft: { ...editing.draft, command: e.target.value },
-                        })
-                      }
-                    />
-                  </Row>
-
-                  <Row
-                    label="Arguments"
-                    desc="Optional command arguments, one per line."
-                    align="start"
-                  >
-                    <textarea
-                      className="settings-mcp-textarea"
-                      aria-label="Arguments"
-                      placeholder={"-y\n@example/docs-mcp"}
-                      spellCheck={false}
-                      value={editing.draft.argsText}
-                      disabled={saving}
-                      onChange={(e) =>
-                        setEditing({
-                          ...editing,
-                          draft: { ...editing.draft, argsText: e.target.value },
-                        })
-                      }
-                    />
-                  </Row>
-
-                  <Row
-                    label="Environment variables"
-                    desc={
-                      <>
-                        Prefer <code>{"${VAR}"}</code> references over literal secrets.
-                      </>
-                    }
-                    align="start"
-                  >
-                    <KeyValueEditor
-                      label="Environment variable"
-                      addLabel="Add variable"
-                      keyPlaceholder="API_KEY"
-                      valuePlaceholder="${API_KEY}"
-                      pairs={editing.draft.envPairs}
-                      disabled={saving}
-                      onChange={(envPairs) =>
-                        setEditing({ ...editing, draft: { ...editing.draft, envPairs } })
-                      }
-                    />
-                  </Row>
-                </>
-              ) : (
-                <>
-                  <Row label="URL" desc="Streamable HTTP endpoint (http or https)." align="start">
-                    <TextInput
-                      type="url"
-                      aria-label="URL"
-                      className="ui-input-fill"
-                      placeholder="https://example.com/mcp"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={editing.draft.url}
-                      disabled={saving}
-                      onChange={(e) =>
-                        setEditing({
-                          ...editing,
-                          draft: { ...editing.draft, url: e.target.value },
-                        })
-                      }
-                    />
-                  </Row>
-
-                  <Row
-                    label="Headers"
-                    desc={
-                      <>
-                        Prefer <code>{"${VAR}"}</code> references over literal secrets.
-                      </>
-                    }
-                    align="start"
-                  >
-                    <KeyValueEditor
-                      label="Header"
-                      addLabel="Add header"
-                      keyPlaceholder="Authorization"
-                      valuePlaceholder="Bearer ${API_TOKEN}"
-                      pairs={editing.draft.headerPairs}
-                      disabled={saving}
-                      onChange={(headerPairs) =>
-                        setEditing({ ...editing, draft: { ...editing.draft, headerPairs } })
-                      }
-                    />
-                  </Row>
-                </>
-              )}
-
-              {formError && <ErrorText style={{ marginTop: 8 }}>{formError}</ErrorText>}
-
-              <div className="settings-mcp-form-actions">
-                <button type="submit" className="settings-secondary-btn" disabled={saving}>
-                  {saving ? "Saving…" : "Save"}
-                </button>
-                <SecondaryButton
-                  disabled={saving}
-                  onClick={() => {
-                    setEditing(null);
-                    setFormError(null);
-                  }}
+                <Row
+                  label="Arguments"
+                  desc="Optional command arguments, one per line."
+                  align="start"
                 >
-                  Cancel
-                </SecondaryButton>
-              </div>
-            </form>
-          </SettingsGroup>
-        )}
-      </SettingsForm>
+                  <textarea
+                    className="settings-mcp-textarea"
+                    aria-label="Arguments"
+                    placeholder={"-y\n@example/docs-mcp"}
+                    spellCheck={false}
+                    value={editing.draft.argsText}
+                    disabled={saving}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        draft: { ...editing.draft, argsText: e.target.value },
+                      })
+                    }
+                  />
+                </Row>
+
+                <Row
+                  label="Environment variables"
+                  desc={
+                    <>
+                      Prefer <code>{"${VAR}"}</code> references over literal secrets.
+                    </>
+                  }
+                  align="start"
+                >
+                  <KeyValueEditor
+                    label="Environment variable"
+                    addLabel="Add variable"
+                    keyPlaceholder="API_KEY"
+                    valuePlaceholder="${API_KEY}"
+                    pairs={editing.draft.envPairs}
+                    disabled={saving}
+                    onChange={(envPairs) =>
+                      setEditing({ ...editing, draft: { ...editing.draft, envPairs } })
+                    }
+                  />
+                </Row>
+              </>
+            ) : (
+              <>
+                <Row label="URL" desc="Streamable HTTP endpoint (http or https)." align="start">
+                  <TextInput
+                    type="url"
+                    aria-label="URL"
+                    className="ui-input-fill"
+                    placeholder="https://example.com/mcp"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={editing.draft.url}
+                    disabled={saving}
+                    onChange={(e) =>
+                      setEditing({
+                        ...editing,
+                        draft: { ...editing.draft, url: e.target.value },
+                      })
+                    }
+                  />
+                </Row>
+
+                <Row
+                  label="Headers"
+                  desc={
+                    <>
+                      Prefer <code>{"${VAR}"}</code> references over literal secrets.
+                    </>
+                  }
+                  align="start"
+                >
+                  <KeyValueEditor
+                    label="Header"
+                    addLabel="Add header"
+                    keyPlaceholder="Authorization"
+                    valuePlaceholder="Bearer ${API_TOKEN}"
+                    pairs={editing.draft.headerPairs}
+                    disabled={saving}
+                    onChange={(headerPairs) =>
+                      setEditing({ ...editing, draft: { ...editing.draft, headerPairs } })
+                    }
+                  />
+                </Row>
+              </>
+            )}
+
+            {formError && <ErrorText style={{ marginTop: 8 }}>{formError}</ErrorText>}
+
+            <div className="settings-mcp-form-actions">
+              <button type="submit" className="settings-secondary-btn" disabled={saving}>
+                {saving ? "Saving…" : "Save"}
+              </button>
+              <SecondaryButton
+                disabled={saving}
+                onClick={() => {
+                  setEditing(null);
+                  setFormError(null);
+                }}
+              >
+                Cancel
+              </SecondaryButton>
+            </div>
+          </form>
+        </SettingsGroup>
+      )}
     </div>
   );
 }

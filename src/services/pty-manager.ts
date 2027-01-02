@@ -451,6 +451,7 @@ export class Session extends SessionRuntime {
       questionAt: this.questionAt,
       lastTurnEndedAt: this.attention.lastTurnEndedAt,
       turnResumedAt: this.attention.turnResumedAt,
+      turnMayBeOpen: this.attention.turnMayBeOpen,
       lastSubmitAt: this.lastSubmitAt,
       eventSeqHead: this.eventSeqHead,
       agentTurnInFlight: this.agentTurnInFlight,

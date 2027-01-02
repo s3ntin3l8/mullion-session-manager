@@ -86,17 +86,16 @@ export async function refreshList<T extends { id: number }>(
 }
 
 /**
- * Task Master is OFF, and known to be (#2461): settings and server-info have
- * both loaded. `taskMasterEnabled` starts false and stays so until they do, so
+ * Task Master is OFF, and known to be (#2461): the settings have loaded.
+ * `taskMasterEnabled` starts false and stays so until they do, so
  * a check on it alone would treat every cold start as "off" and throw away a
  * persisted Tasks view for a user who has Task Master on.
  */
 export function taskMasterKnownOff(s: {
   settingsLoaded: boolean;
-  taskMasterEnv: unknown;
   taskMasterEnabled: boolean;
 }): boolean {
-  return s.settingsLoaded && s.taskMasterEnv !== null && !s.taskMasterEnabled;
+  return s.settingsLoaded && !s.taskMasterEnabled;
 }
 
 /**

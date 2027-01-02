@@ -85,7 +85,7 @@ interface PairResponse {
    * for a Settings page reached through whatever reverse proxy fronts this
    * deployment — normally reflects an externally-reachable address (the
    * browser calling this endpoint is standing at that vantage point).
-   * MULLION_PUBLIC_URL is deliberately not consulted. Respects `trustProxy`
+   * hosts.publicUrl is deliberately not consulted. Respects `trustProxy`
    * (src/plugins/env.ts) the same way every other proxy-aware request field
    * in this app does.
    *
@@ -250,7 +250,7 @@ export async function agentBridgeRoute(app: FastifyInstance) {
     { config: { rateLimit: PAIR_RATE_LIMIT } },
     async (request): Promise<PairResponse> => {
       const pairing = issuePairingCode(app);
-      // No MULLION_PUBLIC_URL fallback here: only the explicit setting
+      // No hosts.publicUrl fallback here: only the explicit setting
       // overrides the address the admin's own browser used.
       const baseUrl = getStoredSettings(app.db).hosts.agentUrl || requestBaseUrl(request);
       return {

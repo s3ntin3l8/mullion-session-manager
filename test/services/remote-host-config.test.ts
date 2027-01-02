@@ -16,10 +16,6 @@ vi.mock("../../src/services/agent-channel-tunnel.js", async (importOriginal) => 
 const { HostUnreachableError, HostRequestError, overrideDefaultRequestTimeoutForTests } =
   await import("../../src/services/remote-host-client.js");
 
-// The destructuring above shadows the class names with plain consts, so the
-// INSTANCE types have to be spelled out for the `as` casts below.
-type RequestError = InstanceType<typeof HostRequestError>;
-
 describe("RemoteHostClient", () => {
   useRemoteHostClientFetch();
 
@@ -328,31 +324,12 @@ describe("RemoteHostClient", () => {
     });
   });
 
-  it("PUTs the roots to /internal/projects-roots and returns the agent's fresh config (issue #1951)", async () => {
-    fetchMock.mockResolvedValue(jsonResponse(200, { projectsRoots: ["/a"] }));
-    await expect(client().config.setProjectsRoots(["/a"])).resolves.toEqual({
-      projectsRoots: ["/a"],
-    });
+  it("config.setHostSettings PUTs the values to /internal/host-settings (#4988)", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { results: {}, config: {} }));
+    await client().config.setHostSettings({ browserEnabled: true });
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://example.invalid:1234/internal/projects-roots",
-      expect.objectContaining({ method: "PUT", body: JSON.stringify({ roots: ["/a"] }) }),
+      "http://example.invalid:1234/internal/host-settings",
+      expect.objectContaining({ method: "PUT", body: '{"browserEnabled":true}' }),
     );
-  });
-
-  it("config.setProjectsRoots sends null to remove the override, and surfaces a 422 body (issue #1951)", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(200, {}));
-    await client().config.setProjectsRoots(null);
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({ body: JSON.stringify({ roots: null }) }),
-    );
-    fetchMock.mockResolvedValueOnce(
-      new Response(JSON.stringify({ status: 400, error: "nope" }), { status: 422 }),
-    );
-    const err = await client()
-      .config.setProjectsRoots(["/x"])
-      .catch((e) => e);
-    expect(err).toBeInstanceOf(HostRequestError);
-    expect(JSON.parse((err as RequestError).body)).toEqual({ status: 400, error: "nope" });
   });
 });

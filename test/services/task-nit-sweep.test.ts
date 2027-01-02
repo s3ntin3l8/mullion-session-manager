@@ -9,6 +9,7 @@ import type * as GitHubModule from "../../src/services/github.js";
 import type * as GitHubWriteModule from "../../src/services/github-write.js";
 import type * as GitHubIntegrationModule from "../../src/services/github-integration.js";
 import type { TaskIssue } from "../../src/services/github.js";
+import { resetSettings, storeTaskMaster } from "../helpers/stored-settings.js";
 
 const createIssue = vi.fn();
 const listLabeledIssues = vi.fn(async (): Promise<TaskIssue[]> => []);
@@ -45,12 +46,10 @@ vi.mock("../../src/services/github-write.js", async (importOriginal) => {
 const { resolveRepoRefResult } = await import("../../src/services/host-git.js");
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { tasks, projects, settings, collectedNits } = await import("../../src/db/schema.js");
+const { tasks, projects, collectedNits } = await import("../../src/db/schema.js");
 const { startTaskWatcher } = await import("../../src/services/task-watcher.js");
 const { buildNitSweepBody } = await import("../../src/services/task-nit-sweep.js");
 const { resolveTaskPriority } = await import("../../src/shared/task-priority.js");
-const { getStoredSettings, deepMerge, sanitizeSettings, SETTINGS_ROW_ID } =
-  await import("../../src/services/settings.js");
 const { eq, sql } = await import("drizzle-orm");
 
 const tmpDb = path.join(os.tmpdir(), `task-nit-sweep-test-${process.pid}.db`);
@@ -77,7 +76,7 @@ describe("collected nit sweep", () => {
     delete process.env.MULLION_TASK_POLL_INTERVAL;
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     // The watcher's other passes must not reach the real GitHub.
     vi.stubGlobal(
       "fetch",
@@ -90,10 +89,10 @@ describe("collected nit sweep", () => {
       htmlUrl: "https://github.com/o/r/issues/901",
     }));
     listLabeledIssues.mockReset().mockResolvedValue([]);
-    saveSettings({});
+    await saveSettings({});
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup?.();
     cleanup = null;
     vi.useRealTimers();
@@ -101,20 +100,11 @@ describe("collected nit sweep", () => {
     app.db.delete(collectedNits).run();
     app.db.delete(tasks).run();
     app.db.delete(projects).run();
-    app.db.delete(settings).run();
+    await resetSettings(app);
   });
 
   function saveSettings(nitSweep: { minItems?: number; autoApprove?: boolean }) {
-    const next = sanitizeSettings(
-      deepMerge(getStoredSettings(app.db), {
-        taskMaster: { autoClaimPaused: true, nitSweep },
-      }),
-    );
-    app.db.delete(settings).run();
-    app.db
-      .insert(settings)
-      .values({ id: SETTINGS_ROW_ID, data: JSON.stringify(next) })
-      .run();
+    return storeTaskMaster(app, { autoClaimPaused: true, nitSweep });
   }
 
   function addProject(): number {
@@ -228,7 +218,7 @@ describe("collected nit sweep", () => {
   });
 
   it("approves the proposal when autoApprove is on", async () => {
-    saveSettings({ autoApprove: true });
+    await saveSettings({ autoApprove: true });
     addNits(addProject(), 10);
 
     await sweep();

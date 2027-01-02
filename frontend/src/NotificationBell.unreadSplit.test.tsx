@@ -329,7 +329,7 @@ describe("the bell lists open decisions only (#3458)", () => {
   });
 
   // The case #3458 asked to pin: a decision can leave without an answer. The
-  // backend's stale-latch sweep (#320, staleErrorSeconds, 30 minutes by
+  // backend's stale-latch sweep (#320, STALE_ERROR_MS, 30 minutes by
   // default) clears a blocked latch the agent has made no output since, and
   // says so with a stale_blocked_cleared status change. The bell follows the
   // latch, as the session's own status does.

@@ -156,12 +156,12 @@ choices made there kept, a new project selected, and focus on the control that
 opened the form.
 
 The Add view starts with a **Choose from N discovered repositories** row: the
-repositories Mullion found under the project roots (Settings → Projects) that
+repositories Mullion found under the project roots (Settings → Hosts) that
 are not projects yet. It opens them as their own view, with a search field when
 there are more than eight; **Add** on one adds it, selects it and returns to the
 launcher, and Back returns to the form with what was typed in it kept. While
 the scan runs the row says so; when it finds nothing, or no project roots are
-set, a hint links to Settings → Projects instead. The scan runs only while the
+set, a hint links to Settings → Hosts instead. The scan runs only while the
 Add view is open. On a touch device the form opens without focusing the path
 field, so the on-screen keyboard stays down: the row takes focus once the scan
 shows it, unless you have already moved to another control.
@@ -389,7 +389,7 @@ on the local host too). The role follows who is acting:
 ## The opencode model on another host
 
 An opencode session's `model` may have been chosen by the caller, inherited from
-the parent session or taken from the Medium tier in Settings → Models, and all of these name the
+the parent session or taken from the Medium tier in Settings → Agents, and all of these name the
 primary's providers. A remote host therefore checks it before launching, against
 its own `opencode models` list, run in the session's `cwd` so that providers from
 the project's own opencode configuration (`opencode.json`, `.opencode/`) count
@@ -614,7 +614,7 @@ was closed (absent from an older remote agent):
 
 - `stopped`: its `SubagentStop` arrived.
 - `stale`: no stop arrived within the busy max age
-  (`settings.sessions.staleBusySeconds`).
+  (2 hours).
 - `interrupted`: the parent's turn ended on a `stop_failure` (a rate limit, for
   example), or the session ended. Every open entry is closed and the count is
   reset. A `SubagentStop` that arrives afterwards only adds the final message.
@@ -720,7 +720,7 @@ stays `api_error`. `sessions.wait` and `sessions.children` add `rateLimitResetAt
 `sessions.wait` adds `autoResume` (see [`socket-api.md`](socket-api.md)).
 
 rate_limited is shown while the error latch is live; check `rateLimitResetAt` with
-`list_child_sessions`. When `staleErrorSeconds` (30 min) clears the latch before the
+`list_child_sessions`. When the 30-minute limit clears the latch before the
 reset, the status falls back to `finished` or `idle`.
 
 ## A long tool call reads as working

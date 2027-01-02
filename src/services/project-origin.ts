@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { sameHostPath } from "../shared/host-path.js";
-import { effectiveProjectsRoots } from "./agent-projects-roots.js";
+import { effectiveProjectsRoots } from "./host-settings.js";
 import { normalizeGitRemote, readOriginUrl } from "./git-remote.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 

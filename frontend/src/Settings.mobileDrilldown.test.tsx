@@ -54,13 +54,13 @@ describe("Settings mobile drill-down", () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: /^terminal$/i }));
+    await user.click(screen.getByRole("button", { name: /^terminal & input$/i }));
 
     expect(document.querySelector(".settings-modal-body")).toHaveClass(
       "settings-modal-body-showing-content",
     );
     expect(screen.getByLabelText(/^Back to settings list/)).toBeInTheDocument();
-    expect(document.querySelector(".settings-content-title")).toHaveTextContent("Terminal");
+    expect(document.querySelector(".settings-content-title")).toHaveTextContent("Terminal & input");
   });
 
   // Hermes review, PR #621 round 2 (non-blocking suggestion) — focus lands
@@ -71,16 +71,16 @@ describe("Settings mobile drill-down", () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: /^terminal$/i }));
+    await user.click(screen.getByRole("button", { name: /^terminal & input$/i }));
 
-    expect(screen.getByLabelText(/currently viewing Terminal$/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/currently viewing Terminal & input$/)).toBeInTheDocument();
   });
 
   it("the back chevron returns to the nav list", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: /^terminal$/i }));
+    await user.click(screen.getByRole("button", { name: /^terminal & input$/i }));
     await user.click(screen.getByLabelText(/^Back to settings list/));
 
     expect(document.querySelector(".settings-modal-body")).not.toHaveClass(
@@ -97,7 +97,7 @@ describe("Settings mobile drill-down", () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: /^terminal$/i }));
+    await user.click(screen.getByRole("button", { name: /^terminal & input$/i }));
 
     expect(screen.getByLabelText(/^Back to settings list/)).toHaveFocus();
   });
@@ -106,10 +106,10 @@ describe("Settings mobile drill-down", () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: /^terminal$/i }));
+    await user.click(screen.getByRole("button", { name: /^terminal & input$/i }));
     await user.click(screen.getByLabelText(/^Back to settings list/));
 
-    expect(screen.getByRole("button", { name: /^terminal$/i })).toHaveFocus();
+    expect(screen.getByRole("button", { name: /^terminal & input$/i })).toHaveFocus();
   });
 
   it("does not steal focus on initial mount — the focus trap owns that", () => {
@@ -141,8 +141,8 @@ describe("Settings mobile drill-down", () => {
     expect(container.querySelector(".settings-modal-close")).toHaveFocus();
   });
 
-  it("a generic open (default 'appearance') opens on the nav list, not straight to Appearance", () => {
-    render(<Settings onClose={vi.fn()} initialSection="appearance" />);
+  it("a generic open (default 'general') opens on the nav list, not straight to General", () => {
+    render(<Settings onClose={vi.fn()} initialSection="general" />);
 
     expect(document.querySelector(".settings-modal-body")).not.toHaveClass(
       "settings-modal-body-showing-content",
@@ -152,29 +152,32 @@ describe("Settings mobile drill-down", () => {
 });
 
 describe("Settings phone polish", () => {
-  it("offers 'Dock & previews' on desktop but not on phone (the Dock is hidden there)", () => {
+  it("offers every page on the phone that the desktop has", () => {
+    const names = () =>
+      Array.from(document.querySelectorAll(".settings-nav-item")).map((el) => el.textContent);
     const desktop = render(<Settings onClose={vi.fn()} />);
-    expect(screen.getByRole("button", { name: /Dock & previews/ })).toBeInTheDocument();
+    const all = names();
     desktop.unmount();
     render(<Settings onClose={vi.fn()} phone />);
-    expect(screen.queryByRole("button", { name: /Dock & previews/ })).toBeNull();
-    expect(screen.getByRole("button", { name: /^terminal$/i })).toBeInTheDocument();
-  });
-
-  it("phone search doesn't resurface the hidden Dock section", async () => {
-    render(<Settings onClose={vi.fn()} phone />);
-    await userEvent.type(screen.getByPlaceholderText("Search settings…"), "dock");
-    expect(screen.queryByRole("button", { name: /Dock & previews/ })).toBeNull();
+    expect(names()).toEqual(all);
   });
 
   it("phone header names the open section, and says Settings on the list", async () => {
     const { rerender } = render(<Settings onClose={vi.fn()} phone />);
     expect(document.querySelector(".settings-modal-title")).toHaveTextContent("Settings");
-    await userEvent.click(screen.getByRole("button", { name: /^terminal$/i }));
-    expect(document.querySelector(".settings-modal-title")).toHaveTextContent("Terminal");
+    await userEvent.click(screen.getByRole("button", { name: /^terminal & input$/i }));
+    expect(document.querySelector(".settings-modal-title")).toHaveTextContent("Terminal & input");
     // Not phone: always "Settings", even inside a section.
     rerender(<Settings onClose={vi.fn()} />);
     expect(document.querySelector(".settings-modal-title")).toHaveTextContent("Settings");
+  });
+
+  it("phone header and back button name a page that a link opened by id", () => {
+    render(<Settings onClose={vi.fn()} initialSection="runway" phone />);
+    expect(document.querySelector(".settings-modal-title")).toHaveTextContent("Usage limits");
+    expect(
+      screen.getByLabelText("Back to Agents — currently viewing Usage limits"),
+    ).toBeInTheDocument();
   });
 });
 

@@ -8,6 +8,7 @@
 import { request, setGlobalRateLimitMax } from "./client.js";
 import type {
   Agent,
+  ModelList,
   ServerInfo,
   UpdateCheckResult,
   UpdateStatus,
@@ -160,12 +161,6 @@ export const systemApi = {
     }),
   getCleanupStatus: () => request<CleanupStatus>("/api/storage/cleanup"),
 
-  listOpenCodeModels: () => request<string[]>("/api/opencode/models"),
-  listAgyModels: () => request<string[]>("/api/agy/models"),
-  listCodexModels: () => request<string[]>("/api/codex/models"),
-  // Issue #1784 — mcode's catalog is `provider/model` ids, read from mcode's
-  // own config.yaml (not from `mcode provider list --json`, which reports an
-  // empty model list for mcode's own MiniMax providers).
-  listMcodeModels: () => request<string[]>("/api/mcode/models"),
-  listGrokModels: () => request<string[]>("/api/grok/models"),
+  listModels: (cli: string, host?: string) =>
+    request<ModelList>(`/api/models/${cli}${host ? `?host=${encodeURIComponent(host)}` : ""}`),
 };

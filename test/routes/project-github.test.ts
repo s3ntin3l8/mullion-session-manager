@@ -23,6 +23,7 @@ import { resolveGitHubToken } from "../../src/services/github-integration.js";
 import { getRunForTarget } from "../../src/services/hermes-review.js";
 import { buildTestApp } from "../helpers/app.js";
 import { seedHostResponse } from "../helpers/hosts.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 
 const { buildApp } = await import("../../src/app.js");
 
@@ -682,7 +683,7 @@ describe("projects route", () => {
         );
         const app = await buildTestApp();
         const { projectCwd, id } = await connectedProject(app);
-        app.config.MULLION_TASK_MASTER_ENABLED = true;
+        await storeTaskMaster(app, { enabled: "on" });
         // Disconnect the PAT so no token resolves at all.
         await app.inject({ method: "DELETE", url: "/api/integrations/github" });
         const res = await app.inject({
@@ -706,13 +707,14 @@ describe("projects route", () => {
         const app = await buildTestApp();
         const { projectCwd, id } = await connectedProject(app);
 
+        await storeTaskMaster(app, { enabled: "off" });
         const off = await app.inject({
           method: "POST",
           url: `/api/projects/${id}/github/issues/7/queue`,
         });
         expect(off.statusCode).toBe(403);
 
-        app.config.MULLION_TASK_MASTER_ENABLED = true;
+        await storeTaskMaster(app, { enabled: "on" });
         const on = await app.inject({
           method: "POST",
           url: `/api/projects/${id}/github/issues/7/queue`,

@@ -1,5 +1,5 @@
 import type { TerminalPalette } from "./terminal-query-reply.js";
-import type { McpServerEntry } from "../shared/types.js";
+import type { HostValues, McpServerEntry } from "../shared/types.js";
 import type { GitIdentity } from "./git-env.js";
 import type { SessionGithubAuth } from "./session-github-token.js";
 import type { SshAuthSockSource } from "./ssh-agent-socket.js";
@@ -206,12 +206,16 @@ export interface AgentConfig {
   projectsRootsSource?: "env" | "override";
   projectsRootsEnv?: string[];
   projectsRootsLocked?: boolean;
-  // A saved override exists but the lock keeps it from applying — see
-  // routes/internal.ts's buildAgentConfig.
+  // A saved override exists but the lock, or a folder that is missing right
+  // now, keeps it from applying.
   projectsRootsOverrideIgnored?: boolean;
   sessionsDir: string;
   crsConfigDir: string;
   browserEnabled: boolean;
+  // Issue #4988 — the browser switch from the next start (`browserEnabled` is
+  // the one in use) and the emulator graphics mode. An older agent omits them.
+  browserEnabledStored?: boolean;
+  emulatorGpu?: string;
   // #819/#822 SSH-agent follow-up — null when MULLION_SSH_AUTH_SOCK is
   // unset, otherwise the configured path plus a live existsSync check.
   // `present: false` is expected and NOT an error: a session spawned while
@@ -242,3 +246,8 @@ export interface AgentConfig {
   // bridge-backed agent on that build.
   sshAuthSock?: { path: string; present: boolean; source?: SshAuthSockSource } | null;
 }
+
+/** What an agent did with each value of `PUT /internal/host-settings`. */
+export type HostSettingsResults = Partial<
+  Record<keyof HostValues, { applied: true } | { applied: false; error: string }>
+>;

@@ -9,7 +9,7 @@ import { DEFAULT_SETTINGS } from "../../api/index.js";
 // The sections are offered only once the settings are loaded (#4424).
 beforeEach(() => useDashboardStore.setState({ settingsLoaded: true }));
 
-describe("Settings -> Dock", () => {
+describe("Settings -> Projects & previews -> previews", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   let unexpectedCalls: string[];
 
@@ -34,6 +34,10 @@ describe("Settings -> Dock", () => {
           new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
         );
       }
+      // The page's other two groups ask for these.
+      if (url === "/api/projects/duplicates" || url === "/api/server-info") {
+        return new Promise<Response>(() => {});
+      }
       unexpectedCalls.push(`${method} ${url}`);
       return Promise.reject(new Error(`unhandled fetch in test: ${method} ${url}`));
     });
@@ -56,88 +60,33 @@ describe("Settings -> Dock", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders the dock section with default toggle state", async () => {
-    render(<Settings onClose={vi.fn()} initialSection="dock" />);
-    expect(await screen.findByText("Refresh worktree on agent commits")).toBeInTheDocument();
-  });
-
-  it("toggles the worktree refresh setting", async () => {
+  it.each([
+    ["dock-worktree-refresh-toggle", "defaultWorktreeRefresh", false],
+    ["dock-docker-services-toggle", "dockerServices", true],
+    ["dock-docker-autoattach-toggle", "autoAttachDockerLogs", false],
+  ] as const)("%s writes dock.%s, from %s", async (testId, key, stored) => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="dock" />);
-    await screen.findByText("Refresh worktree on agent commits");
-
-    const toggle = screen.getByTestId("dock-worktree-refresh-toggle");
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    const toggle = await screen.findByTestId(testId);
+    expect(toggle).toHaveAttribute("aria-pressed", String(stored));
 
     await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
-    expect(useDashboardStore.getState().settings.dock.defaultWorktreeRefresh).toBe(true);
-
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
-    expect(useDashboardStore.getState().settings.dock.defaultWorktreeRefresh).toBe(false);
+    expect(toggle).toHaveAttribute("aria-pressed", String(!stored));
+    expect(useDashboardStore.getState().settings.dock[key]).toBe(!stored);
   });
 
-  it("renders the auto-detect dev server control, defaulting to Ask (issue #404)", async () => {
-    render(<Settings onClose={vi.fn()} initialSection="dock" />);
-    expect(await screen.findByText("Detect dev servers in plain sessions")).toBeInTheDocument();
-    // The segmented control's options are radios, not plain buttons — the
-    // selection used to be carried by the `.active` class alone, which said
-    // nothing to a screen reader.
-    expect(screen.getByRole("radio", { name: "Ask" })).toHaveClass("active");
-    expect(screen.getByRole("radio", { name: "Off" })).not.toHaveClass("active");
-  });
-
-  it("switches auto-detect dev server to Off", async () => {
+  // The selection used to be carried by the `.active` class alone, which said
+  // nothing to a screen reader, so these are radios (issue #404).
+  it("shows dev server detection as Ask and switches it to Off", async () => {
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="dock" />);
     await screen.findByText("Detect dev servers in plain sessions");
+    expect(screen.getByRole("radio", { name: "Ask" })).toHaveClass("active");
 
     await user.click(screen.getByRole("radio", { name: "Off" }));
 
     expect(screen.getByRole("radio", { name: "Off" })).toHaveClass("active");
     expect(useDashboardStore.getState().settings.dock.autoDetectDevServer).toBe("off");
-  });
-
-  // Issue #73.
-  it("renders the Docker Compose services toggle, defaulting to on", async () => {
-    render(<Settings onClose={vi.fn()} initialSection="dock" />);
-    expect(await screen.findByText("Docker Compose services")).toBeInTheDocument();
-    expect(screen.getByTestId("dock-docker-services-toggle")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
-
-  it("turns off Docker Compose service discovery", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="dock" />);
-    const toggle = await screen.findByTestId("dock-docker-services-toggle");
-
-    await user.click(toggle);
-
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
-    expect(useDashboardStore.getState().settings.dock.dockerServices).toBe(false);
-  });
-
-  it("renders the auto-attach Docker logs toggle, defaulting to off", async () => {
-    render(<Settings onClose={vi.fn()} initialSection="dock" />);
-    expect(await screen.findByText("Auto-attach Docker logs")).toBeInTheDocument();
-    expect(screen.getByTestId("dock-docker-autoattach-toggle")).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-  });
-
-  it("turns on auto-attach Docker logs", async () => {
-    const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="dock" />);
-    const toggle = await screen.findByTestId("dock-docker-autoattach-toggle");
-
-    await user.click(toggle);
-
-    expect(toggle).toHaveAttribute("aria-pressed", "true");
-    expect(useDashboardStore.getState().settings.dock.autoAttachDockerLogs).toBe(true);
   });
 
   // Issue #1881 — the Dock is hidden by tablet.css's `(pointer: coarse)`

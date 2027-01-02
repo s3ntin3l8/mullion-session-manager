@@ -149,7 +149,7 @@ export function BundleSyncPanel() {
   // Split from `refresh` below so the mount/toggle effect's body never
   // synchronously calls a state setter (react-hooks/set-state-in-effect) —
   // every setState here happens inside a .then/.catch/.finally callback,
-  // same shape as LaunchersSection's own mount effect (which gets away with
+  // same shape as AgentsSection's own mount effect (which gets away with
   // not calling setLoading(true) at all by relying on useState(true)'s
   // initial value instead).
   //

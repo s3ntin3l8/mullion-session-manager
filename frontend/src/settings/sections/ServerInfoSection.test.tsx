@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api, type ServerInfo, type SystemStats, type UpdateStatus } from "../../api/index.js";
+import { useDashboardStore } from "../../store/index.js";
+import { findDropdownByLabel, pickDropdownOption } from "../../test/dropdown.js";
 import { ServerInfoSection } from "./ServerInfoSection.js";
 import { SLOW_INSTALL_HINT } from "../updatePhaseText.js";
 
@@ -17,14 +19,12 @@ const info = {
   dbPath: "/data/app.db",
   uptimeSeconds: 3600,
   rateLimit: { max: 300, window: "1 minute" },
-  projectsRoots: "/projects",
   crsConfigDir: "/config",
   previewsEnabled: false,
   previewBaseHost: "",
   previewAuthRequired: false,
   taskMasterEnabled: false,
   taskMasterEnv: {},
-  running: { browserEnabled: false, browserMaxInstances: 4, deviceDiscoveryEnabled: true },
   features: { browser: true, devices: false, deviceDiscovery: false },
 } as ServerInfo;
 
@@ -49,6 +49,13 @@ describe("Settings -> Server", () => {
     render(<ServerInfoSection />);
     expect(await screen.findByText("2.50 1m load / 8 logical cores")).toBeInTheDocument();
     expect(screen.getByText("16 GiB free / 64 GiB")).toBeInTheDocument();
+  });
+
+  it("saves a chosen log level", async () => {
+    setup();
+    render(<ServerInfoSection />);
+    pickDropdownOption(await findDropdownByLabel("Info"), "debug");
+    expect(useDashboardStore.getState().settings.server.logLevel).toBe("debug");
   });
 
   // Audit finding 13 — `info === null` used to mean both "still loading"

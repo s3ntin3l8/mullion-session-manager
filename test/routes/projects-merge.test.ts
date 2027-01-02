@@ -140,7 +140,7 @@ describe("project merge routes", () => {
       await list("?refresh=1");
       expect(notifyOperator).toHaveBeenCalledTimes(1);
       expect(notifyOperator.mock.calls[0][1]).toBe(
-        "2 projects point at the same repository — merge them in Settings → Projects",
+        "2 projects point at the same repository — merge them in Settings → Projects & previews",
       );
       // Once merged away, the group is forgotten: a new duplicate is news again.
       await merge(dupId, { into: survivorId });

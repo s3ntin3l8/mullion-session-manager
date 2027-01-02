@@ -17,12 +17,12 @@ import {
   openApp,
   setTask,
 } from "../helpers/task-reconciler-harness.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 
 const { reconcileTasks, resetAutoApproveBackoff, DEFAULT_MAX_AUTO_RETURN_ROUNDS } =
   await import("../../src/services/task-reconciler.js");
-const { tasks, sessions, collectedNits, settings } = await import("../../src/db/schema.js");
+const { tasks, sessions, collectedNits } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
-const { SETTINGS_ROW_ID } = await import("../../src/services/settings.js");
 const { taskReviewFindingsPath } = await import("../../src/services/task-prompt.js");
 const { setRepoPRsStatus, invalidatePRsCache } = await import("../../src/services/github.js");
 
@@ -176,14 +176,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
     ])("collects every suggestion and starts no round, %s", async (_name, collectNits) => {
       const { app, taskId, workerSessionId } = await inReview();
       await setTask(app, taskId, { prNumber: 9, prUrl: "https://github.com/o/r/pull/9" });
-      if (collectNits !== undefined) {
-        const data = JSON.stringify({ taskMaster: { collectNits } });
-        app.db
-          .insert(settings)
-          .values({ id: SETTINGS_ROW_ID, data })
-          .onConflictDoUpdate({ target: settings.id, set: { data } })
-          .run();
-      }
+      if (collectNits !== undefined) await storeTaskMaster(app, { collectNits });
       const kinds = ["test", undefined, "nit"];
       const findings = kinds.map((kind, i) => ({
         path: "a.ts",
@@ -588,7 +581,7 @@ describe("reconcileTasks — approved-with-suggestions", () => {
       await app.inject({
         method: "PATCH",
         url: "/api/settings",
-        payload: { taskMaster: { enabled: "inherit" } },
+        payload: { taskMaster: { enabled: "on" } },
       });
     }
   });

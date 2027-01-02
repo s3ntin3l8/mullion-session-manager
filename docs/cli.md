@@ -348,7 +348,7 @@ servers, log tails — distinct from one-shot launchers).
   restart the control on a branch (preview worktree) or an existing worktree.
 - `dock config get [<projectId>]` — the raw `.crs/dock.json` (`{controls, invalid, reason}`).
 - `dock config set [<projectId>] --upsert '<json>' | --remove <id> | --controls '<json>'` —
-  add/replace one control, drop one, or replace the list; validated like Settings → Dock.
+  add/replace one control, drop one, or replace the list; validated like Settings → Projects & previews.
 - `dock stop <dockControlId> --control` (your own project) /
   `dock stop <projectId> <dockControlId>` / `dock stop <sessionId>` (full scope
   only: kills any session by id).
@@ -395,7 +395,7 @@ sessionId), not scoped to any project or session.
   device row; the adb server remembers the pairing across Mullion restarts.
 - `device discovered [--host <hostId>]` — (`--host`, here and on `pair`/`pair-and-connect`, targets an enrolled agent host's adb server instead of the primary's; an unknown/outdated agent is a 400, an unreachable one a 503) list nearby phones in Wireless-debugging mode
   (mDNS snapshot from `GET /api/devices/discovered`). Empty when
-  `DEVICE_DISCOVERY_ENABLED=false` or nothing is in range.
+  the device panel is off or nothing is in range.
 - `device pair-and-connect --discovery-id <id> --pairing-code <code> [--connect-address <addr>] [--name <label>] [--host <hostId>]` — atomic pair+connect+insert in
   one call (issue #1378). Drives the new "Pair a phone" modal's flow from the
   CLI: list with `device discovered`, pick an `id`, supply the 6-digit code
@@ -411,7 +411,7 @@ sessionId), not scoped to any project or session.
   code's service name. Prints the connected device (the final session status
   with `--json`, the code then going to stderr); exits non-zero when the code
   expires (2 minutes) or the pairing fails. Ctrl-C cancels the session. Needs
-  phone discovery on the pairing host (`DEVICE_DISCOVERY_ENABLED`); without it
+  the device panel with physical phones on the pairing host; without it
   the start is a 400 and `pair-and-connect` with a manual address is the way.
 - `device connect <address> [--project <id>] [--name <label>]` — registers and
   connects a physical device already paired, at its (separate) connect
@@ -576,7 +576,7 @@ browser tab being open. See `src/plugins/event-store.ts`'s own doc comment.
 ### review
 
 - `review [--pr <n>] [--force]` — asks the Mullion server to relay a review request
-  to the configured reviewer (Settings → Review relay;
+  to the configured reviewer (Settings → GitHub & reviews;
   currently Hermes, a review-bot that posts under its own GitHub App
   identity) for the PR of the session's project (the `reviews.request` op,
   `request_review` over MCP). Without `--pr`, the open PR for the session's
@@ -708,7 +708,7 @@ status`, Settings) it stays the workflow's run. `--timeout` is in
   once-a-minute marker sweep.
 - `review stop <runId>` — stops a run **this session** dispatched; another
   session's run is refused (403). Operators can stop any tracked run from
-  Settings → Review relay → Recent reviews.
+  Settings → GitHub & reviews → Recent reviews.
 
 `review`, `review status` and `review wait` work for local and remote-hosted projects — a
 remote session's branch is resolved on the host that owns it. `review stop`
@@ -717,7 +717,7 @@ takes a run id and does not look at the project.
 ### triage
 
 - `triage --issue <n> [--repo <owner/name>]` — asks the Mullion server to relay an issue triage to
-  the configured reviewer (Settings → Review relay; currently
+  the configured reviewer (Settings → GitHub & reviews; currently
   Hermes) for an issue in the session's project (the `triage.request` op,
   `request_triage` over MCP). The issue number is required: unlike a pull
   request, there is no "current issue" to infer from the session's branch.

@@ -5,7 +5,7 @@ import path from "node:path";
 import { LOCAL_HOST_ID } from "../shared/constants.js";
 import { claudeSessionsDirsFor } from "../services/claude-scratch.js";
 import { getStoredSettings } from "../services/settings.js";
-import { expandHome, parseProjectsRootsEnv } from "../services/project-config.js";
+import { effectiveProjectsRoots } from "../services/host-settings.js";
 import {
   DOCKER_TIMEOUT_ERROR,
   inspectDockerStorage,
@@ -106,17 +106,15 @@ function databaseDirectory(databaseUrl: string): string {
 }
 
 function monitoredPaths(app: FastifyInstance): MonitoredPath[] {
-  const configuredRoots = getStoredSettings(app.db).projectRoots;
-  const roots =
-    configuredRoots.length > 0
-      ? configuredRoots.map(expandHome)
-      : parseProjectsRootsEnv(app.config.PROJECTS_ROOTS);
   return [
     { label: "Home", path: os.homedir() },
     { label: "Mullion data", path: databaseDirectory(app.config.DATABASE_URL) },
     { label: "Sessions", path: path.resolve(app.config.SESSIONS_DIR) },
     { label: "Working directory", path: process.cwd() },
-    ...roots.map((root) => ({ label: `Projects: ${root}`, path: path.resolve(root) })),
+    ...effectiveProjectsRoots(app).map((root) => ({
+      label: `Projects: ${root}`,
+      path: path.resolve(root),
+    })),
   ];
 }
 

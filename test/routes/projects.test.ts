@@ -636,36 +636,22 @@ describe("projects route", () => {
       process.env.PROJECTS_ROOTS = root;
     });
 
-    it("prefers settings.projectRoots (Settings -> Projects & discovery) over the PROJECTS_ROOTS env var", async () => {
+    it("scans the folders stored for this machine, not the PROJECTS_ROOTS env var", async () => {
       const settingsRoot = tmpDir("projects-discover-settings-root-");
       fs.mkdirSync(path.join(settingsRoot, "from-settings"), { recursive: true });
-
       const app = await buildTestApp();
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { projectRoots: [settingsRoot] },
-      });
-
-      const res = await app.inject({ method: "GET", url: "/api/projects/discover" });
-      const names = res.json().map((c: { name: string }) => c.name);
-      // Only the settings-configured root is scanned — the env-configured
-      // root's "git-repo"/"plain-dir" candidates must NOT appear.
-      expect(names).toEqual(["from-settings"]);
-
-      // Clearing the array falls back to the env var again.
-      await app.inject({
-        method: "PATCH",
-        url: "/api/settings",
-        payload: { projectRoots: [] },
-      });
-      const fallback = await app.inject({ method: "GET", url: "/api/projects/discover" });
-      expect(
-        fallback
-          .json()
-          .map((c: { name: string }) => c.name)
-          .sort(),
-      ).toEqual(["git-repo", "plain-dir"]);
+      const found = async (projectsRoots: string[]) => {
+        await app.inject({
+          method: "PUT",
+          url: "/api/hosts/local/settings",
+          payload: { projectsRoots },
+        });
+        const res = await app.inject({ method: "GET", url: "/api/projects/discover" });
+        return res.json().map((c: { name: string }) => c.name);
+      };
+      expect(await found([settingsRoot])).toEqual(["from-settings"]);
+      // An empty list is a choice too.
+      expect(await found([])).toEqual([]);
     });
   });
 

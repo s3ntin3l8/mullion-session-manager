@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -50,12 +50,15 @@ describe("settings route", () => {
     await app.close();
   });
 
-  it("returns DEFAULT_SETTINGS before any row exists", async () => {
+  it("returns the recorded default JSON on an empty database", async () => {
     const app = await buildApp();
+    app.db.delete(settingsTable).run();
     const res = await getSettings(app);
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toMatch(/^application\/json/);
-    expect(res.json()).toEqual(DEFAULT_SETTINGS);
+    await expect(`${JSON.stringify(res.json(), null, 2)}\n`).toMatchFileSnapshot(
+      "./__snapshots__/default-settings.json.snap",
+    );
     await app.close();
   });
 
@@ -162,9 +165,9 @@ describe("settings route", () => {
   it("replaces arrays outright rather than merging element-wise", async () => {
     const app = await buildApp();
 
-    await patchSettings(app, { projectRoots: ["~/work", "~/fun"] });
-    const cleared = await patchSettings(app, { projectRoots: [] });
-    expect(cleared.json().projectRoots).toEqual([]);
+    await patchSettings(app, { externalReadRoots: ["~/work", "~/fun"] });
+    const cleared = await patchSettings(app, { externalReadRoots: [] });
+    expect(cleared.json().externalReadRoots).toEqual([]);
 
     await app.close();
   });
@@ -243,32 +246,14 @@ describe("settings route", () => {
     await app.close();
   });
 
-  it("falls back to the default reconcile interval instead of persisting a busy-loop value", async () => {
+  it.each([0, "soon"])("accepts a PATCH of %s but does not persist it", async (value) => {
     const app = await buildApp();
-
-    const res = await patchSettings(app, { sessions: { reconcileIntervalSeconds: 0 } });
+    const res = await patchSettings(app, { notifications: { idleThresholdSeconds: value } });
     expect(res.statusCode).toBe(200);
-    expect(res.json().sessions.reconcileIntervalSeconds).toBe(
-      DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds,
-    );
-
     const fetched = await getSettings(app);
-    expect(fetched.json().sessions.reconcileIntervalSeconds).toBe(
-      DEFAULT_SETTINGS.sessions.reconcileIntervalSeconds,
-    );
-
-    await app.close();
-  });
-
-  it("falls back to the default idle threshold when patched with a non-number", async () => {
-    const app = await buildApp();
-
-    const res = await patchSettings(app, { notifications: { idleThresholdSeconds: "soon" } });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().notifications.idleThresholdSeconds).toBe(
+    expect(fetched.json().notifications.idleThresholdSeconds).toBe(
       DEFAULT_SETTINGS.notifications.idleThresholdSeconds,
     );
-
     await app.close();
   });
 
@@ -445,30 +430,24 @@ describe("settings route: live runtime overrides", () => {
     delete process.env.DATABASE_URL;
   });
 
-  it("retunes the GitHub poller, re-arms the heartbeat, and sets the log level without a restart", async () => {
+  it("sets the log level without a restart", async () => {
     const app = await buildApp();
     await app.ready();
-    const reconfigureHeartbeat = vi.fn();
-    app.reconfigureHostHeartbeat = reconfigureHeartbeat;
-
     const res = await patchSettings(app, {
-      github: { pollQuietSeconds: 90 },
-      hosts: { heartbeatSeconds: 0 },
       server: { logLevel: "debug" },
     });
     expect(res.statusCode).toBe(200);
 
-    // An unknown repo reports the quiet interval.
-    expect(app.githubActivityTracker?.getIntervalFor("nobody/nothing")).toBe(90_000);
-    expect(reconfigureHeartbeat).toHaveBeenCalledWith(0);
     expect(app.log.level).toBe("debug");
 
-    // Back to inherit restores the env defaults.
-    await patchSettings(app, { github: { pollQuietSeconds: -1 }, server: { logLevel: "inherit" } });
-    expect(app.githubActivityTracker?.getIntervalFor("nobody/nothing")).toBe(
-      app.config.GITHUB_POLL_INTERVAL_QUIET * 1000,
-    );
-    expect(app.log.level).toBe(app.config.LOG_LEVEL);
+    // A tab from before #4986 sends what used to mean "the server default".
+    await patchSettings(app, { server: { logLevel: "inherit" }, taskMaster: { budgetMinutes: 0 } });
+    await patchSettings(app, { taskMaster: { budgetMinutes: -1, enabled: "inherit" } });
+    expect(app.log.level).toBe("debug");
+    expect((await getSettings(app)).json().taskMaster).toMatchObject({
+      budgetMinutes: 0,
+      enabled: "off",
+    });
 
     await app.close();
   });

@@ -10,6 +10,32 @@ import { Settings } from "../../Settings.js";
 import * as dd from "../../test/dropdown.js";
 import { createDevicesBackend, MockWebSocket } from "../../test/devicesBackend.js";
 
+const image = (apiLevel: string, tag = "google_apis", tagDisplay = "Google APIs") => ({
+  packagePath: `system-images;android-${apiLevel};${tag};x86_64`,
+  apiLevel,
+  tag,
+  tagDisplay,
+  abi: "x86_64",
+  installed: false,
+});
+
+const socket = (path: string) => MockWebSocket.instances.find((ws) => ws.url.includes(path))!;
+const installs = () =>
+  MockWebSocket.instances.filter((ws) => ws.url.includes("/ws/system-image-install"));
+
+/** Loads the available images, clicks Install and opens the socket it makes. */
+async function startInstall(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Load available images" }));
+  await user.click(await screen.findByRole("button", { name: "Install" }));
+  await waitFor(() => expect(installs()).toHaveLength(1));
+  const ws = installs()[0];
+  act(() => ws.triggerOpen());
+  return ws;
+}
+
+const send = (ws: MockWebSocket, message: object) =>
+  act(() => ws.triggerMessage(JSON.stringify(message)));
+
 describe("Settings -> Devices (issue #1326)", () => {
   const backend = createDevicesBackend();
   backend.install();
@@ -246,65 +272,25 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("installing an image opens the WS connection and shows progress", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("35")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
-    await user.click(await screen.findByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-
-    // WS should have been created for the install operation
-    await waitFor(() => {
-      expect(
-        MockWebSocket.instances.some((ws) => ws.url.includes("/ws/system-image-install")),
-      ).toBe(true);
-    });
-
-    // Trigger the WS open and progress
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
-    act(() =>
-      installWs.triggerMessage(JSON.stringify({ type: "progress", message: "Installing..." })),
-    );
-    act(() => installWs.triggerMessage(JSON.stringify({ type: "progress", message: "Done." })));
+    const installWs = await startInstall(user);
+    send(installWs, { type: "progress", message: "Installing..." });
+    send(installWs, { type: "progress", message: "Done." });
 
     expect(screen.getByText("Installing...")).toBeInTheDocument();
     expect(screen.getByText("Done.")).toBeInTheDocument();
   });
 
   it("install done shows completion message", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("35")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
-    await user.click(await screen.findByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
-    act(() => installWs.triggerMessage(JSON.stringify({ type: "done" })));
+    const installWs = await startInstall(user);
+    send(installWs, { type: "done" });
 
     expect(await screen.findByText("Operation complete.")).toBeInTheDocument();
   });
@@ -314,16 +300,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   // reopening the form. Keep the previously selected image when it's still
   // present; fall back to the first entry when it isn't.
   it("install done refreshes the New-AVD system image dropdown without dropping the selection", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-36;google_apis_playstore;x86_64",
-        apiLevel: "36",
-        tag: "google_apis_playstore",
-        tagDisplay: "Google Play Store",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("36", "google_apis_playstore", "Google Play Store")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -331,12 +308,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     await user.click(screen.getByRole("button", { name: "+ New AVD" }));
     await dd.findDropdownByLabel("API 35 — Google APIs (x86_64)"); // form loaded, selection = android-35
 
-    await user.click(screen.getByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
+    const installWs = await startInstall(user);
 
     // Backend now has the new image on disk; done triggers the refetch.
     backend.systemImagesDb = [
@@ -348,7 +320,7 @@ describe("Settings -> Devices (issue #1326)", () => {
         abi: "x86_64",
       },
     ];
-    act(() => installWs.triggerMessage(JSON.stringify({ type: "done" })));
+    send(installWs, { type: "done" });
 
     expect(await screen.findByText("Operation complete.")).toBeInTheDocument();
     // Selection kept (still present), new image now offered in the dropdown.
@@ -360,16 +332,7 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("install done falls back to the first image when the previous selection vanished", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-36;google_apis;x86_64",
-        apiLevel: "36",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("36")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
@@ -377,12 +340,7 @@ describe("Settings -> Devices (issue #1326)", () => {
     await user.click(screen.getByRole("button", { name: "+ New AVD" }));
     await dd.findDropdownByLabel("API 35 — Google APIs (x86_64)");
 
-    await user.click(screen.getByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
+    const installWs = await startInstall(user);
 
     // Previous selection is no longer installed — only the new image remains.
     backend.systemImagesDb = [
@@ -393,7 +351,7 @@ describe("Settings -> Devices (issue #1326)", () => {
         abi: "x86_64",
       },
     ];
-    act(() => installWs.triggerMessage(JSON.stringify({ type: "done" })));
+    send(installWs, { type: "done" });
 
     expect(await screen.findByText("Operation complete.")).toBeInTheDocument();
     expect(await dd.findDropdownByLabel("API 36 — Google APIs (x86_64)")).toBeInTheDocument();
@@ -532,64 +490,22 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("install error shows the error message", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("35")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
-    await user.click(await screen.findByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
-    act(() =>
-      installWs.triggerMessage(JSON.stringify({ type: "error", message: "Package not found" })),
-    );
+    const installWs = await startInstall(user);
+    send(installWs, { type: "error", message: "Package not found" });
 
     expect(await screen.findByText("Package not found")).toBeInTheDocument();
   });
   it("license modal appears on license rejection error from install", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("35")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
-    await user.click(await screen.findByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-
-    // Install WS opens first
-    await waitFor(() => {
-      expect(
-        MockWebSocket.instances.some((ws) => ws.url.includes("/ws/system-image-install")),
-      ).toBe(true);
-    });
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
-    act(() =>
-      installWs.triggerMessage(
-        JSON.stringify({ type: "error", message: "licenses not accepted", code: "license" }),
-      ),
-    );
+    const installWs = await startInstall(user);
+    send(installWs, { type: "error", message: "licenses not accepted", code: "license" });
 
     // License modal should appear after the license-related error
     expect(await screen.findByText("Accept SDK licenses")).toBeInTheDocument();
@@ -598,32 +514,11 @@ describe("Settings -> Devices (issue #1326)", () => {
   });
 
   it("clicking 'Accept licenses' in modal opens the license WS", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("35")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
-    await user.click(await screen.findByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-
-    // Trigger install WS with license error
-    await waitFor(() => {
-      expect(
-        MockWebSocket.instances.some((ws) => ws.url.includes("/ws/system-image-install")),
-      ).toBe(true);
-    });
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
+    const installWs = await startInstall(user);
     act(() =>
       installWs.triggerMessage(
         JSON.stringify({
@@ -637,55 +532,25 @@ describe("Settings -> Devices (issue #1326)", () => {
 
     await user.click(screen.getByRole("button", { name: "Accept licenses" }));
 
-    // License WS should have been created for the license operation
-    await waitFor(() => {
-      expect(MockWebSocket.instances.some((ws) => ws.url.includes("/ws/sdk-licenses"))).toBe(true);
-    });
-
-    const licenseWs = MockWebSocket.instances.find((ws) => ws.url.includes("/ws/sdk-licenses"))!;
+    const licenseWs = socket("/ws/sdk-licenses");
     act(() => licenseWs.triggerOpen());
     expect(licenseWs.sent).toEqual([JSON.stringify({ type: "accept-licenses" })]);
   });
 
   it("license accept done closes modal and triggers install retry", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("35")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
-    await user.click(await screen.findByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-
-    // Trigger install WS with license error
-    await waitFor(() => {
-      expect(
-        MockWebSocket.instances.some((ws) => ws.url.includes("/ws/system-image-install")),
-      ).toBe(true);
-    });
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
-    act(() =>
-      installWs.triggerMessage(
-        JSON.stringify({ type: "error", message: "license acceptance required", code: "license" }),
-      ),
-    );
+    const installWs = await startInstall(user);
+    send(installWs, { type: "error", message: "license acceptance required", code: "license" });
     await screen.findByText("Accept SDK licenses");
 
     await user.click(screen.getByRole("button", { name: "Accept licenses" }));
 
-    const licenseWs = MockWebSocket.instances.find((ws) => ws.url.includes("/ws/sdk-licenses"))!;
+    const licenseWs = socket("/ws/sdk-licenses");
     act(() => licenseWs.triggerOpen());
-    act(() => licenseWs.triggerMessage(JSON.stringify({ type: "done" })));
+    send(licenseWs, { type: "done" });
 
     // Modal should close, license WS done triggers install retry
     await waitFor(() => {
@@ -693,46 +558,16 @@ describe("Settings -> Devices (issue #1326)", () => {
     });
 
     // A second install WS should have been created for the retry
-    await waitFor(() => {
-      const installWsInstances = MockWebSocket.instances.filter((ws) =>
-        ws.url.includes("/ws/system-image-install"),
-      );
-      expect(installWsInstances.length).toBe(2);
-    });
+    await waitFor(() => expect(installs()).toHaveLength(2));
   });
 
   it("non-license install error does not open the license modal", async () => {
-    backend.availableImagesDb = [
-      {
-        packagePath: "system-images;android-35;google_apis;x86_64",
-        apiLevel: "35",
-        tag: "google_apis",
-        tagDisplay: "Google APIs",
-        abi: "x86_64",
-        installed: false,
-      },
-    ];
+    backend.availableImagesDb = [image("35")];
     const user = userEvent.setup();
     render(<Settings onClose={vi.fn()} initialSection="devices" />);
 
-    await user.click(await screen.findByRole("button", { name: "Load available images" }));
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-
-    // Trigger install WS with a non-license error
-    await waitFor(() => {
-      expect(
-        MockWebSocket.instances.some((ws) => ws.url.includes("/ws/system-image-install")),
-      ).toBe(true);
-    });
-    const installWs = MockWebSocket.instances.find((ws) =>
-      ws.url.includes("/ws/system-image-install"),
-    )!;
-    act(() => installWs.triggerOpen());
-    act(() =>
-      installWs.triggerMessage(
-        JSON.stringify({ type: "error", message: "Package not found in repository" }),
-      ),
-    );
+    const installWs = await startInstall(user);
+    send(installWs, { type: "error", message: "Package not found in repository" });
 
     // No license modal should appear for a non-license error
     await waitFor(() => {

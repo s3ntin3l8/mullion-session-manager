@@ -1500,7 +1500,7 @@ focus` section (`task-review-focus.ts`; a `not-checked` entry becomes a note
   missing PR-description section or an unrun draft-only check is at most a
   suggestion, even when the issue or the repo's AGENTS.md asks for it.
 
-  The "Prompt repository" and "Prompt path" settings (Settings → Review relay)
+  The "Prompt repository" and "Prompt path" settings (Settings → GitHub & reviews)
   configure the GitHub-side relay's prompt only. Task Master reviews, including
   Hermes as the review agent, always use `buildReviewPrompt`.
 
@@ -1965,11 +1965,10 @@ throws to its caller.
 
 `ReviewAgent: hermes` (or the task, project or install-wide default set to
 `hermes`) sends the review to Hermes instead of spawning a CLI session. It is
-opt-in twice: **Settings → Review relay → "Task Master
+opt-in twice: **Settings → GitHub & reviews → "Task Master
 reviews"** (`reviewRelay.taskMasterReviewer`) plus a stored Hermes URL and
 key. `reviewRelay.taskMasterReviewer` is off by default (its default is `false`
-in `frontend/src/api/settings.ts` and in the `reviewRelay` defaults of
-`src/services/settings.ts`).
+in the `reviewRelay` defaults of `src/shared/settings-defaults.ts`).
 It does **not** depend on `reviewRelay.provider`, which only switches the
 GitHub-side relay. `hermesTaskReviewerUsable` (`hermes-integration.ts`) is the
 one predicate; the write routes refuse `hermes` with a 400 while it is false,
@@ -4100,9 +4099,7 @@ Master's own PRs will race it.
 
 ## Rate-limit grace
 
-`settings.taskMaster.rateLimitGraceMinutes` (env default
-`MULLION_TASK_RATE_LIMIT_GRACE_MINUTES`, `5`) is the Settings-surfaced
-control — see [`tasks.md`](tasks.md#safety-envelope). This is the mechanism
+`settings.taskMaster.rateLimitGraceMinutes` (default `5`) is the control — see [`tasks.md`](tasks.md#safety-envelope). This is the mechanism
 behind it.
 
 When the agent fires a `rate_limit` `stop_failure` (subscription quota
@@ -4129,7 +4126,7 @@ quota gets an inconclusive verdict and strands the task in `reviewing`
 The grace state lives on the task row (`tasks.lastRateLimitAt`, captured by
 `recordRateLimitEvent` in `task-rate-limit-grace.ts`) so it survives the
 session's in-memory `errorState` TTL clearing at
-`settings.sessions.staleErrorSeconds` (default 30 min) — this is the only
+`STALE_ERROR_MS` (30 min) — this is the only
 way the multi-day cooldown case (Claude Code's weekly limit, opencode go's
 monthly cap) actually works, since the session's hook-driven `errorDetail`
 is gone by then. The outer reconciler gate widens to include `finished` OR
@@ -4159,9 +4156,8 @@ stream.
 
 The host sweep is `runHostSessionSweeps` (`host-session-sweeps.ts`), called by
 the primary's reconcile timer and by an agent host's own 30-second timer. It also
-runs the stale-error and stale-state sweeps; an agent host uses the default
-`sessions.staleErrorSeconds` and `sessions.staleBusySeconds`, the primary the
-stored ones. A new file-based check belongs there. The reported turn is latched
+runs the stale-error and stale-state sweeps; both roles use the same
+fixed limits. A new file-based check belongs there. The reported turn is latched
 in the session's state file, so a restart does not report it twice.
 
 Codex prints the reset as a wall-clock time without a zone, so the host that
@@ -4207,7 +4203,7 @@ the stored prompt. With no marker, the dispatch builds the retry prompt and
 clears `approvalCarriedAt`. A resume re-placed onto another host takes that
 path if the stored prompt names the old worktree, as the Reject preamble does.
 
-Independent of `staleErrorSeconds` —
+Independent of `STALE_ERROR_MS` —
 the durable task-row anchor decouples the grace window from the session's
 TTL.
 

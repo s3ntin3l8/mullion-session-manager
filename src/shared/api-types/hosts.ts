@@ -9,6 +9,38 @@
 
 export type HostHealthStatus = "pending" | "online" | "degraded" | "offline";
 
+/** The settings a host uses itself, so an agent host is sent them (#4988). */
+export interface HostValues {
+  browserEnabled?: boolean;
+  /** The emulator's `-gpu` mode. */
+  emulatorGpu?: string;
+  projectsRoots?: string[];
+}
+
+/** A host's values as `GET /api/hosts` lists them (`hostSettings`) and
+ * `PUT /api/hosts/:id/settings` answers. Null = not known yet. */
+export interface HostSettingsState {
+  browserEnabled: boolean | null;
+  emulatorGpu: string | null;
+  projectsRoots: string[] | null;
+  /** The host's operator pinned its folders. */
+  projectsRootsLocked: boolean;
+  /** The host's Mullion is too old to be sent these values. */
+  needsUpdate: boolean;
+  /** The browser switch differs from what the host started with. */
+  restartNeeded: boolean;
+  /** Stored, and sent when the host connects. */
+  pending: boolean;
+  /** Why the host did not take a value, per value. */
+  refused?: Partial<Record<keyof HostValues, string>>;
+}
+
+/** What the UI sets per host (`hosts.settings`). A missing key = nothing stored. */
+export interface HostSettings extends HostValues {
+  /** Binaries of the agent CLIs this host updates by itself. */
+  autoUpdateClis?: string[];
+}
+
 export interface HostRecentIdentityReplacement {
   id: number;
   at: string;
@@ -180,6 +212,27 @@ export interface UpdateStatus {
   /** How long the running update has taken, worked out on that host. Only set
    * while it runs; an older agent sends neither field. */
   elapsedSeconds?: number;
+}
+
+/** An agent host's Mullion update state, as `GET /api/hosts` reports it (#4990). */
+export interface HostUpdateStatus {
+  /** The last version the agent reported; empty when none was read. */
+  hostVersion: string;
+  primaryVersion: string;
+  upToDate: boolean;
+  // False whenever upToDate, OR the primary's own release has no
+  // downloadable asset yet (see unavailableReason) — never true just
+  // because a version differs.
+  updatable: boolean;
+  unavailableReason: string | null;
+  // Why the update is unavailable, as a code the host row words itself.
+  // Optional: an older backend sends neither field.
+  unavailableCode?: "agent-too-old" | "no-asset" | "github-rate-limited" | "lookup-failed" | null;
+  // When a GitHub rate limit ends (epoch ms); set only for "github-rate-limited".
+  unavailableRetryAt?: number | null;
+  status: UpdateStatus;
+  // Issue #4351 — the safe update under way, or the last one not dismissed.
+  run?: HostUpdateRun;
 }
 
 /** Issue #4351 — a safe update of one agent host, from the hold to its release. */

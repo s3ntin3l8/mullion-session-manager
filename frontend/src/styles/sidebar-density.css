@@ -1,5 +1,5 @@
 /* ============================================================ */
-/* Sidebar density (Settings -> Appearance) — .density-compact on */
+/* Sidebar density (Settings -> General) — .density-compact on */
 /* .cmux-root tightens row height for the workspace & project tree */
 /* ============================================================ */
 .density-compact .workspace-item {

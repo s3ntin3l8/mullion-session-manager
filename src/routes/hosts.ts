@@ -36,8 +36,7 @@ import { countStillRunningByHost } from "../services/session-stop-owed.js";
 import {
   abortHostUpdateRuns,
   dismissHostUpdateRun,
-  getHostUpdateAgentStatus,
-  getHostUpdateRun,
+  hostUpdateState,
   isHostUpdateRunning,
   startHostUpdateRun,
 } from "../services/host-update-run.js";
@@ -49,7 +48,10 @@ import {
   HOST_AWAITING_APPROVAL_MESSAGE,
   hostUnreachableText,
 } from "../services/remote-host-errors.js";
-import { MAX_PROJECTS_ROOTS } from "../services/agent-projects-roots.js";
+import { cleanEmulatorGpu, DEVICE_EMULATOR_GPU_PATTERN } from "../services/device-defaults.js";
+import { hostSettingsState, writeHostSettings } from "../services/host-settings.js";
+import { changeHostSettings } from "../services/host-settings-sync.js";
+import type { HostValues } from "../shared/types.js";
 import { buildAgentConfig } from "./internal.js";
 import { latestCliVersions } from "../services/cli-latest-versions.js";
 import { appVersion, reportedVersion } from "./server-info.js";
@@ -62,8 +64,6 @@ import {
   summarizeHostClis,
 } from "../services/host-agents.js";
 import { resolveReleaseByTag, UpdateCheckError } from "../services/update-checker.js";
-import type { ReleaseByTagResult } from "../services/update-checker.js";
-import type { UpdateStatus } from "../services/update-apply.js";
 import { boundedProbe } from "../services/host-heartbeat.js";
 
 interface UpdateHostBody {
@@ -184,7 +184,7 @@ export function onHostCredentialsChanged(app: FastifyInstance, id: string): void
 // A host with no machine credential cannot connect (getRemoteHostClient has no
 // channel for it, which would surface as a 500). Per-host routes that reach
 // the agent answer 409 instead.
-function pendingHostReply(app: FastifyInstance, id: string, reply: FastifyReply) {
+export function pendingHostReply(app: FastifyInstance, id: string, reply: FastifyReply) {
   const row = getHostRow(app, id);
   if (!row) return reply.notFound();
   // Issue #3619 — a host is reached only over its outbound channel, which only
@@ -230,7 +230,7 @@ export async function hostsRoute(app: FastifyInstance) {
     const stillRunning = countStillRunningByHost(app);
     const recentReplacements = listRecentIdentityReplacements(app);
     const pendingEnrollmentPeers = listPendingEnrollmentPeers(app);
-    const latest = latestCliVersions(app.config.MULLION_DEMO);
+    const latest = latestCliVersions(app);
     return listHosts(app).map((host) => {
       const health = app.hostHeartbeatTracker?.getHealth(host.id) ?? {
         status: "pending" as const,
@@ -281,11 +281,17 @@ export async function hostsRoute(app: FastifyInstance) {
         // Issue #3156 — null = not reported (an older agent, or nothing read yet).
         sessionEnv: agentEntry?.sessionEnv ?? null,
         protocol: protocolStatus(agentEntry?.protocol),
+        hostSettings: hostSettingsState(app, host.id),
         // Issue #2450 — channel readiness, separate from pairing/credential
         // state (hasMachineIdentity / machineIdentityRevoked above).
         channel: channelStatus(app, host.id),
         mullionVersion:
           host.id === LOCAL_HOST_ID ? reportedVersion(app) : (agentEntry?.mullionVersion ?? null),
+        // Issue #4990 — an agent host's update state, from what is known.
+        update:
+          host.id === LOCAL_HOST_ID || !host.hasMachineIdentity || host.approvalPending
+            ? undefined
+            : hostUpdateState(app, host.id),
         // The LOCAL host's platform is this process's own — the row simply
         // never had one, because nothing self-reported it. Reporting it
         // here keeps one fact in one place: without it, the same response
@@ -491,7 +497,7 @@ export async function hostsRoute(app: FastifyInstance) {
   });
 
   // Issue #2090 — "Detect now": run the auto-detect sweep for this host on
-  // demand (Settings -> Projects & discovery). It applies the same rules as the
+  // demand (Settings -> Projects & previews). It applies the same rules as the
   // host-came-online trigger and does NOTHING while
   // `settings.autoDetectHostCheckouts` is off — the response says so
   // (`enabled: false`) rather than failing, so the button can explain itself.
@@ -588,34 +594,26 @@ export async function hostsRoute(app: FastifyInstance) {
     }
   });
 
-  // Issue #1951 follow-up — edit a REMOTE host's project roots from the config
-  // dialog. The roots are the agent's own containment barrier for its file and
-  // git routes, so the decision is the AGENT's: it validates the list, may be
-  // pinned by its operator (PROJECTS_ROOTS_LOCKED), and persists the change.
-  // This route only relays that and translates the agent's refusal (HTTP 422
-  // `{status, error}` — a 4xx so the body survives RemoteHostClient) into the
-  // status a browser should see. `roots: null` removes the saved override and
-  // goes back to the host's env value. The local host is not editable here: its
-  // roots are Settings → Projects & discovery's (a DB value), not an env one.
-  app.put<{ Params: { id: string }; Body: { roots: string[] | null } }>(
-    "/api/hosts/:id/config/projects-roots",
+  // Issue #4988 — the one way to set a host's own settings; GET /api/hosts
+  // lists them as `hostSettings`. A remote host decides itself: what it refuses
+  // is not stored and comes back in `refused`. For a host that is offline the
+  // change is stored (`pending`) and sent when it connects. The HTTP API takes
+  // a person's credential only, never a session's token.
+  app.put<{ Params: { id: string }; Body: HostValues }>(
+    "/api/hosts/:id/settings",
     {
       schema: {
         body: {
           type: "object",
-          required: ["roots"],
+          minProperties: 1,
           additionalProperties: false,
           properties: {
-            roots: {
-              anyOf: [
-                { type: "null" },
-                {
-                  type: "array",
-                  minItems: 1,
-                  maxItems: MAX_PROJECTS_ROOTS,
-                  items: { type: "string", minLength: 1, maxLength: 1024 },
-                },
-              ],
+            browserEnabled: { type: "boolean" },
+            emulatorGpu: { type: "string", pattern: DEVICE_EMULATOR_GPU_PATTERN },
+            projectsRoots: {
+              type: "array",
+              maxItems: 100,
+              items: { type: "string", pattern: "\\S", maxLength: 1024 },
             },
           },
         },
@@ -623,179 +621,29 @@ export async function hostsRoute(app: FastifyInstance) {
     },
     async (request, reply) => {
       const { id } = request.params;
+      const { emulatorGpu } = request.body;
+      if (emulatorGpu !== undefined && !cleanEmulatorGpu(emulatorGpu)) {
+        return reply.badRequest("emulatorGpu is not a graphics mode");
+      }
       if (id === LOCAL_HOST_ID) {
-        return reply.badRequest(
-          "This machine's project roots are set in Settings → Projects & discovery",
-        );
+        // The folders are not checked here, as before: on this machine they say
+        // where to look for projects, and the person may use any (#4988).
+        writeHostSettings(app, id, request.body);
+        return hostSettingsState(app, id);
       }
       const pending = pendingHostReply(app, id, reply);
       if (pending) return pending;
+      const gate = await gateOperation(app, id, "host-settings");
+      if (!gate.ok && gate.code === "unsupported") return reply.code(501).send(gate);
       try {
-        return await getRemoteHostClient(app, id).config.setProjectsRoots(request.body.roots);
+        const refused = await changeHostSettings(app, id, request.body);
+        return { ...hostSettingsState(app, id), refused };
       } catch (err) {
-        if (err instanceof HostRequestError) {
-          if (err.statusCode === 404) {
-            return reply.code(501).send({
-              statusCode: 501,
-              error: "Not Implemented",
-              message: "This host's Mullion is too old to change its project roots — upgrade it",
-            });
-          }
-          if (err.statusCode === 422) {
-            try {
-              const refusal = JSON.parse(err.body) as { status?: unknown; error?: unknown };
-              if (typeof refusal.error === "string") {
-                return refusal.status === 409
-                  ? reply.conflict(refusal.error)
-                  : reply.badRequest(refusal.error);
-              }
-            } catch {
-              // fall through to the generic forwarding below
-            }
-          }
-          return forwardHostRequestError(reply, err);
-        }
-        app.log.warn({ hostId: id, err }, "host unreachable, project roots not changed");
-        return replyHostUnreachable(reply, id, err, "changing the project roots");
+        if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
+        return replyHostUnreachable(reply, id, err, "changing the host's settings");
       }
     },
   );
-
-  // Issue #647 / roadmap 7.8 — per-host update status for the Settings ->
-  // Hosts row: the agent's own version (via the existing #247/7.4 config
-  // fetch), whether it's already on the primary's version, and — if not —
-  // whether the primary's own release actually has a downloadable asset to
-  // send it (resolveReleaseByTag can legitimately come back empty: a dev
-  // build with no matching tag, or a release whose build-tarball job hasn't
-  // finished — see that function's own doc comment). That last case is
-  // surfaced as `updatable: false` with a reason, not a 502 that would read
-  // like GitHub itself is down.
-  app.get<{ Params: { id: string } }>("/api/hosts/:id/update", async (request, reply) => {
-    const { id } = request.params;
-    if (id === LOCAL_HOST_ID) {
-      return reply.badRequest("the local host updates from Settings → Server, not here");
-    }
-    const pending = pendingHostReply(app, id, reply);
-    if (pending) return pending;
-    const client = getRemoteHostClient(app, id);
-
-    // Issue #4351 — while a run is under way the agent may be restarting, so
-    // the row is answered from the run alone, with the agent's status as the run
-    // last read it.
-    const run = getHostUpdateRun(app, id) ?? undefined;
-    const fromRun = () => ({
-      // Empty when the agent cannot be asked.
-      hostVersion: run!.phase === "done" ? run!.version : "",
-      primaryVersion: appVersion,
-      upToDate: run!.phase === "done",
-      updatable: false,
-      unavailableReason: null,
-      unavailableCode: null,
-      unavailableRetryAt: null,
-      assetUrl: null,
-      checksumUrl: null,
-      status: getHostUpdateAgentStatus(app, id) ?? { phase: "idle" as const },
-      run,
-    });
-    if (run && isHostUpdateRunning(app, id)) return fromRun();
-
-    // The primary's own release, as a host's update row reads when the host
-    // cannot be updated from here (the "updates" operation is not negotiated).
-    const updatesUnavailable = (hostVersion: string) => ({
-      hostVersion,
-      primaryVersion: appVersion,
-      upToDate: hostVersion === appVersion,
-      updatable: false,
-      unavailableReason:
-        "This agent's build predates auto-update — update it by hand once (see deploy/README.md), after which every future update can go through this button.",
-      unavailableCode: "agent-too-old" as const,
-      unavailableRetryAt: null,
-      assetUrl: null,
-      checksumUrl: null,
-      status: { phase: "unavailable" as const },
-      ...(run ? { run } : {}),
-    });
-
-    let hostVersion: string;
-    try {
-      hostVersion = (await client.config.read()).version;
-    } catch (err) {
-      if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
-      app.log.warn({ hostId: id, err }, "host unreachable, update status unavailable");
-      // A finished run's result outlives an agent that did not come back.
-      if (run) return fromRun();
-      return reply.serviceUnavailable(hostUnreachableText(id, err));
-    }
-
-    if (!(await gateOperation(app, id, "updates")).ok) return updatesUnavailable(hostVersion);
-
-    let status: UpdateStatus;
-    try {
-      status = await client.config.updateStatus();
-    } catch (err) {
-      // A 404 here specifically means this agent's build predates #647's
-      // /internal/updates/* routes (the "updates" operation, issue #2569) —
-      // not any other 4xx, which would be conflated with a version-skew
-      // message that tells the operator to do the wrong thing.
-      if (err instanceof HostRequestError && err.statusCode === 404) {
-        return updatesUnavailable(hostVersion);
-      }
-      if (err instanceof HostRequestError) return forwardHostRequestError(reply, err);
-      app.log.warn({ hostId: id, err }, "host unreachable, update status unavailable");
-      return reply.serviceUnavailable(hostUnreachableText(id, err));
-    }
-
-    const upToDate = hostVersion === appVersion;
-    let release: ReleaseByTagResult | null = null;
-    // Independent review — distinguished from "no asset yet" below: a
-    // failed lookup (GitHub unreachable, rate-limited, ...) is a different,
-    // transient condition, and reporting it with the "no asset yet, wait
-    // for the build" message actively misleads an operator into waiting on
-    // a build that already finished. resolveReleaseByTag itself now caches
-    // this failure briefly (see its own FAILURE_CACHE_TTL_MS comment), so
-    // this route's own 4s poll interval no longer hammers GitHub while this
-    // branch is hit repeatedly.
-    let lookupError: UpdateCheckError | null = null;
-    if (!upToDate) {
-      try {
-        release = await resolveReleaseByTag(app.config.MULLION_UPDATE_REPO, appVersion);
-      } catch (err) {
-        if (!(err instanceof UpdateCheckError)) throw err;
-        lookupError = err;
-        app.log.warn(
-          { repo: app.config.MULLION_UPDATE_REPO, statusCode: err.statusCode },
-          "release lookup unavailable for host update",
-        );
-      }
-    }
-
-    const updatable = !upToDate && Boolean(release?.assetUrl) && Boolean(release?.checksumUrl);
-    let unavailableCode: "no-asset" | "github-rate-limited" | "lookup-failed" | null = null;
-    let unavailableReason: string | null = null;
-    if (lookupError) {
-      unavailableCode = lookupError.retryAt === undefined ? "lookup-failed" : "github-rate-limited";
-      unavailableReason =
-        "Could not check the primary's own release right now — this is usually transient (a GitHub outage or rate limit); try again shortly.";
-    } else if (!upToDate && !updatable) {
-      unavailableCode = "no-asset";
-      unavailableReason =
-        "The primary's own release has no downloadable asset yet — try again once its build finishes, or update the fleet by hand.";
-    }
-
-    return {
-      hostVersion,
-      primaryVersion: appVersion,
-      upToDate,
-      updatable,
-      unavailableReason,
-      unavailableCode,
-      unavailableRetryAt: lookupError?.retryAt ?? null,
-      assetUrl: release?.assetUrl ?? null,
-      checksumUrl: release?.checksumUrl ?? null,
-      status,
-      ...(run ? { run } : {}),
-    };
-  });
 
   // Issue #647 / roadmap 7.8 — triggers an already-registered agent's own
   // self-update to the PRIMARY's currently running version (not "latest on
@@ -829,6 +677,8 @@ export async function hostsRoute(app: FastifyInstance) {
       try {
         const hostVersion = (await client.config.read()).version;
         if (hostVersion === appVersion) {
+          // Updated by other means: the row must not go on offering it.
+          app.hostAgentTracker?.patch(id, { mullionVersion: hostVersion });
           return reply.badRequest("this host is already on the primary's version");
         }
       } catch (err) {
@@ -851,7 +701,7 @@ export async function hostsRoute(app: FastifyInstance) {
       }
 
       // Issue #4351 — the run holds the host, waits for what is running there,
-      // updates and checks the sessions; GET .../update reports its progress.
+      // updates and checks the sessions; GET /api/hosts reports its progress.
       const run = startHostUpdateRun(app, {
         hostId: id,
         hostName: getHostRow(app, id)?.name || id,

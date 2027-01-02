@@ -6,10 +6,10 @@ import { ProjectsSection } from "./ProjectsSection.js";
 import { useDashboardStore } from "../../store/index.js";
 import { api, DEFAULT_SETTINGS, RateLimitedError } from "../../api/index.js";
 import type * as ApiModule from "../../api/index.js";
-import { makeHost } from "../../test/fixtures.js";
+import { makeHost, makeLocalHost } from "../../test/fixtures.js";
 
 // Issue #2090 — the opt-in "auto-detect checkouts on other hosts" setting and
-// its "Detect now" button, in Settings -> Projects & discovery.
+// its "Detect now" button, in Settings -> Projects & previews.
 
 vi.mock("../../api/index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
@@ -218,42 +218,22 @@ describe("ProjectsSection: auto-detect checkouts", () => {
 
 describe("ProjectsSection: root path inputs", () => {
   const updateSettings = vi.fn();
+  const updateHostSettings = vi.fn();
 
   beforeEach(() => {
     updateSettings.mockReset();
+    updateHostSettings.mockReset().mockResolvedValue(undefined);
     vi.mocked(api.getServerInfo).mockRejectedValue(new Error("no server info in this test"));
     useDashboardStore.setState({
       settings: {
         ...DEFAULT_SETTINGS,
-        projectRoots: ["~/work"],
         externalReadRoots: ["~/.codex/plans"],
       },
       projects: [],
-      hosts: [makeHost({ id: "local", name: "Local", isLocal: true })],
+      hosts: [makeLocalHost({ projectsRoots: ["~/work"] })],
       updateSettings,
+      updateHostSettings,
     });
-  });
-
-  it("adds a project root on Enter, trimmed", async () => {
-    const user = userEvent.setup();
-    render(<ProjectsSection />);
-
-    await user.click(screen.getByRole("button", { name: /Add a root directory/ }));
-    await user.type(screen.getByPlaceholderText("~/work"), "  ~/src  {Enter}");
-
-    expect(updateSettings).toHaveBeenCalledWith({ projectRoots: ["~/work", "~/src"] });
-    expect(screen.queryByPlaceholderText("~/work")).not.toBeInTheDocument();
-  });
-
-  it("discards a half-typed project root on Escape", async () => {
-    const user = userEvent.setup();
-    render(<ProjectsSection />);
-
-    await user.click(screen.getByRole("button", { name: /Add a root directory/ }));
-    await user.type(screen.getByPlaceholderText("~/work"), "~/src{Escape}");
-
-    expect(updateSettings).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /Add a root directory/ })).toBeInTheDocument();
   });
 
   it("adds a readable root on Enter but ignores a duplicate", async () => {

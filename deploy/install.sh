@@ -792,8 +792,8 @@ MULLION_ROLE=primary
 # Encrypts the credentials stored in the database. Keep a copy: without this
 # key they cannot be read again.
 DB_ENCRYPTION_KEY=$db_key
-# Phase 3 (#179) — BROWSER_ENABLED stays false (schema default) until you
-# opt in; these two paths are pre-configured either way so turning it on
+# Phase 3 (#179) — the browser stays off until you turn it on in
+# Settings → Hosts; these two paths are pre-configured either way so turning it on
 # later needs no reinstall. See deploy/README.md's Playwright prerequisites.
 PLAYWRIGHT_BROWSERS_PATH=$MULLION_HOME/browsers
 BROWSER_DATA_DIR=$MULLION_HOME/data/browsers

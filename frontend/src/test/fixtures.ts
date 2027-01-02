@@ -15,6 +15,7 @@
 // so an api.ts shape change that adds/renames a required field is a
 // same-file compile error here, not a silent gap a consuming test's
 // `Partial<T>` override would otherwise mask.
+import type { HostSettingsState } from "../../../src/shared/types.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import type {
   AppSettings,
@@ -30,7 +31,6 @@ import type {
   HostCwdsMeta,
   PROrWithChecks,
 } from "../../../src/shared/types.js";
-import { FALLBACK_RUNTIME_ENV, FALLBACK_TASK_MASTER_ENV } from "../store/constants.js";
 
 /**
  * A PR row as GET /api/projects/:id/github/prs sends it. The shared
@@ -338,21 +338,31 @@ export function makeHost(overrides: Partial<Host> = {}): Host {
   };
 }
 
+/** This machine's host row, with its own settings. */
+export function makeLocalHost(settings: Partial<HostSettingsState> = {}): Host {
+  return makeHost({
+    id: "local",
+    name: "Local",
+    isLocal: true,
+    hostSettings: {
+      browserEnabled: false,
+      emulatorGpu: "swiftshader_indirect",
+      projectsRoots: [],
+      projectsRootsLocked: false,
+      needsUpdate: false,
+      restartNeeded: false,
+      pending: false,
+      ...settings,
+    },
+  });
+}
+
 export function makeTaskMaster(
   overrides: Partial<AppSettings["taskMaster"]> = {},
 ): AppSettings["taskMaster"] {
   return {
     ...DEFAULT_SETTINGS.taskMaster,
     trustedLogins: [...DEFAULT_SETTINGS.taskMaster.trustedLogins],
-    ...overrides,
-  };
-}
-
-export function makeTaskMasterEnv(
-  overrides: Partial<ServerInfo["taskMasterEnv"]> = {},
-): ServerInfo["taskMasterEnv"] {
-  return {
-    ...FALLBACK_TASK_MASTER_ENV,
     ...overrides,
   };
 }
@@ -368,15 +378,12 @@ export function makeServerInfo(overrides: Partial<ServerInfo> = {}): ServerInfo 
     dbPath: "/tmp/app.db",
     uptimeSeconds: 1,
     rateLimit: { max: 100, window: "1 minute" },
-    projectsRoots: "",
     crsConfigDir: "~/.config/crs",
     previewsEnabled: false,
     previewBaseHost: "",
     previewAuthRequired: false,
     taskMasterEnabled: false,
-    taskMasterEnv: makeTaskMasterEnv(),
-    runtimeEnv: { ...FALLBACK_RUNTIME_ENV },
-    running: { browserEnabled: false, browserMaxInstances: 4, deviceDiscoveryEnabled: true },
+    taskMasterEnv: { issueLabel: "mullion-task" },
     features: { browser: true, devices: true, deviceDiscovery: true },
     ...overrides,
   };

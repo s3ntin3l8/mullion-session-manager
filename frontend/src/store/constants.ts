@@ -1,5 +1,3 @@
-import type { ServerInfo } from "../api/index.js";
-
 // How often the live-refresh loop re-fetches sessions so status badges
 // (activity/attention/exited) reflect the backend without waiting on a
 // mutation. Paused while the tab is hidden (visibilitychange) — no point
@@ -43,51 +41,6 @@ export const RIGHT_SIDEBAR_MIN_WIDTH = 260;
 export const RIGHT_SIDEBAR_MAX_WIDTH = 560;
 export const RIGHT_SIDEBAR_DEFAULT_WIDTH = 340;
 export const DEFAULT_RIGHT_SIDEBAR_VIEW = "git";
-
-// Used to resolve taskMasterEnabled before the real env has ever loaded
-// (matches the pre-existing initial state of false: settings.taskMaster's
-// own default is "inherit", and this fallback's enabled is false). Once
-// GET /api/server-info's taskMasterEnv lands, it's cached in store state
-// (see the DashboardState field below) and every subsequent resolution
-// uses the real value instead. Exported so Settings.tsx's Task Master
-// section can fall back to the same values before its own env fetch
-// resolves, rather than duplicating this table.
-//
-// These values MUST match src/plugins/env.ts's own MULLION_TASK_*
-// defaults (Hermes review, PR #480) — this is a real, if narrow, drift
-// risk: a future change to one side isn't caught by anything except a
-// human noticing during review. Only matters for the brief pre-load
-// window (server-info's own value always wins once fetched), so a
-// full cross-cutting fix (e.g. serving these from a shared source) isn't
-// worth it for a display-only fallback — just keep the two in sync by hand.
-export const FALLBACK_TASK_MASTER_ENV: ServerInfo["taskMasterEnv"] = {
-  enabled: false,
-  maxConcurrent: 2,
-  budgetMinutes: 120,
-  progressCommentMinutes: 15,
-  rateLimitGraceMinutes: 5,
-  rateLimitMaxParkHours: 24,
-  skipPermissions: false,
-  issueLabel: "mullion-task",
-  pollIntervalSeconds: 60,
-};
-
-// Same pre-load fallback for the runtime-overridable env knobs; must match
-// src/plugins/env.ts's defaults for the same reason as above.
-export const FALLBACK_RUNTIME_ENV: ServerInfo["runtimeEnv"] = {
-  githubPollActiveSeconds: 15,
-  githubPollQuietSeconds: 60,
-  githubPollQuietWebhookSeconds: 300,
-  githubPollStaleThresholdSeconds: 300,
-  hostHeartbeatSeconds: 30,
-  browserFramerate: 10,
-  browserMaxInstances: 4,
-  browserEnabled: false,
-  deviceDiscoveryEnabled: true,
-  deviceEmulatorHeadless: true,
-  deviceEmulatorGpu: "swiftshader_indirect",
-  logLevel: "info",
-};
 
 // How long to wait after the last updateSettings() call before firing the
 // PATCH — long enough that a slider/number-field drag collapses into one

@@ -117,8 +117,6 @@ function hostUpdateStub(run) {
     unavailableReason: null,
     unavailableCode: null,
     unavailableRetryAt: null,
-    assetUrl: "https://example.invalid/mullion.tgz",
-    checksumUrl: "https://example.invalid/mullion.tgz.sha256",
     status: { phase: "idle" },
     run: {
       version: "0.4.0",
@@ -133,27 +131,14 @@ function hostUpdateStub(run) {
   };
 }
 
-async function stubUpdatingHosts(context) {
-  await patchHosts(context, (hosts) => {
-    const remote = hosts.find((host) => host.id === DEMO_REMOTE_HOST_ID);
-    if (!remote) return hosts;
-    const online = { ...remote, health: "online" };
-    return [
-      ...hosts.filter((host) => host !== remote),
-      online,
-      { ...online, id: DEMO_SECOND_HOST_ID, name: "build-box" },
-      { ...online, id: DEMO_THIRD_HOST_ID, name: "slow-laptop" },
-    ];
-  });
-}
-
-const STUBBED_GETS = {
+// Each host scene's update state, by host id, as GET /api/hosts reports it.
+const HOST_UPDATES = {
   "settings-hosts-updating": {
-    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/update`]: hostUpdateStub({
+    [DEMO_REMOTE_HOST_ID]: hostUpdateStub({
       phase: "waiting",
       waitingFor: ["starting task #142", "pushing"],
     }),
-    [`/api/hosts/${DEMO_SECOND_HOST_ID}/update`]: {
+    [DEMO_SECOND_HOST_ID]: {
       ...hostUpdateStub({
         phase: "done",
         sessionCount: 5,
@@ -163,16 +148,16 @@ const STUBBED_GETS = {
       upToDate: true,
       updatable: false,
     },
-    [`/api/hosts/${DEMO_THIRD_HOST_ID}/update`]: {
+    [DEMO_THIRD_HOST_ID]: {
       ...hostUpdateStub({ phase: "updating", sessionCount: 2 }),
       status: { phase: "installing", elapsedSeconds: 200 },
     },
   },
   // A behind agent whose release lookup hit a GitHub rate limit (#4252). The
-  // demo's "mac-mini" never connects, so it has no update status of its own.
+  // demo's "mac-mini" never connects, so it has no update state of its own.
   // retryAt is 42 minutes past the scenes' frozen clock.
   "settings-hosts-update-unavailable": {
-    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/update`]: {
+    [DEMO_REMOTE_HOST_ID]: {
       hostVersion: "0.3.0",
       primaryVersion: "0.4.0",
       upToDate: false,
@@ -181,21 +166,17 @@ const STUBBED_GETS = {
         "Could not check the primary's own release right now — this is usually transient (a GitHub outage or rate limit); try again shortly.",
       unavailableCode: "github-rate-limited",
       unavailableRetryAt: Date.parse("2026-10-01T09:42:00Z"),
-      assetUrl: null,
-      checksumUrl: null,
       status: { phase: "idle" },
     },
   },
   // A behind agent whose last self-update failed (#4356).
   "settings-hosts-update-failed": {
-    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/update`]: {
+    [DEMO_REMOTE_HOST_ID]: {
       hostVersion: "0.3.0",
       primaryVersion: "0.4.0",
       upToDate: false,
       updatable: true,
       unavailableReason: null,
-      assetUrl: null,
-      checksumUrl: null,
       status: {
         phase: "failed",
         version: "0.4.0",
@@ -203,27 +184,47 @@ const STUBBED_GETS = {
       },
     },
   },
-  // The demo's "mac-mini" never connects, so both would answer 503.
-  "settings-host-dialog": {
-    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/config`]: {
-      role: "agent",
-      version: "0.4.0",
-      projectsRoots: ["/Users/demo/projects"],
-      projectsRootsSource: "env",
-      projectsRootsLocked: false,
-      sessionsDir: "/Users/demo/mullion/data/sessions",
-      crsConfigDir: "",
-      browserEnabled: false,
-      sshAuthSock: null,
-    },
-    [`/api/hosts/${DEMO_REMOTE_HOST_ID}/update`]: {
-      ...hostUpdateStub(),
-      hostVersion: "0.4.0",
-      upToDate: true,
-      updatable: false,
-      run: undefined,
-    },
+};
+
+async function stubHostUpdates(context, scene) {
+  await patchHosts(context, (hosts) => {
+    const remote = hosts.find((host) => host.id === DEMO_REMOTE_HOST_ID);
+    if (!remote) return hosts;
+    let list = hosts;
+    // Its other two hosts are not in the demo, and all three read as online.
+    if (scene === "settings-hosts-updating") {
+      const online = { ...remote, health: "online" };
+      list = [
+        ...hosts.filter((host) => host !== remote),
+        online,
+        { ...online, id: DEMO_SECOND_HOST_ID, name: "build-box" },
+        { ...online, id: DEMO_THIRD_HOST_ID, name: "slow-laptop" },
+      ];
+    }
+    return list.map((host) => ({ ...host, update: HOST_UPDATES[scene][host.id] }));
+  });
+}
+
+// The demo's "mac-mini" never connects, so its page would get a 503 for this.
+const REMOTE_HOST_CONFIG = {
+  [`/api/hosts/${DEMO_REMOTE_HOST_ID}/config`]: {
+    role: "agent",
+    version: "0.4.0",
+    projectsRoots: ["/Users/demo/projects"],
+    projectsRootsSource: "env",
+    projectsRootsLocked: false,
+    sessionsDir: "/Users/demo/mullion/data/sessions",
+    crsConfigDir: "",
+    browserEnabled: false,
+    sshAuthSock: null,
   },
+};
+
+const STUBBED_GETS = {
+  "settings-host-dialog": REMOTE_HOST_CONFIG,
+  "settings-hosts-updating": REMOTE_HOST_CONFIG,
+  "settings-hosts-update-unavailable": REMOTE_HOST_CONFIG,
+  "settings-hosts-update-failed": REMOTE_HOST_CONFIG,
   "session-handoff": { "/api/agents": HANDOFF_AGENTS },
   "session-handoff-host": { "/api/agents": HANDOFF_AGENTS },
   // A host with no devices. The demo seeds three device rows
@@ -946,11 +947,11 @@ export async function beforeScene({ context, page, scene, cfg }) {
   if (scene.name === "tasks-phone-host-warning") {
     await stubPhoneHosts(context, { remoteOffline: true });
   }
-  if (scene.name === "settings-hosts-updating") await stubUpdatingHosts(context);
+  if (scene.name in HOST_UPDATES) await stubHostUpdates(context, scene.name);
   if (scene.name === "launcher-cli-missing-on-host") {
     await stubLauncherCli(context, { patchGet, patchHosts, remoteHostId: DEMO_REMOTE_HOST_ID });
   }
-  if (/^settings-agents/.test(scene.name)) {
+  if (/^settings-agent/.test(scene.name)) {
     await stubCliStatus(context, { patchHosts, remoteHostId: DEMO_REMOTE_HOST_ID });
   }
   if (scene.name === "tasks-slots" || scene.name === "tasks-slots-phone") {

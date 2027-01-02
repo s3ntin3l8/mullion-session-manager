@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Settings } from "./Settings.js";
-import { SEARCH_INDEX, SECTIONS, resolveSettingsSection } from "./settings/settingsSections.js";
+import { SEARCH_INDEX, SECTIONS } from "./settings/settingsSections.js";
 import { useDashboardStore } from "./store/index.js";
 import { DEFAULT_SETTINGS } from "./api/index.js";
 
@@ -41,25 +41,6 @@ describe("Settings structure", () => {
     }
   });
 
-  it("maps folded-in section ids to their new home", () => {
-    expect(resolveSettingsSection("integrations")).toBe("github");
-    expect(resolveSettingsSection("models")).toBe("models");
-    expect(resolveSettingsSection("skills")).toBe("agent-context");
-    expect(resolveSettingsSection("server")).toBe("server");
-  });
-
-  it.each(["github", "review-relay", "runway"] as const)(
-    "opens %s without mounting the other integration pages",
-    (section) => {
-      render(<Settings onClose={vi.fn()} initialSection={section} />);
-      expect(screen.queryByTestId("github-integration-row") !== null).toBe(section === "github");
-      expect(screen.queryByTestId("review-relay-section") !== null).toBe(
-        section === "review-relay",
-      );
-      expect(screen.queryByTestId("runway-section") !== null).toBe(section === "runway");
-    },
-  );
-
   it("renders one group heading per group in the nav", () => {
     render(<Settings onClose={vi.fn()} />);
     const headings = Array.from(document.querySelectorAll(".settings-nav-group")).map(
@@ -74,14 +55,10 @@ describe("Settings structure", () => {
 
     await user.type(screen.getByPlaceholderText("Search settings…"), "cookies");
 
-    const items = Array.from(document.querySelectorAll(".settings-nav-item")).map(
-      (el) => el.textContent,
-    );
-    expect(items).toEqual(["Browser"]);
-    const headings = Array.from(document.querySelectorAll(".settings-nav-group")).map(
-      (el) => el.textContent,
-    );
-    expect(headings).toEqual(["Local"]);
+    const texts = (selector: string) =>
+      Array.from(document.querySelectorAll(selector)).map((el) => el.textContent);
+    expect(texts(".settings-nav-item")).toEqual(["Projects & previews"]);
+    expect(texts(".settings-nav-group")).toEqual(["Work"]);
   });
 
   it("labels the close button", () => {
@@ -113,6 +90,7 @@ describe("Settings -> Projects -> Git auto-fetch interval", () => {
 
     await user.clear(input);
     await user.type(input, "120");
+    await user.tab();
 
     expect(useDashboardStore.getState().settings.sessions.gitAutoFetchIntervalSeconds).toBe(120);
   });

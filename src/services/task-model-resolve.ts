@@ -17,7 +17,7 @@ import {
 import type { UsageRoundReason } from "../shared/api-types/tasks.js";
 
 // Requires at least one "/" with non-whitespace content on both sides of
-// the FIRST and LAST segment — not exactly one slash. `GET /api/opencode/models`
+// the FIRST and LAST segment — not exactly one slash. `GET /api/models/opencode`
 // (issue #957's catalog endpoint) returns real ids like
 // "openrouter/anthropic/claude-sonnet-4-5" (a routing prefix in front of the
 // underlying provider/model pair) — roughly 60% of the live catalog on this

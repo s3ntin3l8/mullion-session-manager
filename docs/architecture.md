@@ -375,9 +375,8 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   `host-heartbeat`, `github-pr-poller`, `webhook-reconciler`, `task-watcher`,
   `git-fetcher` — these are the always-on primary-side pollers/reconcilers
   for multi-host, GitHub, Task Master, and webhook registration; see those
-  subsystems' own docs for what each does. `runtime-settings` applies
-  Settings → Server's log-level override once the DB is available (and on
-  every later Settings change). `agent-bridge` decorates `app.connectedBridges`
+  subsystems' own docs for what each does. The `db` plugin also upgrades
+  the stored settings and applies their log level. `agent-bridge` decorates `app.connectedBridges`
   (the live SSH-agent bridge connection map `routes/agent-bridge.ts` and
   `ssh-agent-fanout.ts` both read) and `bridge-cleanup` periodically sweeps
   expired pairing codes off the `bridges` table — both primary-only, part of
@@ -477,7 +476,7 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   `POST /api/sessions/:id/triage-request` for a triage run — see
   [`github-integration.md`](github-integration.md)), `reviews` (`GET /api/reviews` — the
   operator-facing list of the review runs THIS Mullion dispatched (Settings →
-  Integrations → Review relay → Recent reviews); unlike the per-session ops
+  GitHub & reviews → Reviews → Recent reviews); unlike the per-session ops
   in `review-relay`, this is not pinned to a session, so the operator can
   stop any tracked run), `task-push` (`POST /api/sessions/:id/task-push` —
   the push a Task Master worker makes THROUGH Mullion instead of with its own
@@ -502,9 +501,8 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
 /api/projects/:id/dock/config` — the write half of a project's dock
   config; the existing `GET /api/projects/:id/dock` on `projects` stays the
   merged, Docker-discovery-aware read), `opencode-models` (`GET
-/api/opencode/models` and `GET /api/agy/models`, also for codex, mcode and grok — bare-array model catalogs
-  for the Settings model pickers, despite the route's own name only naming
-  opencode), `system-resources` (Settings → Storage's resource-monitoring
+/api/models/:cli?host=` — a CLI's models from every host, each with the hosts
+  that offer it, for the model pickers; the route's name only names opencode), `system-resources` (Settings → Storage's resource-monitoring
   surface — CPU/memory/disk sampling plus the Docker, host temp-file
   (`services/temp-storage.ts`, with Claude scratch in
   `services/claude-scratch.ts`) and opt-in `~/.cache`
@@ -602,7 +600,7 @@ Win32_Process`) and its tree is ended with `taskkill /T /F`.
   [`agent-context.md`](agent-context.md#scaffolding-it-into-the-repo-instead)),
   `workflow-conventions` (`GET /api/workflow-conventions/questions`, `POST
 /api/workflow-conventions/preview` — the two read-only endpoints backing
-  the Settings → Agent context & skills wizard; neither reads nor writes the actual
+  the Settings → Context & tools wizard; neither reads nor writes the actual
   `settings.sessions.workflowConventionsText` value, which rides the
   ordinary `PATCH /api/settings` path — see
   [`agent-context.md`](agent-context.md#workflow-conventions-issue-937)).
@@ -864,7 +862,7 @@ the code does.
 
 **Width, not device.** `lib/layoutTier.ts` resolves the width into one of five
 bands (`LayoutBand`, exposed as `data-band` on `.app`) and a coarser tier
-(`LayoutTier`, `data-tier`) that most code reads. Settings → Appearance →
+(`LayoutTier`, `data-tier`) that most code reads. Settings → General →
 Layout mode (`settings.layoutMode`) can force a tier.
 
 | Band             | Width        | Tier      | Shell                                                                        |

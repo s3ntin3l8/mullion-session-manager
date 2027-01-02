@@ -1,7 +1,7 @@
 /**
  * #3050 — `projects.get_dock_config` / `projects.set_dock_config`: an agent
  * session reads and edits its OWN project's `.crs/dock.json` (the file behind
- * Settings → Dock). Both forward to `GET`/`PUT /api/projects/:id/dock/config`,
+ * Settings → Projects & previews). Both forward to `GET`/`PUT /api/projects/:id/dock/config`,
  * so validation (unknown keys, duplicate ids, reserved env keys), the symlink
  * and size guards and remote-host proxying are exactly the UI's.
  *

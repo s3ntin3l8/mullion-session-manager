@@ -14,7 +14,7 @@ function renderAccount(status: AuthStatus) {
   );
 }
 
-describe("Settings -> Account", () => {
+describe("Settings -> General -> Account", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

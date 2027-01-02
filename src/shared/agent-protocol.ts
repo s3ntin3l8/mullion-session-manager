@@ -55,6 +55,10 @@ export const AGENT_OPERATIONS = [
   "agent-detect",
   // Issue #4881: `POST /internal/agents/refresh`, a forced CLI detection.
   "agent-refresh",
+  // Issue #4994: `POST /internal/agents/:cli/:action`, install or update a CLI.
+  "agent-change",
+  // Issue #4992: `GET /internal/models/:cli`.
+  "model-lists",
   "setup",
   "scaffold",
   // Issue #4422: `POST /internal/git-setup-worktree/retire`, the check made
@@ -64,6 +68,8 @@ export const AGENT_OPERATIONS = [
   "terminal-palette",
   // Issue #4205: `PUT /internal/background-pool`.
   "background-pool",
+  // Issue #4988: `PUT /internal/host-settings`.
+  "host-settings",
   // `expectedMtimeMs` on the agent-rules and dock-config writes. An agent
   // without it strips the field and writes unchecked.
   "file-mtime-check",
@@ -168,10 +174,13 @@ const LATE_OPERATIONS: ReadonlySet<string> = new Set([
   "browser-files",
   "session-subagent-transcript",
   "background-pool",
+  "host-settings",
   "session-usage",
   "file-mtime-check",
   "setup-retire",
   "agent-refresh",
+  "agent-change",
+  "model-lists",
 ]);
 
 /**

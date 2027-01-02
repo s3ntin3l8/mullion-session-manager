@@ -4,7 +4,7 @@ import type { Host } from "./api/index.js";
 // Per-row connection-test state (Settings -> Hosts' "Test connection"
 // button) — deliberately not part of the store's `hosts` state: it's
 // ephemeral UI feedback from POST /api/hosts/:id/ping, not data about the
-// host itself, same reasoning as LaunchersSection's local `copied` flag.
+// host itself, same reasoning as useCopy's `copied` flag.
 // lastCheckedAtSnapshot (Hermes review, PR #524, 2nd pass) is the host's
 // server-issued lastCheckedAt captured when the click began — compared for
 // *equality* against the current host.lastCheckedAt in deriveHostStatus,
@@ -43,7 +43,7 @@ export const NEEDS_REPAIR_WORD = "needs re-pair";
 /** The chip's hover: what is wrong, and what fixes it. */
 export const NEEDS_REPAIR_TITLE =
   "This host has no machine identity, so it cannot connect. " +
-  "Use Re-pair in the host row menu (Settings → Hosts) to pair it again.";
+  "Use Re-pair on the host's page (Settings → Hosts) to pair it again.";
 
 /**
  * The chip a host that needs re-pairing gets, and the hover that goes with it:
@@ -85,7 +85,7 @@ export function hostOptionLabel(host: Host): string {
 // the preferred source of truth once it has swept a host at least once;
 // the click-driven "Test" button (click) is the fallback for a host the
 // poller hasn't reported on yet (health === "pending" — right after boot,
-// HOST_HEARTBEAT_INTERVAL_SECONDS=0, or a newly paired host whose channel
+// a server with the heartbeat off, or a newly paired host whose channel
 // has not connected yet), always wins outright while a click is in flight, and
 // stays authoritative after completing until a *newer* sweep has landed
 // (host.lastCheckedAt no longer equals the snapshot taken when the click

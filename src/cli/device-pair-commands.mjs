@@ -25,8 +25,8 @@ export function createDevicePairCommands({ extractFlags, requireOne, CliUsageErr
       return { json: await client.request("device.pair", body) };
     },
     // Lists nearby phones in Wireless-debugging mode (mDNS snapshot from
-    // GET /api/devices/discovered). Empty array when DEVICE_DISCOVERY_ENABLED
-    // is false or nothing is in range — both are returned as `[]`, not as an
+    // GET /api/devices/discovered). Empty array when the device panel is
+    // off or nothing is in range — both are returned as `[]`, not as an
     // error, mirroring the REST endpoint's "empty is a valid answer" posture.
     async discovered(client, args) {
       const { flags, rest } = extractFlags(args, { host: "string" });

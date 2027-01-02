@@ -40,7 +40,7 @@ import {
   type DiscoveredCandidate,
 } from "../services/project-config.js";
 import { getStoredSettings } from "../services/settings.js";
-import { resolveProjectRoots } from "../services/project-roots.js";
+import { effectiveProjectsRoots } from "../services/host-settings.js";
 import {
   metaAfterOperatorSave,
   parseHostCwdsMeta,
@@ -782,7 +782,7 @@ export async function projectsRoute(app: FastifyInstance) {
 
       let candidates: DiscoveredCandidate[];
       if (hostId === LOCAL_HOST_ID) {
-        candidates = discoverCandidates(resolveProjectRoots(app));
+        candidates = discoverCandidates(effectiveProjectsRoots(app));
       } else {
         if (!getHostRow(app, hostId)) return reply.notFound(`Unknown host ${hostId}`);
         try {

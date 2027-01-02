@@ -243,8 +243,8 @@ feeds the PR pipeline directly), logging a one-time warning naming the gap.
 **Playwright / Chromium (Phase 3, issue #179):** `install.sh` and
 `scripts/self-update.sh` both run `npx playwright install chromium` after
 `npm ci --omit=dev`, unconditionally — regardless of whether you ever turn
-on the feature (Settings → Browser → "Enable browser", or `BROWSER_ENABLED`;
-schema default: `false`, see `src/plugins/env.ts`; either needs a server restart), so
+on the feature (Settings → Hosts → the host → "Browser panes", default off, needs a
+server restart; `BROWSER_ENABLED` is only its starting value), so
 enabling the feature later needs no reinstall. This is a one-time
 download (~150–300MB) into `$MULLION_HOME/browsers`
 (`PLAYWRIGHT_BROWSERS_PATH`, kept outside any release dir so it survives
@@ -258,7 +258,7 @@ lacks — `install.sh` does **not** check for or install these (unlike the
 binaries above, they can't be probed with a plain `command -v`, and
 `playwright install-deps` needs root/apt, which conflicts with this
 deploy model's unprivileged `systemd --user` posture). If Chromium fails
-to launch once `BROWSER_ENABLED=true`, install these via your
+to launch once the browser is turned on, install these via your
 distro's package manager first. Chromium is launched with `--no-sandbox`
 (`src/services/browser-manager.ts`) since unprivileged containers commonly
 block the user namespaces its sandbox needs — the app's own auth gate is
@@ -372,7 +372,7 @@ step lets a client spoof the identity headers, and one that skips
 functionality gap, not a security one).
 
 **`MULLION_GATEWAY_LOGOUT_URL`** (also gated on `MULLION_TRUST_GATEWAY=true`)
-adds a working "Sign out" from Settings → Account for this posture — without
+adds a working "Sign out" from Settings → General for this posture — without
 it, `/api/auth/logout` has nothing to clear (there's no local session under
 trust-the-gateway auth), so the button reports `{kind:"unavailable"}` and
 sign-out has to happen at the IdP directly. Set it to
@@ -410,12 +410,13 @@ the gateway (see point 4's own tradeoffs before relying on that instead).
 
 ## Optional: public URL for pairing links (issue #2597)
 
-The one-time pairing link (Settings → Hosts & SSH bridges → Add host →
+The one-time pairing link (Settings → Hosts → Add host →
 _Generate pairing code_) embeds the primary's address. By default the primary
 derives it from the request's `Host` header and scheme. A reverse proxy that
 rewrites `Host` or terminates TLS without a correct `X-Forwarded-Proto` can
-yield a link the desktop app cannot use. Set `MULLION_PUBLIC_URL` in `.env`
-to the address the desktop app should dial:
+yield a link the desktop app cannot use. Set the address the desktop app should
+dial in Settings → Server → Access, or in `.env` before the first
+start:
 
 ```sh
 MULLION_PUBLIC_URL=https://mullion.example.com
@@ -425,21 +426,22 @@ It must be a bare http(s) origin (`scheme://host[:port]`): no path, query,
 fragment or credentials, or the primary refuses to boot. Unset keeps the
 request-derived behavior.
 
-**The UI setting overrides `MULLION_PUBLIC_URL`.** Settings → Hosts → Advanced → Addresses
-holds two optional values, saved without a restart (same origin rule; clearing a
+**`MULLION_PUBLIC_URL` is copied into the Dashboard URL setting once**, at the
+first start, unless that setting already has a value; changing it later does
+nothing (see [`configuration.md`](../docs/configuration.md#settings-copied-from-the-environment-once)).
+Settings → Server → Access holds two optional values, saved without a restart (same origin rule; clearing a
 field removes it):
 
-- **Dashboard URL** replaces `MULLION_PUBLIC_URL` for the dashboard link
-  (`publicUrl` below).
-- **Agent pairing address** replaces it in new pairing links, and is also used
+- **Dashboard URL** is the dashboard link (`publicUrl` below), and the address in
+  new pairing links when there is no agent pairing address.
+- **Agent pairing address** is the address in new pairing links, and is also used
   in SSH bridge pairing codes (which otherwise use the request's own address,
-  never `MULLION_PUBLIC_URL`).
+  never the Dashboard URL).
 
 Set both when people use a public domain behind a forward-auth proxy but hosts
 should connect to a direct `ip:port`. Already paired hosts keep their address.
 
-`MULLION_PUBLIC_URL`, or the Dashboard URL setting, also controls the dashboard
-link agents open: an agent host asks its
+The Dashboard URL setting also controls the dashboard link agents open: an agent host asks its
 primary (`GET /api/server-info`, `publicUrl`) and `mullion-host status` reports
 that origin as `dashboardUrl` (what the desktop tray's "Open dashboard" opens),
 so an agent can reach the primary on a direct `ip:port` while people use the
@@ -1510,7 +1512,7 @@ step by pre-creating it):
 | ---------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MULLION_AGENT_PROJECTS_ROOTS`     | recommended (warn-only)           | comma-separated dirs on this host to scan for project discovery — written to `.env`'s `PROJECTS_ROOTS`. Not fail-closed like the credential paths below: an agent boots fine with this empty, it just has nothing to discover — `install.sh` prints a warning, doesn't refuse to install                                                                                                                                                                                                                                                                                              |
 | `MULLION_AGENT_PRIMARY_URL`        | yes, for pairing                  | the primary's base URL — written to `.env`'s `MULLION_PRIMARY_URL`. Use `https://` outside a trusted network: the outbound channel carries the machine credential, and the agent warns at startup on a non-loopback `http://`                                                                                                                                                                                                                                                                                                                                                         |
-| `MULLION_AGENT_PAIRING_CODE`       | recommended for a single new host | one-time 64-hex pairing code from `POST /api/host-pairings` (or Settings → Hosts & SSH bridges → Add host → _Generate pairing code_). `install.sh` redeems it once into `$SESSIONS_DIR/agent-identity.json` (`0600`); the code is never written to `.env`. A rerun never redeems it for an already-paired host: when a valid identity exists the code is **ignored** (see `MULLION_AGENT_PAIRING_FORCE`). Prefer `MULLION_AGENT_PAIRING_CODE_STDIN=1` to keep it out of the environment                                                                                               |
+| `MULLION_AGENT_PAIRING_CODE`       | recommended for a single new host | one-time 64-hex pairing code from `POST /api/host-pairings` (or Settings → Hosts → Add host → _Generate pairing code_). `install.sh` redeems it once into `$SESSIONS_DIR/agent-identity.json` (`0600`); the code is never written to `.env`. A rerun never redeems it for an already-paired host: when a valid identity exists the code is **ignored** (see `MULLION_AGENT_PAIRING_FORCE`). Prefer `MULLION_AGENT_PAIRING_CODE_STDIN=1` to keep it out of the environment                                                                                                             |
 | `MULLION_AGENT_PAIRING_CODE_STDIN` | optional (`1`)                    | reads the first line of stdin and pipes it straight to the redeem step, so the code never appears in an environment block, in `.env` or in a process argument. The flag is read like `MULLION_AGENT_PAIRING_FORCE` below: trimmed and case-insensitive, `1`, `true`, `yes` and `on` all enable it — a YAML boolean templated by Ansible/Jinja arrives as `True`, not `true`, and an unrecognised value is treated as off but warns                                                                                                                                                    |
 | `MULLION_AGENT_PAIRING_FORCE`      | optional (`1`)                    | re-pairs on purpose: `install.sh` redeems a supplied pairing code **even when** `$SESSIONS_DIR/agent-identity.json` already holds a valid identity, replacing it (issue #3498). Off by default, so a rerun of the role below cannot spend the code or swap the agent's host row. The value is case-insensitive and trimmed, and `1`, `true`, `yes` and `on` all enable it — a YAML boolean templated by Ansible/Jinja arrives as `True`, not `true`. `0`, `false`, `no` and `off` are recognised as off; any other value is treated as off too, but warns instead of failing silently |
 | `MULLION_AGENT_ENROLLMENT_TOKEN`   | **removed** (issue #3577)         | no longer read, never written to `.env`. Still accepted (like `MULLION_AGENT_ENROLLMENT_TOKEN_STDIN`) so an old Ansible variable does not break a converge: the install exits 0 and prints one notice that it is ignored. Use a pairing code                                                                                                                                                                                                                                                                                                                                          |
@@ -1619,7 +1621,7 @@ token):
 ```
 
 **Automation-token Ansible role (recommended for fleets without a shared enrollment secret, issue #3440):**
-Create a scoped automation token (`mat_...`) in Settings → Hosts → Advanced → _Automation tokens_ (or `POST /api/automation-tokens`), store it in `ansible-vault` as `mullion_automation_token`, and mint a one-off pairing code from the controller (`delegate_to: localhost`) before running `install.sh` on the target host:
+Create a scoped automation token (`mat_...`) in Settings → Server → _Automation tokens_ (or `POST /api/automation-tokens`), store it in `ansible-vault` as `mullion_automation_token`, and mint a one-off pairing code from the controller (`delegate_to: localhost`) before running `install.sh` on the target host:
 
 ```yaml
 # roles/mullion_agent/tasks/main.yml (automation token -> one-off pairing code)
@@ -1853,14 +1855,14 @@ releases from a fork, set the same `MULLION_UPDATE_REPO` on every agent, or
   null when the service is not running, because a stopped daemon leaves its
   last state behind. `channel.state` is one of `idle`, `connecting`, `ready`,
   `backoff`, `rejected` or `superseded`.
-- `dashboardUrl` is, on an agent, the public URL its primary reports (the
-  Dashboard URL setting, else `MULLION_PUBLIC_URL`), else the primary's origin.
+- `dashboardUrl` is, on an agent, the public URL its primary reports (the Dashboard URL setting), else the primary's origin.
   On a primary, `status` asks its own running server for the same value
   (`GET /api/server-info` on the configured `HOST`/`PORT`, loopback for a
   wildcard, with a one-minute session cookie when in-app auth is on and that
-  address is loopback), falling back to `MULLION_PUBLIC_URL`, then
-  `http://localhost:<PORT>`. So with in-app auth on and a non-loopback `HOST`,
-  `status` does not see the Dashboard URL setting.
+  address is loopback), falling back to `MULLION_PUBLIC_URL` in the env
+  file, then `http://localhost:<PORT>`. So with in-app auth on and a non-loopback
+  `HOST`, `status` does not see the Dashboard URL setting, and the env file's
+  address can be out of date.
 - `update` is null when no target is known. On an agent, the target is the
   primary's version from its handshake; a primary from before #2194 does not
   send one. On a primary, the latest release is cached in
@@ -1930,7 +1932,9 @@ object. `agent configure`:
 `{"schemaVersion":1,"status":"ok","exitCode":0,"changed":["MULLION_AGENT_NAME"],"restarted":true,"effective":{"primaryUrl":"https://mullion.example.com","name":"Studio Mac","projectsRoots":["~/projects"],"projectsRootsSource":"env"}}`.
 `effective` is what the agent runs with once restarted; `projectsRootsSource`
 is `override` when roots saved from the primary's **Settings → Hosts** win over
-`PROJECTS_ROOTS` (they do unless `PROJECTS_ROOTS_LOCKED` is set). A failure is
+`PROJECTS_ROOTS` (they do unless `PROJECTS_ROOTS_LOCKED` is set). Once the host
+has been connected, the roots stored on the primary count, not `--projects-roots`.
+A failure is
 `{"status":"fail","exitCode":N,"error":"…"}`; a failed restart (exit 9) still
 carries `changed` and `effective`, because the `.env` was written. Values are
 refused, not quoted, when one of the `.env`'s readers would read them

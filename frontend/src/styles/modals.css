@@ -558,16 +558,6 @@
   font-size: 0.84375rem;
   font-weight: 500;
 }
-.settings-inline-link {
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--c);
-  font: inherit;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .settings-row-desc {
   font-size: 0.75rem;
   color: var(--muted);
@@ -886,14 +876,12 @@
 }
 .settings-list-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 10px 13px;
   border: 1px solid var(--border-soft);
   border-radius: 10px;
-}
-.settings-list-row:has(> .settings-list-row-footer:not(:empty)) {
-  flex-wrap: wrap;
 }
 .settings-list-row-footer {
   flex-basis: 100%;
@@ -922,9 +910,10 @@
   opacity: 1;
 }
 .settings-list-row-title {
+  min-width: 0;
   font-size: 0.8125rem;
   font-weight: 500;
-  flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 .settings-list-row-subtitle {
   flex: 1;
@@ -937,27 +926,16 @@
   white-space: nowrap;
 }
 .settings-list-row-trailing {
-  flex-shrink: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 8px 10px;
+  margin-left: auto;
 }
 /* Stacked variant (SDK system-image rows): title + trailing stay on line 1;
    the subtitle wraps to its own full-width line so long values (a full
-   `system-images;…` package path) stay readable instead of ellipsizing.
-   Without this, the title's flex-shrink:0 squeezes the subtitle to nothing
-   on a narrow row. */
-.settings-list-row.stacked {
-  flex-wrap: wrap;
-}
-.settings-list-row.stacked .settings-list-row-title {
-  flex-shrink: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.settings-list-row.stacked .settings-list-row-trailing {
-  margin-left: auto;
-}
+   `system-images;…` package path) stay readable instead of ellipsizing. */
 .settings-list-row.stacked .settings-list-row-footer {
   order: 4;
 }

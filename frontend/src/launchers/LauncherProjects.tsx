@@ -13,6 +13,7 @@ import type { DiscoveredProjects } from "../sidebar/useDiscoveredProjects.js";
 import { deleteProjectAndEndSessions } from "../sidebar/projectActions.js";
 import { useProjectPull } from "../git/useProjectPull.js";
 import { ProjectEditModal } from "../sidebar/ProjectEditModal.js";
+import { useLocalHostSettings } from "../hooks/useLocalHostSettings.js";
 import { useDashboardStore } from "../store/index.js";
 import {
   ChevronRightIcon,
@@ -283,13 +284,8 @@ function LauncherAddProject({
   onBack: () => void;
   onAdded: (projectId: number) => void;
 }) {
-  const { hosts, settings, settingsLoaded } = useDashboardStore(
-    useShallow((s) => ({
-      hosts: s.hosts,
-      settings: s.settings,
-      settingsLoaded: s.settingsLoaded,
-    })),
-  );
+  const hosts = useDashboardStore((s) => s.hosts);
+  const projectRoot = useLocalHostSettings()?.projectsRoots?.[0];
   const actions = useContext(LauncherProjectActionsContext);
   const [discoveredOpen, setDiscoveredOpen] = useState(false);
   const rowRef = useRef<HTMLButtonElement>(null);
@@ -383,7 +379,7 @@ function LauncherAddProject({
           surface="embedded"
           hosts={hosts}
           lead={lead}
-          initialPath={settingsLoaded ? (settings.projectRoots[0] ?? "") : ""}
+          initialPath={projectRoot ?? ""}
           // The form closes itself after a create: that is the way back.
           onClose={onBack}
           onCreate={async ({

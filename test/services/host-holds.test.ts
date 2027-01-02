@@ -51,6 +51,7 @@ describe("host holds (issue #4351)", () => {
       ["POST", "/internal/sessions/liveness"],
       ["PUT", "/internal/terminal/palette"],
       ["PUT", "/internal/background-pool"],
+      ["PUT", "/internal/host-settings"],
       ["PUT", "/internal/sessions/3/github-auth"],
     ] as const) {
       await expect(trackHostRequest("h", method, path, "{}", async () => "sent")).resolves.toBe(

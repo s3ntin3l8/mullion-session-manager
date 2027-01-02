@@ -1,47 +1,111 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import Fastify from "fastify";
+import { localProtocolInfo } from "../../src/shared/agent-protocol.js";
+import {
+  closers,
+  connectedHost,
+  open,
+  remoteHostId,
+  useHostsRouteApps,
+  type App,
+} from "../helpers/hosts-routes.js";
+import { connectTestChannel, seedHostResponse } from "../helpers/hosts.js";
 
-// Mock the whole service, not the `opencode` binary — the route calls
-// listOpenCodeModels() with no arguments (src/routes/opencode-models.ts), so
-// there's no exec-injection seam reachable from app.inject(). Mocking the
-// binary would make this test depend on `opencode` being installed in CI.
-// The service's own 1h in-memory cache is irrelevant here since the whole
-// module is replaced — nothing to reset between runs.
+// The stubs answer the handshake, so the suite's default protocol is off.
+process.env.MULLION_TEST_REAL_PROTOCOL = "1";
+
+// The services are mocked, not the binaries: a test must never start a CLI.
+const listCodexModels = vi.fn<() => Promise<string[]>>();
 vi.mock("../../src/services/opencode-models.js", () => ({
-  listOpenCodeModels: vi
-    .fn()
-    .mockResolvedValue(["anthropic/claude-sonnet-4-5", "openrouter/minimax-m3"]),
-  listAgyModels: vi.fn().mockResolvedValue(["gemini-3.1-pro-high", "claude-sonnet-4-6"]),
-  listGrokModels: vi.fn().mockResolvedValue(["grok-4.6"]),
-  listCodexModels: vi.fn().mockResolvedValue(["gpt-6-astra", "gpt-5.6-sol"]),
+  listOpenCodeModels: vi.fn(),
+  listAgyModels: vi.fn(),
+  listGrokModels: vi.fn(),
+  listCodexModels: () => listCodexModels(),
 }));
 
-// Issue #1784 — mcode's catalog comes from its own config.yaml, so it lives in
-// its own service module (src/services/mcode-models.ts) and is mocked here for
-// the same reason as the three above: the route takes no arguments, so there is
-// no seam to inject a fixture through.
-vi.mock("../../src/services/mcode-models.js", () => ({
-  listMcodeModels: vi.fn().mockResolvedValue(["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"]),
-}));
+function fakeAgent(models: () => string[], operations = localProtocolInfo().operations) {
+  const agent = Fastify();
+  agent.get("/internal/protocol", async () => ({ ...localProtocolInfo(), operations }));
+  agent.get("/internal/models/:cli", async () => models());
+  return agent;
+}
 
-import { buildApp } from "../../src/app.js";
+async function addHost(app: App, name: string, agent: ReturnType<typeof fakeAgent>) {
+  await agent.ready();
+  closers.push(() => agent.close());
+  const res = await seedHostResponse(app, { name, baseUrl: `http://${name}.test`, token: "t" });
+  const id = res.json().id as string;
+  connectTestChannel(app, agent, id);
+  return id;
+}
 
-describe("GET /api/<cli>/models", () => {
-  // Regression: the route used to `return { models }`, an object, while the
-  // frontend's client is typed `request<string[]>`. The mismatch typechecked
-  // fine but crashed ModelsSection's `.map()` at runtime, so this pins the bare
-  // array. Each CLI must also get its own catalog.
-  it.each([
-    ["opencode", ["anthropic/claude-sonnet-4-5", "openrouter/minimax-m3"]],
-    ["agy", ["gemini-3.1-pro-high", "claude-sonnet-4-6"]],
-    ["codex", ["gpt-6-astra", "gpt-5.6-sol"]],
-    ["mcode", ["minimax/MiniMax-M3.1-Flash", "minimax/MiniMax-M3"]],
-    ["grok", ["grok-4.6"]],
-  ])("returns %s's models as a bare array", async (cli, models) => {
-    const app = await buildApp();
-    const response = await app.inject({ method: "GET", url: `/api/${cli}/models` });
-    expect(response.statusCode).toBe(200);
-    expect(response.headers["content-type"]).toContain("application/json");
-    expect(response.json()).toEqual(models);
-    await app.close();
+const get = (app: App, query = "") =>
+  app.inject({ method: "GET", url: `/api/models/codex${query}` });
+
+describe("GET /api/models/:cli", () => {
+  useHostsRouteApps();
+  beforeEach(() => {
+    listCodexModels.mockReset().mockResolvedValue(["shared", "primary-only"]);
+  });
+
+  it("merges the hosts' lists, and asks an agent of the previous release for none", async () => {
+    let asked = 0;
+    const older = localProtocolInfo().operations.filter((op) => op !== "model-lists");
+    const { app, id: mac } = await connectedHost(
+      "mac",
+      fakeAgent(() => ["shared", "mac-only"]),
+    );
+    const old = await addHost(
+      app,
+      "old",
+      fakeAgent(() => [`never-${++asked}`], older),
+    );
+    const res = await get(app);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().hosts.map((h: { id: string }) => h.id)).toEqual(["local", mac]);
+    expect(res.json().models).toEqual([
+      { id: "shared", hosts: ["local", mac] },
+      { id: "primary-only", hosts: ["local"] },
+      { id: "mac-only", hosts: [mac] },
+    ]);
+    expect(asked).toBe(0);
+    expect((await get(app, `?host=${old}`)).json()).toEqual({ hosts: [], models: [] });
+  });
+
+  it("keeps the last good list of a host that fails or goes offline", async () => {
+    let fail = false;
+    let asked = 0;
+    const { app, id } = await connectedHost(
+      "flaky",
+      fakeAgent(() => {
+        asked++;
+        if (fail) throw new Error("boom");
+        return ["remote"];
+      }),
+    );
+    const only = async () => (await get(app, `?host=${id}`)).json().models;
+    expect(await only()).toEqual([{ id: "remote", hosts: [id] }]);
+    fail = true;
+    expect(await only()).toEqual([{ id: "remote", hosts: [id] }]);
+    for (let i = 0; i < 10; i++) app.hostHeartbeatTracker?.recordFailure(id);
+    expect(app.hostHeartbeatTracker?.getHealth(id).status).toBe("offline");
+    expect(await only()).toEqual([{ id: "remote", hosts: [id] }]);
+    expect(asked).toBe(2);
+    expect(listCodexModels).not.toHaveBeenCalled();
+  });
+
+  it("answers the other hosts when one cannot be reached", async () => {
+    const app = await open();
+    await remoteHostId(app, "gone");
+    expect((await get(app)).json().models.map((m: { id: string }) => m.id)).toEqual([
+      "shared",
+      "primary-only",
+    ]);
+  });
+
+  it("refuses an unknown CLI or host", async () => {
+    const app = await open();
+    expect((await get(app, "?host=nope")).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/api/models/claude" })).statusCode).toBe(404);
   });
 });

@@ -1,6 +1,5 @@
 import type { FastifyInstance } from "fastify";
 import { localDeviceKinds, localDevicePlatforms } from "../services/device-kinds.js";
-import { runtimeEnvDefaults } from "../services/runtime-config.js";
 import { resolveTaskMasterConfig } from "../services/task-config.js";
 
 // The running version lives in a service: two services need it (host-agents.ts
@@ -49,8 +48,7 @@ export async function serverInfoRoute(app: FastifyInstance) {
       // it rather than the frontend hardcoding an assumption about which
       // role it's always talking to.
       role: app.config.MULLION_ROLE,
-      // The stored hosts.publicUrl, else the origin of MULLION_PUBLIC_URL, or
-      // null. Agent hosts read it to open the dashboard on the public address
+      // The stored hosts.publicUrl, or null. Agent hosts read it to open the dashboard on the public address
       // instead of their (possibly direct ip:port) channel address.
       publicUrl: resolvePublicUrl(app).value,
       nodeEnv: app.config.NODE_ENV,
@@ -66,12 +64,7 @@ export async function serverInfoRoute(app: FastifyInstance) {
         max: app.config.RATE_LIMIT_MAX,
         window: app.config.RATE_LIMIT_WINDOW,
       },
-      // Read-only display for Settings -> Server info (deploy-time env
-      // default — the *editable* runtime list lives in settings.projectRoots
-      // via GET /api/settings, see src/routes/projects.ts's
-      // resolveProjectRoots). Neither of these is secret, just local
-      // filesystem paths this server was configured with.
-      projectsRoots: app.config.PROJECTS_ROOTS,
+      // Not secret, just a local filesystem path this server was configured with.
       crsConfigDir: app.config.CRS_CONFIG_DIR,
       // Issue #28 — the frontend builds a preview pane's iframe src from
       // this ("preview-<slug>.<previewBaseHost>") and uses previewsEnabled
@@ -90,39 +83,11 @@ export async function serverInfoRoute(app: FastifyInstance) {
       // truth for whether autonomous behavior (claim/approve/reject) is
       // available; the Tasks panel itself and the local board always
       // render regardless (see routes/tasks.ts's own doc comment — GET
-      // /api/tasks always 200s with the local board's rows). Settings UI
-      // follow-up: this now reports the *resolved* value (env default,
-      // overridable via settings.taskMaster.enabled), not the raw env var —
-      // flipping the Settings toggle updates this without a restart.
+      // /api/tasks always 200s with the local board's rows).
       taskMasterEnabled: resolveTaskMasterConfig(app).enabled,
-      // Read-only display for Settings -> Task Master's "Environment
-      // default: N" hints and its four editable fields' effective-value
-      // fallback — same read-only-diagnostics precedent as rateLimit/
-      // projectsRoots above. issueLabel/pollIntervalSeconds are here too
-      // even though they're not settings-overridable (see task-config.ts's
-      // doc comment on why): the section still needs to *display* them.
-      taskMasterEnv: {
-        enabled: app.config.MULLION_TASK_MASTER_ENABLED,
-        maxConcurrent: app.config.MULLION_TASK_MAX_CONCURRENT,
-        budgetMinutes: app.config.MULLION_TASK_BUDGET_MINUTES,
-        progressCommentMinutes: app.config.MULLION_TASK_PROGRESS_COMMENT_MINUTES,
-        rateLimitGraceMinutes: app.config.MULLION_TASK_RATE_LIMIT_GRACE_MINUTES,
-        rateLimitMaxParkHours: app.config.MULLION_TASK_RATE_LIMIT_MAX_PARK_HOURS,
-        skipPermissions: app.config.MULLION_TASK_SKIP_PERMISSIONS,
-        issueLabel: app.config.MULLION_TASK_LABEL,
-        pollIntervalSeconds: app.config.MULLION_TASK_POLL_INTERVAL,
-      },
-      // Env defaults for the settings the UI can override at runtime (see
-      // services/runtime-config.ts), shown as "Server default: N".
-      runtimeEnv: runtimeEnvDefaults(app),
+      // The label a task issue needs, for the prompts the dashboard seeds.
+      taskMasterEnv: { issueLabel: app.config.MULLION_TASK_LABEL },
       // Host-level feature gates. Read-only: they wire plugins at boot.
-      // What this process booted with for the restart-required settings, so
-      // the UI can flag a saved value that differs.
-      running: {
-        browserEnabled: app.browserEnabled,
-        browserMaxInstances: app.bootBrowserMaxInstances,
-        deviceDiscoveryEnabled: app.bootDeviceDiscoveryEnabled,
-      },
       features: {
         browser: app.browserEnabled,
         // The EFFECTIVE device-panel gate, not the raw flag: on a platform
@@ -138,7 +103,7 @@ export async function serverInfoRoute(app: FastifyInstance) {
         // panel is off), so the UI never offers iOS where the server refuses it.
         devicePlatforms: app.devicePanelEnabled ? await localDevicePlatforms(app) : [],
         // No Android kind (an iOS-only host, #3436) means no discovery socket either.
-        deviceDiscovery: app.bootDeviceDiscoveryEnabled && localDeviceKinds(app).length > 0,
+        deviceDiscovery: localDeviceKinds(app).length > 0,
       },
     };
   });

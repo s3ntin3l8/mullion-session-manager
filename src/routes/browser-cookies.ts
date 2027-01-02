@@ -8,7 +8,7 @@ import {
 } from "../services/browser-cookies.js";
 import { LOCAL_HOST_ID } from "../services/host-registry.js";
 
-// Phase 3, issue #184 — Settings -> Integrations "Import Browser Cookies"
+// Phase 3, issue #184 — Settings -> Projects & previews "Browser cookies"
 // UI's backend. Read-and-store only: importing runs synchronously against a
 // host file path an operator already has access to (same trust level as
 // everything else here — gated by the existing global auth gate, not a new

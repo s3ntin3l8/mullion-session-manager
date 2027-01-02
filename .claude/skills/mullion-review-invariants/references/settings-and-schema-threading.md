@@ -18,13 +18,13 @@ Read this when a diff adds or changes a per-project column, a setting, a default
 
 **Check.** Flag any new `getStoredSettings` or `DEFAULT_SETTINGS` read in `src/plugins/hooks.ts`, `src/plugins/pty.ts`, `src/services/pty-manager.ts` or `src/routes/internal.ts` that is not behind an `app.db` guard. Confirm the new field is in both halves of the internal schema.
 
-## 3. Frontend and backend defaults, bounds and fallbacks are independent copies
+## 3. Bounds and env fallbacks are independent copies
 
-**Invariant.** `DEFAULT_SETTINGS` in `src/services/settings.ts` and `DEFAULT_SETTINGS` in `frontend/src/api/settings.ts` are a hand-maintained mirror. Bounds must agree across `sanitizeSettings`, the UI `min`/`max` props under `frontend/src/settings/`, and `src/plugins/env.ts`. `FALLBACK_TASK_MASTER_ENV` and `FALLBACK_RUNTIME_ENV` in `frontend/src/store/constants.ts` must equal the `env.ts` defaults. Nothing but review enforces any of this.
+**Invariant.** The defaults and merge rules have one home, `src/shared/settings-defaults.ts` (no Node imports; never copy them). Setting bounds and allowed values live once, in `src/shared/settings-rules.ts`, which `sanitizeSettings` and the screens read (no `min`/`max` literal for a setting under `frontend/src/settings/`); they must still agree with `src/plugins/env.ts`. The ten settings in `src/services/settings-upgrade.ts` (`importEnv`) are copied from their variable once per install, so no other code may read those variables, except `src/host-cli/status.ts` (`MULLION_PUBLIC_URL` from the env file, when it cannot ask the running server) and the log level before the database is open and on agent hosts. `BROWSER_ENABLED`, `DEVICE_EMULATOR_GPU` and `PROJECTS_ROOTS` are only a host's starting values: read them through `ownHostSettings` or `effectiveProjectsRoots` (`src/services/host-settings.ts`), never from `app.config`. Nothing but review enforces any of this.
 
-**Breaks.** The UI shows one default or limit while the server applies another, or the pre-load fallback flashes values that then jump.
+**Breaks.** The UI shows one limit while the server applies another.
 
-**Check.** For each changed setting, grep its key in those four files and compare defaults and bounds side by side. A diff that touches only one copy is the finding.
+**Check.** For each changed setting, grep its key in those places and compare env defaults and bounds side by side. A diff that touches only one copy is the finding.
 
 ## 4. A new env key lands in env.ts, `.env.example` and `docs/configuration.md` together
 

@@ -882,7 +882,7 @@ describe("POST /api/tasks/:id/merge", () => {
 
       expect((await merge(app, task.id)).statusCode).toBe(403);
     } finally {
-      await PATCH(app, "/api/settings", { taskMaster: { enabled: "inherit" } });
+      await PATCH(app, "/api/settings", { taskMaster: { enabled: "on" } });
     }
   });
 });

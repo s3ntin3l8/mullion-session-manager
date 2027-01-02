@@ -51,7 +51,7 @@ export class HermesUnavailableError extends Error {
 export class HermesAuthError extends Error {
   constructor(status: number) {
     super(
-      `Hermes API rejected the key (HTTP ${status}) — check the key in Settings → Integrations`,
+      `Hermes API rejected the key (HTTP ${status}) — check the key in Settings → GitHub & reviews`,
     );
     this.name = "HermesAuthError";
   }
@@ -177,7 +177,7 @@ export function resolveHermesConfig(
   const key = getHermesKey(app);
   if (!apiUrl || !key) {
     throw new HermesNotConfiguredError(
-      "The Hermes review relay is not configured — choose Hermes and set the API URL and key in Settings → Integrations",
+      "The Hermes review relay is not configured — choose Hermes and set the API URL and key in Settings → GitHub & reviews",
     );
   }
   return { root: baseUrl(apiUrl), key };

@@ -104,6 +104,10 @@ export const hosts = sqliteTable("hosts", {
   // Issue #4345 — the most of this host's cores they may borrow while the rest
   // is idle, 10-100. Null = the default (90).
   backgroundCpuBorrowPercent: integer("background_cpu_borrow_percent"),
+  // Issue #4988 — what the UI set for this host, `local` included: a JSON
+  // `HostSettings` (src/shared/api-types/hosts.ts). Null, or a missing key =
+  // nothing stored, so the host's own env value applies and is taken over once.
+  settings: text("settings"),
   // Issue #2568 / epic #2230 — the MACHINE CREDENTIAL: a long-lived,
   // renewable secret bound to this row's id, kept apart from the 24 h
   // registration session above. The agent persists {hostId, credential}
@@ -1987,7 +1991,7 @@ export const tasks = sqliteTable(
     // #1015 follow-up (PR #1027, Hermes review) — durable record of the
     // most recent `rate_limit` stop_failure observed for this task. Lives
     // on the task row so it survives `PtyManager.clearStaleErrorIfOlderThan`
-    // (pty-manager.ts:3274, default `staleErrorSeconds` = 1800s/30min),
+    // (pty-manager.ts:3274, default `STALE_ERROR_MS` = 1800s/30min),
     // which TTL-clears the session's in-memory `errorState`/`errorAt`/
     // `errorDetail` — a stop_failure never sets `lastTurnEndedAt`, so a
     // cleared session derives to a non-`api_error`/non-`finished` status
@@ -1995,7 +1999,7 @@ export const tasks = sqliteTable(
     // in task-reconciler.ts, stranding the task in_progress even with
     // `rateLimitGraceMinutes` set high. With this column, the grace
     // window is anchored to the task itself and works for any value up
-    // to its 1440-min cap regardless of `staleErrorSeconds`.
+    // to its 1440-min cap regardless of `STALE_ERROR_MS`.
     //
     // Set by task-rate-limit-grace.ts's `recordRateLimitEvent` from both
     // the worker and review-agent reconcile paths the moment they observe
@@ -2267,6 +2271,9 @@ export const tasks = sqliteTable(
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(),
   data: text("data").notNull(),
+  // Issue #4986 — when the environment variables that became settings were
+  // copied into `data`, written in the same statement as the copy. Null = not yet.
+  envImportedAt: integer("env_imported_at", { mode: "timestamp" }),
   updatedAt: integer("updated_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -2751,6 +2758,16 @@ export const setupStamps = sqliteTable(
     uniqueIndex("setup_stamps_checkout_idx").on(table.projectId, table.hostId, table.cwd),
   ],
 );
+
+// Issue #4998 — the newest version of each agent CLI the primary has read, and
+// since when it is out: the vendor's date, or for a source without one the time
+// Mullion first saw that version. Stored, so that a restart does not start the
+// 24 hours before an automatic update again.
+export const cliReleases = sqliteTable("cli_releases", {
+  bin: text("bin").primaryKey(),
+  version: text("version").notNull(),
+  releasedAt: integer("released_at", { mode: "timestamp" }).notNull(),
+});
 
 // #4004 — the history block sent under a Hermes idempotency key. Hermes
 // rejects a repeat whose body differs, and this block is part of that body.

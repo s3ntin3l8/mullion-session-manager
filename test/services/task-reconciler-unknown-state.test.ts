@@ -94,7 +94,7 @@ const { reconcileTasks } = await import("../../src/services/task-reconciler.js")
 const { resetPrCheckRunsWarningsForTests } = await import("../../src/services/pr-check-runs.js");
 const { resetUnknownVerdictWarningsForTests } =
   await import("../../src/services/commits-past-base.js");
-const { tasks } = await import("../../src/db/schema.js");
+const { settings, tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 // Low-entropy on purpose (not a real commit hash) — a realistic-looking
@@ -138,6 +138,7 @@ describe("#2416 — the states that used to be swallowed", () => {
     // NEXT test's reconcile — clear the table between tests.
     try {
       getDb().delete(tasks).run();
+      getDb().delete(settings).run();
     } catch {
       // No DB yet (the very first test runs before any buildApp()).
     }

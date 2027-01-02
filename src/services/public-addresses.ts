@@ -1,6 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { HostAddresses } from "../shared/api-types/settings.js";
-import { normalizePairingOrigin } from "../shared/pairing-link.js";
 import { requestScheme } from "./request-scheme.js";
 import { getStoredSettings } from "./settings.js";
 
@@ -8,33 +7,26 @@ import { getStoredSettings } from "./settings.js";
 // database on every call, so a saved change applies without a restart. A
 // stored value has already passed parseBareOrigin (settings.ts's sanitizer).
 
-function envPublicUrl(app: FastifyInstance): string | null {
-  return normalizePairingOrigin(app.config.MULLION_PUBLIC_URL.trim());
-}
-
 export function requestBaseUrl(request: FastifyRequest): string {
   return `${requestScheme(request)}://${request.headers.host}`;
 }
 
-/** Where people open the dashboard: the setting, else MULLION_PUBLIC_URL. */
+/** Where people open the dashboard, or null when it is not set. */
 export function resolvePublicUrl(app: FastifyInstance): HostAddresses["publicUrl"] {
   const stored = getStoredSettings(app.db).hosts.publicUrl;
-  if (stored) return { value: stored, source: "setting" };
-  const env = envPublicUrl(app);
-  return { value: env, source: env ? "environment" : null };
+  return stored ? { value: stored, source: "setting" } : { value: null, source: null };
 }
 
 /**
- * What a host pairing link tells a host to connect to: the setting, else
- * MULLION_PUBLIC_URL, else the request's scheme and Host.
+ * What a host pairing link tells a host to connect to: the setting, else the
+ * dashboard's address, else the request's scheme and Host.
  */
 export function resolvePairingUrl(
   app: FastifyInstance,
   request: FastifyRequest,
 ): HostAddresses["agentUrl"] {
-  const stored = getStoredSettings(app.db).hosts.agentUrl;
-  if (stored) return { value: stored, source: "setting" };
-  const env = envPublicUrl(app);
-  if (env) return { value: env, source: "environment" };
+  const { agentUrl, publicUrl } = getStoredSettings(app.db).hosts;
+  if (agentUrl) return { value: agentUrl, source: "setting" };
+  if (publicUrl) return { value: publicUrl, source: "publicUrl" };
   return { value: requestBaseUrl(request), source: "request" };
 }

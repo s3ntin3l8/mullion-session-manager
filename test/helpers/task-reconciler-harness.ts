@@ -388,13 +388,15 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
       .mockReset()
       .mockResolvedValue({ ok: false, reason: "no-token" });
     const { getDb } = await import("../../src/db/client.js");
-    const { tasks, sessions } = await import("../../src/db/schema.js");
+    const { tasks, sessions, settings } = await import("../../src/db/schema.js");
     const db = getDb();
     if (!dbTablesReady) {
       try {
         db.delete(tasks).run();
         // sessions.taskId has no FK, so stale session rows would survive the delete above.
         db.delete(sessions).run();
+        // So the next app copies this test's MULLION_TASK_* variables.
+        db.delete(settings).run();
         dbTablesReady = true;
       } catch (err) {
         // First beforeEach runs before buildApp() migrates tmpDb; any other error is real.
@@ -405,6 +407,7 @@ export function setupReconcilerTestLifecycle(suiteSlug: string): void {
     } else {
       db.delete(tasks).run();
       db.delete(sessions).run();
+      db.delete(settings).run();
     }
     reconcilerMocks.mockResolveHostGitStatus.mockReset();
     reconcilerMocks.mockCommitHostWipChanges

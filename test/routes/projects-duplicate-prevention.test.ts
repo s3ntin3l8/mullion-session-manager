@@ -9,6 +9,7 @@ import fs from "node:fs";
 
 import { base, checkout, addHost, useSameRepoCheckouts } from "../helpers/same-repo-checkouts.js";
 import { buildTestApp } from "../helpers/app.js";
+import { forgetHostSettings } from "../helpers/stored-settings.js";
 
 // Session creation spawns a real OS process (systemd-run) via PtyManager;
 // only `systemd-run` is faked — see mockProjectsSpawn's doc comment in
@@ -218,6 +219,7 @@ describe("projects route", () => {
     it("discover reports matchedProject for an origin match and counts a hostCwds path as registered", async () => {
       const prev = process.env.PROJECTS_ROOTS;
       process.env.PROJECTS_ROOTS = base;
+      forgetHostSettings();
       const app = await buildTestApp();
       const existing = await app.inject({
         method: "POST",

@@ -10,8 +10,7 @@ import {
   heartbeatCapacityDeadlineMs,
   heartbeatProbeDeadlineMs,
 } from "./remote-host-client-core.js";
-import { resolveHeartbeatSeconds } from "./runtime-config.js";
-import { getStoredSettings } from "./settings.js";
+import { heartbeatTiming } from "./fixed-timing.js";
 import type { HostHealthStatus } from "../shared/types.js";
 export type { HostHealthStatus } from "../shared/types.js";
 
@@ -236,7 +235,7 @@ export class HostHeartbeatTracker {
 
   /** Drops one host's tracked entry — call when its credential changes
    * (PATCH /api/hosts/:id) so a stale "online"/"offline" verdict from the
-   * *old* URL doesn't linger for up to HOST_HEARTBEAT_INTERVAL_SECONDS.
+   * *old* URL doesn't linger for up to one heartbeat interval.
    * Same self-invalidation reasoning as remote-host-client.ts's
    * clientCache, which already does this for the HTTP client itself. */
   invalidateHost(hostId: string): void {
@@ -609,10 +608,8 @@ export function startHostHeartbeat(
     return hostHeartbeatTracker.getHealth(hostId);
   };
 
-  // (Re)arms the sweep timer. Called once at start with the resolved
-  // interval (env default, overridable from Settings → Hosts) and again by
-  // applySettingsPatch whenever that setting changes. 0 disables the
-  // heartbeat.
+  // (Re)arms the sweep timer: once at start, and again by tests that need
+  // another interval. 0 disables the heartbeat.
   function arm(intervalSeconds: number) {
     if (timer) clearInterval(timer);
     timer = null;
@@ -641,7 +638,7 @@ export function startHostHeartbeat(
     timer.unref();
   }
 
-  arm(resolveHeartbeatSeconds(getStoredSettings(app.db), app));
+  arm(heartbeatTiming.intervalSeconds);
   app.reconfigureHostHeartbeat = arm;
 
   return () => {

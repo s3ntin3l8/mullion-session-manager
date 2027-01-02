@@ -1335,14 +1335,14 @@ splits the two permission paths:
   much shorter patience window.
 
 **mcode's model catalog comes from mcode's own `config.yaml` (read-only).**
-Mullion offers mcode a model list in Settings → Models, and it does **not**
+Mullion offers mcode a model list in Settings → Agents, and it does **not**
 come from `mcode provider list --json`: mcode hardcodes an empty model list for
 both of its own MiniMax providers (verified against mcode 0.6.13 — that command
 answers `"models": []` for `minimax_oauth` and `minimax_api`), so it reports
 nothing for exactly the models a user wants to pick from. The catalog actually
 lives in mcode's `config.yaml` under `provider.<providerId>.models` — the same
 map mcode's own model picker reads — and Mullion serves it from
-`GET /api/mcode/models` (`src/services/mcode-models.ts`).
+`GET /api/models/mcode` (`src/services/mcode-models.ts`).
 
 That read is **read-only by construction**: `config.yaml` is the user's file and
 it holds `permissionMode`, the API keys and the model whitelist, so writing it
@@ -1741,7 +1741,7 @@ grok 2.0.31 in an isolated home directory.
   a later one is pasted, and a restore uses `--resume <id>`.
 - **Models.** A model chosen in Mullion is passed as `--model`, unless the
   command already names one (`-m` or `--model`) or contains a `--`. The list
-  offered in Mullion (`GET /api/grok/models`) comes from `grok models`, so it is
+  offered in Mullion (`GET /api/models/grok`) comes from `grok models`, so it is
   what the signed-in account may use, plus the models in `~/.grok/config.toml`.
   Signed out, grok lists a placeholder called `default`; Mullion then shows none.
 - **MCP server.** Grok has no per-session way to add one, so Mullion keeps a
@@ -1765,7 +1765,7 @@ grok 2.0.31 in an isolated home directory.
   `~/.cursor`, and in the same folders of the project, and loads each name once.
   Mullion already installs its skills into `~/.agents/skills` (for Codex) and
   `~/.claude/skills`. There
-  is no separate copy: grok's row under Settings → Agent context & skills shows
+  is no separate copy: grok's row under Settings → Context & tools shows
   the state of the `~/.agents/skills` one.
 - **Windows.** The hooks call Git Bash's `sh.exe` directly, without a shell.
   This follows grok's documentation and has not been run on Windows. A long

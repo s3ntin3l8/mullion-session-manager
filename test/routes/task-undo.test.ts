@@ -15,6 +15,7 @@ import { readQueuePlaces } from "../../src/services/task-claim-order.js";
 import { queueOrder } from "../../src/shared/task-queue-order.js";
 import { DELETE, GET, PATCH, POST } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
+import { limitClaims } from "../helpers/stored-settings.js";
 
 vi.mock("node-pty", () => mockNodePtyFactory());
 vi.mock("node:child_process", (io) => mockChildProcessFactory(io));
@@ -34,7 +35,7 @@ describe("undo and epic mark routes", () => {
 
   async function setup() {
     const app = await buildTestApp();
-    app.config.MULLION_TASK_MAX_CONCURRENT = 0;
+    await limitClaims(0);
     const projectId = await createTaskProject(app, createGitRepo(), "undo");
     let n = 0;
     const add = async (values: Partial<typeof tasks.$inferInsert> = {}) => {

@@ -252,7 +252,7 @@ describe("local task CRUD (6.9/#233)", () => {
         reviewAgent: "hermes",
       });
       expect(res.statusCode).toBe(400);
-      expect(res.json().message).toContain("Review relay");
+      expect(res.json().message).toContain("GitHub & reviews");
       expect(count()).toBe(before);
     });
 
@@ -317,7 +317,7 @@ describe("local task CRUD (6.9/#233)", () => {
 
       const res = await POST(app, `/api/tasks/${task.id}/retry`, { reviewAgent: "hermes" });
       expect(res.statusCode).toBe(400);
-      expect(res.json().message).toContain("Review relay");
+      expect(res.json().message).toContain("GitHub & reviews");
     });
 
     it("still rejects a review agent that is neither a known CLI, hermes, nor none", async () => {

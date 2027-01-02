@@ -209,7 +209,8 @@ vi.mock("playwright", () => ({
 }));
 
 const { buildApp } = await import("../../src/app.js");
-const { attachSocketToBrowser } = await import("../../src/services/browser-attach.js");
+const { attachSocketToBrowser, browserStream } =
+  await import("../../src/services/browser-attach.js");
 
 async function waitUntilReal(check: () => boolean, timeoutMs = 3000) {
   const start = Date.now();
@@ -269,11 +270,11 @@ describe("browser route (/ws/browser/:sessionId)", () => {
   beforeAll(() => {
     // High framerate keeps this test's real-time waits short — the route's
     // frame loop uses a genuine setInterval, not a mockable virtual clock.
-    process.env.BROWSER_FRAMERATE = "100";
+    browserStream.framerate = 100;
   });
 
   afterAll(() => {
-    delete process.env.BROWSER_FRAMERATE;
+    browserStream.framerate = 10;
   });
 
   async function buildAndListen(browserEnabled = true) {
@@ -309,7 +310,7 @@ describe("browser route (/ws/browser/:sessionId)", () => {
     const { app, port } = await buildAndListen();
     const { sessionId } = await createProjectAndSession(app);
 
-    // Exhaust the pool (BROWSER_MAX_INSTANCES default 4) with unrelated
+    // Exhaust the pool (4 at once) with unrelated
     // projects so this session's own getOrLaunch() rejects with "pool
     // exhausted" — exercising the route's launch-failure path without
     // reaching into BrowserManager internals.
@@ -1020,7 +1021,7 @@ describe("attachSocketToBrowser frame capture", () => {
     const app = {
       browser: { getOrLaunch: async () => managed },
       hasDecorator: () => false,
-      config: { BROWSER_FRAMERATE: 10 },
+      config: {},
       log: { warn: vi.fn(), error: vi.fn() },
     };
     const socket = Object.assign(new EventEmitter(), {

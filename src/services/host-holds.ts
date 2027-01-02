@@ -12,7 +12,7 @@ export { hostUpdatingReason } from "../shared/constants.js";
  * nor refused: settings sent again on connect, and token refresh. (Terminal
  * input goes over a stream, never through a request.) */
 export const RISK_FREE_REQUEST_PATHS =
-  /^\/internal\/(terminal\/palette|background-pool|sessions\/[^/]+\/(github-auth|attention\/ack))(\?|$)/;
+  /^\/internal\/(terminal\/palette|background-pool|host-settings|sessions\/[^/]+\/(github-auth|attention\/ack))(\?|$)/;
 
 /** A compound step (create a worktree, then spawn) claimed by its host; it may
  * finish sending its own requests after a hold begins. */

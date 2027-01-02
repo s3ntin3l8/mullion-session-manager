@@ -4,14 +4,16 @@ import type { FastifyInstance } from "fastify";
 import path from "node:path";
 import { BrowserManager } from "../services/browser-manager.js";
 import { loadStoredCookiesForProject } from "../services/browser-cookies.js";
-import { resolveBrowserEnabled, resolveBrowserMaxInstances } from "../services/runtime-config.js";
-import { DEFAULT_SETTINGS, getStoredSettings } from "../services/settings.js";
+import { ownHostSettings } from "../services/host-settings.js";
 
 // Cheap, idempotent housekeeping — see BrowserManager.healthCheck's own
 // comment on why this evicts rather than proactively relaunches.
 const HEALTH_CHECK_INTERVAL_MS = 30_000;
 // How often queued remote closes are looked at; each is retried on its own backoff.
 export const PENDING_CLOSE_RETRY_INTERVAL_MS = 30_000;
+
+// Targets open at once; each is real host memory even when idle.
+const MAX_BROWSERS = 4;
 
 // Decorates app.browser with the Playwright browser-pool manager (Phase 3,
 // issue #179 — see src/services/browser-manager.ts for what it actually
@@ -23,20 +25,14 @@ export const PENDING_CLOSE_RETRY_INTERVAL_MS = 30_000;
 // than a missing decorator.
 export const browserPlugin = fp(async (app: FastifyInstance) => {
   const dataDir = app.config.BROWSER_DATA_DIR;
-  // Pool size is fixed at boot: a Settings override (read here, after
-  // dbPlugin) only applies after a restart. Agent hosts have no settings DB
-  // and use the env value.
-  const settings = app.db ? getStoredSettings(app.db) : DEFAULT_SETTINGS;
-  const maxInstances = resolveBrowserMaxInstances(settings, app);
-  app.decorate("bootBrowserMaxInstances", maxInstances);
-  // The one runtime source of truth for "is the browser on" (env default or
-  // Settings override), resolved once at boot. Everything else reads this,
-  // never app.config.BROWSER_ENABLED, so routes, manager and session env agree.
-  const enabled = resolveBrowserEnabled(settings, app);
+  // The one runtime source of truth for "is the browser on", resolved once at
+  // boot, after dbPlugin. Everything else reads this, never the stored value or
+  // app.config.BROWSER_ENABLED, so routes, manager and session env agree.
+  const enabled = ownHostSettings(app).browserEnabled;
   app.decorate("browserEnabled", enabled);
   const manager = new BrowserManager({
     enabled,
-    maxContexts: maxInstances,
+    maxContexts: MAX_BROWSERS,
     dataDir: path.isAbsolute(dataDir) ? dataDir : path.resolve(dataDir),
     loadCookies: app.db ? (projectId) => loadStoredCookiesForProject(app, projectId) : undefined,
     onCookieLoadError: (projectId, err) => {
@@ -112,9 +108,7 @@ declare module "fastify" {
 
 declare module "fastify" {
   interface FastifyInstance {
-    /** Pool size this process booted with (env default or Settings override). */
-    bootBrowserMaxInstances: number;
-    /** Whether the browser feature is on for this process (env default or Settings override), fixed at boot. */
+    /** Whether the browser feature is on for this process (this host's stored setting), fixed at boot. */
     browserEnabled: boolean;
   }
 }

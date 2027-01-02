@@ -239,7 +239,7 @@ export function setupTasksRouteTestLifecycle(suiteSlug: string): void {
     // claim tests, toggled off explicitly in tests that verify flag-off.
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
     // Raised high so unrelated tests don't hit 429; cap enforcement has its own test.
-    process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
+    process.env.MULLION_TASK_MAX_CONCURRENT = "20";
     codexHome = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-tasks-codex-home-"));
     process.env.CODEX_HOME = codexHome;
     fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "mullion-tasks-fake-home-"));
@@ -267,7 +267,7 @@ export function setupTasksRouteTestLifecycle(suiteSlug: string): void {
 
   beforeEach(async () => {
     process.env.MULLION_TASK_MASTER_ENABLED = "true";
-    process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
+    process.env.MULLION_TASK_MAX_CONCURRENT = "20";
     taskPromoteMocks.promoteTaskToPR.mockReset().mockResolvedValue({
       ok: true,
       prUrl: "https://github.com/test-owner/test-repo/pull/1",

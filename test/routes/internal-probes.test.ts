@@ -14,6 +14,10 @@ vi.mock("../../src/services/host-capabilities.js", async (importOriginal) => ({
   getCachedCapabilities: vi.fn().mockResolvedValue(["xcode"]),
 }));
 
+vi.mock("../../src/services/spawn-models.js", () => ({
+  CLI_MODEL_LISTERS: [{ agent: "codex", list: async () => ["gpt-6-sol"] }],
+}));
+
 // The auth gate is internalRoutes' own onRequest hook (covered by
 // internal.test.ts); this pins what the probes answer.
 describe("agent probe routes (issues #2306, #2248)", () => {
@@ -34,6 +38,18 @@ describe("agent probe routes (issues #2306, #2248)", () => {
     registerProbeRoutes(app, {});
     const res = await app.inject({ method: "GET", url: "/internal/capabilities" });
     expect(res.json()).toEqual({ capabilities: ["xcode"] });
+    await app.close();
+  });
+
+  it("answers this host's models for a CLI it can list (#4992)", async () => {
+    const app = Fastify();
+    const { default: sensible } = await import("@fastify/sensible");
+    await app.register(sensible);
+    registerProbeRoutes(app, {});
+    const res = await app.inject({ method: "GET", url: "/internal/models/codex" });
+    expect(res.json()).toEqual(["gpt-6-sol"]);
+    const unknown = await app.inject({ method: "GET", url: "/internal/models/claude" });
+    expect(unknown.statusCode).toBe(404);
     await app.close();
   });
 

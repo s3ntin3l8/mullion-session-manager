@@ -650,13 +650,14 @@ describe("ensureSessionsDir fallback hardening (finding H4)", () => {
     process.env.SESSIONS_DIR = configured;
     try {
       // A bare Fastify rather than buildApp(): the warning is emitted while
-      // the pty plugin REGISTERS, so the spy has to be in place before that —
+      // the pty plugin REGISTERS, so the spy has to be in place before that
+      // (and after dbPlugin, which sets the log level and so drops a spy) —
       // and registering the plugins by hand keeps the test light (no
       // server, no control socket) while still booting the real plugin.
       const app = Fastify({ logger: { level: "warn" } });
-      const warn = vi.spyOn(app.log, "warn");
       await app.register(envPlugin);
       await app.register(dbPlugin);
+      const warn = vi.spyOn(app.log, "warn");
       // suspendWatcherPlugin decorates app.suspendWatcher, which ptyPlugin
       // subscribes to (the keep-awake re-arms after a resume) — same
       // ordering dependency src/app.ts documents for the real boot.

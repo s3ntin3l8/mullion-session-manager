@@ -1,0 +1,301 @@
+{
+  "theme": "dark",
+  "terminal": {
+    "fontFamily": "Geist Mono",
+    "fontSize": 14,
+    "padding": 4,
+    "colorScheme": "default",
+    "cursorStyle": "block",
+    "cursorBlink": true,
+    "scrollback": 5000,
+    "copyOnSelect": true,
+    "pasteOnRightClick": false,
+    "clipboardWrite": true,
+    "reconnect": {
+      "enabled": true,
+      "maxAttempts": 8
+    },
+    "keyCapture": {
+      "ctrlR": true,
+      "ctrlL": true,
+      "ctrlK": false
+    },
+    "clipboardKeys": {
+      "ctrlV": false,
+      "ctrlC": false
+    },
+    "voice": {
+      "enabled": true,
+      "hotkeyEnabled": true,
+      "lang": "",
+      "hotkey": "Ctrl+Shift+Space",
+      "hostMicrophone": false
+    }
+  },
+  "sidebarDensity": "comfortable",
+  "layoutMode": "auto",
+  "balancePanesOnDrop": true,
+  "autoDetectHostCheckouts": false,
+  "externalReadRoots": [
+    "~/.claude/plans",
+    "~/.minimax/v2/sessions"
+  ],
+  "diskCleanup": {
+    "cacheDirs": [],
+    "optIns": [],
+    "turboMaxAgeDays": 7,
+    "worktreeArtifactIdleDays": 7
+  },
+  "launchers": {
+    "defaultShell": "zsh",
+    "defaultAgent": "claude",
+    "hiddenAgents": [],
+    "skipPermissionsAgents": []
+  },
+  "hosts": {
+    "staleAfterDays": 30,
+    "publicUrl": "",
+    "agentUrl": ""
+  },
+  "reviewRelay": {
+    "provider": "none",
+    "apiUrl": "",
+    "model": "hermes-agent",
+    "modelProvider": "",
+    "promptRepo": "",
+    "promptPath": "hermes-review-prompt.md",
+    "triagePromptRepo": "",
+    "triagePromptPath": "hermes-triage-prompt.md",
+    "cooldownMinutes": 10,
+    "reviewerBotLogin": "s3ntin3l8-hermes[bot]",
+    "ledgerName": "Hermes review",
+    "reReviewAfterApproval": "refuse",
+    "taskMasterReviewer": false
+  },
+  "runway": {
+    "apiUrl": "",
+    "providerMap": {
+      "anthropic": "claude",
+      "opencode": "opencode/opencode-go",
+      "chatgpt": "codex",
+      "antigravity": "agy",
+      "minimax": "mcode"
+    },
+    "pollSeconds": 60,
+    "headroomPercent": 0
+  },
+  "server": {
+    "logLevel": "info"
+  },
+  "models": {
+    "tiers": {
+      "claude": {
+        "max": "fable",
+        "high": "opus",
+        "low": "haiku"
+      }
+    },
+    "steps": {
+      "task": "medium",
+      "orchestrator": "high",
+      "review": "medium",
+      "repair": "task",
+      "subagent": "off"
+    }
+  },
+  "notifications": {
+    "channels": {
+      "browser": true,
+      "sound": false,
+      "push": false
+    },
+    "soundName": "ping",
+    "idleThresholdSeconds": 30,
+    "autoFocusOnAttention": false,
+    "notificationMatrix": {
+      "exited": {
+        "notify": false,
+        "sound": false,
+        "autoFocus": false
+      },
+      "suspended": {
+        "notify": false,
+        "sound": false,
+        "autoFocus": false
+      },
+      "rate_limited": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "api_error": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "tool_failure": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "awaiting_permission": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "awaiting_plan": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "awaiting_review_gate": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "awaiting_promote": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "awaiting_elicitation": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "awaiting_question": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "finished": {
+        "notify": false,
+        "sound": false,
+        "autoFocus": false
+      },
+      "needs_input": {
+        "notify": true,
+        "sound": false,
+        "autoFocus": false
+      },
+      "compacting": {
+        "notify": false,
+        "sound": false,
+        "autoFocus": false
+      },
+      "subagent": {
+        "notify": false,
+        "sound": false,
+        "autoFocus": false
+      },
+      "background": {
+        "notify": false,
+        "sound": false,
+        "autoFocus": false
+      },
+      "working": {
+        "notify": false,
+        "sound": false,
+        "autoFocus": false
+      },
+      "idle": {
+        "notify": false,
+        "sound": false,
+        "autoFocus": false
+      }
+    }
+  },
+  "dock": {
+    "defaultWorktreeRefresh": false,
+    "autoDetectDevServer": "ask",
+    "dockerServices": true,
+    "autoAttachDockerLogs": false
+  },
+  "sessions": {
+    "namePattern": "{agent} · {project}",
+    "confirmBeforeKill": true,
+    "hideEndedSessions": false,
+    "showTaskSessions": false,
+    "gitAutoFetchIntervalSeconds": 300,
+    "eventPersistence": false,
+    "eventRetentionDays": 30,
+    "eventRetentionPerSession": 0,
+    "injectAgentGuide": true,
+    "injectProjectBriefing": true,
+    "injectMullionBundle": true,
+    "workflowConventionsText": "",
+    "workflowConventionAnswers": {
+      "branching": "",
+      "branchBase": "",
+      "worktrees": "",
+      "titleConvention": "",
+      "mergeStrategy": "",
+      "preMergeRequirements": "",
+      "codeReview": "",
+      "reviewFeedback": "",
+      "deferredWork": "",
+      "issueFiling": "",
+      "postMergeCleanup": "",
+      "prePushChecks": ""
+    },
+    "workflowConventionsAppliedText": "",
+    "maxChildSessionsPerParent": 5,
+    "fanOutQuotaWarnPercent": 70,
+    "autoOpenChildPanels": false,
+    "autoResumeAfterRateLimit": false,
+    "notifyParentOnChildFinish": true,
+    "confirmDestructiveMcpTools": true,
+    "claudeNoChrome": false,
+    "gitIdentity": {
+      "name": "",
+      "email": ""
+    }
+  },
+  "mcpServers": {},
+  "taskBoard": {
+    "savedViews": []
+  },
+  "taskMaster": {
+    "autoClaimPaused": false,
+    "pacing": {
+      "maxLoadPerCore": 1,
+      "quotaSlowdownPercent": 80,
+      "rateLimitParkThreshold": 2
+    },
+    "autoAdoptRebasedRemote": false,
+    "leanLaunch": true,
+    "signCommits": false,
+    "nitSweep": {
+      "minItems": 10,
+      "maxAgeDays": 7,
+      "autoApprove": false
+    },
+    "autoApproveFollowUps": false,
+    "avoidFileOverlap": true,
+    "fileOverlapIgnore": [
+      "**/*.md",
+      "visual/scenes.json",
+      "visual/covers.json"
+    ],
+    "enabled": "off",
+    "maxConcurrent": 2,
+    "budgetMinutes": 120,
+    "workerStartTimeoutMinutes": 10,
+    "progressCommentMinutes": 15,
+    "rateLimitGraceMinutes": 5,
+    "rateLimitMaxParkHours": 24,
+    "skipPermissions": "off",
+    "trustedLogins": [],
+    "reviewCiWaitMinutes": 15,
+    "reviewDuringCi": true,
+    "reviewProviderAutoRetry": false,
+    "maxAutoReturnRounds": 10,
+    "maxInReview": 0,
+    "featureBudgetHours": 24,
+    "providers": [
+      "claude"
+    ],
+    "providerFallback": false,
+    "defaultReviewAgent": "none"
+  }
+}

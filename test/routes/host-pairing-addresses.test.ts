@@ -8,9 +8,10 @@ import { closeDb } from "../../src/db/client.js";
 import { settings as settingsTable } from "../../src/db/schema.js";
 import { collectStatus } from "../../src/host-cli/status.js";
 import { decodePairingPayload } from "../../src/services/bridge-registry.js";
-import { getStoredSettings, SETTINGS_ROW_ID } from "../../src/services/settings.js";
+import { getStoredSettings } from "../../src/services/settings.js";
 import { parsePairingLink } from "../../src/shared/pairing-link.js";
 import { makeHome, rmAll } from "../host-cli/fixtures.js";
+import { resetSettings } from "../helpers/stored-settings.js";
 
 // Issue #3938 — the dashboard and pairing addresses set in Settings -> Hosts.
 const tmpDb = path.join(os.tmpdir(), `host-addresses-test-${process.pid}.db`);
@@ -41,7 +42,7 @@ afterEach(async () => {
 async function start(env: Record<string, string> = {}) {
   Object.assign(process.env, env);
   app = await buildApp();
-  app.db.delete(settingsTable).run();
+  await resetSettings(app);
 }
 
 const save = (hosts: Record<string, unknown>, headers: Record<string, string> = {}) =>
@@ -65,7 +66,7 @@ const bridgeUrl = async () => {
 describe("operator-set addresses", () => {
   beforeEach(() => start({ MULLION_PUBLIC_URL: ENV_URL }));
 
-  it("wins over MULLION_PUBLIC_URL, and clearing restores it without a restart", async () => {
+  it("starts from MULLION_PUBLIC_URL, and clearing it does not bring the variable back", async () => {
     expect([await publicUrl(), await pairingUrl(), await bridgeUrl()]).toEqual([
       ENV_URL,
       ENV_URL,
@@ -88,16 +89,17 @@ describe("operator-set addresses", () => {
       agentUrl: { value: "http://10.0.0.5:3000", source: "setting" },
     });
 
+    await save({ agentUrl: "" });
+    expect(await get("/api/settings/addresses")).toMatchObject({
+      agentUrl: { value: "https://dash.example.com", source: "publicUrl" },
+    });
+
     expect((await save({ publicUrl: "", agentUrl: "" })).statusCode).toBe(200);
     expect([await publicUrl(), await pairingUrl(), await bridgeUrl()]).toEqual([
-      ENV_URL,
-      ENV_URL,
+      null,
+      REQUEST_URL,
       REQUEST_URL,
     ]);
-    expect(await get("/api/settings/addresses")).toEqual({
-      publicUrl: { value: ENV_URL, source: "environment" },
-      agentUrl: { value: ENV_URL, source: "environment" },
-    });
   });
 
   it.each([
@@ -113,17 +115,17 @@ describe("operator-set addresses", () => {
       expect(res.statusCode).toBe(400);
       expect(res.json().message).toContain(`hosts.${key}`);
     }
-    expect(getStoredSettings(app.db).hosts).toMatchObject({ publicUrl: "", agentUrl: "" });
+    expect(getStoredSettings(app.db).hosts).toMatchObject({ publicUrl: ENV_URL, agentUrl: "" });
   });
 
   it("ignores an invalid value already in the database", async () => {
     const data = JSON.stringify({
       hosts: { publicUrl: "file:///x", agentUrl: "https://a.example.com/app" },
     });
-    app.db.insert(settingsTable).values({ id: SETTINGS_ROW_ID, data }).run();
+    app.db.update(settingsTable).set({ data }).run();
     expect([await publicUrl(), await pairingUrl(), await bridgeUrl()]).toEqual([
-      ENV_URL,
-      ENV_URL,
+      null,
+      REQUEST_URL,
       REQUEST_URL,
     ]);
   });

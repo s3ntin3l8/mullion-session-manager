@@ -3,6 +3,7 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { resolveSshAuthSock } from "../services/ssh-agent-socket.js";
 import { appVersion } from "./server-info.js";
+import type { HostValues } from "../shared/types.js";
 import type { AgentConfig } from "../services/remote-host-client.js";
 import { paletteBodySchema } from "./terminal-palette.js";
 import { setTerminalPalette, type TerminalPalette } from "../services/terminal-query-reply.js";
@@ -44,12 +45,10 @@ import {
   isTransientReadError as isTransientDockConfigReadError,
 } from "../services/dock-config.js";
 import {
+  applyHostSettings,
   effectiveProjectsRoots,
-  resolveEffectiveProjectsRoots,
-  protectedAgentDirs,
-  validateProjectsRoots,
-  writeProjectsRootsOverride,
-} from "../services/agent-projects-roots.js";
+  ownHostSettings,
+} from "../services/host-settings.js";
 import { getCachedAgents } from "../services/agent-detect.js";
 import { resolveGlobalPresets } from "./actions.js";
 import {
@@ -59,6 +58,7 @@ import {
   type ApplyUpdateBody,
 } from "../services/update-apply.js";
 import {
+  hostSettingsSchema,
   projectsRootsSchema,
   type ProjectsRootsBody,
   writeDockConfigBodySchema,
@@ -155,23 +155,25 @@ export function buildAgentConfig(app: FastifyInstance): AgentConfig {
   // acceptable for a read-only diagnostic, but don't read this as "what the
   // session gets" the way it is for the other two tiers.
   const sshAuthSockPath = rawSshAuthSock === "" ? "" : path.resolve(rawSshAuthSock);
-  const projectsRoots = resolveEffectiveProjectsRoots(app);
+  const own = ownHostSettings(app);
   return {
     role: app.config.MULLION_ROLE,
     version: appVersion,
-    projectsRoots: projectsRoots.roots,
+    projectsRoots: own.projectsRoots,
     // Issue #1951 follow-up — where the roots above come from, what a reset
     // goes back to, and whether this host's operator pinned them. Optional on
     // the wire: an agent build that predates them omits them.
-    projectsRootsSource: projectsRoots.source,
+    projectsRootsSource: own.projectsRootsSource,
     projectsRootsEnv: parseProjectsRootsEnv(app.config.PROJECTS_ROOTS),
     projectsRootsLocked: app.config.PROJECTS_ROOTS_LOCKED,
-    // A saved override that the operator's lock is keeping from applying: the
+    // A saved override that does not apply; under the operator's lock the
     // dialog offers to clear it (clearing only moves toward the pinned value).
-    projectsRootsOverrideIgnored: projectsRoots.overrideIgnored,
+    projectsRootsOverrideIgnored: own.projectsRootsOverrideIgnored,
     sessionsDir: app.config.SESSIONS_DIR,
     crsConfigDir: app.config.CRS_CONFIG_DIR,
     browserEnabled: app.browserEnabled,
+    browserEnabledStored: own.browserEnabled,
+    emulatorGpu: own.emulatorGpu,
     // existsSync, not fs.stat — this stays synchronous so neither of this
     // function's two callers (this route, and hosts.ts's `local` branch)
     // needs to change shape. A dangling socket is expected, not an error
@@ -192,14 +194,12 @@ export function buildAgentConfig(app: FastifyInstance): AgentConfig {
 }
 
 /**
- * The agent's discovery, config, projects-roots, capacity, updates, actions, dock, agent-rules, skills and agents routes. Registered from `internalRoutes` so they sit
+ * The agent's discovery, config, host-settings, capacity, updates, actions, dock, agent-rules, skills and agents routes. Registered from `internalRoutes` so they sit
  * behind its auth hook and share its rate limits.
  */
 export function registerConfigRoutes(app: FastifyInstance): void {
   // This agent's own project roots: its env PROJECTS_ROOTS unless the primary
-  // saved an override (services/agent-projects-roots.ts). Unlike the primary's
-  // resolveProjectRoots (routes/projects.ts) there is no DB Settings value to
-  // check — an agent has no DB.
+  // saved an override (services/host-settings.ts).
   app.get("/internal/discover", INTERNAL_RATE_LIMIT, async () => {
     return discoverCandidates(effectiveProjectsRoots(app));
   });
@@ -217,45 +217,33 @@ export function registerConfigRoutes(app: FastifyInstance): void {
   // env-var equivalent, so an agent has no way to know it either.
   app.get("/internal/config", INTERNAL_RATE_LIMIT, async () => buildAgentConfig(app));
 
-  // Issue #1951 follow-up — the primary editing THIS agent's project roots
-  // (Settings → Hosts → config). The roots are the containment barrier for
-  // this file's file and git routes, so a refusal here is deliberate and
-  // explained: it answers HTTP 422 carrying `{status, error}` (a 4xx,
-  // because RemoteHostClient.request() discards the body of a 5xx) with the
-  // status the primary should show. `roots: null` removes the saved override
-  // and goes back to this host's env value. The change is persisted
-  // (services/agent-projects-roots.ts) and applies to the very next request
-  // — no restart. Logged at warn level: a moved barrier should never be
-  // silent on the host it protects.
+  // Issue #4988 — the settings the primary stores for THIS host. Each value is
+  // checked and answered on its own (applyHostSettings); the roots are the
+  // containment barrier for this file's file and git routes. Persisted, and the
+  // roots apply to the very next request — no restart.
+  app.put<{ Body: Record<keyof HostValues, unknown> }>(
+    "/internal/host-settings",
+    { ...PROJECTS_ROOTS_RATE_LIMIT, schema: hostSettingsSchema },
+    async (request) => {
+      const results = applyHostSettings(app, request.body);
+      return { results, config: buildAgentConfig(app) };
+    },
+  );
+
+  // Issue #1951 follow-up — the roots alone, for a primary older than the route
+  // above. `roots: null` goes back to this host's env value. A refusal is HTTP
+  // 422 carrying `{status, error}` (a 4xx, because RemoteHostClient.request()
+  // discards the body of a 5xx) with the status the primary should show.
   app.put<{ Body: ProjectsRootsBody }>(
     "/internal/projects-roots",
     { ...PROJECTS_ROOTS_RATE_LIMIT, schema: projectsRootsSchema },
     async (request, reply) => {
-      const requested = request.body.roots;
-      // Pinned: the primary may not SET roots, but clearing a stale saved
-      // override is allowed — it only moves toward the value the operator
-      // pinned, and without it an override saved before the lock would sit
-      // there, ignored, until someone unlocks the host and it springs back.
-      if (app.config.PROJECTS_ROOTS_LOCKED && requested !== null) {
+      const roots = request.body.roots ?? parseProjectsRootsEnv(app.config.PROJECTS_ROOTS);
+      const result = applyHostSettings(app, { projectsRoots: roots }).projectsRoots;
+      if (result?.applied === false) {
         reply.code(422);
-        return {
-          status: 409,
-          error:
-            "this host's project roots are pinned by its operator (PROJECTS_ROOTS_LOCKED) and cannot be changed from the primary",
-        };
+        return { status: app.config.PROJECTS_ROOTS_LOCKED ? 409 : 400, error: result.error };
       }
-      if (requested === null) {
-        writeProjectsRootsOverride(null);
-        app.log.warn("project roots: the saved override was removed by the primary");
-        return buildAgentConfig(app);
-      }
-      const checked = validateProjectsRoots(requested, { protectedDirs: protectedAgentDirs(app) });
-      if (!checked.ok) {
-        reply.code(422);
-        return { status: 400, error: checked.error };
-      }
-      writeProjectsRootsOverride(checked.roots);
-      app.log.warn({ roots: checked.roots }, "project roots: changed by the primary");
       return buildAgentConfig(app);
     },
   );

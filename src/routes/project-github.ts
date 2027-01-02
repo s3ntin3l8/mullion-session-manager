@@ -232,7 +232,8 @@ export async function loadProjectRepoContext(
  */
 export async function projectGitHubRoute(app: FastifyInstance): Promise<void> {
   const accountToken = (): Promise<string | null> => Promise.resolve(getToken(app));
-  const NOT_CONNECTED = "GitHub is not connected — connect your account in Settings → Integrations";
+  const NOT_CONNECTED =
+    "GitHub is not connected — connect your account in Settings → GitHub & reviews";
   // Per-project GitHub status: open issue/PR counts + lists for whatever
   // repo this project's `origin` remote points at (issue #27). Degrades to
   // a bare 204 rather than erroring in every "not applicable" case — no

@@ -25,10 +25,12 @@ describe("HostAddressSettings (issue #3938)", () => {
             jsonResponse(200, {
               publicUrl: stored
                 ? { value: stored, source: "setting" }
-                : { value: "https://env.example.com", source: "environment" },
+                : { value: null, source: null },
               agentUrl: storedAgent
                 ? { value: storedAgent, source: "setting" }
-                : { value: "http://primary.test:4000", source: "request" },
+                : stored
+                  ? { value: stored, source: "publicUrl" }
+                  : { value: "http://primary.test:4000", source: "request" },
             }),
           );
         }
@@ -51,13 +53,9 @@ describe("HostAddressSettings (issue #3938)", () => {
   it("shows the effective value and its source, then saves and clears", async () => {
     const user = userEvent.setup();
     render(<HostAddressSettings />);
-    await vi.waitFor(() =>
-      expect(field()).toHaveAttribute(
-        "placeholder",
-        "https://env.example.com (from MULLION_PUBLIC_URL)",
-      ),
-    );
-    expect(screen.getByRole("textbox", { name: "Agent pairing address" })).toHaveAttribute(
+    await vi.waitFor(() => expect(field()).toHaveAttribute("placeholder", "Not set"));
+    const agentField = screen.getByRole("textbox", { name: "Agent pairing address" });
+    expect(agentField).toHaveAttribute(
       "placeholder",
       "http://primary.test:4000 (from this request)",
     );
@@ -65,6 +63,10 @@ describe("HostAddressSettings (issue #3938)", () => {
     await user.type(field(), "https://dash.example.com{Enter}");
     expect(await screen.findByText(/Set here/)).toBeInTheDocument();
     expect(field()).toHaveValue("https://dash.example.com");
+    expect(agentField).toHaveAttribute(
+      "placeholder",
+      "https://dash.example.com (from Dashboard URL)",
+    );
 
     await user.clear(field());
     await user.tab();

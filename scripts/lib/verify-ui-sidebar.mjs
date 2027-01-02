@@ -84,10 +84,10 @@ export async function openSidebarAndTab(page, toggle) {
   return { pressedBefore, pressedAfter, inert, reached, presses };
 }
 
-/** Settings → Appearance → Light: the theme has no top-bar button any more. */
+/** Settings → General → Light: the theme has no top-bar button any more. */
 export async function switchToLight(page) {
   await page.locator('.left-rail [aria-label="Settings"]').first().click();
-  await page.locator(".settings-nav-item", { hasText: "Appearance" }).click();
+  await page.locator(".settings-nav-item", { hasText: "General" }).click();
   await page.getByRole("radio", { name: "Light", exact: true }).click();
 }
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { Agent, Host } from "../api/index.js";
-import { cliNote, cliStatus, cliSummary } from "./cliStatus.js";
+import { agentState, cliNote, cliStatus } from "./cliStatus.js";
 
 const entry = (over: Partial<Agent> = {}): Agent => ({
   id: "agent:codex",
@@ -22,7 +22,7 @@ const gone = { available: false, path: null };
 
 describe("cliStatus", () => {
   it.each([
-    ["an unknown list", host(null), "Not reported"],
+    ["an unknown list", host(null), "Not checked yet"],
     ["a list without the CLI", host([]), "Not reported"],
     [
       "a blocked CLI, before anything else",
@@ -40,6 +40,11 @@ describe("cliStatus", () => {
     ["no published version", host([entry({ version: "1.0.0" })]), "Latest version unknown"],
     ["the published version", host([entry({ version: "2.0.0" })], published), "Up to date"],
     ["a shell", host([entry({ kind: "shell" })]), "Installed"],
+    [
+      "signing in and an update, sign-in first",
+      host([entry({ version: "1.0.0", signIn: "signed-out" })], published),
+      "Not signed in · Update available (2.0.0)",
+    ],
   ])("names %s", (_, h, text) => {
     expect(statusOf(h).text).toBe(text);
   });
@@ -60,30 +65,53 @@ describe("cliStatus", () => {
   });
 });
 
-describe("cliSummary", () => {
-  const up = statusOf(host([entry({ version: "2.0.0" })], published));
-  const behind = statusOf(host([entry({ version: "1.0.0" })], published));
-  const absent = statusOf(host([entry(gone)]));
-  const unknown = statusOf(host(null));
-  const unversioned = statusOf(host([entry()]));
-  const untrusted = statusOf(host([entry({ version: "2.0.0", hookTrust: "pending" })], published));
-  const text = (...statuses: (typeof up)[]) => {
-    const { problems, rest } = cliSummary(statuses);
-    return [problems, rest].filter(Boolean).join(" | ");
-  };
+describe("agentState", () => {
+  const up = host([entry({ version: "2.0.0" })], published);
+  const behind = host([entry({ version: "1.0.0" })], published);
+  const absent = host([entry(gone)]);
+  const unknown = host(null);
+  const untrusted = host([entry({ version: "2.0.0", hookTrust: "pending" })], published);
+  const asleep = { ...behind, health: "offline" } as Host;
 
-  it.each([
-    ["Up to date on all 2 hosts", [up, up]],
-    ["Update available on 1 | installed on 2 of 3", [behind, up, absent]],
-    ["Trust pending on 1 | installed on 2 of 2", [untrusted, up]],
-    ["Installed on 1 of 2 · latest version unknown", [unversioned, absent]],
-    ["Installed on 1 of 1 · not reported by 1", [up, unknown]],
-    ["Not installed on any host", [absent, absent]],
-    ["Not reported by any host", [unknown, unknown]],
-    ["Not reported", [unknown]],
-    ["Update available | installed", [behind]],
-    ["Not installed", [absent]],
-  ])("says %s", (expected, statuses) => {
-    expect(text(...statuses)).toBe(expected);
+  const out = host([entry({ version: "1.0.0", signIn: "signed-out" })], published);
+  const current = { ...up, id: "current" };
+  const job = (action: "install" | "update") => ({
+    codex: { job: { action, state: "failed" }, blocked: null },
+  });
+  const jobs = (h: string, action: "install" | "update" = "update") =>
+    ({ [h]: job(action) }) as unknown as Parameters<typeof agentState>[2];
+
+  it.each<[string, string, Host[], Parameters<typeof agentState>[2]?]>([
+    ["Up to date", "ok", [up, up]],
+    ["Update on 1 host", "warn", [up, behind, absent]],
+    ["Update available", "warn", [behind]],
+    ["Trust pending on 1 host", "warn", [untrusted, up]],
+    ["Missing on 2 hosts", "dim", [absent, up, absent]],
+    ["Not installed", "dim", [absent, absent]],
+    ["Not checked on 1 host", "dim", [up, unknown, absent]],
+    ["Not checked yet", "dim", [unknown]],
+    ["Not checked yet", "dim", []],
+    // What an offline host said last is not its state now.
+    ["Up to date", "ok", [up, asleep]],
+    ["Missing on 1 host", "dim", [absent, up, asleep]],
+    ["Not signed in", "warn", [out]],
+    ["Not signed in on 1 host", "warn", [out, { ...behind, id: "b" }]],
+    // A failure ranks above both, and above a missing CLI.
+    ["Update failed", "warn", [out], jobs("h")],
+    ["Install failed on 1 host", "warn", [{ ...absent, id: "a" }, out], jobs("a", "install")],
+    // It no longer matters once the host is up to date, or while it is offline.
+    ["Up to date", "ok", [current], jobs("current")],
+    ["Offline", "dim", [asleep], jobs("h")],
+  ])("says %s (%s)", (text, tone, hosts, failed) => {
+    expect(agentState(hosts, "codex", failed)).toMatchObject({ text, tone });
+  });
+
+  it("gives each host its own line, in order, an offline one with its last answer", () => {
+    const { lines } = agentState([asleep, { ...unknown, health: "offline" }, up], "codex");
+    expect(lines.map((l) => l.status.text)).toEqual([
+      "Offline. Last check: Update available (2.0.0)",
+      "Offline. Not checked yet",
+      "Up to date",
+    ]);
   });
 });

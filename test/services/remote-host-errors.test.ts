@@ -40,6 +40,8 @@ const MUTATING_INTERNAL_POSTS = [
   "/internal/avds",
   // Creating a simulator: a lost response may hide a simulator that was created.
   "/internal/simulators",
+  // Installs or updates an agent CLI (#4994).
+  "/internal/agents/:cli/:action",
   "/internal/updates/apply",
   "/internal/git-pull",
   "/internal/git-pull-finish",

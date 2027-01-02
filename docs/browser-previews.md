@@ -38,7 +38,7 @@ it first asks whether the session has one, and a session without one shows
 browser is unavailable (with the reason on hover) when the project has no
 session, or for a blank or external preview with no project. When the
 session ends the pane falls back to Preview, or closes if it has no
-project. Without `BROWSER_ENABLED` there is no switch and the pane is
+project. With the browser switch off (Settings → Hosts) there is no switch and the pane is
 Preview only. The mode is saved with the workspace layout, so a reload
 keeps it.
 
@@ -104,7 +104,7 @@ and a sheet with 48px rows on a touch screen. Three groups, in this order:
    answers. Both are detected on
    this server only: for a project on another host the group says so instead.
    A Dock session serving a branch preview is listed as that branch preview.
-   Compose services follow **Settings → Dock → "Docker Compose services"**.
+   Compose services follow **Settings → Projects & previews → "Docker Compose services"**.
 2. **Saved**: the project's dev server (`devServerUrl`), its named targets
    (see "Named project targets" below) and its branch previews.
 3. **Recent**: the addresses this browser opened lately in that mode, kept on

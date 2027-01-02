@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { usePolling } from "../hooks/usePolling.js";
 import { useDashboardStore } from "../store/index.js";
-import type { ResolvedTaskMasterConfig } from "../../../src/shared/types.js";
 import { BottomSheet } from "../ui/BottomSheet.js";
 import { TaskSlotsPanel } from "./TaskSlotsControl.js";
 import { useSlotsConfig } from "./useSlotsConfig.js";
@@ -13,6 +12,7 @@ import {
   hostStatusText,
   shownHostDots,
   type HostDot,
+  type SlotConfig,
 } from "./taskSlots.js";
 
 const HOST_REFRESH_MS = 60_000;
@@ -101,7 +101,7 @@ function SlotsStatusButton({
   dots,
   onOpen,
 }: {
-  config: ResolvedTaskMasterConfig;
+  config: SlotConfig;
   dots: HostDot[];
   onOpen: () => void;
 }) {

@@ -8,6 +8,7 @@ import { getRemoteHostClient } from "../../src/services/remote-host-client.js";
 import { connectTestChannel } from "../helpers/hosts.js";
 import { closers, open, remoteHostId, useHostsRouteApps } from "../helpers/hosts-routes.js";
 import { AGENT_CHANNEL_REQUESTS_OPERATION } from "../../src/shared/agent-channel.js";
+import { heartbeatTiming } from "../../src/services/fixed-timing.js";
 
 async function waitUntil(fn: () => boolean | Promise<boolean>, timeoutMs = 8000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -42,12 +43,12 @@ function connect(...args: Parameters<typeof connectTestChannel>) {
 describe("outbound-only host reachability (issue #3616)", () => {
   beforeAll(() => {
     process.env.MULLION_ROLE = "primary";
-    process.env.HOST_HEARTBEAT_INTERVAL_SECONDS = "1";
+    heartbeatTiming.intervalSeconds = 1;
   });
 
   afterAll(() => {
     delete process.env.MULLION_ROLE;
-    delete process.env.HOST_HEARTBEAT_INTERVAL_SECONDS;
+    heartbeatTiming.intervalSeconds = 0;
   });
 
   it("never dials a host's stored base_url when no outbound channel is connected", async () => {

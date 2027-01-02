@@ -297,8 +297,8 @@ function announceNewDuplicates(
   const projectCount = fresh.reduce((n, g) => n + 1 + g.duplicates.length, 0);
   const body =
     fresh.length === 1
-      ? `${projectCount} projects point at the same repository — merge them in Settings → Projects`
-      : `${projectCount} projects point at the same ${fresh.length} repositories — merge them in Settings → Projects`;
+      ? `${projectCount} projects point at the same repository — merge them in Settings → Projects & previews`
+      : `${projectCount} projects point at the same ${fresh.length} repositories — merge them in Settings → Projects & previews`;
   void notifyOperator(app, body).catch((err) =>
     app.log.warn({ err }, "project merge: duplicate-projects notification failed"),
   );

@@ -150,17 +150,6 @@ describe("remote mutations that lose the connection mid-request", () => {
     expect(mayCount(res.json().message)).toBe(1);
   });
 
-  it("changing the host's project roots reports an unknown outcome", async () => {
-    stubClient("config.setProjectsRoots");
-    const res = await app.inject({
-      method: "PUT",
-      url: `/api/hosts/${hostId}/config/projects-roots`,
-      payload: { roots: ["/srv/projects"] },
-    });
-    expect(res.statusCode).toBe(502);
-    expect(mayCount(res.json().message)).toBe(1);
-  });
-
   it("applying an update with an unknown outcome waits for the agent: it may be installing", async () => {
     const read = vi.fn().mockResolvedValue({ version: "0.0.1" });
     vi.spyOn(clientModule, "getRemoteHostClient").mockReturnValue({
@@ -174,7 +163,9 @@ describe("remote mutations that lose the connection mid-request", () => {
     const { restartPollMs } = hostUpdateTimings;
     hostUpdateTimings.restartPollMs = 10;
     const runNow = async () =>
-      (await app.inject({ method: "GET", url: `/api/hosts/${hostId}/update` })).json().run;
+      (await app.inject({ method: "GET", url: "/api/hosts" }))
+        .json<{ id: string; update?: { run?: { phase: string } } }[]>()
+        .find((host) => host.id === hostId)?.update?.run;
 
     const res = await app.inject({ method: "POST", url: `/api/hosts/${hostId}/update/apply` });
 
@@ -188,7 +179,7 @@ describe("remote mutations that lose the connection mid-request", () => {
     expect(await runNow()).toMatchObject({ phase: "updating", error: null });
     // It installed after all; the run also has to end before the next test.
     read.mockResolvedValue({ version: res.json().version });
-    await vi.waitFor(async () => expect((await runNow()).phase).toBe("done"), 10_000);
+    await vi.waitFor(async () => expect((await runNow())?.phase).toBe("done"), 10_000);
     hostUpdateTimings.restartPollMs = restartPollMs;
   });
 

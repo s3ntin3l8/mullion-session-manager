@@ -266,12 +266,6 @@ describe("factory stats page", () => {
     useDashboardStore.setState({
       taskMasterEnabled: true,
       settings: { ...DEFAULT_SETTINGS, taskMaster: { ...DEFAULT_SETTINGS.taskMaster } },
-      taskMasterEnv: {
-        enabled: true,
-        autoClaimPaused: false,
-        maxConcurrent: 2,
-        maxAutoReturnRounds: 10,
-      } as never,
       refreshHosts: vi.fn(async () => {}),
     });
     board();

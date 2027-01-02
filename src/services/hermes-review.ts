@@ -111,7 +111,7 @@ const MIN_MODELS_PER_PROVIDER = 25;
 
 const MAX_LISTED_RUNS = 20;
 
-/** Settings → Integrations "Test connection": health check only, no key needed. */
+/** Settings → GitHub & reviews "Test connection": health check only, no key needed. */
 export async function testHermesConnection(app: FastifyInstance): Promise<void> {
   const { apiUrl } = getStoredSettings(app.db).reviewRelay;
   if (!apiUrl) throw new HermesNotConfiguredError("Set the Hermes API URL first");
@@ -119,7 +119,7 @@ export async function testHermesConnection(app: FastifyInstance): Promise<void> 
 }
 
 /**
- * Settings → Integrations model picker: the provider/model inventory the
+ * Settings → GitHub & reviews model picker: the provider/model inventory the
  * Hermes dashboard and TUI use (`GET /api/model/options`, same bearer key as
  * the run API; `/v1/models` only lists the virtual alias). Only providers
  * Hermes can actually route to are kept.

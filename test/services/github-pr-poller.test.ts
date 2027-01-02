@@ -86,7 +86,7 @@ vi.mock("../../src/services/remote-host-client.js", () => ({
 }));
 
 // The poller reads its intervals through the settings row (env defaults,
-// overridable from Settings → Integrations); this mock app has no real DB.
+// overridable from Settings → GitHub & reviews); this mock app has no real DB.
 vi.mock("../../src/services/settings.js", async (importOriginal) => {
   const actual = await importOriginal<typeof SettingsModule>();
   return { ...actual, getStoredSettings: () => actual.DEFAULT_SETTINGS };
@@ -101,10 +101,6 @@ function mockApp(rows: { id: number; cwd: string; hostId: string }[]): FastifyIn
     log: { debug: vi.fn(), warn: vi.fn(), error: vi.fn() },
     config: {
       MULLION_ROLE: "primary",
-      GITHUB_POLL_INTERVAL_ACTIVE: 15,
-      GITHUB_POLL_INTERVAL_QUIET: 60,
-      GITHUB_POLL_INTERVAL_QUIET_WEBHOOK: 300,
-      GITHUB_POLL_STALE_THRESHOLD: 300,
     },
   } as unknown as FastifyInstance;
 }

@@ -3,7 +3,7 @@
    reuse — this renders standalone, in place of <App/>, with no dashboard
    behind it to dim, so it needs page layout (centered, real background)
    rather than dialog-overlay layout (top-anchored, scrim backdrop). Sharing
-   classes with CreateProjectModal/CreateHostModal/HostConfigModal/
+   classes with CreateProjectModal/CreateHostModal/
    GitHubDeviceFlowModal/PairBridgeModal/PromoteDialog/Settings would have
    made any tweak here a blast-radius risk for all seven.
 

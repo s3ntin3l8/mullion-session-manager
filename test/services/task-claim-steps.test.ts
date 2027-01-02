@@ -121,7 +121,7 @@ function gate(peek: () => string | null | undefined = () => null, during?: () =>
 beforeAll(() => {
   fs.rmSync(tmpDb, { force: true });
   process.env.DATABASE_URL = `file:${tmpDb}`;
-  process.env.MULLION_TASK_MAX_CONCURRENT = "1000";
+  process.env.MULLION_TASK_MAX_CONCURRENT = "20";
 });
 afterAll(() => {
   closeDb();
@@ -152,8 +152,8 @@ describe.each(["claim", "retry"] as const)("the reservation's refusals (%s)", (f
     expect(outcome).toEqual({
       ok: false,
       reason: "cap",
-      limit: 1000,
-      detail: "At capacity: 1000 task(s) already running",
+      limit: 20,
+      detail: "At capacity: 20 task(s) already running",
     });
     expect(row).toMatchObject({ status: "ready", failureReason: null });
     await t.cleanup();

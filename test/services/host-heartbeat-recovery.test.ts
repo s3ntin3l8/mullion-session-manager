@@ -35,6 +35,7 @@ vi.mock("../../src/services/remote-host-client.js", () => ({
       // Issue #2240 — the agent-CLI list rides on the same client.
       agents: detectAgentsMock,
       read: resolveConfigMock,
+      updateStatus: async () => ({ phase: "idle" }),
     },
   }),
   HostRequestError: class HostRequestError extends Error {
@@ -48,7 +49,7 @@ vi.mock("../../src/services/settings.js", async (importOriginal) => {
     ...actual,
     getStoredSettings: () => ({
       ...actual.DEFAULT_SETTINGS,
-      hosts: { heartbeatSeconds: 30, staleAfterDays: 30 },
+      hosts: { staleAfterDays: 30 },
     }),
   };
 });
@@ -59,6 +60,7 @@ vi.mock("../../src/services/terminal-palette-sync.js", () => ({
 }));
 
 import { HostHeartbeatTracker, startHostHeartbeat } from "../../src/services/host-heartbeat.js";
+import { heartbeatTiming } from "../../src/services/fixed-timing.js";
 import { hostHeartbeatPlugin } from "../../src/plugins/host-heartbeat.js";
 
 function fakeHost(id: string) {
@@ -73,6 +75,8 @@ function fakeHost(id: string) {
     origin: "manual" as const,
   };
 }
+
+heartbeatTiming.intervalSeconds = 30; // test/setup.ts turns it off
 
 describe("HostHeartbeatTracker: recovery detection", () => {
   it("reports a recovery only when the host had been unreachable for at least two pings", () => {
@@ -158,7 +162,7 @@ describe("startHostHeartbeat: onHostRecovered", () => {
     const onHostRecovered = vi.fn();
     const app = {
       log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-      config: { HOST_HEARTBEAT_INTERVAL_SECONDS: 30 },
+      config: {},
     } as unknown as FastifyInstance;
 
     const cleanup = startHostHeartbeat(app, undefined, undefined, onHostRecovered);
@@ -194,7 +198,7 @@ describe("startHostHeartbeat: onHostRecovered", () => {
     });
     const app = {
       log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-      config: { HOST_HEARTBEAT_INTERVAL_SECONDS: 30 },
+      config: {},
     } as unknown as FastifyInstance;
 
     const cleanup = startHostHeartbeat(app, undefined, undefined, onHostRecovered);
@@ -223,7 +227,7 @@ describe("startHostHeartbeat: onHostOnline", () => {
   const fakeApp = () =>
     ({
       log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-      config: { HOST_HEARTBEAT_INTERVAL_SECONDS: 30 },
+      config: {},
     }) as unknown as FastifyInstance;
 
   beforeEach(() => {
@@ -390,7 +394,7 @@ describe("startHostHeartbeat: agent list refresh", () => {
   const fakeApp = () =>
     ({
       log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-      config: { HOST_HEARTBEAT_INTERVAL_SECONDS: 30, HOST_AGENTS_TTL_SECONDS: 600 },
+      config: { HOST_AGENTS_TTL_SECONDS: 600 },
     }) as unknown as FastifyInstance;
 
   beforeEach(() => {
@@ -446,7 +450,7 @@ describe("startHostHeartbeat: a saturated channel (busy ping)", () => {
   const fakeApp = () =>
     ({
       log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-      config: { HOST_HEARTBEAT_INTERVAL_SECONDS: 30 },
+      config: {},
     }) as unknown as FastifyInstance;
 
   beforeEach(() => {

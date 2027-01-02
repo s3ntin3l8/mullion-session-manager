@@ -37,14 +37,14 @@ talking to an agent's `/internal/*` routes over HTTP + WebSocket
 ## Setting up an agent host
 
 For a **single new headless host**, the recommended path is a **one-time
-pairing code**. In **Settings → Hosts & SSH bridges**, open **Add host**,
+pairing code**. In **Settings → Hosts**, open **Add host**,
 select **Generate pairing code**, and run the install command on the agent. The installer reads the code from
 stdin and redeems it for an identity in `$SESSIONS_DIR/agent-identity.json`
 (`0600`). It keeps the code out of `.env`, process arguments and logs.
 
 For **zero-touch fleet deploys** (e.g. an Ansible playbook provisioning many
 hosts without manual per-host UI steps), mint one-off pairing codes via
-**automation tokens** (Settings → Hosts → Advanced → _Automation tokens_). See
+**automation tokens** (Settings → Server → _Automation tokens_). See
 [`deploy/README.md`](../deploy/README.md)'s "Automating agent deploys"
 section for the full deploy-tooling contract (`install.sh --role agent`,
 the systemd unit, an example Ansible role); the protocol itself is
@@ -94,7 +94,7 @@ refuses to boot rather than running uncredentialed.
 
 Newly-enrolled hosts are distinguishable from manually-registered ones via
 the API's `origin: "enrolled" | "manual"` field on `GET /api/hosts` —
-a Settings → Hosts & SSH bridges UI badge surfacing this (so an unexpected
+a Settings → Hosts UI badge surfacing this (so an unexpected
 enrolled host is easy to spot at a glance, not just via the API) hasn't
 shipped yet; the data is there for a follow-up to render it.
 
@@ -130,12 +130,12 @@ returned **exactly once** in `machine_credential`.
   nothing about any host row is read or changed. Pairing is the only way a host
   gets a credential. An identity that expires (90 days unused) does not reopen
   the row to its token either; the recovery is _Re-pair_.
-- **Revocation is final.** `POST /api/hosts/:id/revoke` (Settings → Hosts & SSH bridges →
-  the row's menu → _Revoke identity_) drops the credential, its grace copy
+- **Revocation is final.** `POST /api/hosts/:id/revoke` (Settings → Hosts →
+  the host → _Revoke identity_) drops the credential, its grace copy
   and the live session. The agent's next registration gets `401`, and it
   does **not** fall back to its bootstrap token to regain the identity: it
   logs the rejection and stops. To bring a revoked host back onto the **same**
-  host row, use Settings → Hosts & SSH bridges → row menu → _Re-pair_ (or `POST
+  host row, use Settings → Hosts → the host → _Re-pair_ (or `POST
 /api/host-pairings` with `{"hostId": "<id>"}`) and run the agent-side redeem
   with the code (through `deploy/install.sh` that means
   `MULLION_AGENT_PAIRING_CODE_STDIN=1` **and `MULLION_AGENT_PAIRING_FORCE=1`** —
@@ -206,8 +206,8 @@ returned **exactly once** in `machine_credential`.
   N days" badge when a remote host is offline, has no active session, and its
   persisted last successful contact is older than `hosts.staleAfterDays` (30
   days by default; 0 never flags hosts). This works for outbound-only hosts
-  without matching a replacement identity. The setting is editable beside the
-  health check interval. Successful heartbeats save last-seen time at most once
+  without matching a replacement identity. The setting is in Settings → Hosts →
+  Advanced. Successful heartbeats save last-seen time at most once
   per host per hour, and the API falls back to that saved time after a primary
   restart. Existing remote rows start their age at upgrade time, so upgrading
   does not immediately flag them all. "Remove stale hosts" lists these hosts
@@ -257,14 +257,14 @@ host has an unacknowledged `replaced` event within the last 30 days (queried via
 
 ### Add host with a one-time pairing code
 
-In **Settings → Hosts & SSH bridges**, select **Add host**, then
+In **Settings → Hosts**, select **Add host**, then
 **Generate pairing code**. For a Mac or Windows machine, open the pairing link on that machine in the
 Mullion desktop app. For a headless Linux or macOS host, copy and run the install
 command there. Pairing grants permission to run sessions. Configure SSH key
 sharing separately with an SSH-agent bridge.
 
 ```text
-Settings → Hosts & SSH bridges
+Settings → Hosts
   Add host → Generate pairing code
              ├─ Pairing link · server address · pairing code
              └─ Install command (Linux / macOS)
@@ -284,8 +284,8 @@ origin with a prefix, redeems against that prefixed base URL and leaves the
 `MULLION_AGENT_PRIMARY_URL`. `parsePairingLink`
 (`src/shared/pairing-link.ts`) is the reference for the desktop app's own parser
 (the dashboard only builds, displays and copies the link). The `url` is the
-Agent pairing address from Settings → Hosts when set, else the primary's
-`MULLION_PUBLIC_URL` (see `deploy/README.md`), otherwise derived from the
+Agent pairing address from Settings → Hosts when set, else the Dashboard URL
+set there (see `deploy/README.md`), otherwise derived from the
 request's `Host` and scheme. The dashboard also shows the server
 address and code separately, so a desktop app that cannot receive the deep link
 (the OS did not route it) can be given them by hand. The panel offers
@@ -457,7 +457,7 @@ configuration or main Traefik router.
 
 ### Automation tokens (minting pairing codes from Ansible or CI)
 
-For automated fleets (replacing the removed fleet-wide `MULLION_ENROLLMENT_SECRET`), operators can mint **automation tokens** (`mat_<64 hex>`) in Settings → Hosts → Advanced → _Automation tokens_ (or `POST /api/automation-tokens`):
+For automated fleets (replacing the removed fleet-wide `MULLION_ENROLLMENT_SECRET`), operators can mint **automation tokens** (`mat_<64 hex>`) in Settings → Server → _Automation tokens_ (or `POST /api/automation-tokens`):
 
 - **Single capability:** an automation token is accepted **only** on `POST /api/host-pairings` to mint one-off pairing codes (`POST /api/internal/pair` still redeems every code). It is rejected with `401` on every other route, including `GET /api/hosts` and `/api/automation-tokens`.
 - **Scopes:** `enroll` allows minting a code without `hostId` (new hosts); `repair` allows minting a host-bound code with `hostId` (rebuilding/re-pairing an existing host). Calling with the wrong scope returns `403`.
@@ -590,23 +590,85 @@ last read (null while unknown), and keeps that time while the host is offline.
 
 Each CLI's own version is carried beside the binary list: `agentVersions` in
 `GET /api/hosts` is keyed like `agents`, and is recorded by the same detection
-pass (`/internal/agents`) that finds the binary. The host's settings dialog
-lists each CLI with its status. **Settings → Agents** has one row per CLI that
-any host reports; opening it lists every registered host with the version, the
-path, when it was checked and a **Check** button, and one of: `Can't launch`,
-`Couldn't check`, `Update available`, `Up to date`, `Latest version unknown`,
-`Not reported` (the host's list is unknown or lacks the CLI, which is never
-shown as not installed) or `Not installed`; a shell reads `Installed`. **Check all hosts** re-checks every reachable
+pass (`/internal/agents`) that finds the binary. **Settings → Agents** lists
+every agent Mullion knows with its worst state over the online hosts ("Update
+on 1 host"), or `Offline` when none is online. An agent's page lists every registered host with the version, the path,
+when it was checked and a **Check** button, and one of: `Can't launch`,
+`Couldn't check`, `Not signed in`, `Update available`, `Up to date`, `Latest version unknown`,
+`Not checked yet` (the host's list is unknown), `Not reported` (its list lacks
+the CLI, which is never shown as not installed) or `Not installed`. A failed
+install or update ranks above `Not signed in`, which ranks above an update; a
+host that needs both says both. On a phone the path is in the host's ⋯ menu. An offline
+host reads `Offline` with the answer of its last check. **Check all hosts** re-checks every reachable
 host and the published versions; the refresh route's limit counts per host.
-The primary reads the latest published version of each CLI that has an
-npm package (`src/shared/agent-clis.ts`) from registry.npmjs.org about once a
-day, sending nothing about the install. `GET /api/hosts` answers with what is
+The primary reads the latest version of each CLI about once a day, sending
+nothing about the install: from registry.npmjs.org for a CLI with an npm package
+(`src/shared/agent-clis.ts`), from the vendor's own version file for Grok Build
+and Antigravity. The version and its release time are kept in the database; a
+vendor that gives no date (Antigravity) gets the time the version was first
+seen. `GET /api/hosts` answers with what is
 cached as `latestCliVersions`, and `POST /api/agents/latest/refresh` reads again.
 The host row, "This machine" included, says which CLIs have an update. A CLI
-with no known published version (`agy`, `grok`, or a failed read with nothing
-cached) is compared with the newest version on any host instead. None of this
+with no known published version (a failed read with nothing stored) is compared with the newest version on any host instead. None of this
 gates placement, a missing or unparseable version is **unknown**, not older, and
 a host (or a primary) that predates it still reads normally.
+
+A detected CLI also carries `signIn`, `signed-in` or `signed-out`, read and
+cached with its version. Absent means unknown, which MiniMax Code and Pi always
+are (neither has a command that tells). The account is never read out.
+
+**Installing and updating a CLI.** `POST /api/hosts/:id/agents/:cli/install` (or
+`/update`) starts a job on that host (`local` works too) and answers it at once;
+`GET /api/hosts/:id/agents/jobs` has, per CLI, the last job (`queued`, `running`,
+`done`, or `failed` with a `reason`) and `blocked`, why the CLI can't be changed
+now. A request names a CLI and nothing else: the command comes from the table in
+`src/shared/agent-clis.ts` on the host that runs it, in its login shell, never
+with sudo, for at most 10 minutes. Asking again joins the open job, also when that one is
+the other action; jobs on one
+host run one after another, different hosts at the same time. A job is done only
+when the CLI is then found with a newer version, or already has the newest one.
+An agent without the `agent-change` operation is refused with "update this host"
+(501), an unreachable one with 503. Jobs are in memory: a restart of the primary
+forgets them, though a command already running on a host may still finish. A new
+session of a CLI that is being changed on its host waits for the job, also when
+it fails; open sessions are not stopped. `blocked` is asked again right before the
+command runs, so a turn that began while the job waited ends it as `failed`, with
+that reason.
+
+**Buttons, sign-in and automatic updates** (Settings → Agents). Sign in opens a
+terminal session on that host with the CLI's own sign-in command and checks the
+host again when it ends; it needs a project on that host, since a session belongs
+to one. "Update automatically" is set per host and CLI, off by default. It runs
+only for a release at least 24 hours old, while no session of that CLI is in a
+turn on that host, and under the same refusals as the button. It never installs a
+missing CLI, and tries a release twice; a try that a new turn stopped does not
+count. The count is in memory, so a restart of the primary allows two more tries.
+
+A CLI whose open sessions may not survive an update is refused (409) while one is
+open on that host. This was tested on Linux in an isolated home with a fake model
+server, without signing in (January 2027; opencode with the sessions Mullion
+starts, `--standalone`, which have a private server each):
+
+| CLI          | Versions          | An open session after the update                                                                                                   | While a session is open               |
+| ------------ | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Claude Code  | 2.1.351 → 2.1.358 | Keeps working, also during a tool call; npm and native install                                                                     | Allowed                               |
+| Grok Build   | 2.0.30 → 2.0.31   | Keeps working, also during a tool call                                                                                             | Allowed                               |
+| Codex        | 0.177.0 → 0.180.0 | Kept working, but the update may restart its background server                                                                     | Refused during a turn                 |
+| opencode     | 2.6.0 → 2.7.0     | Keeps working, also during a reply or a tool call, and after a new session has changed the shared database; npm and native install | Allowed, but not on the shared server |
+| Pi           | 1.8.0 → 1.12.0    | Fails until restarted when it had not had a turn yet                                                                               | Refused                               |
+| MiniMax Code | 0.9.0 → 0.9.4     | The next turn fails until restarted                                                                                                | Refused                               |
+| Antigravity  | not testable      | Only the newest version can be installed, so there was no update to test                                                           | Refused                               |
+
+A Codex session whose state is not known (its host does not answer, or it was
+not attached again after a restart) counts as in a turn, and an open sign-in
+session of Codex refuses the update too. An opencode command that names a server
+(`--server`) or a subcommand (`opencode run`, the sign-in) gets no `--standalone`
+and may use the user's shared server, which the next launch after an update
+replaces, interrupting a running turn: it still refuses the update.
+
+macOS and Windows are untested (Windows also locks files in use), so there every
+CLI is refused while one of its sessions is open. `mcode update` needs a terminal,
+so MiniMax Code is updated with npm, and only where npm installed it.
 
 **Host roles.** Each host has a role, set in the host's settings (**Settings → Hosts**) or with
 `PATCH /api/hosts/:id` `{"role": "worker" | "burst"}`:
@@ -685,7 +747,7 @@ explicit request:
   (transiently) rather than falling back. The refusal names the flags, never
   other hosts.
 
-When two projects are merged (**Settings → Projects**), the survivor takes the
+When two projects are merged (**Settings → Projects & previews**), the survivor takes the
 duplicate's flags only if it has none of its own; the whole column moves as one,
 so a survivor that already has flags does not gain the duplicate's capabilities.
 
@@ -833,7 +895,7 @@ roots has no origin to match and gets name matches only.
 `<path>`" as a one-click button (or several, when more than one clone matches; a
 name-only match is labelled "same name only"). Clicking it fills the field; nothing is saved
 until you save the dialog. A path Mullion filled in on its own carries an **auto-detected**
-badge until you save the dialog, which keeps it. Settings → Projects & discovery has the
+badge until you save the dialog, which keeps it. Settings → Projects & previews has the
 **Auto-detect checkouts on other hosts** switch and a **Detect** button that runs the sweep
 on every host now, one host at a time. If the server rate-limits it (that route allows 10 calls a
 minute), it stops, says how many hosts it did not ask and how long to wait, and does not count
@@ -880,7 +942,7 @@ existingName, existingHostId }` when the new `cwd` (or a `hostCwds` entry) is al
 
 - `GET /api/projects/duplicates` groups projects by the same origin key the create gate uses;
   the **survivor** is the oldest (by `createdAt`, then id). Each duplicate carries what would
-  move (`counts`) and, if it cannot be merged right now, a `refusal`. Settings → Projects shows
+  move (`counts`) and, if it cannot be merged right now, a `refusal`. Settings → Projects & previews shows
   them as a banner with a confirm that counts the tasks, running sessions and previews.
 - `POST /api/projects/:id/merge { into }` merges `:id` into `into`, in one transaction, and
   returns the survivor. The survivor gains the duplicate's `hostId` → `cwd` in `hostCwds` (set
@@ -907,7 +969,7 @@ existingName, existingHostId }` when the new `cwd` (or a `hostCwds` entry) is al
   panels once the project list has loaded.
 
 **Auto-fill (opt-in).** `settings.autoDetectHostCheckouts` (off by default; Settings →
-Projects & discovery) lets Mullion fill the map in for you: when a host comes online
+Projects & previews) lets Mullion fill the map in for you: when a host comes online
 (first contact or after being unreachable — an enrolled agent is picked up by the next
 heartbeat sweep) and on `POST /api/hosts/:id/detect-checkouts` ("Detect now"), each
 project with **exactly one** origin-matching clone there gets that path. It is off by
@@ -1066,8 +1128,8 @@ overloaded, the task waits as for a free worker slot (see
 [tasks.md](tasks.md#a-queued-task-that-cannot-dispatch)).
 
 A host counts as **not** overloaded when nothing says it is: an older agent that
-does not send the field, or a report older than 2 minutes (or three heartbeats at
-the interval in **Settings → Hosts**, if that is longer). When the last
+does not send the field, or a report older than 2 minutes (or three heartbeats, if
+that is longer). When the last
 background session ends, the check of program starts stops and its results are
 dropped; an overload that had begun still lasts until no rule has held for 60 s.
 
@@ -1670,10 +1732,8 @@ all rejected.
 
 The primary polls every registered remote host's `/health` route (the same
 unauthenticated liveness check `ping()`/**Test connection** already used) on a
-background timer — `HOST_HEARTBEAT_INTERVAL_SECONDS` (default `30`, `0`
-disables it; also UI-configurable at runtime as "Health check interval" in
-Settings → Hosts → Advanced, no restart needed). Settings → Hosts & SSH
-bridges shows a continuously-updated status dot: green (online), amber
+background timer — every 30 seconds. Settings → Hosts
+shows a continuously-updated status dot: green (online), amber
 (degraded — up to 2 consecutive missed pings), or a
 hollow dim ring with a red text label (offline — 3 or more). This is live,
 in-memory state only, never written to the `hosts` table — an unreachable
@@ -1712,9 +1772,7 @@ recording leaves behind, so Test can no longer say online while automatic
 placement, which reads the same verdict, says offline. A sweep answer that
 arrives after a newer verdict was recorded (a Test click or a deregister while
 its probe was out) is dropped rather than overwriting it. The Hosts list
-refreshes after a Test, so the row's badge and subtitle follow at once. With
-the heartbeat disabled (interval `0`) nothing is recorded and Test reports only
-whether the host answered.
+refreshes after a Test, so the row's badge and subtitle follow at once.
 
 When automatic placement or a targeted spawn finds no eligible host, the
 refusal names each matching host's actual state and its last successful
@@ -2270,15 +2328,47 @@ look like a broken one. It returns to the live state on its own — the
 session list is refreshed every few seconds, so the first refresh after the
 host wakes brings the real status back.
 
+## Settings the primary stores for a host
+
+Three settings differ per host: the browser switch, the emulator graphics mode
+and the project roots. The primary stores them with the host (`hosts.settings`),
+also for this machine.
+
+- **Taken over once.** An agent host starts on its own `BROWSER_ENABLED`,
+  `DEVICE_EMULATOR_GPU` and `PROJECTS_ROOTS`. When it connects, the primary
+  stores the value the host uses for each setting it has nothing stored for. A
+  roots list saved from the dialog earlier is taken over as it is. From then on
+  the stored value counts, and changing the variable on the host has no effect.
+- **Sent on connect and on change**, in one request (`PUT
+/internal/host-settings`), and only what the host does not have yet. A change
+  for an offline host is stored and sent when it connects; until then the host
+  is listed with `hostSettings.pending`. The agent keeps the values in
+  `~/.mullion/agent-projects-roots.json`, so it uses them after a restart
+  without the primary too.
+- **When it applies:** roots on the next request, the graphics mode at the next
+  emulator start, the browser switch when the host's Mullion restarts
+  (`restartNeeded`). Mullion does not restart the host for it.
+- **The host decides.** It checks each value itself and answers for each one. A
+  value it refuses is not used: the host keeps what it had.
+- A host that waits for approval, or whose identity was revoked, is neither read
+  nor sent anything.
+- **An older agent** keeps its own values (`needsUpdate`) until it is updated,
+  and an older primary still changes the roots of a newer agent through `PUT
+/internal/projects-roots`.
+
+`GET /api/hosts` lists the values and these states per host as `hostSettings`.
+`PUT /api/hosts/:id/settings` changes them; it takes a signed-in person, not a
+session's token.
+
 ## Changing an agent's project roots
 
 An agent's **project roots** (`PROJECTS_ROOTS`) are the folders it scans for
 projects **and the containment barrier for its file and git routes**: a path
 outside them is refused (`… must be within this agent's PROJECTS_ROOTS`). They
-come from the agent's own `.env`, and can be changed from the primary without
-logging in to the host: **Settings → Hosts → the host's Settings → Details → Projects
-roots → Edit roots** (add/remove directories, **Save roots**; **Reset to
-default** goes back to the `.env` value).
+start as the agent's own `.env` value, and can be changed from the primary without
+logging in to the host: **Settings → Hosts → the host → Project folder →
+Edit folders** (add/remove directories, **Save folders**; **Reset to
+default** goes back to the value in the host's `.env` now).
 
 - It takes effect on the **next request** — the agent re-reads its roots every
   time — with no restart. Projects that fall outside the new roots stop being
@@ -2292,6 +2382,8 @@ default** goes back to the `.env` value).
   `MULLION_HOME`, the sessions directory and the database file are refused as a
   root whether the root contains them or sits inside them. At most 16, never
   empty.
+  The list in the host's own `.env` is the operator's and is not checked; sending
+  exactly that list back means "use your own value" and saves nothing.
 - It is stored as a small override file on the agent
   (`~/.mullion/agent-projects-roots.json`), **not** by rewriting its `.env`
   (which holds the agent token). A missing or unreadable file means "no
@@ -2301,7 +2393,8 @@ default** goes back to the `.env` value).
   that is not mounted right now) falls back to the `.env` roots and applies
   again by itself once the path is back.
 - **The host's operator can forbid it:** set `PROJECTS_ROOTS_LOCKED=true` in
-  the agent's environment and the primary cannot set the roots at all (the
+  the agent's environment and the primary cannot set the roots at all, nor does
+  it take them over (the
   dialog says so, and a previously saved override is ignored). A stale override
   saved before the pin is reported by the dialog, which offers **Reset to
   default** to clear it — clearing is allowed because it only moves toward the
@@ -2311,9 +2404,9 @@ default** goes back to the `.env` value).
   editable roots list removes only defence in depth against a buggy primary or a
   leaked credential for the file and git routes. Every change is logged on the
   agent, and the edit endpoint is rate-limited (5 per minute).
-- This machine's own roots are **Settings → Projects & discovery**, not this
-  dialog. A host whose Mullion predates this feature shows "too old to change
-  its roots from here — upgrade it".
+- Every host's folders, this machine's included, are on its page under
+  **Settings → Hosts**. A host whose Mullion predates this feature shows "too
+  old to change its folders from here — upgrade it".
 
 ## Agent updates
 
@@ -2335,8 +2428,10 @@ build with no matching tag, or a release whose `build-tarball` CI job hasn't
 finished), the row shows no Update button, only why, so nothing is attempted.
 
 A behind agent that cannot be updated shows a short reason in its row; opening
-it (tap, click or keyboard) shows the full text. `GET /api/hosts/:id/update`
-reports it as `unavailableCode` and `unavailableReason`:
+it (tap, click or keyboard) shows the full text. `GET /api/hosts` reports each
+agent host's update state as `update`, from what the primary already knows (an
+offline host keeps its last known version), with the reason as `unavailableCode`
+and `unavailableReason`:
 
 | `unavailableCode`     | The row shows                  | Meaning                                                     |
 | --------------------- | ------------------------------ | ----------------------------------------------------------- |
@@ -2347,7 +2442,7 @@ reports it as `unavailableCode` and `unavailableReason`:
 
 The time is in the viewer's local time zone. A rate limit with no known end
 reads "GitHub limit, retrying soon". The row changes to the Update button by
-itself once a later poll returns `updatable: true`.
+itself once the host list reports `updatable: true`.
 
 When an update to the version on offer fails, a line under the host's row reads
 "Update failed: <reason>" (or "unknown error" when the agent gave none) and the
@@ -2415,11 +2510,13 @@ the 6-hour dispatch give-up. The task and session reconcilers leave its tasks
 and sessions alone until the release, and a session started by hand on it is
 refused. The hold never changes or clears the `drained` setting.
 
-`GET /api/hosts/:id/update` carries the run as `run`: its `phase` (`waiting`,
+The host's `update` carries the run as `run`: its `phase` (`waiting`,
 `updating`, `checking`, `done`, `failed`), the steps it waits for, and the
 sessions that are `lost` (alive before, dead afterwards) or `unchecked`
 (liveness still unknown after 2 minutes; never counted as lost). The Settings
-row shows the same, until dismissed (`DELETE /api/hosts/:id/update/run`).
+row shows the same, until dismissed (`DELETE /api/hosts/:id/update/run`). While
+an update runs and the page is visible, the row reads the host list every 2
+seconds.
 
 If the 2 minutes pass, nothing is updated, and the row lists what is still
 running and offers "Update anyway". `?force=true` skips the wait but still
@@ -2441,7 +2538,7 @@ can go through the button.
 
 If a session on an agent host needs to authenticate with a key that lives on
 your laptop (1Password, `ssh-agent`, ...), pair the SSH agent bridge once
-from the primary's Settings → Hosts → Advanced → SSH agent bridges — that
+from the primary's Settings → Hosts → a host → SSH agent bridges (all hosts) — that
 single pairing serves every enrolled agent host, with no per-host tunnel or
 laptop-side change needed when you enroll another one later. See
 [`ssh-agent.md`](ssh-agent.md) for setup, the manual per-host `ssh -R`

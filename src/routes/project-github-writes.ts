@@ -217,7 +217,7 @@ export async function projectGitHubWritesRoute(app: FastifyInstance) {
       }
       if (event !== "COMMENT" && ctx.identity.kind === "app") {
         return reply.conflict(
-          "Reviews from the Mullion App don't count as approvals: connect your GitHub account in Settings → GitHub to approve or request changes.",
+          "Reviews from the Mullion App don't count as approvals: connect your GitHub account in Settings → GitHub & reviews to approve or request changes.",
         );
       }
       try {

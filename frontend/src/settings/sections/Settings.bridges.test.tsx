@@ -13,6 +13,7 @@ import { BRIDGES_POLL_MS } from "./BridgesSection.js";
 import { jsonResponse } from "../../test/jsonResponse.js";
 import { mockFetch } from "../../test/mockFetch.js";
 import { resetStore } from "../../test/resetStore.js";
+import { makeLocalHost } from "../../test/fixtures.js";
 
 // Issue #820 PR7c — same fake-in-memory-backend shape as
 // Settings.hosts.test.tsx's own describe block: exercises Settings ->
@@ -20,24 +21,55 @@ import { resetStore } from "../../test/resetStore.js";
 // backend, so the real request()/component wiring is what's under test,
 // not a mocked store.
 
+/** A paired, connected bridge; each test says what differs. */
+const bridge = (n: number, over: Partial<BridgeSummary> = {}): BridgeSummary => ({
+  id: `bridge-${n}`,
+  name: `laptop-${n}`,
+  platform: "darwin",
+  lastSeenAt: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
+  hasLiveSession: true,
+  connected: true,
+  priority: n - 1,
+  ...over,
+});
+
 describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   let bridgesDb: BridgeSummary[];
   let bridgesShouldFail: boolean;
   let fetchMock: ReturnType<typeof vi.fn>;
   let unexpectedCalls: string[];
   let pairCounter: number;
+  /** What `PATCH /api/bridges/reorder` does; a test can delay or fail it. */
+  let reorder: (init?: RequestInit) => Response | Promise<Response>;
 
   beforeEach(() => {
     bridgesDb = [];
     bridgesShouldFail = false;
     pairCounter = 0;
+    reorder = (init) => {
+      const { ids } = JSON.parse(init?.body as string) as { ids: string[] };
+      if (new Set(ids).size !== ids.length) {
+        return jsonResponse(400, { message: "ids must not contain duplicates" });
+      }
+      const existingIds = new Set(bridgesDb.map((b) => b.id));
+      for (const id of ids) {
+        if (!existingIds.has(id)) return jsonResponse(400, { message: `unknown bridge ${id}` });
+      }
+      const priorityById = new Map(ids.map((id, index) => [id, index]));
+      bridgesDb = bridgesDb
+        .map((b) => ({ ...b, priority: priorityById.get(b.id) ?? b.priority }))
+        .sort((a, b) => a.priority - b.priority);
+      return jsonResponse(204);
+    };
 
     ({ fetchMock, unexpectedCalls } = mockFetch({
       "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, []),
+      "GET /api/hosts": () => jsonResponse(200, [makeLocalHost()]),
       "GET /api/host-pairings": () => jsonResponse(200, []),
       "GET /api/automation-tokens": () => jsonResponse(200, []),
       "GET /api/settings/addresses": () => jsonResponse(200, null),
+      "GET /api/hosts/:id/config": () => jsonResponse(404, { message: "not asked here" }),
       "GET /api/projects": () => jsonResponse(200, []),
       "GET /api/sessions": () => jsonResponse(200, []),
       "GET /api/bridges": () =>
@@ -87,25 +119,11 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
       // bridge-registry.ts's reorderBridges): reject duplicates or an id
       // that doesn't name a bridge in this fake DB, otherwise reindex
       // `priority` to 0..N-1 in the given order.
-      "PATCH /api/bridges/reorder": async ({ init }) => {
-        const { ids } = JSON.parse(init?.body as string) as { ids: string[] };
-        if (new Set(ids).size !== ids.length) {
-          return jsonResponse(400, { message: "ids must not contain duplicates" });
-        }
-        const existingIds = new Set(bridgesDb.map((b) => b.id));
-        for (const id of ids) {
-          if (!existingIds.has(id)) return jsonResponse(400, { message: `unknown bridge ${id}` });
-        }
-        const priorityById = new Map(ids.map((id, index) => [id, index]));
-        bridgesDb = bridgesDb
-          .map((b) => ({ ...b, priority: priorityById.get(b.id) ?? b.priority }))
-          .sort((a, b) => a.priority - b.priority);
-        return jsonResponse(204);
-      },
+      "PATCH /api/bridges/reorder": ({ init }) => reorder(init),
     }));
     vi.stubGlobal("fetch", fetchMock);
 
-    resetStore({ hosts: [], settingsLoaded: true });
+    resetStore({ hosts: [makeLocalHost()], settingsLoaded: true });
   });
 
   afterEach(() => {
@@ -113,8 +131,14 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the empty state when no bridge is paired", async () => {
+  /** The bridges sit behind their row on a host's page. */
+  const openBridges = () => {
     render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    fireEvent.click(screen.getByText("SSH agent bridges (all hosts)"));
+  };
+
+  it("shows the empty state when no bridge is paired", async () => {
+    openBridges();
 
     expect(await screen.findByText(/No SSH agent bridges yet/)).toBeInTheDocument();
   });
@@ -124,26 +148,15 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   // confirmed success rather than "couldn't reach the server."
   it("shows a load error instead of the empty state when the list fetch fails", async () => {
     bridgesShouldFail = true;
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     expect(await screen.findByText("Couldn't load SSH agent bridges.")).toBeInTheDocument();
     expect(screen.queryByText(/No SSH agent bridges yet/)).not.toBeInTheDocument();
   });
 
   it("lists a paired, connected bridge with its name/platform and status", async () => {
-    bridgesDb = [
-      {
-        id: "bridge-1",
-        name: "laptop-1",
-        platform: "darwin",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 0,
-      },
-    ];
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    bridgesDb = [bridge(1)];
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     expect(within(row).getByText("laptop-1")).toBeInTheDocument();
@@ -152,19 +165,8 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   });
 
   it("shows 'last seen' instead of 'connected' once the helper disconnects", async () => {
-    bridgesDb = [
-      {
-        id: "bridge-1",
-        name: "laptop-1",
-        platform: "darwin",
-        lastSeenAt: "2026-01-01T00:00:00.000Z",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: true,
-        connected: false,
-        priority: 0,
-      },
-    ];
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    bridgesDb = [bridge(1, { lastSeenAt: "2026-01-01T00:00:00.000Z", connected: false })];
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     expect(within(row).getByText(/ago$/)).toBeInTheDocument();
@@ -179,18 +181,9 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   // entirely — it never shows up with hasLiveSession: false.
   it("labels an unredeemed pairing row 'pairing pending', not 'revoked session'", async () => {
     bridgesDb = [
-      {
-        id: "bridge-1",
-        name: null,
-        platform: null,
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: false,
-        connected: false,
-        priority: 0,
-      },
+      bridge(1, { name: null, platform: null, hasLiveSession: false, connected: false }),
     ];
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     expect(within(row).getByText("pairing pending")).toBeInTheDocument();
@@ -199,38 +192,22 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
   it("labels a bridge whose session has lapsed 'session expired'", async () => {
     bridgesDb = [
-      {
-        id: "bridge-1",
-        name: "laptop-1",
-        platform: "darwin",
+      bridge(1, {
         lastSeenAt: "2026-01-01T00:00:00.000Z",
-        createdAt: "2026-01-01T00:00:00.000Z",
         hasLiveSession: false,
         connected: false,
-        priority: 0,
-      },
+      }),
     ];
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     expect(within(row).getByText("session expired")).toBeInTheDocument();
   });
 
   it("revokes a bridge and removes it from the list", async () => {
-    bridgesDb = [
-      {
-        id: "bridge-1",
-        name: "laptop-1",
-        platform: "darwin",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 0,
-      },
-    ];
+    bridgesDb = [bridge(1)];
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row = await screen.findByTestId("bridge-row-bridge-1");
     // ConfirmButton (Revoke's own guard against a stray click) requires two
@@ -253,7 +230,7 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
   it("pairs a new bridge via the modal and shows the generated payload", async () => {
     const user = userEvent.setup();
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     await user.click(await screen.findByText("Pair a new bridge"));
 
@@ -273,42 +250,11 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   // through the real api.reorderBridges() against the fake PATCH backend
   // above, and confirm the list re-renders in the new order.
   it("reorders bridges by priority via PATCH /api/bridges/reorder and re-renders in the new order", async () => {
-    bridgesDb = [
-      {
-        id: "bridge-1",
-        name: "laptop-1",
-        platform: "darwin",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 0,
-      },
-      {
-        id: "bridge-2",
-        name: "laptop-2",
-        platform: "win32",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:01.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 1,
-      },
-      {
-        id: "bridge-3",
-        name: "laptop-3",
-        platform: "linux",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:02.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 2,
-      },
-    ];
+    bridgesDb = [bridge(1), bridge(2, { platform: "win32" }), bridge(3, { platform: "linux" })];
 
     vi.useFakeTimers();
     try {
-      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+      openBridges();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
@@ -377,65 +323,24 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   // unreliability and is the standard React Testing Library way to
   // exercise drag handlers.
   it("keeps the optimistic order while a reorder PATCH is in flight, even if a poll lands first (issue #1313's own 'known trap')", async () => {
-    bridgesDb = [
-      {
-        id: "bridge-1",
-        name: "laptop-1",
-        platform: "darwin",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 0,
-      },
-      {
-        id: "bridge-2",
-        name: "laptop-2",
-        platform: "win32",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:01.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 1,
-      },
-    ];
+    bridgesDb = [bridge(1), bridge(2, { platform: "win32" })];
 
     let resolvePatch: (() => void) | undefined;
     const patchGate = new Promise<void>((resolve) => {
       resolvePatch = resolve;
     });
 
-    ({ fetchMock, unexpectedCalls } = mockFetch({
-      "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, []),
-      "GET /api/host-pairings": () => jsonResponse(200, []),
-      "GET /api/automation-tokens": () => jsonResponse(200, []),
-      "GET /api/settings/addresses": () => jsonResponse(200, null),
-      "GET /api/projects": () => jsonResponse(200, []),
-      "GET /api/sessions": () => jsonResponse(200, []),
-      "GET /api/bridges": () => jsonResponse(200, bridgesDb),
-      "PATCH /api/bridges/reorder": async ({ init }) => {
-        // The gate holds this response open so a poll can land while the
-        // PATCH is still in flight — bridgesDb is deliberately NOT updated
-        // until after the gate opens, so a poll landing here returns the
-        // STALE (pre-reorder) order. If BridgesSection.tsx's
-        // reorderingRef guard were ever removed, that stale GET response
-        // would snap the list back — which is exactly what this test
-        // asserts does not happen.
-        await patchGate;
-        const { ids } = JSON.parse(init?.body as string) as { ids: string[] };
-        const priorityById = new Map(ids.map((id, index) => [id, index]));
-        bridgesDb = bridgesDb
-          .map((b) => ({ ...b, priority: priorityById.get(b.id) ?? b.priority }))
-          .sort((a, b) => a.priority - b.priority);
-        return jsonResponse(204);
-      },
-    }));
-    vi.stubGlobal("fetch", fetchMock);
+    // Held open so a poll can land while the PATCH is in flight. bridgesDb is
+    // not changed until the gate opens, so that poll returns the stale order.
+    const apply = reorder;
+    reorder = async (init) => {
+      await patchGate;
+      return apply(init);
+    };
 
     vi.useFakeTimers();
     try {
-      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+      openBridges();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
@@ -499,45 +404,13 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
   });
 
   it("rolls back to the pre-drag order and shows the server's error when the reorder PATCH fails", async () => {
-    bridgesDb = [
-      {
-        id: "bridge-1",
-        name: "laptop-1",
-        platform: "darwin",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 0,
-      },
-      {
-        id: "bridge-2",
-        name: "laptop-2",
-        platform: "win32",
-        lastSeenAt: null,
-        createdAt: "2026-01-01T00:00:01.000Z",
-        hasLiveSession: true,
-        connected: true,
-        priority: 1,
-      },
-    ];
+    bridgesDb = [bridge(1), bridge(2, { platform: "win32" })];
 
-    ({ fetchMock, unexpectedCalls } = mockFetch({
-      "GET /api/server-info": () => jsonResponse(200, SERVER_INFO_FIXTURE),
-      "GET /api/hosts": () => jsonResponse(200, []),
-      "GET /api/host-pairings": () => jsonResponse(200, []),
-      "GET /api/automation-tokens": () => jsonResponse(200, []),
-      "GET /api/settings/addresses": () => jsonResponse(200, null),
-      "GET /api/projects": () => jsonResponse(200, []),
-      "GET /api/sessions": () => jsonResponse(200, []),
-      "GET /api/bridges": () => jsonResponse(200, bridgesDb),
-      "PATCH /api/bridges/reorder": () => jsonResponse(500, { message: "internal error" }),
-    }));
-    vi.stubGlobal("fetch", fetchMock);
+    reorder = () => jsonResponse(500, { message: "internal error" });
 
     vi.useFakeTimers();
     try {
-      render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+      openBridges();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
@@ -575,31 +448,16 @@ describe("Settings -> Hosts -> SSH agent bridges (issue #820 PR7c)", () => {
 
   it("shows 'SSH agent not responding' for a connected bridge with agentFailed: true", async () => {
     bridgesDb = [
-      {
-        id: "bridge-1",
+      bridge(1, {
         name: "Windows PC",
         platform: "win32",
         lastSeenAt: "2026-01-01T00:00:00.000Z",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: true,
-        connected: true,
         agentFailed: true,
-        priority: 0,
-      },
-      {
-        id: "bridge-2",
-        name: "MacBook",
-        platform: "darwin",
-        lastSeenAt: "2026-01-01T00:00:00.000Z",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        hasLiveSession: true,
-        connected: true,
-        agentFailed: false,
-        priority: 1,
-      },
+      }),
+      bridge(2, { name: "MacBook", lastSeenAt: "2026-01-01T00:00:00.000Z", agentFailed: false }),
     ];
 
-    render(<Settings onClose={vi.fn()} initialSection="hosts" />);
+    openBridges();
 
     const row1 = await screen.findByTestId("bridge-row-bridge-1");
     const row2 = await screen.findByTestId("bridge-row-bridge-2");

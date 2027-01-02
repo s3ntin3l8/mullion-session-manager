@@ -7,6 +7,7 @@ import {
   FakeLocator,
   useBrowserAutomationDb,
 } from "../helpers/browser-automation-fakes.js";
+import { forgetHostSettings } from "../helpers/stored-settings.js";
 
 // POST /api/sessions/:id/browser and its /find sibling are plain REST
 // endpoints, so app.inject() (not a real WebSocket) exercises them fully.
@@ -45,11 +46,13 @@ describe("browser automation API (issue #183)", () => {
 
   it("400s when BROWSER_ENABLED is false", async () => {
     delete process.env.BROWSER_ENABLED;
+    forgetHostSettings();
     const app = await buildApp();
     const { sessionId } = await createProjectAndSession(app);
     expect((await post(app, sessionId, { action: "snapshot" })).statusCode).toBe(400);
     process.env.BROWSER_ENABLED = "true";
     await app.close();
+    forgetHostSettings();
   });
 
   for (const [title, id, status] of [

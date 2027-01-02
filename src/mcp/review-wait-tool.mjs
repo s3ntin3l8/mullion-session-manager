@@ -99,7 +99,7 @@ const REQUEST_REVIEW_DESCRIPTION =
   "branch — the tool cannot see where the agent cd'ed to). " +
   REVIEW_REPO_NOTE +
   " Fails with a clear " +
-  "message if the relay isn't configured in Mullion's Settings → Integrations or no PR " +
+  "message if the relay isn't configured in Mullion's Settings → GitHub & reviews or no PR " +
   "exists yet. A commit that has ALREADY been reviewed is refused (409): there is nothing " +
   "new to review, so push a new commit to ask for another round, or dismiss that review " +
   "first. A commit whose review is still queued or running is refused too (wait for it); " +

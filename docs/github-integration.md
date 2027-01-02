@@ -2,7 +2,7 @@
 
 Mullion can connect to GitHub to surface repo status — open issues/PRs and
 CI/Actions workflow status — for any project whose git `origin` points at
-github.com. This is one credential per install (Settings → GitHub),
+github.com. This is one credential per install (Settings → GitHub & reviews),
 not per-project or per-user: everyone using the dashboard shares the same
 connected GitHub identity.
 
@@ -44,12 +44,12 @@ same as "no repo detected": no widget, no error.
 
 ## Connecting
 
-Settings → GitHub offers two independent ways to connect:
+Settings → GitHub & reviews offers two independent ways to connect:
 
 ### Personal access token (always available, zero setup)
 
 Create a **fine-grained PAT** with read access to **Contents, Issues, and
-Pull requests**, paste it into Settings → GitHub, and click Connect.
+Pull requests**, paste it into Settings → GitHub & reviews, and click Connect.
 The token is validated against GitHub's `/user` endpoint before being
 stored, so a malformed or already-revoked token is rejected immediately
 rather than failing mysteriously later.
@@ -69,9 +69,8 @@ works, it just leaves the CI dot empty rather than erroring.
 The base scope above is **read-only** and is all the Dock widget/GitHub
 panel ever need. [Task Master](tasks.md) is different: claiming a task,
 syncing its state back to the issue, and promoting an approved task to a
-PR are all GitHub **writes**. If you plan to turn on Task Master — whether
-via `MULLION_TASK_MASTER_ENABLED` or Settings → Task Master's "Enable Task
-Master" toggle — re-provision the fine-grained PAT with **write** access
+PR are all GitHub **writes**. If you plan to turn on Task Master (Settings → Task Master's
+"Enable Task Master" toggle), re-provision the fine-grained PAT with **write** access
 to:
 
 - **Issues** — labels (`mullion-claimed`/`mullion-reviewing`/`mullion-done`),
@@ -169,7 +168,7 @@ the connected token can write to the repo, so the box warns before a post fails:
 a classic or OAuth token is judged by its scopes (`repo`, or `public_repo` on a
 public repo) and by `GET /repos/{owner}/{repo}` (a 404 means it cannot see the
 repo; a 403, which may just be a rate limit or SSO, stays unknown). Then the "Posts as" line says the token can't write here, with a pointer to
-Settings → GitHub, and the post buttons are disabled; **Resolve** needs push access
+Settings → GitHub & reviews, and the post buttons are disabled; **Resolve** needs push access
 too, unless you are the PR's author. A fine-grained token carries no scopes and
 its grants cannot be introspected, so `canWrite` stays unknown and posting is not
 disabled (GitHub's refusal still shows if a post fails); its push access is still
@@ -189,7 +188,7 @@ This requires one-time setup by whoever operates the Mullion instance:
    safe to bake into the built frontend bundle or a log line, unlike
    `DB_ENCRYPTION_KEY`. (Agent hosts never need this —
    GitHub integration is primary-only, same as the rest of the DB.)
-3. Settings → GitHub now shows a "Connect with GitHub" button. Click
+3. Settings → GitHub & reviews now shows a "Connect with GitHub" button. Click
    it, and follow the device code / `github.com/login/device` flow shown in
    the modal.
 
@@ -251,7 +250,7 @@ Configuring one:
 "verified": true, "appSlug": "...", "keyFingerprint": "..." }`. Stored
    encrypted at rest, independent of the PAT/OAuth token — configuring one
    doesn't disturb the other. `DELETE /api/integrations/github/app` clears
-   it. Settings → GitHub shows whether an App is configured,
+   it. Settings → GitHub & reviews shows whether an App is configured,
    its App id, installation count, and the current key's fingerprint —
    never the private key itself, which no endpoint echoes back.
 
@@ -301,10 +300,10 @@ write`, a permission none of the other sets grants, so it is its own set
   Checks: Read & write, the relay skips the marker — the review itself still
   runs, but the repository's own review workflow cannot see it and may start a
   second one. Mullion says why instead of failing quietly: the review
-  response, `review status` and Settings → Review relay → Recent reviews carry
+  response, `review status` and Settings → GitHub & reviews → Recent reviews carry
   a `marker` with a reason (`app-not-configured`, `not-installed`,
   `permission-not-granted`, `mint-failed` or `write-failed`), and Settings →
-  GitHub → GitHub App shows the last failure. To fix it on the App
+  GitHub & reviews → GitHub App shows the last failure. To fix it on the App
   itself: Settings → Developer settings → GitHub Apps → Permissions & events →
   Repository permissions → Checks: Read & write, then accept the update on the
   installation. (Reading check runs, which the relay does to continue a PR's
@@ -364,7 +363,7 @@ any other write failure does (see [`tasks-internals.md`](tasks-internals.md#gith
 cached for the same ~1h per repo _and_ per flavor, so installing the App on
 a new owner (or re-approving a widened permission set) and expecting the
 very next call to pick it up won't work — re-`PUT` the App config (even
-with unchanged values, or via Settings → GitHub → **Rotate
+with unchanged values, or via Settings → GitHub & reviews → **Rotate
 key** with the same key pasted back in) flushes both caches immediately
 instead of waiting out the hour. Because the `PUT` now makes a live call to
 GitHub (see above), this workaround itself degrades gracefully during an
@@ -376,7 +375,7 @@ outage: the caches still flush (`setGitHubApp` runs either way), just with
 GitHub allows up to 25 active keys per App at once specifically so a
 rotation never has a gap where nothing works — use that. There is no
 separate "rotate" endpoint; `PUT /api/integrations/github/app` is both
-"configure" and "rotate," and Settings → GitHub → **Rotate
+"configure" and "rotate," and Settings → GitHub & reviews → **Rotate
 key** is the same request with the App id prefilled.
 
 **Planned rotation:**
@@ -495,7 +494,7 @@ Configuring one:
    reintroduce the exact 422 this mechanism exists to route around, so it's
    caught at config time instead of surfacing later as a mysterious
    COMMENT-only review. `DELETE /api/integrations/github/reviewer-app`
-   clears it. Settings → GitHub shows a second "Reviewer App"
+   clears it. Settings → GitHub & reviews shows a second "Reviewer App"
    card, identical in shape to the App card above (App id, installation
    count, key fingerprint, rotation date) and rotated the same way.
 4. Optional: give it a distinct avatar so its reviews are visually
@@ -603,7 +602,7 @@ replaces the fixed 60s poll cycle with push delivery: GitHub POSTs events
 to your Mullion instance, and the poller adapts to a slower, rate-limit-
 friendly quiet cycle after a webhook confirms there's nothing new.
 
-Webhooks are opt-in. Enable them in Settings → GitHub and
+Webhooks are opt-in. Enable them in Settings → GitHub & reviews and
 set `MULLION_WEBHOOK_BASE_URL` (see Configuration below). When enabled, the
 backend registers a webhook on every connected repo that has a github.com
 origin, using the stored PAT/OAuth token, subscribed to `pull_request`,
@@ -630,7 +629,7 @@ GitHub's hook actually signs with from diverging after a restart with no
 fresh local secret while the live hook kept the old one, silently 401ing
 every delivery afterward).
 
-Settings → GitHub shows how many repos currently have a
+Settings → GitHub & reviews shows how many repos currently have a
 live registration (`webhookRegisteredCount`), read from the same
 per-project registration record the reconciler diffs against.
 
@@ -701,7 +700,7 @@ never overlap.
 | Repository                                                      | Interval (default)     |
 | --------------------------------------------------------------- | ---------------------- |
 | active: an open PR, or activity in the last 2 minutes           | 15s                    |
-| active, but no webhook for `GITHUB_POLL_STALE_THRESHOLD`        | twice the active (30s) |
+| active, but no webhook for 5 minutes                            | twice the active (30s) |
 | quiet, and a webhook has been received since the server started | 5 minutes              |
 | quiet, no webhook seen                                          | 60s                    |
 
@@ -988,17 +987,12 @@ failure does. Same posture as `POST /api/projects/:id/git-pull` (see
 ## Configuration reference
 
 See [`configuration.md`](configuration.md)'s "GitHub integration" section
-for `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_POLL_INTERVAL_ACTIVE`,
-`GITHUB_POLL_INTERVAL_QUIET`, `GITHUB_POLL_INTERVAL_QUIET_WEBHOOK`,
-`GITHUB_POLL_STALE_THRESHOLD`,
+for `GITHUB_OAUTH_CLIENT_ID`,
 `MULLION_WEBHOOK_BASE_URL`, and `MULLION_WEBHOOK_SECRET` — that's the single
 copy of this table now, so it doesn't drift from `.env.example` the way it
 once did.
 
-The poll intervals above are also UI-configurable at runtime:
-Settings → GitHub → **Update checks** shows "Active
-repositories," "Quiet repositories," "Quiet, with webhooks," and "Webhook
-silence limit" (each a live override of its env default, no restart needed).
+The poll intervals above are fixed.
 
 ## Security
 

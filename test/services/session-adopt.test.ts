@@ -9,14 +9,17 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import type * as ChildProcess from "node:child_process";
 import { buildTestApp } from "../helpers/app.js";
+import { storeTaskMaster } from "../helpers/stored-settings.js";
 import {
   hosts,
   projects,
   sessionMessages,
   sessions,
+  settings,
   taskParts,
   tasks,
 } from "../../src/db/schema.js";
+import { getDb } from "../../src/db/client.js";
 import {
   adoptActiveTaskSessions,
   adoptSurvivingSession,
@@ -475,7 +478,7 @@ describe("adoptActiveTaskSessions (issue #2929)", () => {
 describe("reconcileTasks re-adopts a local null (issue #2929)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
-    delete process.env.MULLION_TASK_MASTER_ENABLED;
+    getDb().delete(settings).run();
     delete process.env.MULLION_TASK_BUDGET_MINUTES;
     delete process.env.MULLION_TASK_RATE_LIMIT_GRACE_MINUTES;
   });
@@ -506,8 +509,8 @@ describe("reconcileTasks re-adopts a local null (issue #2929)", () => {
   }
 
   it("hands a finished turn off once the surviving scope is adopted", async () => {
-    process.env.MULLION_TASK_MASTER_ENABLED = "true";
     const app = await buildTestApp();
+    await storeTaskMaster(app, { enabled: "on" });
     app.db.delete(tasks).run();
     const { project, row, id } = seed(app);
     const claimedAt = new Date(Date.now() - 60_000);
