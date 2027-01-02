@@ -12,11 +12,11 @@ import { eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { LOCAL_HOST_ID, getHostRow, isHostApproved } from "./host-registry.js";
 import { HOST_AWAITING_APPROVAL_MESSAGE, hostUnreachableText } from "./remote-host-errors.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { resolveSessionHostId } from "./session-host.js";
 import { isSiblingWorktreeCwd } from "./session-cwd.js";
 import { HostRequestError } from "./remote-host-client.js";
 import { isRemoteWorktree } from "./remote-worktree-cache.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 export type ExecutionContextRef =
   | { projectId: number; sessionId: number }
@@ -123,7 +123,7 @@ export async function resolveExecutionContext(
   if (namedHost) hostId = ref.hostId;
 
   const host = getHostRow(app, hostId);
-  const root = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const root = projectCwdOnHost(app.db, project, hostId);
   const noCheckout = () => fail("invalid_context", `The project has no checkout on host ${hostId}`);
   // A host the request named that is unknown, or holds no checkout, is a bad
   // request whatever else is true of it — never a reason to use another host.

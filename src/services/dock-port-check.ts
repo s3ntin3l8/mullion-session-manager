@@ -8,7 +8,7 @@ import { isPortInUse } from "./port-probe.js";
 import { findSessionHoldingPort } from "./dev-server-detect.js";
 import { getRemoteHostClient } from "./remote-host-client.js";
 import { HostRequestError } from "./remote-host-errors.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 // Issue #2069 — a control with a fixed port gets no other one, so two dock
 // sessions for one control (two worktrees, a second tab, MCP, the CLI) silently race
@@ -105,9 +105,9 @@ export async function checkDockPortConflict(
   const targetHostId = hostId ?? project.hostId;
 
   // The dock config is read from the project's checkout on the TARGET host: a
-  // remote project launched locally has its local checkout in `hostCwds`, not
+  // remote project launched locally has its local checkout in project_checkouts, not
   // at `project.cwd` (a path on the remote host). No checkout there, no probe.
-  const cwd = projectCwdOnHost(project, targetHostId, parseHostCwds(project.hostCwds));
+  const cwd = projectCwdOnHost(app.db, project, targetHostId);
   if (cwd === null || cwd === "") return null;
 
   if (targetHostId !== LOCAL_HOST_ID) {

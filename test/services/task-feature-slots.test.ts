@@ -1,4 +1,5 @@
 // #4629 — the working sessions of a feature build count against the worker slots.
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -123,17 +124,13 @@ describe("worker slots of a feature build (#4629)", () => {
     const a = await addHost("host-a", opts.aLimit ?? null);
     const b = opts.withB ? await addHost("host-b", null) : "";
     app.db.update(hosts).set({ drained: true }).where(eq(hosts.id, "local")).run();
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name: "feature",
-        cwd: "/srv/local-proj",
-        hostId: "local",
-        placement: "auto",
-        hostCwds: JSON.stringify({ [a]: "/srv/a/p", ...(b ? { [b]: "/srv/b/p" } : {}) }),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name: "feature",
+      cwd: "/srv/local-proj",
+      hostId: "local",
+      placement: "auto",
+      hostCwds: { [a]: "/srv/a/p", ...(b ? { [b]: "/srv/b/p" } : {}) },
+    });
     vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue(
       fakeSessionBackend({
         spawn: vi.fn().mockResolvedValue({ initialPromptApplied: true }),

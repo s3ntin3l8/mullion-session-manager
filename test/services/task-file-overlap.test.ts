@@ -1,6 +1,7 @@
 // #4158 — the file-overlap hold. The sweep runs against a real DB and the real
 // enqueueTask; dispatch (which would spawn a PTY), the plugin's own watcher and
 // the repo lookups are stubbed. The changed-files case uses a real git repo.
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
@@ -849,11 +850,7 @@ describe("auto-claim file-overlap hold", () => {
         // The project is local; only the worker was placed on the host, and
         // the checkout there is the repo above.
         const projectId = insertProject();
-        app.db
-          .update(projects)
-          .set({ hostCwds: JSON.stringify({ [host.id]: cwd }) })
-          .where(eq(projects.id, projectId))
-          .run();
+        setHostCwds(app, projectId, { [host.id]: cwd });
         const holder = insertTask(projectId, {
           status: "in_progress",
           body: "`src/named.ts`",

@@ -1,3 +1,5 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
+import { getCheckouts } from "../../src/services/project-checkouts.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -8,7 +10,6 @@ import type * as RemoteHostClientModule from "../../src/services/remote-host-cli
 import { buildTestApp } from "../helpers/app.js";
 import { hosts, projects } from "../../src/db/schema.js";
 import {
-  attachHostCheckout,
   autoFillHostCwds,
   detectCheckouts,
   isStorablePath,
@@ -18,9 +19,6 @@ import {
 import { HostHeartbeatTracker } from "../../src/services/host-heartbeat.js";
 import { createPairedHost } from "../../src/services/host-registry.js";
 import type { DiscoveredCandidate } from "../../src/services/project-config.js";
-import { parseHostCwds } from "../../src/services/placement.js";
-import { parseHostCwdsMeta } from "../../src/services/host-cwds-meta.js";
-import { MAX_HOST_CWDS } from "../../src/shared/constants.js";
 import { applySettingsPatch } from "../../src/services/settings.js";
 
 // Issue #2090 — matching a project to its clone on other hosts, and the opt-in
@@ -137,7 +135,7 @@ describe("host-checkout-detect", () => {
       expect((await autoFillHostCwds(app, { hostId: macId })).added).toEqual([
         { projectId: project.id, hostId: macId, cwd },
       ]);
-      expect(parseHostCwds(row(project.id).hostCwds)).toEqual({ [macId]: cwd });
+      expect(getCheckouts(app.db, project.id).folders).toEqual({ [macId]: cwd });
     });
   });
 
@@ -152,49 +150,6 @@ describe("host-checkout-detect", () => {
         "github.com/acme/app",
       );
       expect(await projectOrigin(app, { hostId: macId, cwd: "/Users/x/missing" })).toBeNull();
-    });
-  });
-
-  describe("attachHostCheckout", () => {
-    it("writes the path, clears auto/declined for the host, and refuses own host, limit and unknown ids", () => {
-      const project = localProject("app");
-      expect(attachHostCheckout(app, 99999, macId, "/Users/x/app")).toBe("not-found");
-      expect(attachHostCheckout(app, project.id, "local", "/x")).toBe("own-host");
-
-      app.db
-        .update(projects)
-        .set({ hostCwdsMeta: JSON.stringify({ auto: [macId], declined: [boxId] }) })
-        .where(eq(projects.id, project.id))
-        .run();
-      expect(attachHostCheckout(app, project.id, macId, "/Users/x/app")).toBe("attached");
-      expect(attachHostCheckout(app, project.id, boxId, "/srv/app")).toBe("attached");
-      const after = row(project.id);
-      expect(parseHostCwds(after.hostCwds)).toEqual({
-        [macId]: "/Users/x/app",
-        [boxId]: "/srv/app",
-      });
-      expect(parseHostCwdsMeta(after.hostCwdsMeta)).toEqual({
-        auto: [],
-        declined: [],
-        managed: [],
-      });
-      // A different path for a mapped host is never replaced; the same one is a no-op.
-      expect(attachHostCheckout(app, project.id, macId, "/elsewhere")).toBe("mapped");
-      expect(attachHostCheckout(app, project.id, macId, "/Users/x/app")).toBe("attached");
-    });
-
-    it("refuses a new host once the map is full, but re-attaching an existing entry still works", () => {
-      const project = localProject("app");
-      const full = Object.fromEntries(
-        Array.from({ length: MAX_HOST_CWDS }, (_, i) => [`h${i}`, `/p${i}`]),
-      );
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify(full) })
-        .where(eq(projects.id, project.id))
-        .run();
-      expect(attachHostCheckout(app, project.id, macId, "/new")).toBe("limit");
-      expect(attachHostCheckout(app, project.id, "h0", "/p0")).toBe("attached");
     });
   });
 
@@ -264,11 +219,7 @@ describe("host-checkout-detect", () => {
 
     it("skips a host the project already has an entry for, an offline one, a drained one and a failing one", async () => {
       const project = localProject("app");
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [macId]: "/already/there" }) })
-        .where(eq(projects.id, project.id))
-        .run();
+      setHostCwds(app, project.id, { [macId]: "/already/there" });
       discovery.set(macId, [repo("app")]);
       discovery.set(boxId, new Error("boom"));
 
@@ -293,11 +244,7 @@ describe("host-checkout-detect", () => {
 
     it("still suggests a declined host, flagged, so the one-click suggestion keeps working", async () => {
       const project = localProject("app");
-      app.db
-        .update(projects)
-        .set({ hostCwdsMeta: JSON.stringify({ auto: [], declined: [macId] }) })
-        .where(eq(projects.id, project.id))
-        .run();
+      setHostCwds(app, project.id, {}, { auto: [], declined: [macId] });
       discovery.set(macId, [repo("app")]);
 
       const [s] = await detectCheckouts(app, row(project.id));
@@ -364,7 +311,7 @@ describe("host-checkout-detect", () => {
         expect((await autoFillHostCwds(app, { hostId: macId })).added, cwd.slice(0, 20)).toEqual(
           [],
         );
-        expect(row(project.id).hostCwds).toBeNull();
+        expect(getCheckouts(app.db, project.id).folders).toEqual({});
       }
     });
 
@@ -404,15 +351,11 @@ describe("host-checkout-detect", () => {
       enable(true);
       const project = localProject("app");
       const full = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`h${i}`, `/p/${i}`]));
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify(full) })
-        .where(eq(projects.id, project.id))
-        .run();
+      setHostCwds(app, project.id, full);
       discovery.set(macId, [repo("app")]);
 
       expect((await autoFillHostCwds(app)).added).toEqual([]);
-      expect(Object.keys(parseHostCwds(row(project.id).hostCwds))).toHaveLength(32);
+      expect(Object.keys(getCheckouts(app.db, project.id).folders)).toHaveLength(32);
     });
   });
 
@@ -422,7 +365,7 @@ describe("host-checkout-detect", () => {
       discovery.set(macId, [repo("app")]);
 
       expect(await autoFillHostCwds(app)).toEqual({ enabled: false, added: [] });
-      expect(row(project.id).hostCwds).toBeNull();
+      expect(getCheckouts(app.db, project.id).folders).toEqual({});
       expect(discoverCalls).toEqual([]);
     });
 
@@ -438,8 +381,8 @@ describe("host-checkout-detect", () => {
         enabled: true,
         added: [{ projectId: project.id, hostId: macId, cwd: "/Users/x/app" }],
       });
-      expect(parseHostCwds(row(project.id).hostCwds)).toEqual({ [macId]: "/Users/x/app" });
-      expect(parseHostCwdsMeta(row(project.id).hostCwdsMeta).auto).toEqual([macId]);
+      expect(getCheckouts(app.db, project.id).folders).toEqual({ [macId]: "/Users/x/app" });
+      expect(getCheckouts(app.db, project.id).meta.auto).toEqual([macId]);
       expect(info).toHaveBeenCalledWith(
         expect.objectContaining({ projectId: project.id, hostId: macId }),
         expect.stringContaining("auto-filled"),
@@ -463,11 +406,7 @@ describe("host-checkout-detect", () => {
       const ambiguous = localProject("app");
       discovery.set(macId, [repo("app"), repo("app-2", { cwd: "/Users/x/app-2" })]);
       const declined = localProject("declined", "git@github.com:acme/declined.git");
-      app.db
-        .update(projects)
-        .set({ hostCwdsMeta: JSON.stringify({ auto: [], declined: [boxId] }) })
-        .where(eq(projects.id, declined.id))
-        .run();
+      setHostCwds(app, declined.id, {}, { auto: [], declined: [boxId] });
       discovery.set(boxId, [
         repo("declined", { cwd: "/srv/declined", origin: "git@github.com:acme/declined.git" }),
         repo("nameonly", { cwd: "/srv/nameonly", origin: null }),
@@ -479,7 +418,7 @@ describe("host-checkout-detect", () => {
 
       expect(result.added).toEqual([]);
       for (const p of [ambiguous, declined, nameOnly, noOrigin]) {
-        expect(row(p.id).hostCwds).toBeNull();
+        expect(getCheckouts(app.db, p.id).folders).toEqual({});
       }
     });
 
@@ -490,17 +429,13 @@ describe("host-checkout-detect", () => {
       // The operator saves their own entry for this host DURING discovery.
       onDiscover = (hostId) => {
         if (hostId !== macId) return;
-        app.db
-          .update(projects)
-          .set({ hostCwds: JSON.stringify({ [macId]: "/operator/choice" }) })
-          .where(eq(projects.id, project.id))
-          .run();
+        setHostCwds(app, project.id, { [macId]: "/operator/choice" });
       };
 
       const result = await autoFillHostCwds(app);
 
       expect(result.added).toEqual([]);
-      expect(parseHostCwds(row(project.id).hostCwds)).toEqual({ [macId]: "/operator/choice" });
+      expect(getCheckouts(app.db, project.id).folders).toEqual({ [macId]: "/operator/choice" });
     });
 
     it("does not fill a path the API would reject (UNC, not a drive path)", async () => {
@@ -509,7 +444,7 @@ describe("host-checkout-detect", () => {
       discovery.set(macId, [repo("app", { cwd: "\\\\srv\\share\\app" })]);
 
       expect((await autoFillHostCwds(app)).added).toEqual([]);
-      expect(row(project.id).hostCwds).toBeNull();
+      expect(getCheckouts(app.db, project.id).folders).toEqual({});
     });
 
     it("says WHY a one-host run found nothing: the host is offline, or parked", async () => {
@@ -549,7 +484,7 @@ describe("host-checkout-detect", () => {
       const result = await autoFillHostCwds(app, { hostId: boxId });
 
       expect(result.added.map((a) => a.hostId)).toEqual([boxId]);
-      expect(parseHostCwds(row(project.id).hostCwds)).toEqual({ [boxId]: "/srv/app" });
+      expect(getCheckouts(app.db, project.id).folders).toEqual({ [boxId]: "/srv/app" });
     });
 
     it("stops after the per-run cap", async () => {

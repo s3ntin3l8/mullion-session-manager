@@ -1,4 +1,3 @@
-import { serializePreProvision, type PreProvision } from "../services/pre-provision.js";
 import type { FastifyInstance } from "fastify";
 import { GIT_IDENTITY_FIELD_MAX, serializeProjectGitIdentity } from "../services/git-identity.js";
 import path from "node:path";
@@ -34,7 +33,7 @@ import {
 } from "../services/project-config.js";
 import { getStoredSettings } from "../services/settings.js";
 import { effectiveProjectsRoots } from "../services/host-settings.js";
-import { metaAfterOperatorSave, serializeHostCwdsMeta } from "../services/host-cwds-meta.js";
+import { getAllCheckouts, getCheckouts, withHostFolders } from "../services/project-checkouts.js";
 import { ABSOLUTE_HOST_PATH_PATTERN, isStorablePath } from "../services/host-checkout-detect.js";
 import {
   cancelDuplicateRefresh,
@@ -83,12 +82,7 @@ import { detectDevServerPortAcrossHosts } from "../services/dev-server-remote.js
 import { resolveWorkflowConventionsText } from "../services/workflow-conventions.js";
 import { hashWorkflowConventionsSection } from "../services/mullion-scaffold.js";
 
-import {
-  parseHostCwds,
-  parsePlacementConstraints,
-  serializeHostCwds,
-  serializePlacementConstraints,
-} from "../services/placement.js";
+import { parsePlacementConstraints, serializePlacementConstraints } from "../services/placement.js";
 import { listHosts } from "../services/host-registry.js";
 import type { PlacementConstraintsBody, DiscoveredProject } from "../shared/types.js";
 import { hostUnreachableText } from "../services/remote-host-errors.js";
@@ -143,20 +137,6 @@ const PLACEMENT_CONSTRAINTS_SCHEMA = {
   },
 } as const;
 
-/** What the API accepts for `preProvision` (see pre-provision.ts). */
-const PRE_PROVISION_SCHEMA = {
-  anyOf: [
-    { type: "null" },
-    { type: "string", enum: ["none", "all"] },
-    {
-      type: "array",
-      items: { type: "string", minLength: 1, maxLength: 128 },
-      maxItems: MAX_HOST_CWDS,
-      uniqueItems: true,
-    },
-  ],
-} as const;
-
 /** What a create and an update both take, beside the simple settings. */
 interface ProjectFieldsBody {
   // Issue #1724 / roadmap 8.10 — where this project lives on OTHER hosts, as
@@ -165,8 +145,6 @@ interface ProjectFieldsBody {
   hostCwds?: Record<string, string> | null;
   // Issue #2241 — placement steering flags; `null` clears them.
   placementConstraints?: PlacementConstraintsBody | null;
-  // Checkouts to clone ahead of the first placement: "none" (default), "all", or host ids.
-  preProvision?: PreProvision | null;
   gitIdentity?: GitIdentityBody | null;
   // Confirm-first directory creation (leaf-only — see project-dir.ts):
   // the initial request without this flag 400s with code PROJECT_DIR_MISSING
@@ -250,7 +228,7 @@ async function findDuplicateProject(
   excludeProjectId?: number,
 ) {
   const originIndexRef = {};
-  const rows = listProjects(app);
+  const rows = withHostFolders(app.db, listProjects(app));
   for (const c of checkouts) {
     const match = await findProjectByRepoIdentity(app, {
       ...c,
@@ -287,7 +265,6 @@ const PROJECT_FIELDS_SCHEMA = {
     maxProperties: MAX_HOST_CWDS,
   },
   placementConstraints: PLACEMENT_CONSTRAINTS_SCHEMA,
-  preProvision: PRE_PROVISION_SCHEMA,
   gitIdentity: GIT_IDENTITY_SCHEMA,
   createDir: { type: "boolean" },
   gitInit: { type: "boolean" },
@@ -433,6 +410,7 @@ export async function projectsRoute(app: FastifyInstance) {
     const globalConventionsText = getStoredSettings(app.db).sessions.workflowConventionsText;
 
     const dockSessionIdsForProject = dockSessionIdsByProject(app);
+    const checkoutsOf = getAllCheckouts(app.db);
 
     return Promise.all(
       rows.map(async (row) => {
@@ -543,7 +521,7 @@ export async function projectsRoute(app: FastifyInstance) {
               resolveWorkflowConventionsText(row.injectWorkflowConventions, globalConventionsText),
             );
         return {
-          ...projectRowOut(row),
+          ...projectRowOut(row, checkoutsOf(row.id)),
           currentBranch,
           ruleFiles,
           conventionsDrifted,
@@ -610,15 +588,15 @@ export async function projectsRoute(app: FastifyInstance) {
       // as "already added" must never match a same-path project on a
       // different host, so the match key is (hostId, cwd), not cwd alone.
       const registeredCwds = new Set(listProjectCwdsOnHost(app, hostId));
-      // Issue #2231 — a path mapped in ANOTHER project's hostCwds is
+      // Issue #2231 — a folder ANOTHER project has on this host is
       // registered too, and a candidate whose path or origin matches a project
       // is reported with that project so the UI can attach instead of add.
-      const allProjects = listProjects(app);
+      const allProjects = withHostFolders(app.db, listProjects(app));
       const originIndexRef = {};
 
       const discovered: DiscoveredProject[] = [];
       for (const c of candidates) {
-        const mapped = allProjects.some((p) => projectHasPath(p, hostId, c.cwd));
+        const mapped = allProjects.some((p) => projectHasPath(app, p, hostId, c.cwd));
         const match = await findProjectByRepoIdentity(app, {
           hostId,
           cwd: c.cwd,
@@ -678,7 +656,6 @@ export async function projectsRoute(app: FastifyInstance) {
         gitInit,
         hostCwds,
         placementConstraints,
-        preProvision,
         gitIdentity,
         allowDuplicate,
       } = request.body;
@@ -796,19 +773,16 @@ export async function projectsRoute(app: FastifyInstance) {
         }
       }
 
-      const created = insertProject(app, {
+      const values = {
         name,
         cwd: resolvedCwd,
         hostId,
-        // Issue #1724 — the per-host cwd map, serialized. Null/empty means
-        // "this project lives on its own host and nowhere else".
-        hostCwds: serializeHostCwds(hostCwds),
         // Issue #2241 — the steering flags; null/default flags store as null.
         placementConstraints: serializePlacementConstraints(placementConstraints),
-        preProvision: serializePreProvision(preProvision),
         gitIdentity: serializeProjectGitIdentity(gitIdentity),
         ...projectSettingColumns(request.body),
-      });
+      };
+      const created = insertProject(app, values, hostCwds ?? {});
       await maybeRegisterProjectWebhook(app, created);
       // Runs after the webhook registration above (order doesn't matter
       // between the two — independent GitHub round trips, both best-effort)
@@ -819,7 +793,7 @@ export async function projectsRoute(app: FastifyInstance) {
       // own doc comment for the one-shot/human-wins contract.
       const withReleasePleaseDefault = await maybeAutoEnableConventionalTitles(app, created);
       reply.code(201);
-      const response = projectRowOut(withReleasePleaseDefault);
+      const response = projectRowOut(withReleasePleaseDefault, getCheckouts(app.db, created.id));
       return createDir ? { ...response, dirCreated, gitInitialized } : response;
     },
   );
@@ -850,7 +824,6 @@ export async function projectsRoute(app: FastifyInstance) {
         gitInit,
         hostCwds,
         placementConstraints,
-        preProvision,
         gitIdentity,
         allowDuplicate,
       } = request.body;
@@ -878,7 +851,10 @@ export async function projectsRoute(app: FastifyInstance) {
           return reply.badRequest("a project cannot list itself");
         }
       }
-      const emptyList = emptyListedSetting({ ...projectRowOut(existing), ...request.body });
+      const emptyList = emptyListedSetting({
+        ...projectRowOut(existing, getCheckouts(app.db, projectId)),
+        ...request.body,
+      });
       if (emptyList) {
         return reply.badRequest(`'listed' needs at least one project in ${emptyList.list}`);
       }
@@ -944,26 +920,8 @@ export async function projectsRoute(app: FastifyInstance) {
         ...(placementConstraints !== undefined
           ? { placementConstraints: serializePlacementConstraints(placementConstraints) }
           : {}),
-        ...(preProvision !== undefined
-          ? { preProvision: serializePreProvision(preProvision) }
-          : {}),
         ...(gitIdentity !== undefined
           ? { gitIdentity: serializeProjectGitIdentity(gitIdentity) }
-          : {}),
-        ...(hostCwds !== undefined
-          ? {
-              hostCwds: serializeHostCwds(hostCwds),
-              // Issue #2090 — saving the map is the operator's decision: a
-              // removed host is declined (auto-detect never re-adds it),
-              // every kept one stops being "auto-detected".
-              hostCwdsMeta: serializeHostCwdsMeta(
-                metaAfterOperatorSave(
-                  { hostCwds: existing.hostCwds, meta: existing.hostCwdsMeta },
-                  hostCwds ?? {},
-                  new Set(listHosts(app).map((h) => h.id)),
-                ),
-              ),
-            }
           : {}),
         // A human PATCHing this setting, on or explicitly off, must permanently
         // outrank the release-please auto-enable sweep
@@ -974,8 +932,8 @@ export async function projectsRoute(app: FastifyInstance) {
           : {}),
       };
       // `{"createDir": false}` alone passes the schema's `minProperties: 1`
-      // and writes no column, which the query builder throws on (a 500).
-      if (Object.keys(patch).length === 0) {
+      // and changes nothing.
+      if (Object.keys(patch).length === 0 && hostCwds === undefined) {
         return reply.badRequest("The request changes no field of the project.");
       }
 
@@ -987,7 +945,7 @@ export async function projectsRoute(app: FastifyInstance) {
           changed.push({ hostId: existing.hostId, cwd: resolvedCwd });
         }
         if (hostCwds) {
-          const before = parseHostCwds(existing.hostCwds);
+          const before = getCheckouts(app.db, projectId).folders;
           for (const [h, c] of Object.entries(hostCwds)) {
             if (before[h] !== c) changed.push({ hostId: h, cwd: c });
           }
@@ -1032,7 +990,7 @@ export async function projectsRoute(app: FastifyInstance) {
         }
       }
 
-      const updated = updateProject(app, projectId, patch);
+      const updated = updateProject(app, projectId, patch, hostCwds === null ? {} : hostCwds);
       if (!updated) return reply.notFound();
       // #490b — a cwd change can point this project at a different repo
       // (or a repo for the first time), so re-run registration the same
@@ -1042,7 +1000,7 @@ export async function projectsRoute(app: FastifyInstance) {
       if (cwd !== undefined) await maybeRegisterProjectWebhook(app, updated);
       // #4490 — the queue order changed: tell the boards.
       if (request.body.priority !== undefined) announceQueueChange(app, updated.id);
-      const response = projectRowOut(updated);
+      const response = projectRowOut(updated, getCheckouts(app.db, projectId));
       return createDir ? { ...response, dirCreated, gitInitialized } : response;
     },
   );

@@ -6,7 +6,6 @@ import { CreateProjectModal } from "./CreateProjectModal.js";
 import { api, ApiError } from "./api/index.js";
 import { makeHost, makeHostCwdsMeta, makeProject } from "./test/fixtures.js";
 import type * as ApiModule from "./api/index.js";
-import { pickDropdownOption } from "./test/dropdown.js";
 
 vi.mock("./api/index.js", async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>();
@@ -679,58 +678,6 @@ describe("CreateProjectModal — paths on other hosts (hostCwds)", () => {
       capabilities: ["xcode", "android-emulator"],
       hosts: [],
     });
-  });
-
-  it("leaves pre-provision out of the save when unchanged", async () => {
-    const user = userEvent.setup();
-    const onCreate = renderEdit({});
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0]).not.toHaveProperty("preProvision");
-  });
-
-  it("sends the pre-provision choice once it changed", async () => {
-    const user = userEvent.setup();
-    const onCreate = renderEdit({});
-    pickDropdownOption(screen.getByLabelText("Pre-provision checkouts"), "all");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].preProvision).toBe("all");
-  });
-
-  it("lists the hosts to pick from for a selected-hosts pre-provision", async () => {
-    const user = userEvent.setup();
-    const onCreate = renderEdit({ initialPreProvision: ["mac-1"] });
-    // The last "macbook" box: "Allowed hosts" above lists the same hosts.
-    const macbook = screen.getAllByRole("checkbox", { name: "macbook" }).at(-1)!;
-    expect(macbook).toBeChecked();
-    await user.click(macbook);
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(onCreate).toHaveBeenCalled());
-    expect(onCreate.mock.calls[0][0].preProvision).toEqual([]);
-  });
-
-  it("says why a selected burst host is skipped, until burst hosts are allowed", async () => {
-    const user = userEvent.setup();
-    renderEdit({
-      initialPreProvision: ["laptop"],
-      hosts: [
-        {
-          id: "laptop",
-          name: "laptop",
-          isLocal: false,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          health: "online",
-          lastSeenAt: null,
-          lastCheckedAt: null,
-          drained: false,
-          role: "burst",
-        },
-      ],
-    });
-    expect(screen.getByText(/laptop is skipped: it is a burst host/)).toBeInTheDocument();
-    await user.click(screen.getByRole("checkbox", { name: "Allow burst hosts" }));
-    expect(screen.queryByText(/laptop is skipped/)).toBeNull();
   });
 
   it("does not show the flags when creating a project", () => {

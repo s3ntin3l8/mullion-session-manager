@@ -1,3 +1,4 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { spyOnRemoteGit } from "../helpers/remote-git-spy.js";
 import os from "node:os";
@@ -5,7 +6,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { buildApp } from "../../src/app.js";
 import { closeDb } from "../../src/db/client.js";
-import { projects, sessions } from "../../src/db/schema.js";
+import { sessions } from "../../src/db/schema.js";
 import { HostRequestError } from "../../src/services/remote-host-client.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -43,16 +44,12 @@ describe("session-scoped git routes", () => {
     return res.json().id as string;
   }
   function addProject(cwd: string, hostId: string, hostCwds?: Record<string, string>) {
-    return app.db
-      .insert(projects)
-      .values({
-        name: `sg-${++n}`,
-        cwd,
-        hostId,
-        hostCwds: hostCwds ? JSON.stringify(hostCwds) : null,
-      })
-      .returning({ id: projects.id })
-      .get().id;
+    return insertProject(app, {
+      name: `sg-${++n}`,
+      cwd,
+      hostId,
+      hostCwds: hostCwds,
+    })[0].id;
   }
   function addSession(projectId: number, cwd: string | null, hostId: string | null) {
     return app.db

@@ -136,7 +136,7 @@ describe("previewPlacement lists a full host (#4016)", () => {
         hostId: "local",
         placement: "auto" as const,
         cwd: "/srv/p",
-        hostCwds: JSON.stringify({ [id]: "/srv/solo/p" }),
+        hostFolders: { [id]: "/srv/solo/p" },
       };
 
       const forTask = previewPlacement(app, { project, unattended: true, respectTaskSlots: true });

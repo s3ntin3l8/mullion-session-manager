@@ -26,7 +26,7 @@ import {
   bindingBrowserTarget,
 } from "./browser-binding-target.js";
 import { getOrBindEndpoint, listSessionBrowserBindings } from "./session-browsers.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 // When a session's endpoint is fixed (issue #2688)
 // -----------------------------------------------
@@ -68,11 +68,12 @@ export type BrowserTargetResult =
  * project's default checkout on its default host, which keeps the storage
  * state the project's browser had before targets existed. */
 function browserTargetFromContext(
+  app: FastifyInstance,
   project: typeof projects.$inferSelect,
   context: ExecutionContext,
   endpoint?: string,
 ): BrowserTarget {
-  const root = projectCwdOnHost(project, context.hostId, parseHostCwds(project.hostCwds));
+  const root = projectCwdOnHost(app.db, project, context.hostId);
   return {
     projectId: context.projectId,
     hostId: context.hostId,
@@ -184,15 +185,15 @@ async function resolveTarget(
   }
   const sessionId = "sessionId" in ref && typeof ref.sessionId === "number" ? ref.sessionId : null;
   if (sessionId === null) {
-    return { ok: true, target: browserTargetFromContext(project, result.context) };
+    return { ok: true, target: browserTargetFromContext(app, project, result.context) };
   }
   if (result.context.hostId !== LOCAL_HOST_ID) {
-    const base = browserTargetFromContext(project, result.context);
+    const base = browserTargetFromContext(app, project, result.context);
     const { target } = await resolveRemoteEndpoint(app, sessionId, base);
     return { ok: true, target };
   }
   const endpoint = sessionPreviewEndpoint(app, sessionId, project.id);
-  return { ok: true, target: browserTargetFromContext(project, result.context, endpoint) };
+  return { ok: true, target: browserTargetFromContext(app, project, result.context, endpoint) };
 }
 
 /** Why a recorded binding can no longer be used, or null when it still can.
@@ -233,7 +234,7 @@ export async function resolveSessionBrowserTarget(
         .from(projects)
         .where(eq(projects.id, binding.projectId))
         .all();
-      const target = project ? bindingBrowserTarget(project, binding) : null;
+      const target = project ? bindingBrowserTarget(app, project, binding) : null;
       if (target) {
         const gone = bindingUnavailableReason(app, target);
         if (gone) {
@@ -269,7 +270,7 @@ export async function resolveSessionBrowserTarget(
               .run();
             // A concurrent resolve may have fixed it first: that value wins.
             const [now] = listSessionBrowserBindings(app, sessionId);
-            const winner = project && now ? bindingBrowserTarget(project, now) : null;
+            const winner = project && now ? bindingBrowserTarget(app, project, now) : null;
             if (winner) return { ok: true, target: agentBrowserTarget(app, winner) };
           }
           return { ok: true, target: fixed.target };

@@ -4,7 +4,12 @@ import { sameHostPath } from "../shared/host-path.js";
 import { projects } from "../db/schema.js";
 import { gitRemoteGateKey } from "./git-remote.js";
 import { projectRemoteUrl, type HostCandidateCache } from "./host-checkout-detect.js";
-import { parseHostCwds } from "./placement.js";
+import {
+  projectCwdOnHost,
+  withHostFolders,
+  type HostFolders,
+  type LocatedProject,
+} from "./project-checkouts.js";
 import type { RepoMatchReason } from "../shared/types.js";
 export type { RepoMatchReason } from "../shared/types.js";
 
@@ -35,7 +40,7 @@ export interface RepoIdentityQuery {
   origin?: string | null;
   /** The project rows, when the caller has already loaded them (read from the
    * table otherwise). */
-  projects?: ProjectRow[];
+  projects?: (ProjectRow & { hostFolders: HostFolders })[];
   /** A project to leave out (PATCH: the project being edited). */
   excludeProjectId?: number;
   /** Precomputed `buildOriginIndex` result, so a caller matching many
@@ -91,18 +96,18 @@ export async function buildOriginIndex(
 
 /** True when `cwd` on `hostId` is the project's own checkout or a mapped one. */
 export function projectHasPath(
-  project: typeof projects.$inferSelect,
+  app: FastifyInstance,
+  project: LocatedProject,
   hostId: string,
   cwd: string,
 ): boolean {
-  if (project.hostId === hostId && sameHostPath(project.cwd, cwd)) return true;
-  const mapped = parseHostCwds(project.hostCwds)[hostId];
-  return mapped !== undefined && sameHostPath(mapped, cwd);
+  const own = projectCwdOnHost(app.db, project, hostId);
+  return own !== null && sameHostPath(own, cwd);
 }
 
 /**
  * The existing project for a checkout: first by path (its `cwd` on its host,
- * or an entry in any project's `hostCwds`), then by origin on any forge (the
+ * or a folder any project has on another host), then by origin on any forge (the
  * gate key: host, port if non-default, path). The origin lookup is best-effort — an unreachable host or a path
  * discovery cannot see means path-only matching, never an error.
  */
@@ -110,10 +115,10 @@ export async function findProjectByRepoIdentity(
   app: FastifyInstance,
   query: RepoIdentityQuery,
 ): Promise<RepoMatch | null> {
-  const rows = query.projects ?? app.db.select().from(projects).all();
+  const rows = query.projects ?? withHostFolders(app.db, app.db.select().from(projects).all());
   const all = rows.filter((p) => p.id !== query.excludeProjectId);
 
-  const byPath = all.find((p) => projectHasPath(p, query.hostId, query.cwd));
+  const byPath = all.find((p) => projectHasPath(app, p, query.hostId, query.cwd));
   if (byPath) return { project: byPath, reason: "path" };
 
   let origin: string | null = null;

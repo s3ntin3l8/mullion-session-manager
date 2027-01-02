@@ -1,3 +1,5 @@
+import { insertProject, type NewProject } from "../helpers/project-checkouts.js";
+import { getCheckouts } from "../../src/services/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -26,12 +28,9 @@ const hostGitModule = await import("../../src/services/host-git.js");
 const remoteClientModule = await import("../../src/services/remote-host-client.js");
 const setupRecipeModule = await import("../../src/services/setup-recipe.js");
 const materialize = await import("../../src/services/checkout-materialize.js");
-const preProvision = await import("../../src/services/pre-provision.js");
 const projectOrigin = await import("../../src/services/project-origin.js");
 const holds = await import("../../src/services/host-holds.js");
 const { detectCheckouts } = await import("../../src/services/host-checkout-detect.js");
-const { parseHostCwds } = await import("../../src/services/placement.js");
-const { parseHostCwdsMeta } = await import("../../src/services/host-cwds-meta.js");
 
 // Lazy checkout materialization: a git project is cloned onto a host the first
 // time something is placed there. Task Master's side is in task-claim.test.ts.
@@ -163,22 +162,15 @@ describe("materializing a checkout", () => {
     return hostId;
   }
 
-  function addProject(
-    cwd: string,
-    extra: Partial<typeof projects.$inferInsert> = {},
-  ): typeof projects.$inferSelect {
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name: `p-${Math.random()}`,
-        cwd,
-        hostId: "local",
-        placement: "auto",
-        placementConstraints: JSON.stringify({ platform: [OTHER], allowBurst: false }),
-        ...extra,
-      })
-      .returning()
-      .all();
+  function addProject(cwd: string, extra: Partial<NewProject> = {}): typeof projects.$inferSelect {
+    const [project] = insertProject(app, {
+      name: `p-${Math.random()}`,
+      cwd,
+      hostId: "local",
+      placement: "auto",
+      placementConstraints: JSON.stringify({ platform: [OTHER], allowBurst: false }),
+      ...extra,
+    });
     vi.spyOn(sessionBackendModule, "resolveBackend").mockReturnValue({
       createWorktree: vi.fn(async () => ({ created: true, path: "/wt", branch: "b" })),
       removeWorktree: vi.fn().mockResolvedValue(true),
@@ -278,8 +270,8 @@ describe("materializing a checkout", () => {
       await vi.waitFor(() => expect(first.state).toBe("done"));
       expect(first.cwd).toBe(REMOTE_CWD);
       const saved = row(project.id);
-      expect(parseHostCwds(saved.hostCwds)[host]).toBe(REMOTE_CWD);
-      expect(parseHostCwdsMeta(saved.hostCwdsMeta).managed).toEqual([host]);
+      expect(getCheckouts(app.db, saved.id).folders[host]).toBe(REMOTE_CWD);
+      expect(getCheckouts(app.db, saved.id).meta.managed).toEqual([host]);
       // A host that now has the path is done at once, nothing is cloned again.
       expect(materialize.startMaterialize(app, project.id, host).state).toBe("done");
       expect(clone).toHaveBeenCalledTimes(1);
@@ -351,7 +343,7 @@ describe("materializing a checkout", () => {
       const job = materialize.startMaterialize(app, project.id, host);
       await vi.waitFor(() => expect(job.state).toBe("failed"));
       expect(job).toMatchObject({ reason: "auth", detail: "repository not found" });
-      expect(row(project.id).hostCwds).toBeNull();
+      expect(getCheckouts(app.db, project.id).folders).toEqual({});
       expect(materialize.takeFailedMaterialize(project.id, host)?.detail).toBe(
         "repository not found",
       );
@@ -475,100 +467,14 @@ describe("materializing a checkout", () => {
     });
   });
 
-  describe("pre-provision", () => {
-    it("parses and serializes the stored value", () => {
-      const { parsePreProvision, serializePreProvision } = preProvision;
-      expect(parsePreProvision(null)).toBe("none");
-      expect(parsePreProvision("garbage")).toBe("none");
-      expect(parsePreProvision('"all"')).toBe("all");
-      expect(parsePreProvision('["a","a","b",1]')).toEqual(["a", "b"]);
-      expect(parsePreProvision("[]")).toBe("none");
-      expect(serializePreProvision("none")).toBeNull();
-      expect(serializePreProvision([])).toBeNull();
-      expect(serializePreProvision("all")).toBe('"all"');
-      expect(serializePreProvision(["a"])).toBe('["a"]');
-    });
-
-    it("selects eligible hosts only, per mode", async () => {
-      const a = await addHost();
-      const b = await addHost();
-      const noRoots = await addHost({ roots: [] });
-      const wrongPlatform = await addHost({
-        platform: "win32",
-      });
-      const project = addProject(repoDir(ORIGIN), {
-        preProvision: JSON.stringify("all"),
-        hostCwds: JSON.stringify({ [b]: "/already" }),
-      });
-      projectOrigin.clearProjectOriginCacheForTests();
-      const targets = preProvision.preProvisionTargets(app, row(project.id));
-      expect(targets).toContain(a);
-      expect(targets).not.toContain(b); // already has a path
-      expect(targets).not.toContain(noRoots);
-      expect(targets).not.toContain(wrongPlatform);
-      expect(targets).not.toContain("local"); // the project's own host
-
-      app.db
-        .update(projects)
-        .set({ preProvision: JSON.stringify([a, noRoots]) })
-        .where(eq(projects.id, project.id))
-        .run();
-      expect(preProvision.preProvisionTargets(app, row(project.id))).toEqual([a]);
-      expect(preProvision.preProvisionTargets(app, row(project.id), "other-host")).toEqual([]);
-      app.db.update(projects).set({ preProvision: null }).where(eq(projects.id, project.id)).run();
-      expect(preProvision.preProvisionTargets(app, row(project.id))).toEqual([]);
-    });
-
-    it("the sweep starts a job for each selected host, and none for a project with it off", async () => {
-      const a = await addHost();
-      const project = addProject(repoDir(ORIGIN), { preProvision: JSON.stringify([a]) });
-      addProject(repoDir(ORIGIN));
-      const clone = vi
-        .spyOn(hostGitModule, "cloneHostCheckout")
-        .mockResolvedValue(cloneOk as never);
-      expect(await preProvision.runPreProvisionSweep(app)).toBe(1);
-      await vi.waitFor(() =>
-        expect(materialize.getMaterializeJob(project.id, a)?.state).toBe("done"),
-      );
-      expect(clone).toHaveBeenCalledTimes(1);
-      // The next sweep finds the path and starts nothing.
-      expect(await preProvision.runPreProvisionSweep(app)).toBe(0);
-    });
-
-    it("is read and written through the project API", async () => {
-      const dir = repoDir(ORIGIN);
-      const created = await app.inject({
-        method: "POST",
-        url: "/api/projects",
-        payload: { name: `pp-${Math.random()}`, cwd: dir, preProvision: "all" },
-      });
-      expect(created.statusCode).toBe(201);
-      expect(created.json().preProvision).toBe("all");
-      const id = created.json().id as number;
-      const patched = await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${id}`,
-        payload: { preProvision: ["h1"] },
-      });
-      expect(patched.json().preProvision).toEqual(["h1"]);
-      const cleared = await app.inject({
-        method: "PATCH",
-        url: `/api/projects/${id}`,
-        payload: { preProvision: null },
-      });
-      expect(cleared.json().preProvision).toBe("none");
-      expect(row(id).preProvision).toBeNull();
-    });
-  });
-
   describe("discovery", () => {
     it("never suggests a path some project already owns, a managed clone included", async () => {
       const host = await addHost();
       const dir = repoDir(ORIGIN);
       addProject(dir, {
         name: "owner",
-        hostCwds: JSON.stringify({ [host]: REMOTE_CWD }),
-        hostCwdsMeta: JSON.stringify({ auto: [], declined: [], managed: [host] }),
+        hostCwds: { [host]: REMOTE_CWD },
+        hostCwdsMeta: { managed: [host] },
       });
       const second = addProject(repoDir(ORIGIN), { name: "second" });
       vi.spyOn(remoteClientModule, "getRemoteHostClient").mockReturnValue({

@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -467,11 +468,7 @@ describe("docks.* ops (#2494)", () => {
     const MAC_CWD = "/Users/dev/app";
     async function setupMac() {
       const base = await setup();
-      base.app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ mac: MAC_CWD }) })
-        .where(eq(projects.id, base.projectA))
-        .run();
+      setHostCwds(base.app, base.projectA, { mac: MAC_CWD });
       const approvedAt = new Date();
       const mac = { id: "mac", name: "Mac", approvedAt, drained: false };
       base.app.db

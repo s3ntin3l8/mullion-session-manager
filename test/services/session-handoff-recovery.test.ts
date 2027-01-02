@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -252,11 +253,7 @@ describe("handoff recovery after a disconnect (issue #4152)", () => {
   function useSubdirectory(t: Transfer): string {
     const sub = `${t.targetCwd}/sub`;
     fs.mkdirSync(sub);
-    t.app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [t.targetHostId]: sub }) })
-      .where(eq(projects.id, t.project.id))
-      .run();
+    setHostCwds(t.app, t.project.id, { [t.targetHostId]: sub });
     return sub;
   }
 

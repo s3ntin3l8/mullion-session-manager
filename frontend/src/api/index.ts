@@ -138,7 +138,6 @@ export type {
   PlacementPreview,
   TaskPlacementPreview,
   PlacementConstraints,
-  PreProvision,
   MaterializeStatus,
   PreparingCheckoutResponse,
   HostConfig,

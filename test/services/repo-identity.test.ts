@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,7 +15,6 @@ import {
   findProjectByRepoIdentity,
   projectHasPath,
 } from "../../src/services/repo-identity.js";
-import { serializeHostCwds } from "../../src/services/placement.js";
 
 // Issue #2231 — finding the project a checkout already belongs to. Real DB and
 // real local git configs; only a remote host's discovery is faked.
@@ -85,16 +85,12 @@ describe("repo-identity", () => {
 
   it("matches a path listed in a project's hostCwds", async () => {
     const p = localProject("app", null);
-    app.db
-      .update(projects)
-      .set({ hostCwds: serializeHostCwds({ [macId]: "/Users/x/app" }) })
-      .where(eq(projects.id, p.id))
-      .run();
+    setHostCwds(app, p.id, { [macId]: "/Users/x/app" });
     const match = await findProjectByRepoIdentity(app, { hostId: macId, cwd: "/Users/x/app" });
     expect(match).toMatchObject({ reason: "path", project: { id: p.id } });
     const fresh = app.db.select().from(projects).where(eq(projects.id, p.id)).get()!;
-    expect(projectHasPath(fresh, macId, "/Users/x/app")).toBe(true);
-    expect(projectHasPath(fresh, macId, "/Users/x/other")).toBe(false);
+    expect(projectHasPath(app, fresh, macId, "/Users/x/app")).toBe(true);
+    expect(projectHasPath(app, fresh, macId, "/Users/x/other")).toBe(false);
   });
 
   it("matches by normalised origin across spellings and forges", async () => {

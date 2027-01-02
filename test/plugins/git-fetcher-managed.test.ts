@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { eq } from "drizzle-orm";
 import { buildTestApp } from "../helpers/app.js";
@@ -61,19 +62,17 @@ describe("gitFetcherPlugin: managed checkouts on other hosts", () => {
       url: "/api/projects",
       payload: { allowDuplicate: true, name: "managed-fetch", cwd: "/tmp" },
     });
-    app.db
-      .update(projects)
-      .set({
-        autoFetch,
-        hostCwds: JSON.stringify({ hostA: "/r/a", hostB: "/r/b", hostC: "/r/c", hostD: "/r/d" }),
-        hostCwdsMeta: JSON.stringify({
-          auto: ["hostD"],
-          declined: [],
-          managed: ["hostA", "hostC"],
-        }),
-      })
-      .where(eq(projects.id, created.json().id))
-      .run();
+    app.db.update(projects).set({ autoFetch }).where(eq(projects.id, created.json().id)).run();
+    setHostCwds(
+      app,
+      created.json().id,
+      { hostA: "/r/a", hostB: "/r/b", hostC: "/r/c", hostD: "/r/d" },
+      {
+        auto: ["hostD"],
+        declined: [],
+        managed: ["hostA", "hostC"],
+      },
+    );
     const online = new Set(["hostA", "hostB", "hostD"]);
     (app as unknown as { hostHeartbeatTracker: unknown }).hostHeartbeatTracker = {
       getHealth: (id: string) => ({ status: online.has(id) ? "online" : "offline" }),

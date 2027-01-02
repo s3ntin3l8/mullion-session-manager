@@ -7,9 +7,8 @@ import { projects, sessions } from "../db/schema.js";
 import { signInSessionCommand, type AgentCli } from "../shared/agent-clis.js";
 import { isCliChanging } from "./cli-jobs.js";
 import { refreshHostClis } from "./host-agents.js";
-import { parseHostCwds } from "./host-cwds.js";
-import { projectCwdOnHost } from "./placement.js";
 import { createSessionRecord } from "./session-lifecycle.js";
+import { projectCwdOnHost, withHostFolders } from "./project-checkouts.js";
 
 type SignIn = { sessionId: number } | { refused: string };
 interface Open {
@@ -36,11 +35,9 @@ async function start(app: FastifyInstance, hostId: string, cli: AgentCli): Promi
     return { refused: `${cli.label} is being changed on this host` };
   }
   // A terminal session belongs to a project, so one on this host is borrowed.
-  const project = app.db
-    .select()
-    .from(projects)
-    .all()
-    .find((p) => projectCwdOnHost(p, hostId, parseHostCwds(p.hostCwds)) !== null);
+  const project = withHostFolders(app.db, app.db.select().from(projects).all()).find(
+    (p) => projectCwdOnHost(app.db, p, hostId) !== null,
+  );
   if (!project) {
     return { refused: "Add a project on this host first: a terminal session belongs to one" };
   }

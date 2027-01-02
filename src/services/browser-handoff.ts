@@ -94,7 +94,7 @@ async function sessionBrowserHostId(
 ): Promise<{ ok: true; hostId: string } | { ok: false; reason: string }> {
   const [binding] = listSessionBrowserBindings(app, session.id);
   if (binding) {
-    const target = bindingBrowserTarget(project, binding);
+    const target = bindingBrowserTarget(app, project, binding);
     if (target) return { ok: true, hostId: target.hostId };
   }
   const ctx = await resolveExecutionContext(app, { projectId: project.id, sessionId: session.id });

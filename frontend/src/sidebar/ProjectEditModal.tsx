@@ -34,7 +34,6 @@ export function ProjectEditModal({
       initialHostCwds={project.hostCwds}
       initialHostCwdsMeta={project.hostCwdsMeta}
       initialPlacementConstraints={project.placementConstraints}
-      initialPreProvision={project.preProvision}
       onClose={onClose}
       onCreate={(values) => useDashboardStore.getState().updateProject(project.id, values)}
     />

@@ -14,15 +14,13 @@ import { isOlderVersion } from "../shared/agent-versions.js";
 import { isProtocolCompatible, localProtocolInfo } from "../shared/agent-protocol.js";
 import { appVersion } from "./app-version.js";
 import { cachedProjectOrigin, hostProjectsRoots } from "./project-origin.js";
-import { parseHostCwds, serializeHostCwds } from "./host-cwds.js";
+import { getCheckouts, projectCwdOnHost, type LocatedProject } from "./project-checkouts.js";
 import { hostUpdatingReason, isHostHeld } from "./host-holds.js";
 import { hostOverloadReason, overloadedDetail, overloadedHost } from "./host-overload.js";
 import type { SlotCountOptions } from "./task-slot-usage.js";
 import { countWorkersByHost, workerSlotWaitDetail } from "./task-worker-slots.js";
 import type { HostHealthStatus, PlacementConstraints } from "../shared/types.js";
 export type { PlacementConstraints } from "../shared/types.js";
-
-export { parseHostCwds, serializeHostCwds };
 
 /**
  * The PLACEMENT policy — which host should a new session run on (issue
@@ -92,7 +90,7 @@ export interface PlacementCandidate {
    *
    * Issue #1724 / roadmap 8.10. A session runs in a directory. The
    * project's own host always has one (`projects.cwd`); every other host
-   * gets one from the operator's map (`projects.hostCwds`).
+   * gets one from `projectCwdOnHost`.
    *
    * A null here is NOT a failure. The host is a candidate only if
    * `needsCheckout` is set, i.e. Mullion can clone the project there first.
@@ -398,12 +396,12 @@ const HOST_FLAG_EXCLUSION = "project does not allow this host";
 const HOST_FLAG_SUMMARY = "project allows only chosen hosts";
 
 /** Is the host inside the project's `hosts` allow-list? An empty list allows all. */
-export function hostFlagAllows(hostId: string, allowed: readonly string[] | undefined): boolean {
+function hostFlagAllows(hostId: string, allowed: readonly string[] | undefined): boolean {
   return allowed === undefined || allowed.length === 0 || allowed.includes(hostId);
 }
 
 /** A burst host takes policy work only with `allowBurst`, or when named in `hosts`. */
-export function burstExcluded(
+function burstExcluded(
   host: { id: string; role?: string | null },
   flags: { allowBurst?: boolean; hosts?: readonly string[] },
 ): boolean {
@@ -423,7 +421,7 @@ function describeCapabilityFlag(capabilities: readonly string[]): string {
  * turn out to match, so a refusal for it is transient), "forbidden" (reports
  * another platform).
  */
-export function platformFlagState(
+function platformFlagState(
   platform: string | null | undefined,
   allowed: readonly string[] | undefined,
 ): "ok" | "unknown" | "forbidden" {
@@ -431,45 +429,6 @@ export function platformFlagState(
   const reported = (platform ?? "").toLowerCase();
   if (reported === "") return "unknown";
   return allowed.includes(reported) ? "ok" : "forbidden";
-}
-
-/**
- * The sentinel for "the project IS on this host, but its path is not known".
- *
- * It exists for the create-project preview: a project that does not exist yet
- * lives on the host it is being created on, and its path is not chosen until
- * it is saved.
- *
- * NOT null, and that is load-bearing: null means "the project is NOT here",
- * which makes the host ineligible (the policy's rule is
- * `candidate.projectCwd !== null`). Returning null here would silently empty
- * every preview — the create-modal one would answer "nowhere" for a project
- * that is about to exist. The path is only ever READ where the project row
- * exists, so the empty string never becomes a directory.
- */
-const PROJECT_PATH_UNKNOWN = "";
-
-/**
- * The project's working directory ON a given host — null when the project is
- * not there.
- *
- * The project's own host always HAS the project — that is where its checkout
- * lives — but the path itself may be unknown (a project that does not exist
- * yet, in the create-project preview). The sentinel above says "here, but I do
- * not know where": the CALLER only needs to know the project is PRESENT
- * there, and the real path comes from the project row.
- *
- * Every other host needs the operator's map (`projects.hostCwds`); null means
- * the project is not there yet. Whether such a host is still a placement
- * candidate is `checkoutFields`' decision.
- */
-export function projectCwdOnHost(
-  project: { hostId: string; cwd?: string },
-  hostId: string,
-  hostCwds: Record<string, string>,
-): string | null {
-  if (hostId === project.hostId) return project.cwd ?? PROJECT_PATH_UNKNOWN;
-  return hostCwds[hostId] ?? null;
 }
 
 /**
@@ -481,10 +440,9 @@ function checkoutFields(
   app: FastifyInstance,
   project: PlacementProject,
   hostId: string,
-  hostCwds: Record<string, string>,
   isGit: boolean,
 ): Pick<PlacementCandidate, "projectCwd" | "needsCheckout" | "noProjectsRoots"> {
-  const projectCwd = projectCwdOnHost(project, hostId, hostCwds);
+  const projectCwd = projectCwdOnHost(app.db, project, hostId);
   if (projectCwd !== null || !isGit) return { projectCwd };
   const roots = hostProjectsRoots(app, hostId);
   if (roots !== null && roots.length === 0) return { projectCwd, noProjectsRoots: true };
@@ -898,29 +856,13 @@ interface CollectedCandidates {
  * What the caller knows about the PROJECT being placed.
  *
  * Issue #1724 — the project is not everywhere: it has a path on its own
- * host (`projects.cwd`) and on every host the operator mapped it to
- * (`projects.hostCwds`). A host without the project cannot host a session
+ * host (`projects.cwd`) and on every host it was added to
+ * (project-checkouts.ts). A host without the project cannot host a session
  * for it, so the map is part of what "eligible" means.
  */
-interface PlacementProject {
-  /** The project's own host. */
-  hostId: string;
+interface PlacementProject extends LocatedProject {
   /** The placement mode. */
   placement: PlacementMode;
-  /**
-   * The project's path on its own host. Optional only for a project that
-   * does not exist yet (the create-project modal's preview) — where the
-   * path is not known but the project WILL be on the asked-about host.
-   */
-  cwd?: string;
-  /**
-   * The project's path on OTHER hosts, as a JSON object
-   * `{hostId: cwd}`. Null/empty means "this project lives on its own host
-   * and nowhere else", which is every project as of that migration — so an
-   * "auto" project with no map places exactly as it did before: on its own
-   * host.
-   */
-  hostCwds?: string | null;
   /**
    * The project's steering flags (issue #2241), the raw column: a JSON object,
    * read with `parsePlacementConstraints`. Null/absent = no flags.
@@ -945,10 +887,11 @@ function collectCandidates(
   // Issue #2240 — warm the primary's own CLI list in the background; until it
   // lands the local host reads as unknown and placement fails open.
   if (needsAgents) refreshLocalAgents(app);
-  // Issue #1724 — the per-host cwd map, parsed ONCE (the keys are
-  // operator-supplied and become property names, so it is parsed into a
-  // null-prototype object; see parseHostCwds).
-  const hostCwds = parseHostCwds(project.hostCwds);
+  // Issue #1724 — the project's folders, read once for all hosts.
+  const hostFolders =
+    project.hostFolders ??
+    (project.id === undefined ? {} : getCheckouts(app.db, project.id).folders);
+  const located = { ...project, hostFolders };
   // Lazy materialization: only a git project (a known origin) can be cloned
   // onto a host that has no path for it.
   const isGit =
@@ -997,7 +940,7 @@ function collectCandidates(
       capacity: isLocal ? null : (app.hostCapacityTracker?.get(host.id)?.capacity ?? null),
       // Issue #1724 — where the project lives on THIS host. Null for a
       // host the project is not on, which makes it not a candidate.
-      ...checkoutFields(app, project, host.id, hostCwds, isGit),
+      ...checkoutFields(app, located, host.id, isGit),
       // Issue #2239 — what the host is for (burst hosts stay out of Auto).
       role: host.role,
       // Issue #2240 — the CLIs this host has (null while unknown) and its version.
@@ -1379,7 +1322,7 @@ export function describeTarget(app: FastifyInstance, target: PlacementTarget): s
  * The candidates are narrowed to the target, then the usual `chooseHost`
  * scoring picks among them — so "eligible" means exactly what it means for
  * automatic placement (online, not drained, has a capacity reading, and the
- * project lives there — `projects.hostCwds`). It runs for a `pinned` project
+ * project lives there — `projectCwdOnHost`). It runs for a `pinned` project
  * too: an explicit target does not depend on the project's placement mode.
  *
  * The refusal names only the TARGET the caller asked for, never other hosts:

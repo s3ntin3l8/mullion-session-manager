@@ -2,11 +2,10 @@ import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { projects } from "../db/schema.js";
 import { MAX_HOST_CWDS } from "../shared/constants.js";
-import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
 import { cloneHostCheckout } from "./host-git.js";
 import { hostUpdatingReason, isHostHeld, startBackgroundHostStep } from "./host-holds.js";
 import { getHostRow, LOCAL_HOST_ID } from "./host-registry.js";
-import { parseHostCwds, serializeHostCwds } from "./placement.js";
+import { addCheckout, projectCwdOnHost } from "./project-checkouts.js";
 import { cloneNameFromRemote, cloneUrlFromRemote, warmProjectOriginUrl } from "./project-origin.js";
 import { startSetupAfterClone } from "./setup-recipe.js";
 
@@ -24,7 +23,7 @@ export interface MaterializeJob {
   projectId: number;
   hostId: string;
   state: MaterializeState;
-  /** Set once `done`: the path now in `hostCwds`. */
+  /** Set once `done`: the project's folder there. */
   cwd?: string;
   /** Set once `failed`. */
   reason?: string;
@@ -73,48 +72,6 @@ export function clearMaterializeJobsForTests(): void {
   jobs.clear();
 }
 
-type WriteResult = { ok: true; cwd: string } | { ok: false; detail: string };
-
-/**
- * Records the clone in `hostCwds` and `hostCwdsMeta.managed`, in one
- * transaction that RE-READS the row (same write style as `attachHostCheckout`):
- * a path the operator mapped while the clone ran wins and is never replaced.
- */
-function recordManagedCheckout(
-  app: FastifyInstance,
-  projectId: number,
-  hostId: string,
-  cwd: string,
-): WriteResult {
-  return app.db.transaction((tx) => {
-    const [row] = tx.select().from(projects).where(eq(projects.id, projectId)).all();
-    if (!row) return { ok: false, detail: "the project no longer exists" } as const;
-    const map = parseHostCwds(row.hostCwds);
-    const meta = parseHostCwdsMeta(row.hostCwdsMeta);
-    if (Object.hasOwn(map, hostId)) return { ok: true, cwd: map[hostId] } as const;
-    if (Object.keys(map).length >= MAX_HOST_CWDS) {
-      return { ok: false, detail: `a project can map at most ${MAX_HOST_CWDS} hosts` } as const;
-    }
-    // `hostId` is a registered host id; set through a Map so it can never be
-    // a computed key on the prototype chain.
-    const entries = new Map(Object.entries(map));
-    entries.set(hostId, cwd);
-    tx.update(projects)
-      .set({
-        hostCwds: serializeHostCwds(Object.fromEntries(entries)),
-        hostCwdsMeta: serializeHostCwdsMeta({
-          auto: meta.auto.filter((h) => h !== hostId),
-          // A clone Mullion was asked to make is an explicit choice: it lifts a decline.
-          declined: meta.declined.filter((h) => h !== hostId),
-          managed: [...new Set([...meta.managed, hostId])],
-        }),
-      })
-      .where(eq(projects.id, projectId))
-      .run();
-    return { ok: true, cwd } as const;
-  });
-}
-
 async function runJob(app: FastifyInstance, job: MaterializeJob): Promise<void> {
   const fail = (reason: string, detail: string): void => {
     job.state = "failed";
@@ -142,8 +99,15 @@ async function runJob(app: FastifyInstance, job: MaterializeJob): Promise<void> 
       return fail(result.reason, `could not reach the host (${result.reason})`);
     }
     if (!result.value.ok) return fail(result.value.reason, result.value.detail);
-    const written = recordManagedCheckout(app, job.projectId, job.hostId, result.value.cwd);
-    if (!written.ok) return fail("failed", written.detail);
+    // A folder the user set while the clone ran wins: `written.cwd` is theirs.
+    const written = addCheckout(app.db, job.projectId, job.hostId, result.value.cwd, "managed");
+    if (!("cwd" in written)) {
+      const detail =
+        written.result === "limit"
+          ? `a project can map at most ${MAX_HOST_CWDS} hosts`
+          : "the project or the host no longer exists";
+      return fail("failed", detail);
+    }
     job.state = "done";
     job.cwd = written.cwd;
     job.finishedAt = Date.now();
@@ -176,11 +140,8 @@ export function startMaterialize(
   const now = Date.now();
   const existing = jobs.get(key);
   if (existing?.state === "cloning") return existing;
-  if (
-    project &&
-    (hostId === project.hostId || Object.hasOwn(parseHostCwds(project.hostCwds), hostId))
-  ) {
-    const cwd = hostId === project.hostId ? project.cwd : parseHostCwds(project.hostCwds)[hostId];
+  const cwd = project ? projectCwdOnHost(app.db, project, hostId) : null;
+  if (cwd !== null) {
     const done: MaterializeJob = {
       projectId,
       hostId,

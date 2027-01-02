@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { mockChildProcessSpawn } from "../helpers/mock-spawn.js";
@@ -104,11 +105,7 @@ describe("a session can be targeted at a host or platform (issue #1951)", () => 
       sessions: { tracked: 0, alive: 0 },
     });
     if (options.mapped !== false) {
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [hostId]: REMOTE_CWD }) })
-        .where(eq(projects.id, projectId))
-        .run();
+      setHostCwds(app, projectId, { [hostId]: REMOTE_CWD });
     }
 
     const backend = fakeBackend();
@@ -290,7 +287,7 @@ describe("a session can be targeted at a host or platform (issue #1951)", () => 
           hostId: project.hostId,
           placement: project.placement,
           cwd: project.cwd,
-          hostCwds: project.hostCwds,
+          id: project.id,
         },
         target,
         unattended: true,
@@ -345,7 +342,7 @@ describe("a session can be targeted at a host or platform (issue #1951)", () => 
       expect(unknown.detail).toContain("no such host");
 
       // The matching host exists but the project has no path on it.
-      app.db.update(projects).set({ hostCwds: null }).where(eq(projects.id, projectId)).run();
+      setHostCwds(app, projectId, null);
       expect(await refusal({ platform: "darwin" }, projectId)).toMatchObject({
         ok: false,
         transient: false,
@@ -364,7 +361,7 @@ describe("a session can be targeted at a host or platform (issue #1951)", () => 
         hostId: project.hostId,
         placement: project.placement,
         cwd: project.cwd,
-        hostCwds: project.hostCwds,
+        id: project.id,
       },
       target: { platform: "darwin" },
       unattended: false,
@@ -388,7 +385,7 @@ describe("a session can be targeted at a host or platform (issue #1951)", () => 
         hostId: project.hostId,
         placement: project.placement,
         cwd: project.cwd,
-        hostCwds: project.hostCwds,
+        id: project.id,
       },
       target: { platform: "darwin" },
       unattended: false,

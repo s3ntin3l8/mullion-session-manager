@@ -1,16 +1,11 @@
+import { insertProject } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { eq } from "drizzle-orm";
 import { buildApp } from "../../src/app.js";
-import {
-  previews,
-  projectPreviewTargets,
-  projects,
-  sessionBrowsers,
-  sessions,
-} from "../../src/db/schema.js";
+import { previews, projectPreviewTargets, sessionBrowsers, sessions } from "../../src/db/schema.js";
 import { isLoopbackHostname } from "../../src/services/browser-handoff.js";
 import { seedHostResponse } from "../helpers/hosts.js";
 
@@ -44,17 +39,13 @@ describe("browser handoff routes", () => {
   // Every project also has a checkout on the Mullion server, so a local
   // session in a project hosted elsewhere is a real placement.
   function addProject(hostId: string, devServerUrl: string | null) {
-    return app.db
-      .insert(projects)
-      .values({
-        name: `handoff-${++n}`,
-        cwd,
-        hostId,
-        devServerUrl,
-        hostCwds: JSON.stringify({ local: cwd, [hostId]: cwd }),
-      })
-      .returning({ id: projects.id })
-      .get().id;
+    return insertProject(app, {
+      name: `handoff-${++n}`,
+      cwd,
+      hostId,
+      devServerUrl,
+      hostCwds: { local: cwd, [hostId]: cwd },
+    })[0].id;
   }
   function addSession(projectId: number, hostId: string) {
     return app.db

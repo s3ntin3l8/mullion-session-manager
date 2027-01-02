@@ -12,11 +12,11 @@
 
 import type { FastifyInstance } from "fastify";
 import { resolveTaskWorkerHost } from "./session-live-info.js";
-import { parseHostCwds, projectCwdOnHost } from "./placement.js";
 import { removeCheckoutIfClean } from "./checkout-removal.js";
 import { killSession } from "./session-lifecycle.js";
 import { stopHermesRunQuietly } from "./hermes-task-review.js";
 import { resolveBackend } from "./session-backend.js";
+import { projectCwdOnHost } from "./project-checkouts.js";
 
 // Phase 6's 6.8 (#283) — best-effort worktree cleanup once a task leaves
 // "reviewing" for a terminal state. Fire-and-forget, same posture as the
@@ -37,7 +37,7 @@ import { resolveBackend } from "./session-backend.js";
 export function cleanupTaskWorktree(
   app: FastifyInstance,
   task: { worktreePath: string | null; sessionId?: number | null; projectId?: number },
-  project: { id?: number; cwd: string; hostId: string; hostCwds?: string | null },
+  project: CleanupProject,
 ): void {
   if (!task.worktreePath) return;
   const target = resolveCleanupTarget(app, task, project);
@@ -58,7 +58,7 @@ export function cleanupTaskWorktree(
 // Module-private: the only consumers are in this file. Callers pass a ProjectRow,
 // which satisfies it structurally, so exporting it would be public surface with
 // no importer.
-type CleanupProject = { id?: number; cwd: string; hostId: string; hostCwds?: string | null };
+type CleanupProject = { id?: number; cwd: string; hostId: string };
 
 // Issue #1724 — the worktree lives on the host its worker session was
 // PLACED on, which is not necessarily the project's own host. The
@@ -90,7 +90,8 @@ export function resolveCleanupTarget(
           project,
         )
       : project.hostId);
-  const cwdOnHost = projectCwdOnHost(project, hostId, parseHostCwds(project.hostCwds));
+  const located = { ...project, id: project.id ?? task.projectId };
+  const cwdOnHost = projectCwdOnHost(app.db, located, hostId);
   if (cwdOnHost === null) {
     app.log.warn(
       { projectId: project.id, hostId },

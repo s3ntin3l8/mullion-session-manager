@@ -6,6 +6,7 @@
 // does not delete the ref, so looking for it on the primary leaks it on the
 // worker. Lives in its own file because tasks.test.ts is at its size ceiling.
 
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi, onTestFinished } from "vitest";
 // Must come before any import below that could itself trigger loading
 // "node-pty"/"node:child_process" — see test/helpers/mock-pty.ts's header.
@@ -33,8 +34,7 @@ vi.mock("node:child_process", async (importOriginal) =>
   mockChildProcessSpawn(await importOriginal<typeof ChildProcess>()),
 );
 
-const { sessions, projects } = await import("../../src/db/schema.js");
-const { eq } = await import("drizzle-orm");
+const { sessions } = await import("../../src/db/schema.js");
 const { gitEnv } = await import("../../src/services/git-env.js");
 
 // test/setup.ts gives the file its own database.
@@ -62,11 +62,7 @@ async function placedTask(
     .returning()
     .all();
   if (remoteCwd !== null) {
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [remoteHostId]: remoteCwd }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [remoteHostId]: remoteCwd });
   }
   const row = await insertTaskRow(app, { projectId, sessionId: session.id, ...task });
   return { remoteHostId, row };

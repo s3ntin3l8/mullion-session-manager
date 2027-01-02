@@ -15,8 +15,7 @@ import {
   webhookRegistrations,
   workspacePinnedProjects,
 } from "../db/schema.js";
-import { parseHostCwds, serializeHostCwds } from "./placement.js";
-import { parseHostCwdsMeta, serializeHostCwdsMeta } from "./host-cwds-meta.js";
+import { getCheckouts, mergeCheckouts, mergedFolders } from "./project-checkouts.js";
 import { buildOriginIndex } from "./repo-identity.js";
 import { notifyOperator } from "./push-delivery.js";
 import { broadcastTaskEvent } from "./task-events.js";
@@ -42,7 +41,7 @@ export type {
 // duplicate's rows are re-pointed at the survivor in ONE synchronous
 // transaction (better-sqlite3: nothing awaited inside), then the duplicate row
 // is deleted. Running sessions move too: a session is identified by its host
-// and dtach socket, and the survivor gains the duplicate's path in `hostCwds`,
+// and dtach socket, and the survivor gains the duplicate's folder on its host,
 // so cwd resolution keeps working.
 //
 // The shared GitHub webhook is deliberately NOT unregistered: the survivor is
@@ -81,8 +80,6 @@ const FILLABLE_SETTINGS = [
   "autoFetch",
   // Issue #2241 — the placement steering flags; null = unset on the survivor.
   "placementConstraints",
-  // Pre-provisioned checkouts; null = none on the survivor.
-  "preProvision",
   // The per-project git identity override; null = unset on the survivor.
   "gitIdentity",
 ] as const satisfies readonly (keyof ProjectRow)[];
@@ -116,16 +113,6 @@ function activeStackNames(app: FastifyInstance, projectId: number): string[] {
     .all()
     .map((s) => s.name)
     .filter((n): n is string => n !== null);
-}
-
-/** The survivor's map plus the duplicate's own entry and any other host it maps.
- * The survivor's existing entries win and its own host is never mapped. */
-function mergedHostCwds(survivor: ProjectRow, duplicate: ProjectRow): Record<string, string> {
-  const merged = new Map(Object.entries(parseHostCwds(duplicate.hostCwds)));
-  for (const [h, p] of Object.entries(parseHostCwds(survivor.hostCwds))) merged.set(h, p);
-  merged.delete(survivor.hostId);
-  merged.set(duplicate.hostId, duplicate.cwd);
-  return Object.fromEntries(merged);
 }
 
 /** An issue number with a live task in BOTH projects, or null. Archiving the
@@ -165,14 +152,14 @@ function checkMergeable(
         "Both projects live on the same host, so they are two checkouts there rather than one repo on two hosts. Merge is for a project's clone on another host.",
     };
   }
-  const map = parseHostCwds(survivor.hostCwds);
+  const map = getCheckouts(app.db, survivor.id).folders;
   if (Object.hasOwn(map, duplicate.hostId) && map[duplicate.hostId] !== duplicate.cwd) {
     return {
       code: "HOST_PATH_CONFLICT",
       message: `The survivor already maps this host to a different path (${map[duplicate.hostId]}). Edit that mapping first.`,
     };
   }
-  if (Object.keys(mergedHostCwds(survivor, duplicate)).length > MAX_HOST_CWDS) {
+  if (Object.keys(mergedFolders(app.db, survivor, duplicate)).length > MAX_HOST_CWDS) {
     return {
       code: "HOST_CWDS_LIMIT",
       message: `The merged project would map more than ${MAX_HOST_CWDS} hosts.`,
@@ -432,21 +419,10 @@ export function mergeProjects(
       fill.conventionalCommitTitlesResolvedAt = duplicate.conventionalCommitTitlesResolvedAt;
     }
 
-    // hostCwds: the duplicate's host+cwd, written the way attachHostCheckout
-    // does (an operator-set entry, any earlier decline for the host cleared).
-    const meta = parseHostCwdsMeta(survivor.hostCwdsMeta);
-    tx.update(projects)
-      .set({
-        ...fill,
-        hostCwds: serializeHostCwds(mergedHostCwds(survivor, duplicate)),
-        hostCwdsMeta: serializeHostCwdsMeta({
-          auto: meta.auto.filter((h) => h !== duplicate.hostId),
-          declined: meta.declined.filter((h) => h !== duplicate.hostId),
-          managed: meta.managed.filter((h) => h !== duplicate.hostId),
-        }),
-      })
-      .where(eq(projects.id, to))
-      .run();
+    if (Object.keys(fill).length > 0) {
+      tx.update(projects).set(fill).where(eq(projects.id, to)).run();
+    }
+    mergeCheckouts(tx, survivor, duplicate);
 
     // Plain re-points (no unique index involving project_id).
     // Rows from before #1722 have no host of their own and inherit the

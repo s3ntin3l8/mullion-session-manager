@@ -1,3 +1,4 @@
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -64,7 +65,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileExitedSessions } = await import("../../src/services/session-reconciler.js");
 const gitWorktreeModule = await import("../../src/services/git-worktree.js");
-const { hosts, projects, sessions, tasks } = await import("../../src/db/schema.js");
+const { hosts, sessions, tasks } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 type App = Awaited<ReturnType<typeof buildApp>>;
@@ -748,11 +749,7 @@ describe("reconcileExitedSessions", () => {
       const worktreePath = `${remoteCwd}/.mullion-worktrees/mullion-task-1`;
       app.db.insert(hosts).values({ id: remoteHostId, name: remoteHostId }).run();
       setSession(app, sessionId, { hostId: remoteHostId });
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [remoteHostId]: remoteCwd }) })
-        .where(eq(projects.id, projectId))
-        .run();
+      setHostCwds(app, projectId, { [remoteHostId]: remoteCwd });
       app.db.update(tasks).set({ worktreePath }).where(eq(tasks.id, taskId)).run();
       mockMasterAlive(app, false);
 

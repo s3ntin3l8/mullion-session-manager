@@ -92,17 +92,6 @@ export type RetryHostDecision =
    */
   | { kind: "wait"; hostId: string; detail: string; strandedOnHost: boolean };
 
-/** The project's placement inputs, in the shape the placement code wants. */
-function placementProjectOf(project: typeof projects.$inferSelect) {
-  return {
-    hostId: project.hostId,
-    placement: project.placement,
-    cwd: project.cwd,
-    hostCwds: project.hostCwds,
-    placementConstraints: project.placementConstraints,
-  };
-}
-
 /**
  * Where the task's branch is, as far as origin can tell us.
  *
@@ -523,7 +512,6 @@ async function findReplacementHost(
     launchNeeds: LaunchNeeds;
   },
 ): Promise<PlacementDecision | null> {
-  const placementProject = placementProjectOf(opts.project);
   const { requirement, originalHostId } = opts;
 
   let decision: PlacementDecision;
@@ -531,7 +519,7 @@ async function findReplacementHost(
     // A task directive overrides the project's own platform flag (issue
     // #2241) — exactly as it does for a fresh claim.
     const targeted = resolveTargetHost(app, {
-      project: placementProject,
+      project: opts.project,
       target: requirement,
       unattended: true,
       requestedBy: "the task's retry",
@@ -548,7 +536,7 @@ async function findReplacementHost(
     decision = targeted.decision;
   } else {
     const auto = resolvePlacement(app, {
-      project: placementProject,
+      project: opts.project,
       unattended: true,
       requiredAgent: opts.requiredAgent,
       ...opts.launchNeeds,
@@ -569,7 +557,7 @@ async function findReplacementHost(
   // verified against the same eligibility table before it is used.
   if (decision.hostId === originalHostId) return null;
   const verified = resolveTargetHost(app, {
-    project: placementProject,
+    project: opts.project,
     target: { hostId: decision.hostId },
     unattended: true,
     requestedBy: "the task's retry",

@@ -14,8 +14,7 @@ import {
   recordFetchSuccess,
   recordFetchFailure,
 } from "../services/git-fetch-backoff.js";
-import { parseHostCwds } from "../services/placement.js";
-import { parseHostCwdsMeta } from "../services/host-cwds-meta.js";
+import { getAllCheckouts, type ProjectCheckouts } from "../services/project-checkouts.js";
 import { resolveRepoRef } from "../services/host-git.js";
 import { resolveGitHubToken } from "../services/github-integration.js";
 import { runAsGitHubCaller } from "../services/github-request-stats.js";
@@ -61,6 +60,7 @@ async function sweep(app: FastifyInstance) {
   const queue = projectRows.filter(
     (p) => p.autoFetch === true || (p.autoFetch === null && intervalSeconds > 0),
   );
+  const checkoutsOf = getAllCheckouts(app.db);
   const tasks: Promise<void>[] = [];
   // Tasks are not awaited one after another: a clone that needs minutes must not
   // hold up the other projects. A project still being fetched is skipped.
@@ -71,7 +71,7 @@ async function sweep(app: FastifyInstance) {
       running.add(p.id);
       activeFetches++;
       try {
-        await fetchProject(app, p);
+        await fetchProject(app, p, checkoutsOf(p.id));
       } catch (err) {
         app.log.error({ err, projectId: p.id }, "git fetch sweep failed for project");
       } finally {
@@ -87,7 +87,11 @@ async function sweep(app: FastifyInstance) {
   await Promise.all(tasks);
 }
 
-async function fetchProject(app: FastifyInstance, project: typeof projects.$inferSelect) {
+async function fetchProject(
+  app: FastifyInstance,
+  project: typeof projects.$inferSelect,
+  checkouts: ProjectCheckouts,
+) {
   // The clone is the resource, not the project — and the repair (issue
   // #1896) claims the same clone through the same registry, so a sweep
   // can never land inside a repair's fetch window.
@@ -107,19 +111,18 @@ async function fetchProject(app: FastifyInstance, project: typeof projects.$infe
       releaseClone(project.hostId, project.cwd);
     }
   }
-  await fetchManagedCheckouts(app, project);
+  await fetchManagedCheckouts(app, project, checkouts);
 }
 
 /** Fetches the Mullion-managed checkouts of `project` on its OTHER hosts.
- * Only hostIds in `hostCwdsMeta.managed`: a user-mapped or auto-detected
+ * Only the `managed` ones: a user-added or auto-detected
  * entry is the user's own clone and is never touched. */
 async function fetchManagedCheckouts(
   app: FastifyInstance,
   project: typeof projects.$inferSelect,
+  { folders, meta: { managed } }: ProjectCheckouts,
 ): Promise<void> {
-  const managed = parseHostCwdsMeta(project.hostCwdsMeta).managed;
   if (managed.length === 0) return;
-  const hostCwds = parseHostCwds(project.hostCwds);
 
   // Resolved lazily and once per project: a private repo needs a git-read token,
   // and it crosses only the signed channel to an agent.
@@ -138,8 +141,7 @@ async function fetchManagedCheckouts(
   };
 
   for (const hostId of managed) {
-    const cwd = hostCwds[hostId];
-    if (!cwd || hostId === project.hostId) continue;
+    const cwd = folders[hostId];
     if (hostId !== LOCAL_HOST_ID) {
       // An offline host is skipped quietly and retried on the next tick.
       if (app.hostHeartbeatTracker?.getHealth(hostId)?.status !== "online") {

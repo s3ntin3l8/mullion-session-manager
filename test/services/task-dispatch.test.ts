@@ -5,6 +5,7 @@
 // node-pty/child_process faking as test/services/task-claim.test.ts, for
 // the same reason (exercise the service directly without a real
 // systemd --user session in CI).
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -362,11 +363,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
       .set({ drained: true, platform: "darwin" })
       .where(eq(hosts.id, macId))
       .run();
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify({ [macId]: "/Users/me/proj" }) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, { [macId]: "/Users/me/proj" });
     const held = insertReadyTask(app, projectId, 30, 0);
     app.db.update(tasks).set({ body: "Platform: darwin" }).where(eq(tasks.id, held.id)).run();
     const behind = insertReadyTask(app, projectId, 31, 1);
@@ -771,11 +768,7 @@ describe("task-dispatch (opportunistic hook + dispatchQueuedTasks)", () => {
         .set({ drained: true, platform: "darwin" })
         .where(eq(hosts.id, macId))
         .run();
-      app.db
-        .update(projects)
-        .set({ hostCwds: JSON.stringify({ [macId]: "/Users/me/proj" }) })
-        .where(eq(projects.id, projectId))
-        .run();
+      setHostCwds(app, projectId, { [macId]: "/Users/me/proj" });
       const task = insertReadyTask(app, projectId, 41);
       app.db.update(tasks).set({ body: "Platform: darwin" }).where(eq(tasks.id, task.id)).run();
       expect((await claimTask(app, task.id)).ok).toBe(true);

@@ -1,5 +1,6 @@
 // #4335 — a remote host that takes long to answer a `terminate` must not hold
 // the reconcile pass for tasks on other hosts.
+import { setHostCwds } from "../helpers/project-checkouts.js";
 import "../helpers/task-reconciler-mocks.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -12,7 +13,7 @@ import { seedHostResponse } from "../helpers/hosts.js";
 
 const { reconcileTasks } = await import("../../src/services/task-reconciler.js");
 const sessionBackendModule = await import("../../src/services/session-backend.js");
-const { tasks, sessions, projects } = await import("../../src/db/schema.js");
+const { tasks, sessions } = await import("../../src/db/schema.js");
 const { eq } = await import("drizzle-orm");
 
 describe("reconcileTasks — a slow terminate on one host (#4335)", () => {
@@ -76,11 +77,7 @@ describe("reconcileTasks — a slow terminate on one host (#4335)", () => {
           answer = resolve;
         }),
     );
-    app.db
-      .update(projects)
-      .set({ hostCwds: JSON.stringify(hostCwds) })
-      .where(eq(projects.id, projectId))
-      .run();
+    setHostCwds(app, projectId, hostCwds);
 
     // The real RemoteBackend, so `terminate` goes through its own wiring.
     const realResolveBackend = sessionBackendModule.resolveBackend;

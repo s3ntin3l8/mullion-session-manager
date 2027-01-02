@@ -15,6 +15,7 @@
 // real app, because those branches are about WHAT the decision is, not about
 // the route that shows it (test/routes/tasks-retry-replace.test.ts covers the
 // route, the dispatch sweep and the "Start fresh" action).
+import { insertProject, setHostCwds } from "../helpers/project-checkouts.js";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
@@ -129,17 +130,13 @@ describe("decideRetryHost — where a retry runs (#3194)", () => {
       online: opts.replacementOnline !== false,
       capabilities: opts.replacementCapabilities,
     });
-    const [project] = app.db
-      .insert(projects)
-      .values({
-        name,
-        cwd: LINUX_CWD,
-        hostId: linux,
-        placement: "auto",
-        hostCwds: JSON.stringify({ [mac]: MAC_CWD, [linux]: LINUX_CWD }),
-      })
-      .returning()
-      .all();
+    const [project] = insertProject(app, {
+      name,
+      cwd: LINUX_CWD,
+      hostId: linux,
+      placement: "auto",
+      hostCwds: { [mac]: MAC_CWD, [linux]: LINUX_CWD },
+    });
     const [task] = app.db
       .insert(tasks)
       .values({
@@ -464,13 +461,7 @@ describe("decideRetryHost — where a retry runs (#3194)", () => {
         originalOnline: false,
       });
       const other = await addHost(app, `${name}-linux2`, "linux");
-      app.db
-        .update(projects)
-        .set({
-          hostCwds: JSON.stringify({ [mac]: MAC_CWD, [linux]: LINUX_CWD, [other]: LINUX_CWD }),
-        })
-        .where(eq(projects.id, project.id))
-        .run();
+      setHostCwds(app, project.id, { [mac]: MAC_CWD, [linux]: LINUX_CWD, [other]: LINUX_CWD });
       const fill = (hostId: string) => {
         app.db.update(hosts).set({ maxConcurrentTasks: 1 }).where(eq(hosts.id, hostId)).run();
         app.db
