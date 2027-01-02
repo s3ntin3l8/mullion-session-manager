@@ -1609,6 +1609,23 @@
       .light .term {
         white-space: normal;
       }
+      .hl {
+        width: 210px;
+        padding: 12px 8px;
+        border-right: 1px solid var(--border);
+        flex: none;
+      }
+      .hl div {
+        padding: 8px 10px;
+        border-radius: 7px;
+      }
+      .hl .on {
+        background: #232326;
+      }
+      .hl small {
+        display: block;
+        color: var(--muted);
+      }
     </style>
   </head>
   <body>
@@ -10877,22 +10894,37 @@
         </div>
       </div>
     </div>
-    <h2>9. Settings</h2>
-    <p class="note">Only what belongs to a host: set up its tools and free up space.</p>
+    <h2>9. Settings: the host page</h2>
+    <p class="note">
+      Settings has no Devices page. What belongs to a host is a group on its own page, next to its
+      agents and features. "Set up" in the sidebar opens this group.
+    </p>
     <h3>Desktop</h3>
-    <div class="fr desktop auto" id="settings-desktop">
+    <div class="fr desktop auto" id="host-desktop">
       <div class="ap">
         <div class="nav">
-          <b>Hosts</b><span>Hosts</span><span class="on">Devices</span><b>Agents</b
-          ><span>Agents</span><span>Review</span>
+          <b>Personal</b><span>General</span><span>Terminal &amp; input</span
+          ><span>Notifications</span><b>Agents</b><span>Agents</span><span>Context &amp; tools</span
+          ><span>Sessions</span><span>Task Master</span><b>Work</b
+          ><span>Projects &amp; previews</span><span class="on">Hosts</span><b>Connections</b
+          ><span>GitHub &amp; reviews</span><b>System</b><span>Storage</span><span>Server</span>
         </div>
-        <div class="main hst" style="max-width: 720px">
-          <div class="h"><strong>Devices</strong></div>
-          <small style="margin-bottom: 8px"
-            >What each host can run. Devices themselves are in the sidebar.</small
-          >
+        <div class="hl">
+          <div class="">This machine<small>Online</small></div>
+          <div class="on">MacBook<small>Online</small></div>
+          <div class="">Windows PC<small>Online</small></div>
+        </div>
+        <div class="main hst">
+          <div class="h"><strong>MacBook</strong></div>
+          <div class="g">Agents</div>
           <div class="r">
-            <span class="mi"
+            <div>6 of 7 installed<small class="">Codex is not signed in</small></div>
+            <span>›</span>
+          </div>
+          <div class="g">Devices</div>
+          <div class="r">
+            <div>Android tools<small class="">Installed, 12 GB used</small></div>
+            <span class="ab" role="img" aria-label="Repair"
               ><svg
                 viewBox="0 0 24 24"
                 fill="none"
@@ -10902,15 +10934,13 @@
                 stroke-linejoin="round"
                 aria-hidden="true"
               >
-                <rect x="4" y="4" width="16" height="6" rx="1.500" />
-                <rect x="4" y="14" width="16" height="6" rx="1.500" />
-                <path d="M8 7v.1M8 17v.1" /></svg
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg
             ></span>
-            <div>This machine<small class="">Android, 11 GB used</small></div>
-            <span class="b eq">Manage</span>
           </div>
           <div class="r">
-            <span class="mi"
+            <div>iPhone simulators<small class="">Xcode 26, 26 GB used</small></div>
+            <span class="ab" role="img" aria-label="Repair"
               ><svg
                 viewBox="0 0 24 24"
                 fill="none"
@@ -10920,34 +10950,12 @@
                 stroke-linejoin="round"
                 aria-hidden="true"
               >
-                <rect x="4" y="4" width="16" height="6" rx="1.500" />
-                <rect x="4" y="14" width="16" height="6" rx="1.500" />
-                <path d="M8 7v.1M8 17v.1" /></svg
+                <path d="M20 11a8 8 0 1 0-2 6" />
+                <path d="M20 4v7h-7" /></svg
             ></span>
-            <div>MacBook<small class="">iPhone and Android, 38 GB used</small></div>
-            <span class="b eq">Manage</span>
           </div>
           <div class="r">
-            <span class="mi"
-              ><svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <rect x="4" y="4" width="16" height="6" rx="1.500" />
-                <rect x="4" y="14" width="16" height="6" rx="1.500" />
-                <path d="M8 7v.1M8 17v.1" /></svg
-            ></span>
-            <div>Windows PC<small class="warn">Android tools are missing</small></div>
-            <span class="b eq">Set up</span>
-          </div>
-          <div class="g">Manage: This machine</div>
-          <div class="r">
-            <div>Android 16<small class="">Used by Pixel, Foldable</small></div>
+            <div>Android 16<small class="">Used by Foldable</small></div>
             <span class="ab ds" role="img" aria-label="In use"
               ><svg
                 viewBox="0 0 24 24"
@@ -10977,8 +10985,13 @@
             ></span>
           </div>
           <div class="r">
-            <div>Show the emulator window on the host</div>
-            <span class="sw"></span>
+            <div>Android emulator graphics</div>
+            <span class="b sl">Automatic<em>▾</em></span>
+          </div>
+          <div class="g">Features on this host</div>
+          <div class="r">
+            <div>Browser panes</div>
+            <span class="sw on"></span>
           </div>
         </div>
       </div>
@@ -10986,14 +10999,18 @@
     <div class="row">
       <div>
         <h3>Phone</h3>
-        <div class="fr phone auto" id="settings-phone">
+        <div class="fr phone auto" id="host-phone">
           <div class="main hst">
-            <div class="h"><strong>Devices</strong></div>
-            <small style="margin-bottom: 8px"
-              >What each host can run. Devices themselves are in the sidebar.</small
-            >
+            <div class="h"><strong>MacBook</strong></div>
+            <div class="g">Agents</div>
             <div class="r">
-              <span class="mi"
+              <div>6 of 7 installed<small class="">Codex is not signed in</small></div>
+              <span>›</span>
+            </div>
+            <div class="g">Devices</div>
+            <div class="r">
+              <div>Android tools<small class="">Installed, 12 GB used</small></div>
+              <span class="ab" role="img" aria-label="Repair"
                 ><svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -11003,15 +11020,13 @@
                   stroke-linejoin="round"
                   aria-hidden="true"
                 >
-                  <rect x="4" y="4" width="16" height="6" rx="1.500" />
-                  <rect x="4" y="14" width="16" height="6" rx="1.500" />
-                  <path d="M8 7v.1M8 17v.1" /></svg
+                  <path d="M20 11a8 8 0 1 0-2 6" />
+                  <path d="M20 4v7h-7" /></svg
               ></span>
-              <div>This machine<small class="">Android, 11 GB used</small></div>
-              <span class="b eq">Manage</span>
             </div>
             <div class="r">
-              <span class="mi"
+              <div>iPhone simulators<small class="">Xcode 26, 26 GB used</small></div>
+              <span class="ab" role="img" aria-label="Repair"
                 ><svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -11021,34 +11036,12 @@
                   stroke-linejoin="round"
                   aria-hidden="true"
                 >
-                  <rect x="4" y="4" width="16" height="6" rx="1.500" />
-                  <rect x="4" y="14" width="16" height="6" rx="1.500" />
-                  <path d="M8 7v.1M8 17v.1" /></svg
+                  <path d="M20 11a8 8 0 1 0-2 6" />
+                  <path d="M20 4v7h-7" /></svg
               ></span>
-              <div>MacBook<small class="">iPhone and Android, 38 GB used</small></div>
-              <span class="b eq">Manage</span>
             </div>
             <div class="r">
-              <span class="mi"
-                ><svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <rect x="4" y="4" width="16" height="6" rx="1.500" />
-                  <rect x="4" y="14" width="16" height="6" rx="1.500" />
-                  <path d="M8 7v.1M8 17v.1" /></svg
-              ></span>
-              <div>Windows PC<small class="warn">Android tools are missing</small></div>
-              <span class="b eq">Set up</span>
-            </div>
-            <div class="g">Manage: This machine</div>
-            <div class="r">
-              <div>Android 16<small class="">Used by Pixel, Foldable</small></div>
+              <div>Android 16<small class="">Used by Foldable</small></div>
               <span class="ab ds" role="img" aria-label="In use"
                 ><svg
                   viewBox="0 0 24 24"
@@ -11078,8 +11071,29 @@
               ></span>
             </div>
             <div class="r">
-              <div>Show the emulator window on the host</div>
-              <span class="sw"></span>
+              <div>Android emulator graphics</div>
+              <span class="b sl">Automatic<em>▾</em></span>
+            </div>
+            <div class="g">Features on this host</div>
+            <div class="r">
+              <div>Browser panes</div>
+              <span class="sw on"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <h3>Phone: tools are missing</h3>
+        <div class="fr phone auto" id="host-phone-missing">
+          <div class="main hst">
+            <div class="h"><strong>Windows PC</strong></div>
+            <div class="g">Devices</div>
+            <div class="r">
+              <div>Android tools<small class="warn">Not installed, needs 4 GB</small></div>
+              <span class="b eq">Install</span>
+            </div>
+            <div class="r">
+              <div>iPhone simulators<small class="">Need a Mac</small></div>
             </div>
           </div>
         </div>
