@@ -33,7 +33,8 @@ function toCheckouts(rows: Row[]): ProjectCheckouts {
     if (cwd === null) meta.declined.push(hostId);
     else {
       Object.defineProperty(folders, hostId, { value: cwd, enumerable: true });
-      if (addedBy !== "user") meta[addedBy].push(hostId);
+      // The column has no CHECK: an unknown value must not break every read.
+      if (addedBy === "auto" || addedBy === "managed") meta[addedBy].push(hostId);
     }
   }
   return { folders, meta };

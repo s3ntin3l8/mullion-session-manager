@@ -80,7 +80,7 @@ import type { GitBranchOpResult } from "../services/git-branch-ops.js";
 import { RESUMABLE_TASK_STATUSES, sessionsUsingWorktree } from "../services/worktree-usage.js";
 import { resolveProjectGitBranches } from "./project-git.js";
 import type { ProjectGitBranchesResult } from "./project-git.js";
-import { projectCwdOnHost } from "../services/project-checkouts.js";
+import { getAllCheckouts, projectCwdOnHost } from "../services/project-checkouts.js";
 
 /**
  * A `mullion/task-<N>` branch referenced by a task in a resumable state
@@ -149,6 +149,7 @@ function sessionsInProjectCheckout(
 ): number[] {
   const rows = listActiveSessionsWithProject(app.db);
   const rules = hostPathRules(app, project.hostId);
+  const checkoutsOf = getAllCheckouts(app.db);
   const matched: number[] = [];
   for (const row of rows) {
     if (row.id === exceptSessionId) continue;
@@ -158,7 +159,7 @@ function sessionsInProjectCheckout(
     // With no cwd of its own a session runs in its project's checkout on the
     // host it is on, which is not `projects.cwd` on another host.
     const own = {
-      id: row.projectId,
+      hostFolders: checkoutsOf(row.projectId).folders,
       hostId: row.projectHostId ?? hostId,
       cwd: row.projectCwd ?? "",
     };

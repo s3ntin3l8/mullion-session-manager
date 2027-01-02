@@ -888,10 +888,10 @@ function collectCandidates(
   // lands the local host reads as unknown and placement fails open.
   if (needsAgents) refreshLocalAgents(app);
   // Issue #1724 — the project's folders, read once for all hosts.
-  const hostFolders =
-    project.hostFolders ??
-    (project.id === undefined ? {} : getCheckouts(app.db, project.id).folders);
-  const located = { ...project, hostFolders };
+  const located =
+    project.hostFolders || project.id === undefined
+      ? project
+      : { ...project, hostFolders: getCheckouts(app.db, project.id).folders };
   // Lazy materialization: only a git project (a known origin) can be cloned
   // onto a host that has no path for it.
   const isGit =
