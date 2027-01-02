@@ -123,6 +123,8 @@ MCP tools. It is **never** enough for **full-scope** ops:
 | `session spawn-child` / `spawn_child_session`                                                            | full or session                                                           |
 | `show-html` / `show_html`                                                                                | full or session; your own session; static HTML, max 512 KiB               |
 | `models.list` / `mullion models` / `list_spawn_models`                                                   | full or session; the primary host's CLIs                                  |
+| `settings get/set` / `get_settings` / `set_setting`                                                      | full or session; see "Settings and hosts"                                 |
+| `hosts list/install/update` / `list_hosts` / `update_host_software`                                      | full or session; see "Settings and hosts"                                 |
 | `issue lint` / `lint_issue`                                                                              | full or session; checks an issue before filing it                         |
 | `project actions`                                                                                        | full or session                                                           |
 | `project targets` / `list_spawn_targets`                                                                 | full or session; coordinators only                                        |
@@ -192,6 +194,28 @@ project actions` with no positional project id has no analogous fallback
 derive the project from `MULLION_SESSION_ID`), so on this one command in
 this mode you need either an explicit `mullion project actions <projectId>`
 or `list_actions` via MCP instead.
+
+## Settings and hosts
+
+You can do what the settings pages do, through the same routes:
+
+- `get_settings` / `mullion settings get [<key>]` reads the settings and lists
+  the keys you may change. Secrets only show whether they are set.
+- `set_setting` / `mullion settings set <key> <value>` changes one setting, for
+  the whole install. A value out of range is refused, and the change is recorded
+  on your session's events.
+- `list_hosts` / `mullion hosts list [<hostId>]` lists the hosts with their agent
+  CLIs and versions; with a host id, also its install and update jobs.
+- `update_host_software` / `mullion hosts install|update <hostId> <cli|mullion>`
+  installs or updates an agent CLI, or updates Mullion (which restarts it).
+
+These stay with the user and are refused: signing in, tokens and other secrets
+(MCP servers included), trusted logins and whose reviews count, where pairing
+links and stored keys are sent, the command a
+new shell runs, and agents' own permissions (skipping prompts,
+unattended runs and their limits, child limits, which projects work together),
+instructions injected into every session, event history retention and the disk
+cleanup opt-ins.
 
 ## Checking your own scope
 

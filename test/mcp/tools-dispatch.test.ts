@@ -98,6 +98,13 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   get_project_tooling: { args: {}, reaches: "op:projects.get_tooling" },
   set_project_tooling: { args: { projectId: "1" }, reaches: "op:projects.set_tooling" },
   lint_issue: { args: { title: "t", body: "b" }, reaches: "op:issues.lint" },
+  get_settings: { args: {}, reaches: "op:settings.get" },
+  set_setting: { args: { key: "theme", value: "light" }, reaches: "op:settings.set" },
+  list_hosts: { args: {}, reaches: "op:hosts.list" },
+  update_host_software: {
+    args: { hostId: "local", software: "claude", action: "update" },
+    reaches: "op:hosts.change",
+  },
 };
 
 type ListedTool = { name: string; inputSchema: { required?: string[] } };

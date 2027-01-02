@@ -19,6 +19,7 @@ import { restoreOps } from "./control-socket-ops-restore.js";
 import { htmlOps } from "./control-socket-ops-html.js";
 import { watchOps } from "./control-socket-ops-watch.js";
 import { lintOps } from "./control-socket-ops-lint.js";
+import { settingsOps } from "./control-socket-ops-settings.js";
 
 export { routeOp, pinned, unscoped, owned, type DeclaredResolver } from "./control-socket-core.js";
 
@@ -45,4 +46,5 @@ export const OPS: Record<string, OpSpec> = {
   ...htmlOps,
   ...watchOps,
   ...lintOps,
+  ...settingsOps,
 };

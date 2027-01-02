@@ -91,6 +91,8 @@ mullion notify --message "..." [--title "..."]
 mullion status <working|done|needs_input> [--message "..."]   # --message ignored for working
 mullion mcp
 mullion models [--agent <claude|codex|opencode|agy|mcode|grok>]
+mullion settings get [<key>] | set <key> <value>
+mullion hosts list [<hostId>] | install|update <hostId> <cli|mullion>
 mullion show-html <file> --title <title>   # static HTML/CSS/inline SVG, max 512 KiB
 mullion config
 ```
@@ -812,6 +814,14 @@ socket-wide posture from `docs/socket-api.md`.
   socket is reachable, and the resolved scope (`full`/`session`) determined
   by probing a full-scope-only op. Useful for debugging the [scope
   trap](#authentication-and-scope) below.
+
+## Settings and hosts
+
+`mullion settings get [<key>]` and `mullion settings set <key> <value>` read and
+change settings; the value is read as JSON, else as a plain string.
+`mullion hosts list [<hostId>]` and `mullion hosts install|update <hostId>
+<cli|mullion>` list hosts and change their software. Secrets and agents'
+permissions stay with the user (see the agent guide, "Settings and hosts").
 
 ## Models
 
