@@ -280,7 +280,7 @@ export function approvalStateText(
 // A `reviewing` task with no live review session is waiting, not stuck — the
 // server derives why (`reviewPhase`, services/task-approval-state.ts). Shared
 // by the board card and the drawer. `hadReview` = a previous round's findings
-// exist, i.e. the review was cleared by an auto-rebase rather than never run.
+// exist, i.e. the review was cleared by a conflict rather than never run.
 // Null when the task is not in either waiting phase.
 export function reviewPhaseText(
   phase: ReviewPhase | null | undefined,
@@ -288,8 +288,8 @@ export function reviewPhaseText(
   hadReview: boolean,
 ): string | null {
   if (phase === "rebasing") {
-    // The hold-back ends as soon as the rebase worker's work is finished, so
-    // the window's end is the latest the re-review can start, not the time.
+    // The hold-back can end early, so the window's end is the latest the
+    // re-review can start, not the time.
     const when = reReviewAt ? ` ${formatRelativeUntil(reReviewAt)} at the latest` : "";
     return `${hadReview ? "Reviewed, then conflicted with main — " : "Conflicted with main — "}auto-rebasing; re-review starts${when}`;
   }

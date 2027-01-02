@@ -780,8 +780,7 @@ export function TaskCard({
           </div>
         )}
       {/* A reviewing task with no live review session is waiting, not stuck:
-          after an auto-rebase the fresh reviewer is held back for a while,
-          and nothing else on the card says so. */}
+          the card has no other line that says what it is waiting for. */}
       {task.status === "reviewing" && task.reviewPhase !== "no-reviewer" && phaseText && (
         <div
           className={`task-card-review-round${task.reviewPhase === "head-diverged" ? " task-card-review-round-capped" : ""}`}

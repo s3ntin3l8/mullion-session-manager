@@ -1764,11 +1764,6 @@ export const tasks = sqliteTable(
     // same write that sets `done`; cleared on send-back, on reopen and when a
     // review is ingested. Auto-approve never sets it.
     openThreadsAccepted: integer("open_threads_accepted", { mode: "timestamp" }),
-    // The state of the former rebase worker: this, `rebaseStartedAt`,
-    // `rebaseSpawnHeadSha`, `rebaseSpawnBaseSha`, `rebaseAbortedAttempts`,
-    // `rebasePushContainedBaseTip` and `rebaseInterruptedBy`. Nothing writes them
-    // any more; a conflict goes to the task's own worker (task-reopen-done.ts).
-    rebaseAttempts: integer("rebase_attempts").notNull().default(0),
     // Continuation nudges typed into a worker whose turn ended with no commits,
     // and when the last one was typed (task-nudge.ts). Only meaningful while
     // `lastNudgedAt >= claimedAt` — every re-entry into in_progress restamps
@@ -1795,9 +1790,6 @@ export const tasks = sqliteTable(
     connectionRetryPending: integer("connection_retry_pending", { mode: "boolean" })
       .notNull()
       .default(false),
-    rebaseStartedAt: integer("rebase_started_at", { mode: "timestamp" }),
-    rebaseSpawnHeadSha: text("rebase_spawn_head_sha"),
-    rebaseSpawnBaseSha: text("rebase_spawn_base_sha"),
     // The head Mullion last pushed to the task's branch, and when (every push
     // goes through task-push-record.ts). Null: not pushed since this was added,
     // or the host's agent could not say. task-late-commits.ts leases its push on
@@ -1809,7 +1801,6 @@ export const tasks = sqliteTable(
     // latter still equals lastReviewedHeadSha.
     rebasedFromReviewedSha: text("rebased_from_reviewed_sha"),
     rebasedHeadSha: text("rebased_head_sha"),
-    rebaseAbortedAttempts: integer("rebase_aborted_attempts").notNull().default(0),
     // Conflict returns that made progress and so do not count against the next
     // conflict (#4353). Capped (MAX_REBASE_OUTRUNS) so they cannot loop.
     rebaseOutrunCount: integer("rebase_outrun_count").notNull().default(0),
@@ -1818,10 +1809,6 @@ export const tasks = sqliteTable(
     // later conflict counts as a new one. False: it did not, or
     // `rebaseOutrunCount` is spent. Cleared when the next conflict return starts.
     conflictReturnProgress: integer("conflict_return_progress", { mode: "boolean" }),
-    rebasePushContainedBaseTip: integer("rebase_push_contained_base_tip", { mode: "boolean" }),
-    rebaseInterruptedBy: text("rebase_interrupted_by", {
-      enum: ["host-unreachable", "github-rate-limit"],
-    }),
     // The PR head a red-CI auto-return last sent to the worker. A red check on
     // this SAME head means the worker came back without pushing a fix (a lost
     // runner or abandoned job is not something code can change), so Mullion

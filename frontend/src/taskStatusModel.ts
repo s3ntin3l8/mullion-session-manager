@@ -322,11 +322,7 @@ export function taskNextStep(task: Task, opts: TaskNextStepOptions = {}): NextSt
       if (task.endedSupersededAt) return { lead: `${supersededText(task)}.` };
       if (task.mergeError && task.mergeWaiting) {
         const merges = opts.projectMergesOnApprove === true || task.mergeRequestedAt !== null;
-        // Cosmetic only: a rebase does not "pass"; every other waiting hold is on checks.
-        const until = task.mergeError.endsWith("auto-rebase attempt is in progress")
-          ? "once the rebase is done"
-          : "when they pass";
-        const then = merges ? ` It merges by itself ${until}.` : "";
+        const then = merges ? " It merges by itself when they pass." : "";
         return { lead: `Approved. ${task.mergeError}.${then}` };
       }
       if (task.mergeError && task.needsHumanReason === "merge-check-cancelled") {

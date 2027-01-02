@@ -25,26 +25,18 @@ export interface NextStep {
 
 /** What the step needs to know about the PR's Task Master task, when it has one. */
 export interface StepTask {
-  task: Pick<Task, "status" | "rebaseStartedAt" | "mergeError" | "mergeWaiting">;
+  task: Pick<Task, "status">;
   /** The task's own worker session is alive. */
   workerLive: boolean;
 }
 
 // A task PR's "handoff" must not start a second session on the task's branch —
 // that competes with the task's worker. Route it through Task Master instead.
-function taskHandoff(phase: PrPhase | undefined, { task, workerLive }: StepTask): NextStep {
+function taskHandoff({ task, workerLive }: StepTask): NextStep {
   if (task.status === "reviewing") {
     return { kind: "sendBack", label: "Send back to worker", disabled: false };
   }
   if (workerLive) return { kind: "openWorker", label: "Open worker session", disabled: false };
-  if (task.status === "done" && phase === "conflicts") {
-    const label = task.rebaseStartedAt
-      ? "Auto-rebase in progress"
-      : task.mergeError && !task.mergeWaiting
-        ? "Auto-rebase will retry"
-        : "Auto-rebase will fix conflicts";
-    return { kind: "none", label, disabled: true };
-  }
   return { kind: "none", label: "Task Master owns this PR", disabled: true };
 }
 
@@ -54,7 +46,7 @@ export function nextStep(
   taskCtx?: StepTask | null,
 ): NextStep {
   const handoff = (label: string): NextStep =>
-    taskCtx ? taskHandoff(phase, taskCtx) : { kind: "handoff", label, disabled: false };
+    taskCtx ? taskHandoff(taskCtx) : { kind: "handoff", label, disabled: false };
   switch (phase) {
     case "ready_to_merge":
       return { kind: "merge", label: "Squash & merge", disabled: false };
