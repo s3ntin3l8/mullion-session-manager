@@ -296,6 +296,12 @@ use:
 When the other screen is closed, the terminal keeps its size until you click or type in it.
 `mullion session attach` in a terminal always sends its own size.
 
+## Typing with an Android keyboard
+
+In an agent's session the keyboard applies its corrections, as in other apps. It can also change a
+file name or a command you type to the agent. In a shell it only suggests, and so it does in every
+terminal on an iPhone or iPad.
+
 ## Ending a session
 
 Killing a session ends its program and closes its pane. **Close pane** (and a
