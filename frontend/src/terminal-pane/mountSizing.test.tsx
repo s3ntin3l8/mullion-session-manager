@@ -386,6 +386,17 @@ describe("TerminalPane shared size", () => {
     expect(sizesSent()).toHaveLength(2);
   });
 
+  it("keeps the size after a tap at its own size, so the phone's keyboard resizes it", () => {
+    const { term, pane, resize } = mount();
+    geometry(80, 24, true);
+    act(() => void fireEvent.click(term.open.mock.calls[0]![0] as HTMLElement));
+    expect(sizesSent()).toEqual([]);
+    pane.rows = 12;
+    resize();
+    expect(sizesSent()).toEqual([{ type: "resize", cols: 80, rows: 12 }]);
+    expect(term.options.fontSize).toBe(14);
+  });
+
   // A fresh page can open the terminal before the web font arrives: the fallback
   // font's cells give this phone 52x40, the configured font's 46x38.
   it.each([

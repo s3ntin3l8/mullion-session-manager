@@ -868,9 +868,7 @@ export function TerminalPane(props: {
     // so it must attach after open().
     const detachImeInput = attachImeInput(term);
     applyClampedFit();
-    // Mobile UI/UX overhaul follow-up — see terminalTouchScroll.ts's own
-    // header comment for why xterm needs this at all (touch scrolling is a
-    // genuine no-op in the installed @xterm/xterm, not a CSS bug).
+    // Replaces xterm's own touch handling, which swallows taps.
     const detachTouchScroll = attachTerminalTouchScroll({ term, element: container });
 
     // P13 — set the instant an `{type:"exited"}` control message arrives on

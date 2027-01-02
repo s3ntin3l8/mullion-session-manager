@@ -104,8 +104,10 @@ export function attachMountSizing(bag: MountBag, deps: MountSizingDeps) {
     fitFont(bag.floor);
     const proposed = fitAddon.proposeDimensions();
     if (!isUsableGridProposal(proposed)) return;
-    if (same(floored(clampTerminalGridSize(proposed.cols, proposed.rows)), bag.serverGrid)) return;
     bag.owns = true;
+    // Already this pane's size: nothing to send, but its next resize counts (a
+    // phone's keyboard opening right after the tap).
+    if (same(floored(clampTerminalGridSize(proposed.cols, proposed.rows)), bag.serverGrid)) return;
     // Below the floor the fit can land on the old cols/rows: send regardless.
     if (!fitAndSend()) sendSize();
   };
