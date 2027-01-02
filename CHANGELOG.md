@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.110](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.109...v0.3.110) (2027-01-02)
+
+
+### Features
+
+* **sessions:** keep a session's title and let a child be detached ([#5072](https://github.com/s3ntin3l8/mullion-session-manager/issues/5072)) ([f9e0e9f](https://github.com/s3ntin3l8/mullion-session-manager/commit/f9e0e9f944b70b4ab168cd45d71e8179c75b0908))
+* **settings:** let agents change per-host settings and CLI auto-update ([f8020da](https://github.com/s3ntin3l8/mullion-session-manager/commit/f8020dab0e5d249068f87f1ea2f595d1aedbae2b))
+* **settings:** let agents use the same settings actions as the user ([f836bdb](https://github.com/s3ntin3l8/mullion-session-manager/commit/f836bdbd79288f45f388d29279293580f70731f5))
+
+
+### Bug Fixes
+
+* **devices:** keep the Android screen turned after Rotate ([#5067](https://github.com/s3ntin3l8/mullion-session-manager/issues/5067)) ([7a0539b](https://github.com/s3ntin3l8/mullion-session-manager/commit/7a0539b756903d969f179cd7bfa5a548be65802c))
+
 ## [0.3.109](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.108...v0.3.109) (2027-01-02)
 
 
