@@ -3,6 +3,7 @@ import type { Session } from "./api/index.js";
 import { useDashboardStore } from "./store/index.js";
 import { isInterrupted } from "./lib/interruptedSession.js";
 import { describeError } from "./lib/describeError.js";
+import { NoticeBanner } from "./NoticeBanner.js";
 import { ConfirmButton } from "./ui/ConfirmButton.js";
 import { RefreshIcon } from "./ui/icons.js";
 
@@ -94,37 +95,30 @@ export function InterruptedSessionsBanner() {
     }
   }
 
+  function dismiss() {
+    try {
+      localStorage.setItem(DISMISS_KEY, latest);
+    } catch {
+      // The in-memory dismissal still applies when storage is blocked.
+    }
+    setDismissedAt(latest);
+  }
+
   const empty = interrupted.length - resumable.length;
   return (
-    <div className="workspace-load-banner" role="status">
-      <RefreshIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />
-      <span className="backend-down-title">
-        {interrupted.length} session{interrupted.length === 1 ? "" : "s"} interrupted by a reboot
-      </span>
-      {empty > 0 && (
-        <span className="backend-down-subtext">{empty} without a saved conversation</span>
-      )}
-      <button
-        className="workspace-load-retry"
-        disabled={restoring}
-        onClick={() => void restoreAll()}
-      >
-        {restoring ? "Restoring…" : `Restore ${resumable.length}`}
-      </button>
-      <button
-        className="workspace-load-retry"
-        disabled={restoring}
-        onClick={() => {
-          try {
-            localStorage.setItem(DISMISS_KEY, latest);
-          } catch {
-            // The in-memory dismissal still applies when storage is blocked.
-          }
-          setDismissedAt(latest);
-        }}
-      >
-        Dismiss
-      </button>
-    </div>
+    <NoticeBanner
+      role="status"
+      icon={<RefreshIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />}
+      title={`${interrupted.length} session${interrupted.length === 1 ? "" : "s"} interrupted by a reboot`}
+      subtext={empty > 0 ? `${empty} without a saved conversation` : undefined}
+      actions={[
+        {
+          label: restoring ? "Restoring…" : `Restore ${resumable.length}`,
+          onClick: () => void restoreAll(),
+          disabled: restoring,
+        },
+        { label: "Dismiss", onClick: dismiss, disabled: restoring },
+      ]}
+    />
   );
 }

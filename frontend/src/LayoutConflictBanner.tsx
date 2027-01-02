@@ -1,3 +1,4 @@
+import { NoticeBanner } from "./NoticeBanner.js";
 import { useDashboardStore } from "./store/index.js";
 import { WarningTriangleIcon } from "./ui/icons.js";
 
@@ -10,16 +11,15 @@ export function LayoutConflictBanner() {
   return workspaces
     .filter((w) => conflicts[w.id])
     .map((w) => (
-      <div key={w.id} className="workspace-load-banner" role="alert">
-        <WarningTriangleIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />
-        <span className="backend-down-title">"{w.name}" was changed in another window</span>
-        <span className="backend-down-subtext">your layout was not saved</span>
-        <button className="workspace-load-retry" onClick={() => void resolve(w.id, "load")}>
-          Load that version
-        </button>
-        <button className="workspace-load-retry" onClick={() => void resolve(w.id, "keep")}>
-          Keep mine
-        </button>
-      </div>
+      <NoticeBanner
+        key={w.id}
+        icon={<WarningTriangleIcon size={16} style={{ color: "var(--o)", flexShrink: 0 }} />}
+        title={`"${w.name}" was changed in another window`}
+        subtext="your layout was not saved"
+        actions={[
+          { label: "Load that version", onClick: () => void resolve(w.id, "load") },
+          { label: "Keep mine", onClick: () => void resolve(w.id, "keep") },
+        ]}
+      />
     ));
 }

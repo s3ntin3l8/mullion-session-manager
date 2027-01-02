@@ -2522,10 +2522,9 @@ button.discover-header:hover {
   background: color-mix(in srgb, var(--r) 12%, transparent);
 }
 
-/* Issue #1638 — the workspace load gave up. Lighter than the red
-   backend-down bar above it: one outage should not read as two alarms,
-   and this one is the only control that actually retries the load. */
-.workspace-load-banner {
+/* NoticeBanner.tsx. Lighter than the red backend-down bar above it: one outage
+   should not read as two alarms (#1638). */
+.notice-banner {
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -2534,10 +2533,14 @@ button.discover-header:hover {
   background: color-mix(in srgb, var(--o) 8%, var(--chrome));
   border-bottom: 1px solid color-mix(in srgb, var(--o) 18%, transparent);
 }
-.workspace-load-retry {
+.notice-banner-actions {
+  display: flex;
   flex-shrink: 0;
-  white-space: nowrap;
+  gap: 10px;
   margin-left: auto;
+}
+.notice-banner-actions button {
+  white-space: nowrap;
   border: 1px solid color-mix(in srgb, var(--o) 40%, transparent);
   background: transparent;
   color: var(--o);
@@ -2548,10 +2551,7 @@ button.discover-header:hover {
   cursor: pointer;
   font-family: inherit;
 }
-.workspace-load-retry + .workspace-load-retry {
-  margin-left: 0;
-}
-.workspace-load-retry:hover {
+.notice-banner-actions button:hover {
   background: color-mix(in srgb, var(--o) 12%, transparent);
 }
 
