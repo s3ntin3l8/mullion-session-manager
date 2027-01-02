@@ -6,6 +6,7 @@ import { Settings } from "../Settings.js";
 import { useDashboardStore } from "../store/index.js";
 import { DEFAULT_SETTINGS } from "../api/index.js";
 import { jsonResponse } from "../test/jsonResponse.js";
+import { SHORTCUTS } from "../lib/shortcutCatalog.js";
 import { makeLocalHost } from "../test/fixtures.js";
 import { SERVER_INFO_FIXTURE } from "../test/serverInfoFixture.js";
 import {
@@ -190,6 +191,42 @@ function keys(value: unknown, path = ""): string[] {
   );
 }
 
+/** The files that draw each page's rows. */
+const DRAWN_IN: Record<SettingsSection, string> = {
+  general: "AccountSection AppearanceSection",
+  terminal: "TerminalSection InputSection",
+  notifications: "NotificationsSection",
+  agents: "AgentsSection AgentPage RunwaySection",
+  context: "AgentContextSection McpServersSection SkillsSection BundleSyncPanel",
+  sessions: "SessionsSection",
+  tasks: "TaskMasterSection TaskMasterProjects TaskMasterProviders TaskMasterSteps",
+  projects:
+    "ProjectsSection DockSection BrowserSection BrowserCookiesSection DuplicateProjectsBanner",
+  devices: "DevicesSection DeviceCreateForm NewSimulatorForm SdkSystemImages SimulatorPicker",
+  hosts: "HostsSection HostPage HostPairings BridgesSection",
+  github: "GitHubSection ReviewRelaySection",
+  storage: "StorageSection AndroidImagesOptIn WorktreeArtifacts",
+  server: "ServerInfoSection AutomationTokensSection HostAddressSettings",
+};
+
+const SOURCES = import.meta.glob<string>("./**/*.tsx", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+
+/** The labels a file writes on its rows: as an attribute, in a table with texts, or for a percent row. */
+function labelsIn(file: string): string[] {
+  const source = SOURCES[`./sections/${file}.tsx`] ?? SOURCES[`./${file}.tsx`]!;
+  const attributes = [...source.matchAll(/\slabel=(?:"[^"]+"|\{[^}]*\})/g)].flatMap(([text]) =>
+    [...text.matchAll(/"([^"]+)"|>([^<]+)</g)].map(([, quoted, inner]) => quoted ?? inner!),
+  );
+  const others = source.matchAll(/label: "([^"]+)",\s*desc:|percentRow\(\s*"\w+",\s*"([^"]+)"/g);
+  return [...attributes, ...[...others].map(([, row, percent]) => row ?? percent!)].filter(
+    (label) => !label.startsWith("settings-"),
+  );
+}
+
 const pageOf = (name: string): SettingsSection => (name === "runway" ? "agents" : (name as never));
 
 /** Every text an element of the open page holds on its own. */
@@ -281,15 +318,27 @@ describe("the settings pages", () => {
     expect(resolveSettingsSection("server")).toEqual({ section: "server", page: null });
   });
 
-  it("finds each setting by its text, and each page by its old and new names", () => {
+  it("finds each row by its label, and each page by its old and new names", () => {
     const found = (query: string) => filterSettingsSections(SECTIONS, query).map((s) => s.id);
     for (const { id, title } of SECTIONS) expect(found(title), title).toContain(id);
     for (const { to, name } of Object.values(OLD_SECTIONS)) expect(found(name), name).toContain(to);
-    const lost = Object.entries(SHOWN).flatMap(([page, settings]) =>
-      Object.values(settings)
-        .filter((text) => !found(text).includes(pageOf(page)))
-        .map((text) => `${text} on ${page}`),
+    const rows = [
+      ...Object.entries(SHOWN).map(
+        ([page, shown]) => [pageOf(page), Object.values(shown)] as const,
+      ),
+      ...SECTIONS.map(({ id }) => [id, DRAWN_IN[id].split(" ").flatMap(labelsIn)] as const),
+      ["terminal", SHORTCUTS.map(({ action }) => action)] as const,
+    ];
+    const lost = rows.flatMap(([page, labels]) =>
+      labels.filter((text) => !found(text).includes(page)).map((text) => `${text} on ${page}`),
     );
+    // A new file with rows has to be listed under its page.
+    const listed = Object.values(DRAWN_IN).join(" ").split(" ");
+    const unlisted = Object.keys(SOURCES)
+      .filter((path) => !path.includes(".test."))
+      .map((path) => path.replace(/^.*\/|\.tsx$/g, ""))
+      .filter((file) => !listed.includes(file) && labelsIn(file).length);
+    expect(unlisted).toEqual([]);
     expect(lost).toEqual([]);
   });
 

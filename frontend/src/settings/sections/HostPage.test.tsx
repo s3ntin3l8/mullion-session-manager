@@ -204,6 +204,8 @@ describe("HostPage — editable projects roots", () => {
     vi.mocked(api.getHostConfig).mockResolvedValue(editable());
     renderRemote("local");
     expect(await screen.findByRole("button", { name: "Edit folders" })).toBeInTheDocument();
+    // The primary always reports "env", also for folders saved here.
+    expect(screen.queryByText(/PROJECTS_ROOTS/)).toBeNull();
   });
 
   it("says why it cannot be edited when the host's operator pinned the roots", async () => {

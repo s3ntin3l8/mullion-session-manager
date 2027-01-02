@@ -416,7 +416,7 @@ export function DevicesSection({
           subtitle={rowSubtitle}
           unavailable={device.status === "killed" || device.hostUnreachable === true}
           trailing={
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <>
               <span style={{ fontSize: "0.65625rem", color: "var(--dim)" }}>
                 {describeDevice(device)}
               </span>
@@ -470,7 +470,7 @@ export function DevicesSection({
                 <TrashIcon size={13} aria-hidden="true" />
                 Delete
               </ConfirmButton>
-            </div>
+            </>
           }
         />
         {editingId !== device.id && reconnectSuggestions.has(device.id) && (

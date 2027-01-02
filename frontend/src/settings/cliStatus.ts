@@ -141,7 +141,10 @@ function hostLine(
   return { host, status: { ...status, note: cliNote(status.entry) }, failed };
 }
 
-/** An agent's state on each host, in the hosts' own order, and the worst of them. */
+/**
+ * An agent's state on each host, in the hosts' own order, and the worst of them.
+ * An offline host counts only when all are.
+ */
 export function agentState(
   hosts: readonly Host[],
   id: string,
@@ -155,12 +158,14 @@ export function agentState(
         .map((key) => STATES.findIndex(([k]) => k === key))
         .filter((i) => i >= 0),
     );
-  const worst = Math.min(...lines.map(stateOf));
-  const at = lines.filter((line) => stateOf(line) === worst);
+  const online = lines.filter((line) => line.status.kind !== "offline");
+  const counted = online.length ? online : lines;
+  const worst = Math.min(...counted.map(stateOf));
+  const at = counted.filter((line) => stateOf(line) === worst);
   if (!at[0]) return { text: "Not checked yet", tone: "dim", lines };
   const [, everywhere, some = everywhere] = STATES[worst]!;
   const text =
-    at.length === lines.length
+    at.length === counted.length
       ? everywhere
       : `${some} on ${at.length} host${at.length === 1 ? "" : "s"}`;
   const warn = at[0].status.note || at[0].failed;

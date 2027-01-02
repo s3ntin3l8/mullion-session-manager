@@ -322,11 +322,12 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
     text: "temp files tmp npm cache playwright hugging face pip go build opencode database worktrees",
   },
   { section: "server", text: "updates update now release latest apply auto-update" },
-  // The rows' own labels, where no entry above already holds one.
+  // The rows' own labels, where no entry above already holds one. A test
+  // reads them from the pages' sources and names each one missing here.
   { section: "general", text: "layout mode \u00b7 balance panes after dragging" },
   {
     section: "terminal",
-    text: "cursor blink \u00b7 paste on right-click \u00b7 allow programs to set the clipboard \u00b7 auto-reconnect \u00b7 ctrl + r \u00b7 ctrl + l \u00b7 ctrl + k \u00b7 ctrl + v \u00b7 ctrl + c \u00b7 enable dictation \u00b7 dictation hotkey \u00b7 dictation language \u00b7 share microphone with clis",
+    text: "cursor blink \u00b7 paste on right-click \u00b7 allow programs to set the clipboard \u00b7 auto-reconnect \u00b7 ctrl + r \u00b7 ctrl + l \u00b7 ctrl + k \u00b7 ctrl + v \u00b7 ctrl + c \u00b7 enable dictation \u00b7 dictation hotkey \u00b7 dictation language \u00b7 share microphone with clis \u00b7 key conflicts \u00b7 settings \u00b7 git view \u00b7 github view \u00b7 workspace / tasks \u00b7 dismiss \u00b7 find in scrollback \u00b7 voice dictation hotkey",
   },
   {
     section: "notifications",
@@ -334,24 +335,38 @@ export const SEARCH_INDEX: Array<{ section: SettingsSection; text: string }> = [
   },
   {
     section: "agents",
-    text: "show in the launcher \u00b7 runway server url \u00b7 poll interval (seconds) \u00b7 quota headroom (%)",
+    text: "show in the launcher \u00b7 runway server url \u00b7 poll interval (seconds) \u00b7 quota headroom (%) \u00b7 actions.json \u00b7 skip permission prompts \u00b7 update automatically \u00b7 copy path",
   },
-  { section: "context", text: "inject mullion tooling bundle \u00b7 shared mcp servers" },
+  {
+    section: "context",
+    text: "inject mullion tooling bundle \u00b7 shared mcp servers \u00b7 name \u00b7 transport \u00b7 enabled \u00b7 arguments \u00b7 environment variables \u00b7 environment variable \u00b7 bundle sync status",
+  },
   {
     section: "sessions",
     text: "new-session name pattern \u00b7 agents ask before irreversible actions \u00b7 disable claude in chrome \u00b7 git identity \u00b7 show exited & killed sessions \u00b7 fan-out quota warning \u00b7 auto-open child session panels \u00b7 tell the parent when a child finishes or needs a human \u00b7 continue a session after a usage limit resets \u00b7 persist session event history \u00b7 event history retention \u00b7 event history cap per session",
   },
   {
     section: "tasks",
-    text: "enable task master \u00b7 max tasks in review \u00b7 feature build budget \u00b7 providers \u00b7 use the next provider when one is out \u00b7 automatic fix-up rounds \u00b7 skip permissions on unattended spawns \u00b7 avoid file overlap \u00b7 files that may overlap \u00b7 slow claiming: host load \u00b7 slow claiming: provider quota \u00b7 slow claiming: rate-limited tasks \u00b7 auto-adopt rebased remote head \u00b7 lean launch \u00b7 worker startup timeout \u00b7 progress-comment throttle \u00b7 rate-limit grace period \u00b7 longest rate-limit park \u00b7 review-agent ci wait \u00b7 auto-approve worker follow-ups \u00b7 sign task commits \u00b7 retry after a review rate limit \u00b7 trusted github logins \u00b7 nit sweep: batch size \u00b7 nit sweep: longest wait \u00b7 nit sweep: approve automatically",
+    text: "enable task master \u00b7 max tasks in review \u00b7 feature build budget \u00b7 providers \u00b7 use the next provider when one is out \u00b7 automatic fix-up rounds \u00b7 skip permissions on unattended spawns \u00b7 avoid file overlap \u00b7 files that may overlap \u00b7 slow claiming: host load \u00b7 slow claiming: provider quota \u00b7 slow claiming: rate-limited tasks \u00b7 auto-adopt rebased remote head \u00b7 lean launch \u00b7 worker startup timeout \u00b7 progress-comment throttle \u00b7 rate-limit grace period \u00b7 longest rate-limit park \u00b7 review-agent ci wait \u00b7 auto-approve worker follow-ups \u00b7 sign task commits \u00b7 retry after a review rate limit \u00b7 trusted github logins \u00b7 nit sweep: batch size \u00b7 nit sweep: longest wait \u00b7 nit sweep: approve automatically \u00b7 slowing down, file overlap, reviews, nit sweep, trusted logins \u00b7 model per tier \u00b7 reviews \u00b7 repair rounds \u00b7 handing work to subagents",
   },
   {
     section: "projects",
-    text: "auto-detect checkouts on other hosts \u00b7 readable paths \u00b7 git auto-fetch interval \u00b7 refresh worktree on agent commits \u00b7 detect dev servers in plain sessions \u00b7 auto-attach docker logs",
+    text: "auto-detect checkouts on other hosts \u00b7 readable paths \u00b7 git auto-fetch interval \u00b7 refresh worktree on agent commits \u00b7 detect dev servers in plain sessions \u00b7 auto-attach docker logs \u00b7 detect checkouts now \u00b7 import source \u00b7 cookies file path \u00b7 upload cookies file \u00b7 label \u00b7 duplicate projects",
   },
-  { section: "hosts", text: "flag offline hosts after" },
+  {
+    section: "hosts",
+    text: "flag offline hosts after \u00b7 capabilities \u00b7 protocol \u00b7 session environment \u00b7 project folder \u00b7 park host \u00b7 task limits \u00b7 status \u00b7 ssh agent bridges (all hosts) \u00b7 rename or remove \u00b7 details \u00b7 runs as \u00b7 sessions directory \u00b7 global config directory \u00b7 browser automation \u00b7 ssh agent socket \u00b7 guaranteed cpu \u00b7 cpu when idle \u00b7 background memory \u00b7 pairing link \u00b7 server address \u00b7 pairing code \u00b7 install command (linux / macos) \u00b7 install command (windows powershell)",
+  },
   {
     section: "github",
-    text: "api url \u00b7 task master reviews \u00b7 prompt path \u00b7 triage prompt repository \u00b7 triage prompt path \u00b7 reviewer bot login \u00b7 ledger check-run name \u00b7 after an approval",
+    text: "api url \u00b7 task master reviews \u00b7 prompt path \u00b7 triage prompt repository \u00b7 triage prompt path \u00b7 reviewer bot login \u00b7 ledger check-run name \u00b7 after an approval \u00b7 app id \u00b7 recent reviews \u00b7 prompts \u00b7 policy",
+  },
+  {
+    section: "devices",
+    text: "new address \u00b7 host \u00b7 virtual device \u00b7 new virtual device name \u00b7 device profile \u00b7 ram \u00b7 sd card \u00b7 data partition \u00b7 name \u00b7 simulator \u00b7 new simulator name \u00b7 device type \u00b7 runtime",
+  },
+  {
+    section: "storage",
+    text: "unused anonymous volumes \u00b7 unused system images \u00b7 idle for at least",
   },
 ];

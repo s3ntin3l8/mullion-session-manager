@@ -2420,14 +2420,13 @@
       "name": "settings-devices",
       "path": "/",
       "tags": ["presentation", "check", "audit"],
-      "viewports": ["desktop"],
+      "viewports": ["desktop", "phone"],
       "steps": [
+        { "click": "button[aria-label=\"Settings\"], .phone-mode-more" },
         {
-          "click": "role=button[name=\"Settings\"]"
+          "click": ".phone-more-row:has(.phone-more-label:text-is(\"Settings\")), .settings-nav-item:has-text(\"General\")"
         },
-        {
-          "click": ".settings-nav-item:has-text(\"Devices\")"
-        },
+        { "click": ".settings-nav-item:has-text(\"Devices\")" },
         {
           "waitFor": "[data-testid=\"devices-ios\"]"
         },

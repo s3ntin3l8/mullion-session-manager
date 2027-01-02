@@ -284,7 +284,7 @@ function ProjectFolders({
                         ? ` (${config.projectsRootsEnv.join(", ") || "none"})`
                         : ""
                     }.`
-                  : "From the host's own PROJECTS_ROOTS."}
+                  : host.id !== LOCAL_HOST_ID && "From the host's own PROJECTS_ROOTS."}
               </div>
             )}
             {!tooOld && (

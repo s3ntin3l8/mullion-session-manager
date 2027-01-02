@@ -92,7 +92,8 @@ describe("agentState", () => {
     ["Not checked yet", "dim", [unknown]],
     ["Not checked yet", "dim", []],
     // What an offline host said last is not its state now.
-    ["Offline on 1 host", "dim", [up, asleep]],
+    ["Up to date", "ok", [up, asleep]],
+    ["Missing on 1 host", "dim", [absent, up, asleep]],
     ["Not signed in", "warn", [out]],
     ["Not signed in on 1 host", "warn", [out, { ...behind, id: "b" }]],
     // A failure ranks above both, and above a missing CLI.
