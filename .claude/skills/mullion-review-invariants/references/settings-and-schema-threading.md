@@ -2,13 +2,13 @@
 
 Read this when a diff adds or changes a per-project column, a setting, a default or bound, or an environment key. Verified against `origin/main` 2731ea21; code is cited by symbol, not line.
 
-## 1. A new per-project field must be threaded through every layer
+## 1. A simple project setting is described once, in `PROJECT_SETTINGS`
 
-**Invariant.** A nullable per-project column in the `injectAgentGuide` / `autoTagRelease` family is live only when every layer carries it: the column in `src/db/schema.ts` plus its migration, the `UpdateProjectBody` interface and the `updateProjectSchema` entry in `src/routes/projects.ts`, the destructure in the PATCH handler, the "at least one of ..." empty-body guard (including the error string that lists the fields), and the conditional spread into `.set()`. On the client the field must also reach the project type, both of the `Pick` unions that list the patchable fields (`frontend/src/api/projects.ts` and `frontend/src/store/types.ts`), the modal or sidebar control, and the project test fixtures.
+**Invariant.** A simple per-project setting (a switch, a choice, a number, a text or a list of project ids) needs its column in `src/db/schema.ts` plus the migration, one entry in `PROJECT_SETTINGS` (`src/shared/project-settings.ts`) and its row in the UI. The request schema, the stored columns (`src/services/project-fields.ts`), the `Project` and `ProjectUpdate` types and the edit form's patch derive from the entry. A setting that is left out of a PATCH stays unchanged, and `null` means what the entry's `unset` says: follow the global setting, or the setting's own default. `name`, `cwd`, `hostCwds`, `placementConstraints`, `preProvision` and `gitIdentity` are written by hand in `src/routes/projects.ts`.
 
-**Breaks.** The toggle compiles and renders, but the PATCH silently drops the value because one `Pick` omits it. A flag-only body falls through the guard into a 500. Fixtures stop typechecking.
+**Breaks.** A setting spelled out again in the route, the API types or the form drifts from the table. A form that sends settings nobody touched overwrites a change made elsewhere, and turns "follow the global setting" into a fixed value.
 
-**Check.** Take the field name and grep it across `src/db/schema.ts`, `src/routes/projects.ts`, `frontend/src/api/projects.ts`, `frontend/src/store/types.ts` and `frontend/src/api/types.ts`; every file must appear, and the two `Pick` unions must list the same members. Confirm a new migration sits under `drizzle/`.
+**Check.** Flag a simple setting named in a schema, a handler spread or a `Pick` union outside the table, unless it has a side effect of its own (`conventionalCommitTitles` stamps `conventionalCommitTitlesResolvedAt`). Confirm a new setting has a row in `test/shared/project-settings.test.ts` and a migration under `drizzle/`, and that a form sends `changedProjectSettings(...)`.
 
 ## 2. Resolve a per-project setting once on the primary; consumers read the Session
 

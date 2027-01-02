@@ -78,7 +78,8 @@ import { isProjectGitHubPaused } from "../services/github-project-pause.js";
 import { killSession } from "../services/session-lifecycle.js";
 
 import { KNOWN_AGENTS } from "../services/agent-detect.js";
-import { HERMES_REVIEW_AGENT, hermesReviewAgentRefusal } from "../services/task-agent-resolve.js";
+import { HERMES_REVIEW_AGENT } from "../shared/agent-clis.js";
+import { hermesReviewAgentRefusal } from "../services/task-agent-resolve.js";
 import { isReviewProviderLimited } from "../services/review-provider-limit.js";
 import { reviewerDisplayName } from "../services/task-review-session-hold.js";
 

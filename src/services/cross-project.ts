@@ -16,14 +16,11 @@
 // Both must hold. Nothing here reads the database: callers pass the two rows, so
 // the rule is a pure function and the tests are a table.
 import type { projects } from "../db/schema.js";
+import type { ACCEPTS_CHILDREN_FROM } from "../shared/project-settings.js";
 
 type ProjectRow = typeof projects.$inferSelect;
 
-export const ACCEPTS_CHILDREN_FROM = ["any", "listed", "none"] as const;
-export type AcceptsChildrenFrom = (typeof ACCEPTS_CHILDREN_FROM)[number];
-
-/** Most project ids either list may hold. */
-export const MAX_PROJECT_LIST = 200;
+type AcceptsChildrenFrom = (typeof ACCEPTS_CHILDREN_FROM)[number];
 
 /**
  * A stored id list as an array, or `null` for "no list". Anything that is not a
@@ -126,17 +123,4 @@ export function messageAllowed(
 ): boolean {
   if (!source || !target || source.id === target.id) return false;
   return coordinatorReaches(source, target) && targetAcceptsMessages(target, source.id);
-}
-
-/** A project row's lists as arrays for the API (the columns hold JSON text). */
-export function crossProjectFieldsOut(row: ProjectRow): {
-  crossProjectTargets: number[] | null;
-  acceptsChildrenFromList: number[] | null;
-  acceptsMessagesFromList: number[] | null;
-} {
-  return {
-    crossProjectTargets: parseProjectIdList(row.crossProjectTargets),
-    acceptsChildrenFromList: parseProjectIdList(row.acceptsChildrenFromList),
-    acceptsMessagesFromList: parseProjectIdList(row.acceptsMessagesFromList),
-  };
 }

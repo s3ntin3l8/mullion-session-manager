@@ -120,6 +120,7 @@ export type {
   CleanupStepState,
   Project,
   CreateProjectDirOptions,
+  ProjectUpdate,
   CreateProjectPlacementOptions,
   CreateProjectResult,
   DiscoveredProject,

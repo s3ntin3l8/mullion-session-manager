@@ -86,6 +86,7 @@ export type { HostUpdateRun, HostUpdateStatus } from "../../../src/shared/api-ty
 export type { ModelList } from "../../../src/shared/api-types/agents.js";
 import type { DevicePlatform } from "./deviceTypes.js";
 import type { PlacementMode, TaskStatus } from "../../../src/shared/constants.js";
+import type { ProjectSettingsPatch } from "../../../src/shared/project-settings.js";
 export type {
   HostRole,
   PlacementCapability,
@@ -165,7 +166,10 @@ export interface SpaceReportStatus {
   error?: string;
 }
 
-export interface Project {
+// The simple settings (src/shared/project-settings.ts) are optional only so a
+// response from an older server and a hand-built test fixture still type-check;
+// the current API always sends every one.
+export interface Project extends ProjectSettingsPatch {
   id: number;
   name: string;
   cwd: string;
@@ -173,16 +177,6 @@ export interface Project {
   // "local" for this same process, or a registered remote host's id (issue
   // #26). Every session under a project inherits its host.
   hostId: string;
-  // Issue #1723 / roadmap 8.9 — the placement mode: "pinned" (the default —
-  // every session under this project runs on its host) or "auto" (an
-  // eligible host is chosen per session). Not rendered anywhere yet — the
-  // Fleet UI is #1726; this is the same deliberate forward-plumbing as
-  // `lastSeenAt` on the host list. NOT optional: the column is notNull with
-  // a default, so every row carries it.
-  //
-  // The type itself is the shared one (src/shared/types.ts), so a mode
-  // added on the backend cannot drift here.
-  placement: PlacementMode;
   // Issue #1724 / roadmap 8.10 — where this project lives on OTHER hosts, as
   // `{ "<hostId>": "<absolute path>" }`. A host with no entry does not have the
   // project, so it is never a placement candidate. Always an object here (the
@@ -205,14 +199,6 @@ export interface Project {
   // Per-project git identity override (beats settings.sessions.gitIdentity);
   // null = use the global one. Optional for older servers and fixtures.
   gitIdentity?: { name: string; email: string } | null;
-  // Issue #2245 — shell command (`sh -c`; Git Bash on Windows, max 4096 chars) run in a freshly cut
-  // worktree or cloned checkout to install dependencies; null = none. Optional
-  // for older servers and fixtures.
-  setupRecipe?: string | null;
-  // Where this project's dev server listens (issue #28) — a bare port
-  // ("5173") or a full URL. The authoritative, manually-set fallback the
-  // preview proxy resolves against; null when unconfigured.
-  devServerUrl: string | null;
   // Derived, not persisted (issue #28 phase 7) — a port the backend spotted
   // in a running dock session's own startup banner (Vite/Next/CRA/Astro all
   // print one), offered as a suggestion only. Never overrides devServerUrl;
@@ -225,9 +211,6 @@ export interface Project {
   // along on every GET /api/projects rather than needing its own fetch —
   // see PaneTab.tsx/Sidebar.tsx for where this renders.
   currentBranch: string | null;
-  // Per-project auto-fetch override — null means "inherit from global
-  // setting" (src/plugins/git-fetcher.ts). Mirrors the DB column 1:1.
-  autoFetch: boolean | null;
   // Issue #431 — which project-scope agent-rules filenames exist for this
   // project (CLAUDE.md, AGENTS.md, AGENTS.override.md — issue #977: agy's
   // project-scope file is AGENTS.md too, not a separate GEMINI.md), deduped
@@ -238,79 +221,6 @@ export interface Project {
   // whole config).
   ruleFiles: string[];
   createdAt: string;
-  // Phase 6 Task Master (6.2/#215) agent-selection precedence tier 2 — an
-  // optional per-project override of settings.taskMaster.providers[0], used
-  // to resolve which agent a claimed task spawns. Null means "fall through
-  // to the global default." Mirrors src/db/schema.ts's projects.defaultAgent.
-  defaultAgent: string | null;
-  // Same precedence shape as defaultAgent, for the optional advisory review
-  // agent spawned when a task enters "reviewing" (see task-state.ts). Null
-  // means "no project-level review agent" — it falls through to the
-  // install-wide settings.taskMaster.defaultReviewAgent, which itself
-  // defaults to "none" (no review agent).
-  defaultReviewAgent: string | null;
-  // Per-project only, no install-wide tier — same posture as
-  // defaultReviewAgent above. Approving a task also requests a merge for
-  // its PR; the reconciler lands it once GitHub's checks are green and the
-  // branch is up to date. Mirrors src/db/schema.ts's projects.mergeOnApprove.
-  mergeOnApprove: boolean | null;
-  // A "reviewing" task approves itself once its review agent's latest
-  // verdict is approving and CI on the PR head is green — no human click.
-  // Needs a review agent configured (defaultReviewAgent above) to ever
-  // produce a verdict at all. Mirrors projects.autoApprove.
-  autoApprove: boolean | null;
-  pushTaskBranchOnFailure: boolean;
-  // #2110 — a "coordinator" project: its sessions may spawn child sessions in
-  // other projects. Null/false = off. Mirrors projects.allowCrossProjectSpawn.
-  allowCrossProjectSpawn: boolean | null;
-  // #2123 — the projects a coordinator may reach; null = every project. Optional
-  // so a Project built before these fields existed (tests, fixtures) still types.
-  crossProjectTargets?: number[] | null;
-  // #2124 — the target side: whether other projects' coordinators may start
-  // children here (null = any), and the projects accepted when "listed".
-  acceptsChildrenFrom?: "any" | "listed" | "none" | null;
-  acceptsChildrenFromList?: number[] | null;
-  // #2270 — whether other projects' coordinators may message a running session here
-  // (null = none, the default), and the projects accepted when "listed".
-  acceptsMessagesFrom?: "any" | "listed" | "none" | null;
-  acceptsMessagesFromList?: number[] | null;
-  // #756 — per-project override of the auto-return round cap. Null means
-  // "use the install-wide taskMaster.maxAutoReturnRounds" (default 10); 0
-  // means unlimited. Mirrors projects.maxAutoReturnRounds.
-  maxAutoReturnRounds: number | null;
-  // Issue #4215 — null means auto-claim on.
-  autoClaim: boolean | null;
-  // Issue #4215 — the project's task limit; null means none.
-  maxConcurrentTasks: number | null;
-  // #4490 — whose tasks go first within one `Priority:`; null means normal.
-  priority?: "high" | "low" | "normal" | null;
-  // #761 — off by default: the PR title is the raw task title. On, the
-  // worker is asked to write a Conventional Commits title alongside its
-  // usual completion signal. Mirrors projects.conventionalCommitTitles.
-  conventionalCommitTitles: boolean | null;
-  // #744 — off by default: task PR merges don't automatically trigger
-  // release-please. Mirrors src/db/schema.ts's projects.autoTagRelease.
-  autoTagRelease: boolean | null;
-  // Issue #884 — per-project override of settings.sessions.injectAgentGuide/
-  // injectProjectBriefing. Null means "inherit the global setting" — same
-  // nullable-override shape as autoFetch above. Mirrors
-  // src/db/schema.ts's projects.injectAgentGuide/injectProjectBriefing.
-  injectAgentGuide: boolean | null;
-  injectProjectBriefing: boolean | null;
-  // Issue #937 — per-project override of whether the GLOBAL
-  // settings.sessions.workflowConventionsText text gets injected. Null
-  // means "inherit `true` (inject)" — same nullable-override shape as
-  // injectAgentGuide/injectProjectBriefing above, but with no matching
-  // global BOOLEAN setting to inherit from (the global tier here is the
-  // text itself). Mirrors src/db/schema.ts's projects.injectWorkflowConventions.
-  injectWorkflowConventions: boolean | null;
-  // Issue #1208 — a SECOND, independent opt-out from injectWorkflowConventions
-  // above. Mirrors src/db/schema.ts's
-  // projects.suppressConventionsInjectionAfterScaffold: means "the committed
-  // AGENTS.md already carries this install's text, don't deliver it a
-  // second way per-session" and affects only session-lifecycle.ts's
-  // injection gate — never conventionsDrifted below or any text resolver.
-  suppressConventionsInjectionAfterScaffold: boolean | null;
   // Phase 3 (drift detection, issue #1205, follow-up to #1201) — mirrors
   // src/db/schema.ts's projects.conventionsHash 1:1: null means "never
   // scaffolded." Write-only from the frontend's own perspective (only ever
@@ -1881,6 +1791,17 @@ export interface CreateProjectDirOptions {
   // Issue #2231 — skip the same-repo duplicate check (409 DUPLICATE_PROJECT).
   allowDuplicate?: boolean;
 }
+
+/** What PATCH /api/projects/:id takes: only what changes. A setting that is
+ * left out stays as it is, and null puts it back to unset. */
+export type ProjectUpdate = ProjectSettingsPatch &
+  Partial<
+    Pick<
+      Project,
+      "name" | "cwd" | "hostCwds" | "placementConstraints" | "preProvision" | "gitIdentity"
+    >
+  > &
+  CreateProjectDirOptions;
 
 // The placement mode as an OPT-IN on creation — issue #1723 / roadmap 8.9.
 // "auto" lets each of the project's sessions land on an eligible host of
