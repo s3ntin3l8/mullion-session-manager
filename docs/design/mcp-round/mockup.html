@@ -1,0 +1,4593 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>MCP servers</title>
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --sidebar: #161617;
+        --surface: #1e1e21;
+        --hover: #242427;
+        --border: #3b3b41;
+        --soft: #2b2b30;
+        --fg: #ededed;
+        --muted: #b0b0ba;
+        --dim: #a0a0ab;
+        --fill: #0a7a53;
+        --ok: #5ec27a;
+        --warn: #d7b06a;
+        --bad: #e76366;
+      }
+      .light {
+        --bg: #fafafa;
+        --sidebar: #f4f4f2;
+        --surface: #ffffff;
+        --hover: #f0f0ed;
+        --border: #c9c9c4;
+        --soft: #dcdcd8;
+        --fg: #171717;
+        --muted: #484848;
+        --dim: #585858;
+        --fill: #0b6e4b;
+        --ok: #1a7f37;
+        --warn: #825700;
+        --bad: #c1202b;
+        color: var(--fg);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #050505;
+        color: var(--fg);
+        font:
+          13px/1.45 system-ui,
+          sans-serif;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 4px;
+      }
+      h2 {
+        font-size: 16px;
+        margin: 44px 0 4px;
+      }
+      h3 {
+        font-size: 13px;
+        margin: 20px 0 8px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+      .note {
+        color: var(--muted);
+        margin: 0 0 10px;
+        max-width: 780px;
+      }
+      .row {
+        display: flex;
+        gap: 24px;
+        flex-wrap: wrap;
+        align-items: flex-start;
+      }
+      .fr {
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        overflow: hidden;
+        background: var(--bg);
+        display: flex;
+        flex: none;
+      }
+      .desktop {
+        width: 1040px;
+        min-height: 420px;
+      }
+      .tablet {
+        width: 820px;
+        min-height: 380px;
+      }
+      .fold {
+        width: 720px;
+        min-height: 380px;
+      }
+      .phone {
+        width: 390px;
+        min-height: 480px;
+      }
+      .nav {
+        width: 190px;
+        flex: none;
+        background: var(--sidebar);
+        border-right: 1px solid var(--soft);
+        padding: 12px 8px;
+      }
+      .fold .nav {
+        width: 160px;
+      }
+      .nav b {
+        display: block;
+        font-size: 11px;
+        color: var(--dim);
+        font-weight: 500;
+        padding: 10px 10px 3px;
+      }
+      .nav span {
+        display: block;
+        padding: 6px 10px;
+        border-radius: 7px;
+        color: var(--muted);
+      }
+      .nav .on,
+      .list .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .list {
+        width: 210px;
+        flex: none;
+        border-right: 1px solid var(--soft);
+        padding: 12px 8px;
+      }
+      .list > div {
+        padding: 8px 10px;
+        border-radius: 7px;
+      }
+      .main {
+        flex: 1;
+        min-width: 0;
+        padding: 18px 22px 22px;
+      }
+      .phone .main {
+        padding: 14px 16px 20px;
+      }
+      .h {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 32px;
+        margin-bottom: 6px;
+      }
+      .h strong {
+        flex: 1;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .g {
+        font-size: 12px;
+        color: var(--dim);
+        margin: 20px 0 4px;
+        font-weight: 600;
+      }
+      .r {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 10px 0;
+        border-top: 1px solid var(--soft);
+      }
+      .r > div {
+        flex: 1;
+        min-width: 0;
+      }
+      small {
+        display: block;
+        color: var(--dim);
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .b {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 5px 11px;
+        font-size: 12.5px;
+        white-space: nowrap;
+        display: inline-block;
+      }
+      .p {
+        background: var(--fill);
+        border-color: var(--fill);
+        color: #fff;
+      }
+      .full {
+        display: block;
+        text-align: center;
+        margin-top: 14px;
+      }
+      .sw {
+        width: 34px;
+        height: 20px;
+        border-radius: 10px;
+        background: var(--border);
+        flex: none;
+        position: relative;
+      }
+      .sw:after {
+        content: "";
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #fff;
+        top: 2px;
+        left: 2px;
+      }
+      .sw.on {
+        background: var(--fill);
+      }
+      .sw.on:after {
+        left: 16px;
+      }
+      .ck {
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        border: 1px solid var(--border);
+        flex: none;
+        text-align: center;
+        font-size: 12px;
+        line-height: 16px;
+        color: #fff;
+      }
+      .ck.on {
+        background: var(--fill);
+        border-color: var(--fill);
+      }
+      .in {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 8px 10px;
+        color: var(--dim);
+        margin: 4px 0 10px;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .bad {
+        color: var(--bad);
+      }
+      .bar {
+        height: 4px;
+        border-radius: 2px;
+        background: var(--soft);
+        margin-top: 6px;
+      }
+      .bar i {
+        display: block;
+        height: 4px;
+        width: 62%;
+        border-radius: 2px;
+        background: #34d399;
+      }
+      .t {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+        margin-top: 6px;
+      }
+      .phone .t,
+      .fold .t {
+        grid-template-columns: 1fr 1fr;
+      }
+      .t div {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        padding: 7px 10px;
+      }
+      .tabs {
+        display: flex;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        overflow: hidden;
+        margin: 6px 0 10px;
+      }
+      .tabs span {
+        flex: 1;
+        text-align: center;
+        padding: 8px 4px;
+        color: var(--muted);
+      }
+      .tabs .on {
+        background: var(--hover);
+        color: var(--fg);
+      }
+      .dlg {
+        width: 520px;
+        min-height: 0;
+      }
+      .ft {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .tablet .b,
+      .fold .b,
+      .phone .b {
+        padding: 12px 14px;
+        font-size: 13px;
+      }
+      .tablet .r,
+      .fold .r,
+      .phone .r {
+        min-height: 54px;
+      }
+      .tablet .nav span,
+      .fold .nav span,
+      .phone .tabs span {
+        padding-top: 11px;
+        padding-bottom: 11px;
+      }
+      .desktop {
+        min-height: 0;
+      }
+      .ib {
+        width: 30px;
+        height: 30px;
+        border-radius: 7px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        color: var(--muted);
+      }
+      .ib svg {
+        width: 16px;
+        height: 16px;
+      }
+      .ib.off {
+        opacity: 0.35;
+      }
+      .ib.hot {
+        color: var(--warn);
+      }
+      .ib.nil {
+        visibility: hidden;
+      }
+      .h .ib {
+        margin-left: -6px;
+      }
+      .b {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 30px;
+        padding: 0 12px;
+      }
+      .r {
+        gap: 4px;
+        padding: 0;
+        height: 50px;
+      }
+      .r .tx {
+        padding: 0 8px 0 2px;
+      }
+      .r .tx > span,
+      .r .tx small {
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .r.form {
+        gap: 14px;
+      }
+      .r.tall {
+        height: auto;
+        min-height: 50px;
+        padding: 8px 0;
+      }
+      .d {
+        width: 8px;
+        height: 8px;
+        border-radius: 5px;
+        flex: none;
+        margin: 0 6px 0 2px;
+        background: var(--dim);
+      }
+      .d.ok_ {
+        background: var(--ok);
+      }
+      .d.w {
+        background: var(--warn);
+      }
+      .d.r_ {
+        background: var(--bad);
+      }
+      .d.o {
+        background: none;
+        border: 1.5px solid var(--dim);
+      }
+      .sc {
+        width: 170px;
+        flex: none !important;
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+      .sc span,
+      .sc small {
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sw {
+        margin: 0 4px;
+      }
+      .sw.off {
+        opacity: 0.35;
+      }
+      .g {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 30px;
+        margin-top: 18px;
+      }
+      .g em {
+        margin-left: auto;
+        font-style: normal;
+        font-weight: 500;
+      }
+      .g .ib {
+        margin: 0;
+      }
+      .nav {
+        min-height: 100%;
+      }
+      .in {
+        margin: 4px 0 12px;
+        color: var(--fg);
+        min-height: 34px;
+      }
+      .in.mono,
+      code {
+        font:
+          12px/1.6 ui-monospace,
+          monospace;
+      }
+      .in.big {
+        min-height: 88px;
+        overflow-wrap: anywhere;
+      }
+      .lb {
+        color: var(--muted);
+        display: block;
+      }
+      .dd {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 7px;
+        height: 34px;
+        padding: 0 10px;
+        margin: 4px 0 12px;
+      }
+      .dd svg {
+        width: 14px;
+        height: 14px;
+      }
+      .r .dd {
+        width: 260px;
+        margin: 0;
+        flex: none;
+      }
+      .dlg {
+        flex-direction: column;
+      }
+      .dlg .main {
+        padding: 16px 18px 18px;
+      }
+      .fd {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin: 0 0 12px;
+        background: var(--surface);
+      }
+      .fd > div {
+        flex: 1;
+        min-width: 0;
+      }
+      .ck {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .ck svg {
+        width: 12px;
+        height: 12px;
+      }
+      .hint {
+        color: var(--muted);
+        margin: 10px 0 0;
+      }
+      .opt {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        margin-top: 14px;
+      }
+      .ag {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 6px 0 4px;
+      }
+      .ag > span {
+        display: inline-flex;
+        gap: 8px;
+        align-items: center;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        height: 32px;
+        padding: 0 10px;
+        background: var(--surface);
+      }
+      .tool {
+        display: grid;
+        grid-template-columns: 170px 1fr;
+        gap: 4px 12px;
+        padding: 6px 0 10px 18px;
+        color: var(--muted);
+      }
+      .tool code {
+        color: var(--fg);
+      }
+      .tab-t .ib,
+      .fold .ib,
+      .phone .ib,
+      .tablet .ib {
+        width: 44px;
+        height: 44px;
+      }
+      .tablet .ib svg,
+      .fold .ib svg,
+      .phone .ib svg {
+        width: 18px;
+        height: 18px;
+      }
+      .tablet .b,
+      .fold .b,
+      .phone .b {
+        height: 36px;
+        padding: 0 14px;
+      }
+      .tablet .r,
+      .fold .r,
+      .phone .r {
+        height: 60px;
+      }
+      .tablet .r.tall,
+      .fold .r.tall,
+      .phone .r.tall {
+        height: auto;
+      }
+      .phone .sc,
+      .fold .sc {
+        display: none;
+      }
+      .phone .dd,
+      .phone .in {
+        min-height: 44px;
+      }
+      .phone .ag > span {
+        height: 44px;
+      }
+      .phone .tool {
+        grid-template-columns: 1fr;
+        gap: 0 0;
+      }
+      .phone .tool span {
+        margin-bottom: 8px;
+      }
+      .phone {
+        min-height: 700px;
+        position: relative;
+      }
+      .phone .full {
+        height: 44px;
+        display: flex;
+      }
+      .phone .r.form {
+        flex-wrap: wrap;
+      }
+      .phone .r.form .dd {
+        width: 100%;
+      }
+      .phone .r.form {
+        height: auto;
+        padding: 10px 0;
+      }
+      .shd {
+        position: absolute;
+        inset: 0;
+        background: #0009;
+      }
+      .sht {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: var(--surface);
+        border-top: 1px solid var(--border);
+        border-radius: 16px 16px 0 0;
+        padding: 8px 10px 18px;
+      }
+      .grab {
+        display: block;
+        width: 36px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--border);
+        margin: 0 auto 6px;
+      }
+      .mh {
+        padding: 6px 8px 8px;
+      }
+      .mi {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 34px;
+        padding: 0 8px;
+      }
+      .mi svg {
+        width: 16px;
+        height: 16px;
+        color: var(--muted);
+      }
+      .sht .mi {
+        min-height: 48px;
+        font-size: 15px;
+      }
+      .sht .mi svg {
+        width: 20px;
+        height: 20px;
+      }
+      .mi.rd,
+      .mi.rd svg {
+        color: var(--bad);
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid var(--soft);
+        margin: 4px 0;
+        width: 100%;
+      }
+      .menu {
+        width: 250px;
+        flex-direction: column;
+        padding: 6px;
+        background: var(--surface);
+      }
+      .empty {
+        padding: 34px 20px;
+        text-align: center;
+        color: var(--muted);
+      }
+      .empty p {
+        margin: 4px 0 14px;
+      }
+      .add {
+        width: 82px;
+        gap: 6px;
+        padding: 0 !important;
+        flex: none;
+        color: #34d399;
+        border-color: #1f6b50;
+        background: #10261e;
+        font-weight: 600;
+      }
+      .add svg {
+        width: 14px;
+        height: 14px;
+      }
+      .add.done {
+        color: var(--dim);
+        border-color: transparent;
+        background: none;
+        font-weight: 400;
+      }
+      .light .add {
+        color: #0b6e4b;
+        border-color: #7fb8a2;
+        background: #e9f5f0;
+      }
+      .light .add.done {
+        color: var(--dim);
+        border-color: transparent;
+        background: none;
+      }
+      .pop {
+        width: 260px;
+        flex-direction: column;
+        padding: 6px;
+        background: var(--surface);
+      }
+      .pop .mi {
+        min-height: 34px;
+      }
+      .pop .mi small {
+        margin-left: auto;
+      }
+      .pop .lbl {
+        padding: 6px 8px 4px;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .sht .ck {
+        width: 22px;
+        height: 22px;
+      }
+      .sht .mi small {
+        margin-left: auto;
+      }
+      .se {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        height: 32px;
+        margin: 2px 4px 6px;
+        padding: 0 9px;
+        color: var(--dim);
+      }
+      .se svg {
+        width: 14px;
+        height: 14px;
+      }
+      .sht .se {
+        height: 44px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>MCP servers</h1>
+    <p class="note">
+      Design record with invented example data. The issue text wins where it differs. Use Mullion’s
+      existing components, icons and tokens.
+    </p>
+    <h2>The page</h2>
+    <div class="row">
+      <div class="fr desktop" id="list-desktop">
+        <div class="nav">
+          <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+          ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+          ><span class="on">Context &amp; tools</span><span class="">Sessions</span
+          ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+          ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+          ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+          ><span class="">Server</span>
+        </div>
+        <div class="main">
+          <div class="h">
+            <span
+              class="ib"
+              title="Back to Context & tools"
+              role="img"
+              aria-label="Back to Context & tools"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>MCP servers</strong
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="b p">Add a server</span>
+          </div>
+          <p class="note">Servers here work in every agent. Changes count for new sessions.</p>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx">
+              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="8" cy="15" r="4" />
+                <path d="M11 12l8-8M16 7l3 3" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>All agents</small></div>
+            <span
+              class="ib hot"
+              title="Look at it and allow"
+              role="img"
+              aria-label="Look at it and allow"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d r_"></i>
+            <div class="tx">
+              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span
+              class="ib off"
+              title="Check now: it is off"
+              role="img"
+              aria-label="Check now: it is off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Found on this machine<em></em
+            ><span class="ib" title="Select several" role="img" aria-label="Select several"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+                <path d="M8.500 12l2.500 2.500 4.500-5" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>router</span><small class="">Claude Code · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>camera</span><small class="">Antigravity · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>docs-search</span
+              ><small class="">Claude Code · used instead of Mullion’s</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
+            <span class="b add done" title="It is already in Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+              >Added</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>deploy</span><small class="">Project file · .mcp.json</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Found on MacBook</div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Windows PC</div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx">
+              <span>Offline</span><small>Last looked 2 days ago · 1 server</small>
+            </div>
+            <span
+              class="ib off"
+              title="Look again: the host is offline"
+              role="img"
+              aria-label="Look again: the host is offline"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Light theme</h2>
+    <div class="row">
+      <div class="fr desktop light" id="list-light">
+        <div class="nav">
+          <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+          ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+          ><span class="on">Context &amp; tools</span><span class="">Sessions</span
+          ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+          ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+          ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+          ><span class="">Server</span>
+        </div>
+        <div class="main">
+          <div class="h">
+            <span
+              class="ib"
+              title="Back to Context & tools"
+              role="img"
+              aria-label="Back to Context & tools"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>MCP servers</strong
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="b p">Add a server</span>
+          </div>
+          <p class="note">Servers here work in every agent. Changes count for new sessions.</p>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx">
+              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="8" cy="15" r="4" />
+                <path d="M11 12l8-8M16 7l3 3" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>All agents</small></div>
+            <span
+              class="ib hot"
+              title="Look at it and allow"
+              role="img"
+              aria-label="Look at it and allow"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d r_"></i>
+            <div class="tx">
+              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span
+              class="ib off"
+              title="Check now: it is off"
+              role="img"
+              aria-label="Check now: it is off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Found on this machine<em></em
+            ><span class="ib" title="Select several" role="img" aria-label="Select several"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+                <path d="M8.500 12l2.500 2.500 4.500-5" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>router</span><small class="">Claude Code · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>camera</span><small class="">Antigravity · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>docs-search</span
+              ><small class="">Claude Code · used instead of Mullion’s</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
+            <span class="b add done" title="It is already in Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+              >Added</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>deploy</span><small class="">Project file · .mcp.json</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Found on MacBook</div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Windows PC</div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx">
+              <span>Offline</span><small>Last looked 2 days ago · 1 server</small>
+            </div>
+            <span
+              class="ib off"
+              title="Look again: the host is offline"
+              role="img"
+              aria-label="Look again: the host is offline"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Where it is: Settings, Context &amp; tools</h2>
+    <div class="row">
+      <div class="fr desktop" id="context-desktop">
+        <div class="nav">
+          <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+          ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+          ><span class="on">Context &amp; tools</span><span class="">Sessions</span
+          ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+          ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+          ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+          ><span class="">Server</span>
+        </div>
+        <div class="main">
+          <div class="h"><strong>Context &amp; tools</strong></div>
+          <div class="g">Added to every session</div>
+          <div class="r">
+            <div class="tx"><span>Agent guide</span></div>
+            <span class="sw on"></span>
+          </div>
+          <div class="r">
+            <div class="tx"><span>Project briefing</span></div>
+            <span class="sw on"></span>
+          </div>
+          <div class="r">
+            <div class="tx"><span>Mullion tools and skills</span></div>
+            <span class="sw on"></span>
+          </div>
+          <div class="g">More</div>
+          <div class="r">
+            <div class="tx"><span>Skills</span><small>24 installed</small></div>
+            <span class="ib" title="Open" role="img" aria-label="Open"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 5l7 7-7 7" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <div class="tx">
+              <span>MCP servers</span
+              ><small class="warn">5 servers · 2 need you · 6 more found in your CLIs</small>
+            </div>
+            <span class="ib" title="Open" role="img" aria-label="Open"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 5l7 7-7 7" /></svg
+            ></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>One server</h2>
+    <div class="row">
+      <div class="fr desktop" id="server-desktop">
+        <div class="nav">
+          <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+          ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+          ><span class="on">Context &amp; tools</span><span class="">Sessions</span
+          ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+          ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+          ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+          ><span class="">Server</span>
+        </div>
+        <div class="main">
+          <div class="h">
+            <span class="ib" title="Back to MCP servers" role="img" aria-label="Back to MCP servers"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>docs-search</strong><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Connection</div>
+          <div class="r form">
+            <div class="tx"><span>Address</span><small></small></div>
+            <span class="dd" style="justify-content: flex-start">https://docs.example.com/mcp</span>
+          </div>
+          <div class="r">
+            <div class="tx"><span>Authorization</span><small>Token · set on 2 January</small></div>
+            <span class="ib" title="Replace the token" role="img" aria-label="Replace the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 19l1-4L16 5l3 3L9 18z" /></svg></span
+            ><span class="ib" title="Delete the token" role="img" aria-label="Delete the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg
+            ></span>
+          </div>
+          <div class="g">Used in</div>
+          <div class="r form">
+            <div class="tx"><span>Projects</span><small></small></div>
+            <span class="dd"
+              >All projects<svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 9l7 7 7-7" /></svg
+            ></span>
+          </div>
+          <div class="r form">
+            <div class="tx"><span>Agents</span><small></small></div>
+            <span class="dd"
+              >All agents<svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 9l7 7 7-7" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Hosts<em></em
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx"><span>This machine</span><small>Answers · 0.2 s</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx"><span>MacBook</span><small>Answers · 0.3 s</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="g">Tools<em>12</em></div>
+          <div class="tool">
+            <code>search_docs</code><span>Finds pages by text</span><code>read_page</code
+            ><span>Returns one page as text</span><code>list_versions</code
+            ><span>Lists the versions of a library</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Nothing yet</h2>
+    <div class="row">
+      <div class="fr desktop" id="empty-desktop">
+        <div class="nav">
+          <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+          ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+          ><span class="on">Context &amp; tools</span><span class="">Sessions</span
+          ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+          ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+          ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+          ><span class="">Server</span>
+        </div>
+        <div class="main">
+          <div class="h">
+            <span
+              class="ib"
+              title="Back to Context & tools"
+              role="img"
+              aria-label="Back to Context & tools"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>MCP servers</strong
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="b p">Add a server</span>
+          </div>
+          <div class="empty">
+            <strong>No servers yet</strong>
+            <p>Add one, or let an agent set it up: “add the docs server to this project”.</p>
+            <span class="b p">Add a server</span>
+          </div>
+          <div class="g">Found on this machine</div>
+          <div class="r">
+            <div class="tx">
+              <span>Nothing found</span><small>Looked in 4 agents and 14 projects</small>
+            </div>
+            <span class="ib" title="Look again" role="img" aria-label="Look again"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Choosing projects and agents: the same list</h2>
+    <div class="row" id="choose-desktop" style="width: 600px">
+      <div>
+        <span class="lb">Projects</span
+        ><span class="dd" style="width: 260px; background: var(--surface)"
+          >2 projects<svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M5 9l7 7 7-7" /></svg
+        ></span>
+        <div class="fr pop">
+          <div class="se">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="11" cy="11" r="6.500" />
+              <path d="M16 16l4.500 4.500" /></svg
+            >Search …
+          </div>
+          <div class="mi">
+            <span class="ck"></span><span>All projects</span><small>also later ones</small>
+          </div>
+          <hr />
+          <div class="mi">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span>aurora-web</span><small></small>
+          </div>
+          <div class="mi">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span>notes-api</span><small></small>
+          </div>
+          <div class="mi"><span class="ck"></span><span>billing</span><small></small></div>
+          <div class="mi"><span class="ck"></span><span>homepage</span><small></small></div>
+          <div class="mi"><span class="ck"></span><span>tools</span><small></small></div>
+        </div>
+      </div>
+      <div>
+        <span class="lb">Agents</span
+        ><span class="dd" style="width: 260px; background: var(--surface)"
+          >All agents<svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M5 9l7 7 7-7" /></svg
+        ></span>
+        <div class="fr pop">
+          <div class="mi">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span>All agents</span><small>also later ones</small>
+          </div>
+          <hr />
+          <div class="mi">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span>Claude Code</span><small></small>
+          </div>
+          <div class="mi">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span>Codex</span><small></small>
+          </div>
+          <div class="mi">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span>opencode</span><small></small>
+          </div>
+          <div class="mi">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span>Antigravity</span><small>only on MacBook</small>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Add, token, allow</h2>
+    <div class="row">
+      <div class="fr dlg" id="add-desktop">
+        <div class="main">
+          <div class="h">
+            <strong>Add a server</strong
+            ><span class="ib" title="Close" role="img" aria-label="Close"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 6l12 12M18 6L6 18" /></svg
+            ></span>
+          </div>
+          <span class="lb">Paste an address, a command or JSON</span>
+          <div class="in mono big">
+            claude mcp add --transport http router https://192.0.2.10/mcp --header "Authorization:
+            Bearer ••••••••"
+          </div>
+          <div class="fd">
+            <i class="d ok_"></i>
+            <div>
+              router<small>https://192.0.2.10/mcp · 1 token found, it is stored encrypted</small>
+            </div>
+            <span class="ib" title="Change the details" role="img" aria-label="Change the details"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 19l1-4L16 5l3 3L9 18z" /></svg
+            ></span>
+          </div>
+          <span class="lb">Projects</span
+          ><span class="dd"
+            >All projects<svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 9l7 7 7-7" /></svg></span
+          ><span class="lb">Agents</span
+          ><span class="dd"
+            >All agents<svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 9l7 7 7-7" /></svg
+          ></span>
+          <div class="ft"><span class="b">Cancel</span><span class="b p">Add</span></div>
+        </div>
+      </div>
+      <div class="fr dlg" id="token-desktop">
+        <div class="main">
+          <div class="h">
+            <strong>Enter the token</strong
+            ><span class="ib" title="Close" role="img" aria-label="Close"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 6l12 12M18 6L6 18" /></svg
+            ></span>
+          </div>
+          <p style="margin: 0 0 10px">
+            home-lights needs this value. It is stored encrypted and never shown again, not to
+            agents either.
+          </p>
+          <span class="lb">HOME_TOKEN</span>
+          <div class="in">••••••••••••••••••••</div>
+          <div class="ft"><span class="b">Cancel</span><span class="b p">Save and check</span></div>
+        </div>
+      </div>
+      <div class="fr dlg" id="allow-desktop">
+        <div class="main">
+          <div class="h">
+            <strong>Use ui-tests in all projects?</strong
+            ><span class="ib" title="Close" role="img" aria-label="Close"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 6l12 12M18 6L6 18" /></svg
+            ></span>
+          </div>
+          <p style="margin: 0 0 10px">
+            The agent in <b>Write the sign-in tests</b> added this server to aurora-web and asks to
+            use it in all projects.
+          </p>
+          <span class="lb">Runs on every host where a session starts</span>
+          <div class="in mono">npx -y ui-tests-mcp@2.1.0 --headless</div>
+          <div class="fd">
+            <i class="d ok_"></i>
+            <div>It answers<small>6 tools · no token</small></div>
+          </div>
+          <div class="ft">
+            <span class="b">Only aurora-web</span><span class="b p">All projects</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Add several, or move them</h2>
+    <div class="row">
+      <div class="fr dlg" id="copy-desktop">
+        <div class="main">
+          <div class="h">
+            <strong>Add 4 servers to Mullion</strong
+            ><span class="ib" title="Close" role="img" aria-label="Close"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 6l12 12M18 6L6 18" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div class="tx" style="padding-left: 10px">
+              <span>router</span><small>Claude Code · this machine · all projects</small>
+            </div>
+          </div>
+          <div class="r">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div class="tx" style="padding-left: 10px">
+              <span>camera</span><small>Antigravity · this machine · all projects</small>
+            </div>
+          </div>
+          <div class="r">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div class="tx" style="padding-left: 10px">
+              <span>calendar</span><small>Claude Code · every agent has to sign in by itself</small>
+            </div>
+          </div>
+          <div class="r">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div class="tx" style="padding-left: 10px">
+              <span>deploy</span><small>Project file · .mcp.json in aurora-web</small>
+            </div>
+          </div>
+          <div class="opt">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div>
+              Also remove them from the CLI<small
+                >Only after the server has answered in Mullion. calendar stays, because its sign-in
+                belongs to Claude Code. deploy leaves a change in aurora-web for you to
+                commit.</small
+              >
+            </div>
+          </div>
+          <div class="ft"><span class="b">Cancel</span><span class="b p">Add and remove</span></div>
+        </div>
+      </div>
+      <div class="fr dlg" id="copy-result">
+        <div class="main">
+          <div class="h">
+            <strong>2 need a look</strong
+            ><span class="ib" title="Close" role="img" aria-label="Close"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 6l12 12M18 6L6 18" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx"><span>router</span><small class="">Moved · 9 tools</small></div>
+            <span
+              class="ib"
+              title="Put it back into Claude Code"
+              role="img"
+              aria-label="Put it back into Claude Code"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 7L4.500 11.500 9 16M5 11.500h9a5 5 0 0 1 0 10h-2" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d r_"></i>
+            <div class="tx">
+              <span>camera</span
+              ><small class="bad">Added, but it gives no answer. Still in Antigravity.</small>
+            </div>
+            <span class="ib" title="Try again" role="img" aria-label="Try again"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx">
+              <span>calendar</span><small class="">Added · sign in from each agent</small>
+            </div>
+            <span
+              class="ib"
+              title="Remove it from Mullion"
+              role="img"
+              aria-label="Remove it from Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 7L4.500 11.500 9 16M5 11.500h9a5 5 0 0 1 0 10h-2" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx">
+              <span>deploy</span
+              ><small class="">Moved · 3 tools · commit .mcp.json in aurora-web</small>
+            </div>
+            <span
+              class="ib"
+              title="Put it back into .mcp.json"
+              role="img"
+              aria-label="Put it back into .mcp.json"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 7L4.500 11.500 9 16M5 11.500h9a5 5 0 0 1 0 10h-2" /></svg
+            ></span>
+          </div>
+          <div class="ft"><span class="b p">Done</span></div>
+        </div>
+      </div>
+    </div>
+    <h2>Menus</h2>
+    <div class="row" id="menus" style="width: 820px">
+      <div class="fr menu">
+        <div class="mh">
+          <strong>In Mullion</strong><small>Button: check, token or allow</small>
+        </div>
+        <div class="mi">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M5 19l1-4L16 5l3 3L9 18z" /></svg
+          ><span>Open</span>
+        </div>
+        <div class="mi">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4" /></svg
+          ><span>Show the tools</span>
+        </div>
+        <hr />
+        <div class="mi rd">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg
+          ><span>Delete</span>
+        </div>
+      </div>
+      <div class="fr menu">
+        <div class="mh"><strong>Found in a CLI</strong><small>Button: Add</small></div>
+        <div class="mi">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M9 7L4.500 11.500 9 16M5 11.500h9a5 5 0 0 1 0 10h-2" /></svg
+          ><span>Move to Mullion</span>
+        </div>
+        <hr />
+        <div class="mi rd">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg
+          ><span>Remove from the CLI</span>
+        </div>
+      </div>
+      <div class="fr menu">
+        <div class="mh"><strong>Found in a project file</strong><small>Button: Add</small></div>
+        <div class="mi">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M9 7L4.500 11.500 9 16M5 11.500h9a5 5 0 0 1 0 10h-2" /></svg
+          ><span>Move to Mullion</span>
+        </div>
+        <div class="mi">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M3 6.500h6l2 2.500h10v10H3z" /></svg
+          ><span>Open the file</span>
+        </div>
+        <hr />
+        <div class="mi rd">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg
+          ><span>Remove from the file</span>
+        </div>
+      </div>
+    </div>
+    <h2>Phone</h2>
+    <div class="row">
+      <div class="fr phone" id="list-phone">
+        <div class="main">
+          <div class="h">
+            <span
+              class="ib"
+              title="Back to Context & tools"
+              role="img"
+              aria-label="Back to Context & tools"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>MCP servers</strong
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="ib" title="Add a server" role="img" aria-label="Add a server"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx">
+              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="8" cy="15" r="4" />
+                <path d="M11 12l8-8M16 7l3 3" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>All agents</small></div>
+            <span
+              class="ib hot"
+              title="Look at it and allow"
+              role="img"
+              aria-label="Look at it and allow"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d r_"></i>
+            <div class="tx">
+              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span
+              class="ib off"
+              title="Check now: it is off"
+              role="img"
+              aria-label="Check now: it is off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Found on this machine<em></em
+            ><span class="ib" title="Select several" role="img" aria-label="Select several"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+                <path d="M8.500 12l2.500 2.500 4.500-5" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>router</span><small class="">Claude Code · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>camera</span><small class="">Antigravity · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>docs-search</span
+              ><small class="">Claude Code · used instead of Mullion’s</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
+            <span class="b add done" title="It is already in Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+              >Added</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>deploy</span><small class="">Project file · .mcp.json</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Found on MacBook</div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Windows PC</div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx">
+              <span>Offline</span><small>Last looked 2 days ago · 1 server</small>
+            </div>
+            <span
+              class="ib off"
+              title="Look again: the host is offline"
+              role="img"
+              aria-label="Look again: the host is offline"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+        </div>
+      </div>
+      <div class="fr phone" id="menu-phone">
+        <div class="main">
+          <div class="h">
+            <span
+              class="ib"
+              title="Back to Context & tools"
+              role="img"
+              aria-label="Back to Context & tools"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>MCP servers</strong
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="ib" title="Add a server" role="img" aria-label="Add a server"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx">
+              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="8" cy="15" r="4" />
+                <path d="M11 12l8-8M16 7l3 3" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>All agents</small></div>
+            <span
+              class="ib hot"
+              title="Look at it and allow"
+              role="img"
+              aria-label="Look at it and allow"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d r_"></i>
+            <div class="tx">
+              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span
+              class="ib off"
+              title="Check now: it is off"
+              role="img"
+              aria-label="Check now: it is off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Found on this machine<em></em
+            ><span class="ib" title="Select several" role="img" aria-label="Select several"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+                <path d="M8.500 12l2.500 2.500 4.500-5" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>router</span><small class="">Claude Code · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>camera</span><small class="">Antigravity · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>docs-search</span
+              ><small class="">Claude Code · used instead of Mullion’s</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
+            <span class="b add done" title="It is already in Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+              >Added</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>deploy</span><small class="">Project file · .mcp.json</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Found on MacBook</div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Windows PC</div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx">
+              <span>Offline</span><small>Last looked 2 days ago · 1 server</small>
+            </div>
+            <span
+              class="ib off"
+              title="Look again: the host is offline"
+              role="img"
+              aria-label="Look again: the host is offline"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="shd"></div>
+          <div class="sht">
+            <b class="grab"></b>
+            <div class="mh"><strong>router</strong><small>Claude Code · this machine</small></div>
+            <div class="mi">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add to Mullion
+            </div>
+            <div class="mi">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 7L4.500 11.500 9 16M5 11.500h9a5 5 0 0 1 0 10h-2" /></svg
+              >Move to Mullion
+            </div>
+            <hr />
+            <div class="mi rd">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg
+              >Remove from Claude Code
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="fr phone" id="server-phone">
+        <div class="main">
+          <div class="h">
+            <span class="ib" title="Back to MCP servers" role="img" aria-label="Back to MCP servers"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>docs-search</strong><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Connection</div>
+          <div class="r form">
+            <div class="tx"><span>Address</span><small></small></div>
+            <span class="dd" style="justify-content: flex-start">https://docs.example.com/mcp</span>
+          </div>
+          <div class="r">
+            <div class="tx"><span>Authorization</span><small>Token · set on 2 January</small></div>
+            <span class="ib" title="Replace the token" role="img" aria-label="Replace the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 19l1-4L16 5l3 3L9 18z" /></svg></span
+            ><span class="ib" title="Delete the token" role="img" aria-label="Delete the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg
+            ></span>
+          </div>
+          <div class="g">Used in</div>
+          <div class="r form">
+            <div class="tx"><span>Projects</span><small></small></div>
+            <span class="dd"
+              >All projects<svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 9l7 7 7-7" /></svg
+            ></span>
+          </div>
+          <div class="r form">
+            <div class="tx"><span>Agents</span><small></small></div>
+            <span class="dd"
+              >All agents<svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 9l7 7 7-7" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Hosts<em></em
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx"><span>This machine</span><small>Answers · 0.2 s</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx"><span>MacBook</span><small>Answers · 0.3 s</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="g">Tools<em>12</em></div>
+          <div class="tool">
+            <code>search_docs</code><span>Finds pages by text</span><code>read_page</code
+            ><span>Returns one page as text</span><code>list_versions</code
+            ><span>Lists the versions of a library</span>
+          </div>
+        </div>
+      </div>
+      <div class="fr phone" id="choose-phone">
+        <div class="main">
+          <div class="h">
+            <span class="ib" title="Back to MCP servers" role="img" aria-label="Back to MCP servers"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>docs-search</strong><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Connection</div>
+          <div class="r form">
+            <div class="tx"><span>Address</span><small></small></div>
+            <span class="dd" style="justify-content: flex-start">https://docs.example.com/mcp</span>
+          </div>
+          <div class="r">
+            <div class="tx"><span>Authorization</span><small>Token · set on 2 January</small></div>
+            <span class="ib" title="Replace the token" role="img" aria-label="Replace the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 19l1-4L16 5l3 3L9 18z" /></svg></span
+            ><span class="ib" title="Delete the token" role="img" aria-label="Delete the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg
+            ></span>
+          </div>
+          <div class="g">Used in</div>
+          <div class="r form">
+            <div class="tx"><span>Projects</span><small></small></div>
+            <span class="dd"
+              >All projects<svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 9l7 7 7-7" /></svg
+            ></span>
+          </div>
+          <div class="r form">
+            <div class="tx"><span>Agents</span><small></small></div>
+            <span class="dd"
+              >All agents<svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 9l7 7 7-7" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Hosts<em></em
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx"><span>This machine</span><small>Answers · 0.2 s</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx"><span>MacBook</span><small>Answers · 0.3 s</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+          <div class="g">Tools<em>12</em></div>
+          <div class="tool">
+            <code>search_docs</code><span>Finds pages by text</span><code>read_page</code
+            ><span>Returns one page as text</span><code>list_versions</code
+            ><span>Lists the versions of a library</span>
+          </div>
+          <div class="shd"></div>
+          <div class="sht">
+            <b class="grab"></b>
+            <div class="se">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="11" cy="11" r="6.500" />
+                <path d="M16 16l4.500 4.500" /></svg
+              >Search …
+            </div>
+            <div class="mi">
+              <span class="ck"></span><span>All projects</span><small>also later ones</small>
+            </div>
+            <hr />
+            <div class="mi">
+              <span class="ck on"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+              ><span>aurora-web</span><small></small>
+            </div>
+            <div class="mi">
+              <span class="ck on"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+              ><span>notes-api</span><small></small>
+            </div>
+            <div class="mi"><span class="ck"></span><span>billing</span><small></small></div>
+            <div class="mi"><span class="ck"></span><span>homepage</span><small></small></div>
+            <div class="mi"><span class="ck"></span><span>tools</span><small></small></div>
+          </div>
+        </div>
+      </div>
+      <div class="fr phone" id="add-phone">
+        <div class="main">
+          <div class="h">
+            <strong>Add a server</strong
+            ><span class="ib" title="Close" role="img" aria-label="Close"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 6l12 12M18 6L6 18" /></svg
+            ></span>
+          </div>
+          <span class="lb">Paste an address, a command or JSON</span>
+          <div class="in mono big">
+            claude mcp add --transport http router https://192.0.2.10/mcp --header "Authorization:
+            Bearer ••••••••"
+          </div>
+          <div class="fd">
+            <i class="d ok_"></i>
+            <div>
+              router<small>https://192.0.2.10/mcp · 1 token found, it is stored encrypted</small>
+            </div>
+            <span class="ib" title="Change the details" role="img" aria-label="Change the details"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 19l1-4L16 5l3 3L9 18z" /></svg
+            ></span>
+          </div>
+          <span class="lb">Projects</span
+          ><span class="dd"
+            >All projects<svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 9l7 7 7-7" /></svg></span
+          ><span class="lb">Agents</span
+          ><span class="dd"
+            >All agents<svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 9l7 7 7-7" /></svg></span
+          ><span class="b full p">Add</span><span class="b full">Cancel</span>
+        </div>
+      </div>
+      <div class="fr phone" id="copy-phone">
+        <div class="main">
+          <div class="h">
+            <strong>Add 4 servers</strong
+            ><span class="ib" title="Close" role="img" aria-label="Close"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 6l12 12M18 6L6 18" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div class="tx" style="padding-left: 10px">
+              <span>router</span><small>Claude Code · this machine · all projects</small>
+            </div>
+          </div>
+          <div class="r">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div class="tx" style="padding-left: 10px">
+              <span>camera</span><small>Antigravity · this machine · all projects</small>
+            </div>
+          </div>
+          <div class="r">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div class="tx" style="padding-left: 10px">
+              <span>calendar</span><small>Claude Code · every agent has to sign in by itself</small>
+            </div>
+          </div>
+          <div class="r">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div class="tx" style="padding-left: 10px">
+              <span>deploy</span><small>Project file · .mcp.json in aurora-web</small>
+            </div>
+          </div>
+          <div class="opt">
+            <span class="ck on"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+            ></span>
+            <div>
+              Also remove them from the CLI<small
+                >Only after the server has answered in Mullion. calendar stays, because its sign-in
+                belongs to Claude Code. deploy leaves a change in aurora-web for you to
+                commit.</small
+              >
+            </div>
+          </div>
+          <span class="b full p">Add and remove</span><span class="b full">Cancel</span>
+        </div>
+      </div>
+    </div>
+    <h2>Unfolded foldable</h2>
+    <div class="row">
+      <div class="fr fold" id="list-fold">
+        <div class="main">
+          <div class="h">
+            <span
+              class="ib"
+              title="Back to Context & tools"
+              role="img"
+              aria-label="Back to Context & tools"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>MCP servers</strong
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="b p">Add a server</span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx">
+              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="8" cy="15" r="4" />
+                <path d="M11 12l8-8M16 7l3 3" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>All agents</small></div>
+            <span
+              class="ib hot"
+              title="Look at it and allow"
+              role="img"
+              aria-label="Look at it and allow"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d r_"></i>
+            <div class="tx">
+              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span
+              class="ib off"
+              title="Check now: it is off"
+              role="img"
+              aria-label="Check now: it is off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Found on this machine<em></em
+            ><span class="ib" title="Select several" role="img" aria-label="Select several"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+                <path d="M8.500 12l2.500 2.500 4.500-5" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>router</span><small class="">Claude Code · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>camera</span><small class="">Antigravity · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>docs-search</span
+              ><small class="">Claude Code · used instead of Mullion’s</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
+            <span class="b add done" title="It is already in Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+              >Added</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>deploy</span><small class="">Project file · .mcp.json</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Found on MacBook</div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Windows PC</div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx">
+              <span>Offline</span><small>Last looked 2 days ago · 1 server</small>
+            </div>
+            <span
+              class="ib off"
+              title="Look again: the host is offline"
+              role="img"
+              aria-label="Look again: the host is offline"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <h2>Tablet</h2>
+    <div class="row">
+      <div class="fr tablet" id="list-tablet">
+        <div class="nav">
+          <b>Personal</b><span class="">General</span><span class="">Terminal &amp; input</span
+          ><span class="">Notifications</span><b>Agents</b><span class="">Agents</span
+          ><span class="on">Context &amp; tools</span><span class="">Sessions</span
+          ><span class="">Task Master</span><b>Work</b><span class="">Projects &amp; previews</span
+          ><span class="">Devices</span><span class="">Hosts</span><b>Connections</b
+          ><span class="">GitHub &amp; reviews</span><b>System</b><span class="">Storage</span
+          ><span class="">Server</span>
+        </div>
+        <div class="main">
+          <div class="h">
+            <span
+              class="ib"
+              title="Back to Context & tools"
+              role="img"
+              aria-label="Back to Context & tools"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M15 5l-7 7 7 7" /></svg></span
+            ><strong>MCP servers</strong
+            ><span class="ib" title="Check all" role="img" aria-label="Check all"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="b p">Add a server</span>
+          </div>
+          <div class="r">
+            <i class="d ok_"></i>
+            <div class="tx">
+              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <circle cx="8" cy="15" r="4" />
+                <path d="M11 12l8-8M16 7l3 3" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d w"></i>
+            <div class="tx">
+              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>All agents</small></div>
+            <span
+              class="ib hot"
+              title="Look at it and allow"
+              role="img"
+              aria-label="Look at it and allow"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d r_"></i>
+            <div class="tx">
+              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
+            <span class="ib" title="Check now" role="img" aria-label="Check now"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw on"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="sc"><span>All projects</span><small>All agents</small></div>
+            <span
+              class="ib off"
+              title="Check now: it is off"
+              role="img"
+              aria-label="Check now: it is off"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg></span
+            ><span class="sw"></span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">
+            Found on this machine<em></em
+            ><span class="ib" title="Select several" role="img" aria-label="Select several"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+                <path d="M8.500 12l2.500 2.500 4.500-5" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>router</span><small class="">Claude Code · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>camera</span><small class="">Antigravity · has a token</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+            </div>
+            <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>docs-search</span
+              ><small class="">Claude Code · used instead of Mullion’s</small>
+            </div>
+            <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
+            <span class="b add done" title="It is already in Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 12.500l4.500 4.500L19 7.500" /></svg
+              >Added</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx">
+              <span>deploy</span><small class="">Project file · .mcp.json</small>
+            </div>
+            <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Found on MacBook</div>
+          <div class="r">
+            <i class="d n"></i>
+            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
+            <span class="b add" title="Add to Mullion"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5v14M5 12h14" /></svg
+              >Add</span
+            ><span class="ib" title="More" role="img" aria-label="More"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M12 5.5v.01M12 12v.01M12 18.5v.01" stroke-width="3" /></svg
+            ></span>
+          </div>
+          <div class="g">Windows PC</div>
+          <div class="r">
+            <i class="d o"></i>
+            <div class="tx">
+              <span>Offline</span><small>Last looked 2 days ago · 1 server</small>
+            </div>
+            <span
+              class="ib off"
+              title="Look again: the host is offline"
+              role="img"
+              aria-label="Look again: the host is offline"
+              ><svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M20 12a8 8 0 1 1-2.500-5.800L20 8.500M20 4v4.500h-4.500" /></svg
+            ></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
