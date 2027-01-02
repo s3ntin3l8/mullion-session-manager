@@ -281,16 +281,16 @@ describe("PrDetailView", () => {
       expect(createSession).not.toHaveBeenCalled();
     });
 
-    it("shows a done task's conflicts as owned by auto-rebase, with no session start", async () => {
+    it("shows a done task's conflicts as owned by Task Master, with no session start", async () => {
       stub(
         { ...PR, prPhase: "conflicts" },
         handoffStub(() => null),
       );
-      seed("done", [], { rebaseStartedAt: "2026-01-01T00:00:00.000Z" });
+      seed("done", []);
       const createSession = vi.fn();
       useDashboardStore.setState({ createSession });
       render(<PrDetailView projectId={1} number={12} onBack={vi.fn()} />);
-      const btn = await screen.findByRole("button", { name: "Auto-rebase in progress" });
+      const btn = await screen.findByRole("button", { name: "Task Master owns this PR" });
       expect(btn).toBeDisabled();
       expect(createSession).not.toHaveBeenCalled();
     });

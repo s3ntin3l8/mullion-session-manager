@@ -160,15 +160,6 @@ describe("taskNextStep", () => {
     const merges = "Approved. Waiting for 1 check: e2e. It merges by itself when they pass.";
     expect(taskNextStep(waiting, { projectMergesOnApprove: true }).lead).toBe(merges);
     expect(taskNextStep({ ...waiting, mergeRequestedAt: "x" }).lead).toBe(merges);
-    const lead = (mergeError: string) =>
-      taskNextStep({ ...waiting, mergeError }, { projectMergesOnApprove: true }).lead;
-    expect(lead("Branch was behind main — an auto-rebase attempt is in progress")).toMatch(
-      /once the rebase is done\.$/,
-    );
-    // The note of a refreshed branch waits on its checks, whatever its files are named.
-    expect(lead("main changed 1 file (rebase.ts): updated the branch, waiting for checks")).toMatch(
-      /when they pass\.$/,
-    );
     expect(taskNextStep(task({ status: "failed", failureReason: "boom" })).lead).toBe("boom");
   });
 });
