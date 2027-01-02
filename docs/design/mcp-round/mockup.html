@@ -343,7 +343,7 @@
         height: 16px;
       }
       .ib.off {
-        opacity: 0.35;
+        opacity: 0.6;
       }
       .ib.hot {
         color: var(--warn);
@@ -421,8 +421,11 @@
       .sw {
         margin: 0 4px;
       }
-      .sw.off {
-        opacity: 0.35;
+      .sw:not(.on) {
+        background: #74747f;
+      }
+      .light .sw:not(.on) {
+        background: #85857f;
       }
       .g {
         display: flex;
@@ -686,9 +689,9 @@
         gap: 6px;
         padding: 0 !important;
         flex: none;
-        color: #34d399;
-        border-color: #1f6b50;
-        background: #10261e;
+        color: var(--ok);
+        border-color: var(--ok);
+        background: color-mix(in srgb, var(--ok) 10%, var(--bg));
         font-weight: 600;
       }
       .add svg {
@@ -700,11 +703,6 @@
         border-color: transparent;
         background: none;
         font-weight: 400;
-      }
-      .light .add {
-        color: #0b6e4b;
-        border-color: #7fb8a2;
-        background: #e9f5f0;
       }
       .light .add.done {
         color: var(--dim);
@@ -806,7 +804,10 @@
           <div class="r">
             <i class="d ok_"></i>
             <div class="tx">
-              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+              <span>docs-search</span
+              ><small class="" title="12 tools · docs.example.com/mcp"
+                >12 tools · docs.example.com/mcp</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -835,7 +836,8 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+              <span>home-lights</span
+              ><small class="warn" title="Needs HOME_TOKEN">Needs HOME_TOKEN</small>
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
@@ -865,7 +867,10 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+              <span>ui-tests</span
+              ><small class="warn" title="Wants all projects · from an agent"
+                >Wants all projects · from an agent</small
+              >
             </div>
             <div class="sc"><span>aurora-web</span><small>All agents</small></div>
             <span
@@ -898,7 +903,8 @@
           <div class="r">
             <i class="d r_"></i>
             <div class="tx">
-              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+              <span>notes-db</span
+              ><small class="bad" title="No answer on MacBook">No answer on MacBook</small>
             </div>
             <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -926,7 +932,10 @@
           </div>
           <div class="r">
             <i class="d o"></i>
-            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="tx">
+              <span>old-wiki</span
+              ><small class="" title="wiki.example.com/mcp">wiki.example.com/mcp</small>
+            </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span
               class="ib off"
@@ -973,7 +982,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>router</span><small class="">Claude Code · has a token</small>
+              <span>router</span
+              ><small class="" title="Claude Code · has a token">Claude Code · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -1002,7 +1012,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>camera</span><small class="">Antigravity · has a token</small>
+              <span>camera</span
+              ><small class="" title="Antigravity · has a token">Antigravity · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
             <span class="b add" title="Add to Mullion"
@@ -1031,7 +1042,10 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+              <span>calendar</span
+              ><small class="" title="Claude Code · browser sign-in"
+                >Claude Code · browser sign-in</small
+              >
             </div>
             <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -1061,7 +1075,9 @@
             <i class="d n"></i>
             <div class="tx">
               <span>docs-search</span
-              ><small class="">Claude Code · used instead of Mullion’s</small>
+              ><small class="" title="Claude Code · used instead of Mullion’s"
+                >Claude Code · used instead of Mullion’s</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
             <span class="b add done" title="It is already in Mullion"
@@ -1090,7 +1106,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>deploy</span><small class="">Project file · .mcp.json</small>
+              <span>deploy</span
+              ><small class="" title="Project file · .mcp.json">Project file · .mcp.json</small>
             </div>
             <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -1119,7 +1136,10 @@
           <div class="g">Found on MacBook</div>
           <div class="r">
             <i class="d n"></i>
-            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="tx">
+              <span>figma-files</span
+              ><small class="" title="Codex · no token">Codex · no token</small>
+            </div>
             <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
             <span class="b add" title="Add to Mullion"
               ><svg
@@ -1214,7 +1234,10 @@
           <div class="r">
             <i class="d ok_"></i>
             <div class="tx">
-              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+              <span>docs-search</span
+              ><small class="" title="12 tools · docs.example.com/mcp"
+                >12 tools · docs.example.com/mcp</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -1243,7 +1266,8 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+              <span>home-lights</span
+              ><small class="warn" title="Needs HOME_TOKEN">Needs HOME_TOKEN</small>
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
@@ -1273,7 +1297,10 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+              <span>ui-tests</span
+              ><small class="warn" title="Wants all projects · from an agent"
+                >Wants all projects · from an agent</small
+              >
             </div>
             <div class="sc"><span>aurora-web</span><small>All agents</small></div>
             <span
@@ -1306,7 +1333,8 @@
           <div class="r">
             <i class="d r_"></i>
             <div class="tx">
-              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+              <span>notes-db</span
+              ><small class="bad" title="No answer on MacBook">No answer on MacBook</small>
             </div>
             <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -1334,7 +1362,10 @@
           </div>
           <div class="r">
             <i class="d o"></i>
-            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="tx">
+              <span>old-wiki</span
+              ><small class="" title="wiki.example.com/mcp">wiki.example.com/mcp</small>
+            </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span
               class="ib off"
@@ -1381,7 +1412,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>router</span><small class="">Claude Code · has a token</small>
+              <span>router</span
+              ><small class="" title="Claude Code · has a token">Claude Code · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -1410,7 +1442,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>camera</span><small class="">Antigravity · has a token</small>
+              <span>camera</span
+              ><small class="" title="Antigravity · has a token">Antigravity · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
             <span class="b add" title="Add to Mullion"
@@ -1439,7 +1472,10 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+              <span>calendar</span
+              ><small class="" title="Claude Code · browser sign-in"
+                >Claude Code · browser sign-in</small
+              >
             </div>
             <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -1469,7 +1505,9 @@
             <i class="d n"></i>
             <div class="tx">
               <span>docs-search</span
-              ><small class="">Claude Code · used instead of Mullion’s</small>
+              ><small class="" title="Claude Code · used instead of Mullion’s"
+                >Claude Code · used instead of Mullion’s</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
             <span class="b add done" title="It is already in Mullion"
@@ -1498,7 +1536,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>deploy</span><small class="">Project file · .mcp.json</small>
+              <span>deploy</span
+              ><small class="" title="Project file · .mcp.json">Project file · .mcp.json</small>
             </div>
             <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -1527,7 +1566,10 @@
           <div class="g">Found on MacBook</div>
           <div class="r">
             <i class="d n"></i>
-            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="tx">
+              <span>figma-files</span
+              ><small class="" title="Codex · no token">Codex · no token</small>
+            </div>
             <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
             <span class="b add" title="Add to Mullion"
               ><svg
@@ -1622,7 +1664,7 @@
           <div class="r">
             <div class="tx">
               <span>MCP servers</span
-              ><small class="warn">5 servers · 2 need you · 6 more found in your CLIs</small>
+              ><small class="warn">5 servers · 2 need you · 5 more found</small>
             </div>
             <span class="ib" title="Open" role="img" aria-label="Open"
               ><svg
@@ -2231,7 +2273,7 @@
       <div class="fr dlg" id="copy-result">
         <div class="main">
           <div class="h">
-            <strong>2 need a look</strong
+            <strong>1 needs a look</strong
             ><span class="ib" title="Close" role="img" aria-label="Close"
               ><svg
                 viewBox="0 0 24 24"
@@ -2486,7 +2528,10 @@
           <div class="r">
             <i class="d ok_"></i>
             <div class="tx">
-              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+              <span>docs-search</span
+              ><small class="" title="12 tools · docs.example.com/mcp"
+                >12 tools · docs.example.com/mcp</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -2515,7 +2560,8 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+              <span>home-lights</span
+              ><small class="warn" title="Needs HOME_TOKEN">Needs HOME_TOKEN</small>
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
@@ -2545,7 +2591,10 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+              <span>ui-tests</span
+              ><small class="warn" title="Wants all projects · from an agent"
+                >Wants all projects · from an agent</small
+              >
             </div>
             <div class="sc"><span>aurora-web</span><small>All agents</small></div>
             <span
@@ -2578,7 +2627,8 @@
           <div class="r">
             <i class="d r_"></i>
             <div class="tx">
-              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+              <span>notes-db</span
+              ><small class="bad" title="No answer on MacBook">No answer on MacBook</small>
             </div>
             <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -2606,7 +2656,10 @@
           </div>
           <div class="r">
             <i class="d o"></i>
-            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="tx">
+              <span>old-wiki</span
+              ><small class="" title="wiki.example.com/mcp">wiki.example.com/mcp</small>
+            </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span
               class="ib off"
@@ -2653,7 +2706,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>router</span><small class="">Claude Code · has a token</small>
+              <span>router</span
+              ><small class="" title="Claude Code · has a token">Claude Code · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -2682,7 +2736,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>camera</span><small class="">Antigravity · has a token</small>
+              <span>camera</span
+              ><small class="" title="Antigravity · has a token">Antigravity · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
             <span class="b add" title="Add to Mullion"
@@ -2711,7 +2766,10 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+              <span>calendar</span
+              ><small class="" title="Claude Code · browser sign-in"
+                >Claude Code · browser sign-in</small
+              >
             </div>
             <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -2741,7 +2799,9 @@
             <i class="d n"></i>
             <div class="tx">
               <span>docs-search</span
-              ><small class="">Claude Code · used instead of Mullion’s</small>
+              ><small class="" title="Claude Code · used instead of Mullion’s"
+                >Claude Code · used instead of Mullion’s</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
             <span class="b add done" title="It is already in Mullion"
@@ -2770,7 +2830,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>deploy</span><small class="">Project file · .mcp.json</small>
+              <span>deploy</span
+              ><small class="" title="Project file · .mcp.json">Project file · .mcp.json</small>
             </div>
             <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -2799,7 +2860,10 @@
           <div class="g">Found on MacBook</div>
           <div class="r">
             <i class="d n"></i>
-            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="tx">
+              <span>figma-files</span
+              ><small class="" title="Codex · no token">Codex · no token</small>
+            </div>
             <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
             <span class="b add" title="Add to Mullion"
               ><svg
@@ -2891,7 +2955,10 @@
           <div class="r">
             <i class="d ok_"></i>
             <div class="tx">
-              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+              <span>docs-search</span
+              ><small class="" title="12 tools · docs.example.com/mcp"
+                >12 tools · docs.example.com/mcp</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -2920,7 +2987,8 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+              <span>home-lights</span
+              ><small class="warn" title="Needs HOME_TOKEN">Needs HOME_TOKEN</small>
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
@@ -2950,7 +3018,10 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+              <span>ui-tests</span
+              ><small class="warn" title="Wants all projects · from an agent"
+                >Wants all projects · from an agent</small
+              >
             </div>
             <div class="sc"><span>aurora-web</span><small>All agents</small></div>
             <span
@@ -2983,7 +3054,8 @@
           <div class="r">
             <i class="d r_"></i>
             <div class="tx">
-              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+              <span>notes-db</span
+              ><small class="bad" title="No answer on MacBook">No answer on MacBook</small>
             </div>
             <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -3011,7 +3083,10 @@
           </div>
           <div class="r">
             <i class="d o"></i>
-            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="tx">
+              <span>old-wiki</span
+              ><small class="" title="wiki.example.com/mcp">wiki.example.com/mcp</small>
+            </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span
               class="ib off"
@@ -3058,7 +3133,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>router</span><small class="">Claude Code · has a token</small>
+              <span>router</span
+              ><small class="" title="Claude Code · has a token">Claude Code · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -3087,7 +3163,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>camera</span><small class="">Antigravity · has a token</small>
+              <span>camera</span
+              ><small class="" title="Antigravity · has a token">Antigravity · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
             <span class="b add" title="Add to Mullion"
@@ -3116,7 +3193,10 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+              <span>calendar</span
+              ><small class="" title="Claude Code · browser sign-in"
+                >Claude Code · browser sign-in</small
+              >
             </div>
             <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -3146,7 +3226,9 @@
             <i class="d n"></i>
             <div class="tx">
               <span>docs-search</span
-              ><small class="">Claude Code · used instead of Mullion’s</small>
+              ><small class="" title="Claude Code · used instead of Mullion’s"
+                >Claude Code · used instead of Mullion’s</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
             <span class="b add done" title="It is already in Mullion"
@@ -3175,7 +3257,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>deploy</span><small class="">Project file · .mcp.json</small>
+              <span>deploy</span
+              ><small class="" title="Project file · .mcp.json">Project file · .mcp.json</small>
             </div>
             <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -3204,7 +3287,10 @@
           <div class="g">Found on MacBook</div>
           <div class="r">
             <i class="d n"></i>
-            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="tx">
+              <span>figma-files</span
+              ><small class="" title="Codex · no token">Codex · no token</small>
+            </div>
             <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
             <span class="b add" title="Add to Mullion"
               ><svg
@@ -3819,7 +3905,10 @@
           <div class="r">
             <i class="d ok_"></i>
             <div class="tx">
-              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+              <span>docs-search</span
+              ><small class="" title="12 tools · docs.example.com/mcp"
+                >12 tools · docs.example.com/mcp</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -3848,7 +3937,8 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+              <span>home-lights</span
+              ><small class="warn" title="Needs HOME_TOKEN">Needs HOME_TOKEN</small>
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
@@ -3878,7 +3968,10 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+              <span>ui-tests</span
+              ><small class="warn" title="Wants all projects · from an agent"
+                >Wants all projects · from an agent</small
+              >
             </div>
             <div class="sc"><span>aurora-web</span><small>All agents</small></div>
             <span
@@ -3911,7 +4004,8 @@
           <div class="r">
             <i class="d r_"></i>
             <div class="tx">
-              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+              <span>notes-db</span
+              ><small class="bad" title="No answer on MacBook">No answer on MacBook</small>
             </div>
             <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -3939,7 +4033,10 @@
           </div>
           <div class="r">
             <i class="d o"></i>
-            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="tx">
+              <span>old-wiki</span
+              ><small class="" title="wiki.example.com/mcp">wiki.example.com/mcp</small>
+            </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span
               class="ib off"
@@ -3986,7 +4083,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>router</span><small class="">Claude Code · has a token</small>
+              <span>router</span
+              ><small class="" title="Claude Code · has a token">Claude Code · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -4015,7 +4113,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>camera</span><small class="">Antigravity · has a token</small>
+              <span>camera</span
+              ><small class="" title="Antigravity · has a token">Antigravity · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
             <span class="b add" title="Add to Mullion"
@@ -4044,7 +4143,10 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+              <span>calendar</span
+              ><small class="" title="Claude Code · browser sign-in"
+                >Claude Code · browser sign-in</small
+              >
             </div>
             <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -4074,7 +4176,9 @@
             <i class="d n"></i>
             <div class="tx">
               <span>docs-search</span
-              ><small class="">Claude Code · used instead of Mullion’s</small>
+              ><small class="" title="Claude Code · used instead of Mullion’s"
+                >Claude Code · used instead of Mullion’s</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
             <span class="b add done" title="It is already in Mullion"
@@ -4103,7 +4207,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>deploy</span><small class="">Project file · .mcp.json</small>
+              <span>deploy</span
+              ><small class="" title="Project file · .mcp.json">Project file · .mcp.json</small>
             </div>
             <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -4132,7 +4237,10 @@
           <div class="g">Found on MacBook</div>
           <div class="r">
             <i class="d n"></i>
-            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="tx">
+              <span>figma-files</span
+              ><small class="" title="Codex · no token">Codex · no token</small>
+            </div>
             <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
             <span class="b add" title="Add to Mullion"
               ><svg
@@ -4226,7 +4334,10 @@
           <div class="r">
             <i class="d ok_"></i>
             <div class="tx">
-              <span>docs-search</span><small class="">12 tools · docs.example.com/mcp</small>
+              <span>docs-search</span
+              ><small class="" title="12 tools · docs.example.com/mcp"
+                >12 tools · docs.example.com/mcp</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -4255,7 +4366,8 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>home-lights</span><small class="warn">Needs HOME_TOKEN</small>
+              <span>home-lights</span
+              ><small class="warn" title="Needs HOME_TOKEN">Needs HOME_TOKEN</small>
             </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span class="ib hot" title="Enter the token" role="img" aria-label="Enter the token"
@@ -4285,7 +4397,10 @@
           <div class="r">
             <i class="d w"></i>
             <div class="tx">
-              <span>ui-tests</span><small class="warn">Wants all projects · from an agent</small>
+              <span>ui-tests</span
+              ><small class="warn" title="Wants all projects · from an agent"
+                >Wants all projects · from an agent</small
+              >
             </div>
             <div class="sc"><span>aurora-web</span><small>All agents</small></div>
             <span
@@ -4318,7 +4433,8 @@
           <div class="r">
             <i class="d r_"></i>
             <div class="tx">
-              <span>notes-db</span><small class="bad">No answer on MacBook</small>
+              <span>notes-db</span
+              ><small class="bad" title="No answer on MacBook">No answer on MacBook</small>
             </div>
             <div class="sc"><span>notes-api</span><small>Claude Code, Codex</small></div>
             <span class="ib" title="Check now" role="img" aria-label="Check now"
@@ -4346,7 +4462,10 @@
           </div>
           <div class="r">
             <i class="d o"></i>
-            <div class="tx"><span>old-wiki</span><small class="">wiki.example.com/mcp</small></div>
+            <div class="tx">
+              <span>old-wiki</span
+              ><small class="" title="wiki.example.com/mcp">wiki.example.com/mcp</small>
+            </div>
             <div class="sc"><span>All projects</span><small>All agents</small></div>
             <span
               class="ib off"
@@ -4393,7 +4512,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>router</span><small class="">Claude Code · has a token</small>
+              <span>router</span
+              ><small class="" title="Claude Code · has a token">Claude Code · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -4422,7 +4542,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>camera</span><small class="">Antigravity · has a token</small>
+              <span>camera</span
+              ><small class="" title="Antigravity · has a token">Antigravity · has a token</small>
             </div>
             <div class="sc"><span>All projects</span><small>Only in Antigravity</small></div>
             <span class="b add" title="Add to Mullion"
@@ -4451,7 +4572,10 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>calendar</span><small class="">Claude Code · browser sign-in</small>
+              <span>calendar</span
+              ><small class="" title="Claude Code · browser sign-in"
+                >Claude Code · browser sign-in</small
+              >
             </div>
             <div class="sc"><span>notes-api</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -4481,7 +4605,9 @@
             <i class="d n"></i>
             <div class="tx">
               <span>docs-search</span
-              ><small class="">Claude Code · used instead of Mullion’s</small>
+              ><small class="" title="Claude Code · used instead of Mullion’s"
+                >Claude Code · used instead of Mullion’s</small
+              >
             </div>
             <div class="sc"><span>All projects</span><small>Also in Mullion</small></div>
             <span class="b add done" title="It is already in Mullion"
@@ -4510,7 +4636,8 @@
           <div class="r">
             <i class="d n"></i>
             <div class="tx">
-              <span>deploy</span><small class="">Project file · .mcp.json</small>
+              <span>deploy</span
+              ><small class="" title="Project file · .mcp.json">Project file · .mcp.json</small>
             </div>
             <div class="sc"><span>aurora-web</span><small>Only in Claude Code</small></div>
             <span class="b add" title="Add to Mullion"
@@ -4539,7 +4666,10 @@
           <div class="g">Found on MacBook</div>
           <div class="r">
             <i class="d n"></i>
-            <div class="tx"><span>figma-files</span><small class="">Codex · no token</small></div>
+            <div class="tx">
+              <span>figma-files</span
+              ><small class="" title="Codex · no token">Codex · no token</small>
+            </div>
             <div class="sc"><span>All projects</span><small>Only in Codex</small></div>
             <span class="b add" title="Add to Mullion"
               ><svg
