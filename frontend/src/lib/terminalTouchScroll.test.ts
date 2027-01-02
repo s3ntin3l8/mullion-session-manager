@@ -5,7 +5,7 @@ import type { Terminal } from "@xterm/xterm";
 
 // jsdom (v30 here) implements the `TouchEvent` constructor but not `Touch`,
 // so a real `new TouchEvent(..., { touches: [new Touch(...)] })` throws.
-// The handler under test only ever reads `touches[0].clientY`,
+// The handler under test only ever reads `touches[0]`'s clientX/clientY,
 // `touches.length`, `cancelable`, and calls `preventDefault()` — a plain
 // Event with those fields bolted on round-trips through dispatchEvent fine
 // and keeps this test independent of jsdom's Touch support.
@@ -101,8 +101,7 @@ describe("attachTerminalTouchScroll", () => {
     detach();
   });
 
-  // Mouse-tracking and alt-screen TUIs (Claude Code among them — see this
-  // module's own header comment for the live-session evidence) get
+  // Mouse-tracking and alt-screen TUIs get
   // scrollLines()'d nothing: there's no scrollback to move (alt-screen) or
   // the scrollback that matters lives inside the TUI, not xterm (mouse
   // tracking). A synthetic wheel event on term.element is the same input a

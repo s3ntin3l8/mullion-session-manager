@@ -97,8 +97,8 @@ export function attachMountSizing(bag: MountBag, deps: MountSizingDeps) {
     if (!held && !tooSmall) fitAndSend();
   };
 
-  // The user is working in this pane: it takes the size, once, if its own
-  // differs. `owns` then keeps later key presses from sending again.
+  // The user is working in this pane: it takes the size over, and sends its own
+  // if that differs. `owns` then keeps later key presses from sending again.
   const claim = () => {
     if (bag.owns || !bag.serverGrid) return;
     fitFont(bag.floor);
