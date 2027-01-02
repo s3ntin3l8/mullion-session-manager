@@ -193,6 +193,7 @@ Commands:
   settings get [<key>] | set <key> <value>   value is JSON, else a plain string; secrets, trusted
                                logins and agent permissions are the user's
   hosts list [<hostId>] | install|update <hostId> <cli|mullion>
+  hosts set <hostId> <key> <value>   browserEnabled, emulatorGpu or autoUpdate.<cli>
   bundle status|resync|remove
   events tail [--children]
   history [--session <id>] [--kind <k>] [--since <ms>] [--until <ms>]

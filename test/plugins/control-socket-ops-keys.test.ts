@@ -55,6 +55,7 @@ const OPS_KEYS_BEFORE_SPLIT = [
   "files.write",
   "hosts.change",
   "hosts.list",
+  "hosts.set",
   "issues.lint",
   "models.list",
   "ping",

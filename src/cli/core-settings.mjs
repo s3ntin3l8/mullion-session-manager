@@ -1,4 +1,4 @@
-// `mullion settings` and `mullion hosts` (issue #5062).
+// `mullion settings` and `mullion hosts` (issues #5062, #5088).
 
 import { CliUsageError } from "./core-common.mjs";
 
@@ -30,6 +30,13 @@ export const settingsCommands = {
 
 export const hostsCommands = {
   list: (client, [hostId]) => run(client, "hosts.list", hostId === undefined ? {} : { hostId }),
+  set: (client, [hostId, key, value], opts, io) => {
+    if (value === undefined) {
+      throw new CliUsageError("usage: mullion hosts set <hostId> <key> <value>");
+    }
+    const sessionId = opts.session ?? io.env?.MULLION_SESSION_ID;
+    return run(client, "hosts.set", { hostId, key, value: parseValue(value), sessionId });
+  },
   install: change("install"),
   update: change("update"),
 };

@@ -2,14 +2,14 @@
 import { createNodePtyMock } from "../helpers/mock-pty.js";
 import { createProject, insertSessionRow, mockSpawnModule } from "../helpers/sessions-routes.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { sessionEvents } from "../../src/db/schema.js";
+import { hosts as hostRows, sessionEvents } from "../../src/db/schema.js";
 import { settingsOps } from "../../src/plugins/control-socket-ops-settings.js";
 import { SETTINGS_TOOLS } from "../../src/mcp/tools-settings.mjs";
 import { runCommand } from "../../src/cli/core.mjs";
 import type * as UpdateApply from "../../src/services/update-apply.js";
 import { detectedClis } from "../helpers/detected-clis.js";
 import { fakeClient, fakeIo } from "../helpers/cli-core-fakes.js";
-import { GET, PATCH, POST } from "../helpers/inject.js";
+import { GET, PATCH, POST, PUT } from "../helpers/inject.js";
 import { open, useHostsRouteApps, type App } from "../helpers/hosts-routes.js";
 
 // Issue #5062. No test runs a CLI or an update.
@@ -176,14 +176,62 @@ describe("settings and host software for agents", () => {
     expect((await call(app, "hosts.change", body)).status).toBe(status);
   });
 
+  it.each([
+    ["browserEnabled", false],
+    ["emulatorGpu", "swiftshader_indirect"],
+  ])("sets a host's %s the same way by route and by tool", async (key, value) => {
+    const app = await open();
+    const emitSettingsChange = vi.fn();
+    vi.spyOn(app.pty, "get").mockReturnValue({ emitSettingsChange } as never);
+    const before = (await GET(app, "/api/hosts")).json()[0].hostSettings[key];
+    expect((await PUT(app, "/api/hosts/local/settings", { [key]: value })).statusCode).toBe(200);
+    const byRoute = (await GET(app, "/api/hosts")).json()[0].hostSettings;
+    await PUT(app, "/api/hosts/local/settings", { [key]: before });
+    const res = await tool(app, "set_host_setting", { hostId: "local", key, value });
+    expect(res).toMatchObject({ status: 200, result: { hostId: "local", key, value } });
+    const hosts = await tool(app, "list_hosts", {});
+    expect(hosts.result).toMatchObject([{ id: "local", hostSettings: byRoute }]);
+    expect(emitSettingsChange).toHaveBeenCalledWith(`hosts.local.${key}`);
+  });
+
+  it("turns a CLI's auto-update on and off the same way by route and by tool", async () => {
+    const app = await open();
+    const saved = () => app.db.select().from(hostRows).all()[0].settings;
+    for (const on of [true, false]) {
+      await PUT(app, "/api/hosts/local/agents/claude/auto-update", { on });
+      const byRoute = saved();
+      await PUT(app, "/api/hosts/local/agents/claude/auto-update", { on: !on });
+      const args = { hostId: "local", key: "autoUpdate.claude", value: on };
+      expect((await tool(app, "set_host_setting", args)).status).toBe(200);
+      expect(saved()).toBe(byRoute);
+    }
+  });
+
+  it.each([
+    ["projectsRoots", ["/"], 403],
+    ["autoUpdate.sh", true, 403],
+    ["browserEnabled", null, 400],
+    ["autoUpdate.claude", "true", 400],
+    ["emulatorGpu", "-gpu x", 400],
+  ])("refuses the host setting %s = %j and stores nothing", async (key, value, status) => {
+    const app = await open();
+    const saved = () => app.db.select().from(hostRows).all();
+    const before = saved();
+    const res = await tool(app, "set_host_setting", { hostId: "local", key, value });
+    expect(res.status).toBe(status);
+    expect(saved()).toEqual(before);
+  });
+
   it("is what `mullion settings` and `mullion hosts` send", async () => {
     const client = fakeClient();
     const io = { ...fakeIo(), env: { MULLION_SESSION_ID: "7" } };
     await runCommand(["settings", "set", "theme", "light"], { client, io });
     await runCommand(["hosts", "update", "local", "claude"], { client, io });
+    await runCommand(["hosts", "set", "local", "browserEnabled", "false"], { client, io });
     expect(vi.mocked(client.request as () => void).mock.calls).toEqual([
       ["settings.set", { key: "theme", value: "light", sessionId: "7" }],
       ["hosts.change", { hostId: "local", software: "claude", action: "update" }],
+      ["hosts.set", { hostId: "local", key: "browserEnabled", value: false, sessionId: "7" }],
     ]);
   });
 });

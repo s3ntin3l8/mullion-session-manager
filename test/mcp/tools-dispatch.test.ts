@@ -101,6 +101,10 @@ const CALLS: Record<string, { args: Record<string, unknown>; reaches: string }> 
   get_settings: { args: {}, reaches: "op:settings.get" },
   set_setting: { args: { key: "theme", value: "light" }, reaches: "op:settings.set" },
   list_hosts: { args: {}, reaches: "op:hosts.list" },
+  set_host_setting: {
+    args: { hostId: "local", key: "browserEnabled", value: false },
+    reaches: "op:hosts.set",
+  },
   update_host_software: {
     args: { hostId: "local", software: "claude", action: "update" },
     reaches: "op:hosts.change",
