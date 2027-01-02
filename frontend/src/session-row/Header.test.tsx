@@ -82,6 +82,7 @@ vi.mock("../store/index.js", () => {
     restoreSession: restoreSessionMock,
     reportError: reportErrorMock,
     pushToast: pushToastMock,
+    requestOpenSession: vi.fn(),
     openRightSidebarBranch: openBranchMock,
     openRightSidebarView: openViewMock,
   });
@@ -143,6 +144,7 @@ describe("SessionRow row 1 — header: restore after a host reboot", () => {
       status: "exited",
       sessionStatus: "exited",
       interruptedAt: "2026-12-11T10:00:00.000Z",
+      restoreAgentSessionId: "conv-1",
     });
   const renderRow = (session: Session) =>
     render(<SessionRow session={session} project={PROJECT} onOpen={vi.fn()} onEnd={vi.fn()} />);
@@ -155,8 +157,7 @@ describe("SessionRow row 1 — header: restore after a host reboot", () => {
   it("offers Restore for an interrupted session and calls the store with its id", async () => {
     const session = interrupted();
     renderRow(session);
-    await userEvent.click(screen.getByTitle("More…"));
-    await userEvent.click(screen.getByText("Restore session"));
+    await userEvent.click(screen.getByTitle("Restore session"));
     expect(restoreSessionMock).toHaveBeenCalledWith(session.id);
   });
 
@@ -168,8 +169,7 @@ describe("SessionRow row 1 — header: restore after a host reboot", () => {
       pushToastMock.mockClear();
       restoreSessionMock.mockResolvedValueOnce({ resumed });
       const { unmount } = renderRow(interrupted());
-      await userEvent.click(screen.getByTitle("More…"));
-      await userEvent.click(screen.getByText("Restore session"));
+      await userEvent.click(screen.getByTitle("Restore session"));
       await vi.waitFor(() =>
         expect(pushToastMock).toHaveBeenCalledWith({ message: expect.stringMatching(text) }),
       );
@@ -177,11 +177,19 @@ describe("SessionRow row 1 — header: restore after a host reboot", () => {
     }
   });
 
+  it("asks for a second click when there is no conversation to reopen", async () => {
+    restoreSessionMock.mockClear();
+    renderRow({ ...interrupted(), restoreAgentSessionId: null });
+    await userEvent.click(screen.getByTitle(/it starts empty/));
+    expect(restoreSessionMock).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByTitle(/click again to confirm/));
+    expect(restoreSessionMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a failed restore instead of dropping it", async () => {
     restoreSessionMock.mockRejectedValueOnce(new Error("working directory is gone"));
     renderRow(interrupted());
-    await userEvent.click(screen.getByTitle("More…"));
-    await userEvent.click(screen.getByText("Restore session"));
+    await userEvent.click(screen.getByTitle("Restore session"));
     await vi.waitFor(() =>
       expect(reportErrorMock).toHaveBeenCalledWith(
         "Could not restore the session.",
@@ -196,8 +204,7 @@ describe("SessionRow row 1 — header: restore after a host reboot", () => {
       makeSession({ status: "active", interruptedAt: null }),
     ]) {
       const { unmount } = renderRow(session);
-      await userEvent.click(screen.getByTitle("More…"));
-      expect(screen.queryByText("Restore session")).not.toBeInTheDocument();
+      expect(screen.queryByTitle(/Restore session/)).not.toBeInTheDocument();
       unmount();
     }
   });

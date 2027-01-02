@@ -75,6 +75,11 @@ import { writeUserConfig } from "./write-user-config.js";
 // per-session.
 
 const AGY_COMMAND_RE = /^(?:\S*\/)?agy(?:\s|$)/;
+/** Flags that already pick a conversation or carry a first prompt, and `--`. */
+const SESSION_FLAG_RE =
+  /(?:^|\s)(?:-[crip]|--(?:|continue|conversation|resume|prompt|prompt-interactive|print))(?:[\s=]|$)/;
+/** `agy` with options alone: a subcommand (`agy conversations`) takes no id. */
+const SUBCOMMAND_RE = /^\S+\s+[^-\s]/;
 const MULLION_HOOK_NAME = "mullion-hook-forwarder";
 
 /**
@@ -586,6 +591,12 @@ export const agyAdapter: HookAgentAdapter = {
   // could matter if agy is ever invoked non-interactively in the future —
   // but it's not fixing a bug in Task Master's actual spawn shape today.
   initialPromptArgs: (prompt) => `-i=${shellQuote(prompt)}`,
+  restoreSessionArgs: (agentSessionId, command) => {
+    const trimmed = command.trim();
+    return [SHELL_METACHARACTERS_RE, SESSION_FLAG_RE, SUBCOMMAND_RE].some((re) => re.test(trimmed))
+      ? null
+      : `--conversation ${shellQuote(agentSessionId)}`;
+  },
   // sessions.prompt: paste-then-Enter into the running TUI (see standardPromptFraming).
   submitPrompt: standardPromptFraming,
 };

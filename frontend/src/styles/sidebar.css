@@ -2535,6 +2535,8 @@ button.discover-header:hover {
   border-bottom: 1px solid color-mix(in srgb, var(--o) 18%, transparent);
 }
 .workspace-load-retry {
+  flex-shrink: 0;
+  white-space: nowrap;
   margin-left: auto;
   border: 1px solid color-mix(in srgb, var(--o) 40%, transparent);
   background: transparent;
@@ -2545,6 +2547,9 @@ button.discover-header:hover {
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
+}
+.workspace-load-retry + .workspace-load-retry {
+  margin-left: 0;
 }
 .workspace-load-retry:hover {
   background: color-mix(in srgb, var(--o) 12%, transparent);

@@ -115,6 +115,7 @@ import { usePushSessionOpen } from "./hooks/usePushSessionOpen.js";
 import { usePushResync } from "./hooks/usePushResync.js";
 import { usePostWorkspaceSwitchHighlight } from "./hooks/usePostWorkspaceSwitchHighlight.js";
 import { useRetriableLazy } from "./lib/retriableLazy.js";
+import { InterruptedSessionsBanner } from "./restoreSession.js";
 import { ResourceAlertBanner } from "./ResourceAlertBanner.js";
 import { Presence } from "./ui/Presence.js";
 
@@ -1384,6 +1385,7 @@ export function App() {
         </div>
       )}
       <LayoutConflictBanner />
+      <InterruptedSessionsBanner />
       <ResourceAlertBanner
         onOpenStorage={() => openSettings("storage")}
         onOpenServerInfo={() => openSettings("server")}

@@ -15,6 +15,7 @@ import { dockOps } from "./control-socket-ops-dock.js";
 import { hostOps } from "./control-socket-ops-host.js";
 import { modelOps } from "./control-socket-ops-models.js";
 import { interruptOps } from "./control-socket-ops-interrupt.js";
+import { restoreOps } from "./control-socket-ops-restore.js";
 import { htmlOps } from "./control-socket-ops-html.js";
 import { watchOps } from "./control-socket-ops-watch.js";
 import { lintOps } from "./control-socket-ops-lint.js";
@@ -40,6 +41,7 @@ export const OPS: Record<string, OpSpec> = {
   ...hostOps,
   ...modelOps,
   ...interruptOps,
+  ...restoreOps,
   ...htmlOps,
   ...watchOps,
   ...lintOps,

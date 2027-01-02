@@ -76,8 +76,8 @@ export interface HeaderProps {
   onOpenAsFloat?: () => void;
   onPromote: () => void;
   // Relaunch a session the host's reboot killed (SessionRow passes it only
-  // for one that carries `interruptedAt`). Absent → no menu item.
-  onRestore?: () => void;
+  // for one that carries `interruptedAt`). Absent → no button.
+  restoreButton?: ReactNode;
   onRename: (value: string) => void;
   childCount: number;
   confirmBeforeKill: boolean;
@@ -123,7 +123,7 @@ export function Header({
   isTerminal,
   onOpenAsFloat,
   onPromote,
-  onRestore,
+  restoreButton,
   onRename,
   childCount,
   confirmBeforeKill,
@@ -247,21 +247,13 @@ export function Header({
             </button>
           </span>
         )}
+        {restoreButton && <span onClick={(e) => e.stopPropagation()}>{restoreButton}</span>}
         {!isTerminal && (
           <span className="session-row-control" onClick={(e) => e.stopPropagation()}>
             <KebabMenu
               menuPlacement="auto"
               title="More…"
               items={[
-                ...(onRestore
-                  ? [
-                      {
-                        key: "restore",
-                        label: "Restore session",
-                        onClick: onRestore,
-                      } as const,
-                    ]
-                  : []),
                 ...(onOpenAsFloat
                   ? [
                       {

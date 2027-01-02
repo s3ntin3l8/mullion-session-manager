@@ -688,7 +688,6 @@ export class SessionRuntime {
     this.endedReason = null;
     this.exitCode = null;
     this._liveBranch = null;
-    this._agentSessionId = null;
     this.lastAssistantMessage = null;
     this.currentTodo = null;
     this.toolInFlight = null;
@@ -738,8 +737,9 @@ export class SessionRuntime {
 
   protected async spawnInternal(reattachOnly = false): Promise<void> {
     if (this.retired) return;
-    // Read before the await: a path reported during the probe is not stale.
+    // Read before the await: what is reported during the probe is not stale.
     const carriedTranscriptPath = this._agentTranscriptPath;
+    const carriedAgentSessionId = this._agentSessionId;
     // Not isSocketLive(): a probe that timed out does not prove the master is gone, and
     // unlinking its socket would orphan a running program for good.
     const probeResult = await probeSocket(this.socketPath);
@@ -752,8 +752,10 @@ export class SessionRuntime {
       }
       // Never run, or its master died and left a stale socket: launch a new one.
       removeStaleSocket(this.socketPath);
-      // A new process has its own conversation file and reports it with its first hook (#2268).
+      // A new process has its own conversation and reports it with its first hook (#2268). A
+      // reattach keeps both: an idle agent reports nothing, and a reboot restore needs the id.
       if (this._agentTranscriptPath === carriedTranscriptPath) this._agentTranscriptPath = null;
+      if (this._agentSessionId === carriedAgentSessionId) this._agentSessionId = null;
       await this.bootstrapMaster();
       // terminate() waits for this attempt and stops the new scope; after a plain kill() it
       // just stays detached.

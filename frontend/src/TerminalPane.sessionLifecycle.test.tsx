@@ -161,6 +161,27 @@ describe("TerminalPane reconnect vs. session-ended (P13)", () => {
     expect(screen.getByText("Session ended")).toBeInTheDocument();
   });
 
+  it("offers Restore when the host's reboot ended the session", () => {
+    stubFakeWebSocket(false);
+    renderPane();
+    enableReconnect();
+    useDashboardStore.setState({
+      sessions: [
+        makeMinimalSession({
+          id: 1,
+          status: "exited",
+          interruptedAt: "2027-01-02T11:22:11.000Z",
+          restoreAgentSessionId: "conv-1",
+        }),
+      ],
+    });
+
+    closeSocket();
+
+    expect(screen.getByText("Interrupted by a reboot")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restore session" })).toBeInTheDocument();
+  });
+
   it('shows "Session ended" immediately on an {type:"exited"} message, without waiting for close', () => {
     stubFakeWebSocket(true);
     renderPane();

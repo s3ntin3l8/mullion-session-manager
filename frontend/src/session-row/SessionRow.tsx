@@ -32,6 +32,8 @@ import { Details } from "./Details.js";
 import { QuotaBadge } from "./QuotaBadge.js";
 import { useRunwayQuota } from "../hooks/useRunwayQuota.js";
 import { expandedSessionRows, setSessionRowExpanded } from "./expandedSessionRows.js";
+import { isInterrupted } from "../lib/interruptedSession.js";
+import { RestoreSessionButton } from "../restoreSession.js";
 import { Presence } from "../ui/Presence.js";
 
 // The 4 status treatments the redesign's States doc specifies (confirmed
@@ -294,27 +296,6 @@ export function SessionRow({
   // Stays here (not pushed into Header) because the error line itself
   // renders as a sibling of Header below, not inside it.
   const [endError, setEndError] = useState<string | null>(null);
-  const [restoring, setRestoring] = useState(false);
-  const handleRestore = () => {
-    if (restoring) return;
-    setRestoring(true);
-    useDashboardStore
-      .getState()
-      .restoreSession(session.id)
-      .then((restored) =>
-        useDashboardStore.getState().pushToast({
-          message: restored.resumed
-            ? "Session restored — the agent reopened its conversation."
-            : "Session relaunched fresh — there was no conversation to reopen.",
-        }),
-      )
-      .catch((err: unknown) => {
-        useDashboardStore
-          .getState()
-          .reportError("Could not restore the session.", describeError(err));
-      })
-      .finally(() => setRestoring(false));
-  };
   const handleEnd = (cascade?: "kill") => {
     setEndError(null);
     Promise.resolve(cascade ? onEnd(cascade) : onEnd()).catch((err: unknown) => {
@@ -449,7 +430,7 @@ export function SessionRow({
   // A session the host's reboot killed is not "exited" in the sense the word
   // usually carries (the program ended): say what happened, so the row reads as
   // something to restore rather than something that failed.
-  const interrupted = session.sessionStatus === "exited" && session.interruptedAt != null;
+  const interrupted = isInterrupted(session);
   const statusLabelText = interrupted
     ? "interrupted by reboot"
     : formatStatusLabel(presentation, session.sessionStatusDetail);
@@ -669,7 +650,7 @@ export function SessionRow({
                 }
           }
           onPromote={() => setPromoteOpen(true)}
-          onRestore={interrupted ? handleRestore : undefined}
+          restoreButton={interrupted ? <RestoreSessionButton session={session} /> : undefined}
           onRename={(value) => {
             // The store rolls the optimistic rename back on a rejected
             // PATCH (see slices/sessions.ts's renameSession), so the row
