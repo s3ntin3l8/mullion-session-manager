@@ -104,9 +104,10 @@ export interface AndroidDeviceHandle {
 }
 
 /** The Android implementation of DeviceDriver: a thin adapter over a live
- * `Device` (adb + scrcpy, device-manager.ts). It holds no state of its own and
- * reads the Device's connections lazily, so it stays correct across the
- * Device's boot sequence (adb first, scrcpy control a little later).
+ * `Device` (adb + scrcpy, device-manager.ts). Apart from `autoRotateOff` it
+ * holds no state of its own, and it reads the Device's connections lazily, so
+ * it stays correct across the Device's boot sequence (adb first, scrcpy control
+ * a little later).
  *
  * Two deliberately separate paths, as before the seam existed: live input
  * (`input`) drives the scrcpy control channel for low latency while a panel
@@ -114,6 +115,9 @@ export interface AndroidDeviceHandle {
  * CLI/MCP action needs no active viewer. */
 export class AndroidDriver implements DeviceDriver {
   readonly platform: DevicePlatform = "android";
+
+  /** This driver turned auto-rotate off (see `rotate`). */
+  private autoRotateOff = false;
 
   constructor(
     private readonly device: AndroidDeviceHandle,
@@ -264,12 +268,35 @@ export class AndroidDriver implements DeviceDriver {
         await controller.backOrScreenOn(AndroidKeyEventAction.Up);
         break;
       case "rotate":
-        await controller.rotateDevice();
+        await this.rotate(controller);
         break;
       case "button":
       case "hidKey":
         // iOS-only inputs; Android uses `back` and `keyEvent`.
         break;
+    }
+  }
+
+  /** With auto-rotate on, scrcpy's own turn did not last: the sensor (always
+   * upright on an emulator) turned the screen straight back. So auto-rotate is
+   * off while the screen is turned, and the next press switches it on again.
+   * scrcpy only turns a device whose owner keeps auto-rotate off. */
+  private async rotate(controller: ScrcpyControlMessageWriter): Promise<void> {
+    const settings = (verb: string, name: string, ...value: string[]) =>
+      this.runShell((shell) =>
+        shell.spawnWaitText(shellExecArgv(["settings", verb, "system", name, ...value])),
+      );
+    if (this.autoRotateOff) {
+      await settings("put", "accelerometer_rotation", "1");
+      this.autoRotateOff = false;
+    } else if ((await settings("get", "accelerometer_rotation")).trim() === "1") {
+      // First the rotation to lock to: Android applies the stored one, which
+      // may be from an earlier turn, the moment auto-rotate goes off.
+      await settings("put", "user_rotation", "1");
+      await settings("put", "accelerometer_rotation", "0");
+      this.autoRotateOff = true;
+    } else {
+      await controller.rotateDevice();
     }
   }
 

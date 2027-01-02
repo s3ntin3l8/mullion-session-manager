@@ -552,6 +552,7 @@ describe("device route (/ws/device/:deviceId)", () => {
 
     it("handles incoming socket input messages and dispatches to controller", async () => {
       const app = await buildTestAppOnPlatform("linux");
+      const rotateLog: string[] = [];
       const mockController = {
         resetVideo: vi.fn().mockResolvedValue(undefined),
         injectTouch: vi.fn().mockResolvedValue(undefined),
@@ -559,10 +560,22 @@ describe("device route (/ws/device/:deviceId)", () => {
         injectText: vi.fn().mockResolvedValue(undefined),
         injectKeyCode: vi.fn().mockResolvedValue(undefined),
         backOrScreenOn: vi.fn().mockResolvedValue(undefined),
-        rotateDevice: vi.fn().mockResolvedValue(undefined),
+        rotateDevice: vi.fn(async () => void rotateLog.push("rotate")),
       };
+      // The phone's own settings; auto-rotate starts switched on.
+      const settings: Record<string, string> = { accelerometer_rotation: "1" };
+      const spawnWaitText = vi.fn(async (argv: string[]) => {
+        const [, verb, , name, value] = argv.map((arg) => arg.replaceAll("'", ""));
+        if (verb === "get") return `${settings[name]}\n`;
+        settings[name] = value;
+        rotateLog.push(`${name} ${value}`);
+        return "";
+      });
+      const adbConnection = { subprocess: { noneProtocol: { spawnWaitText } } };
       const fakeDevice = {
         controller: mockController,
+        adbConnection,
+        withAdb: (fn: (adb: unknown) => unknown) => fn(adbConnection),
         onVideoPacket: vi.fn(() => vi.fn()),
         onClipboard: vi.fn(() => vi.fn()),
         onExit: vi.fn(() => vi.fn()),
@@ -728,7 +741,18 @@ describe("device route (/ws/device/:deviceId)", () => {
       await vi.waitFor(() => expect(mockController.backOrScreenOn).toHaveBeenCalledTimes(2));
 
       socket.emit("message", Buffer.from(JSON.stringify({ type: "rotate" })), false);
-      await vi.waitFor(() => expect(mockController.rotateDevice).toHaveBeenCalledTimes(1));
+      // Auto-rotate would turn the screen straight back, so it goes off, after
+      // the rotation it then locks to is set.
+      await vi.waitFor(() =>
+        expect(rotateLog).toEqual(["user_rotation 1", "accelerometer_rotation 0"]),
+      );
+      socket.emit("message", Buffer.from(JSON.stringify({ type: "rotate" })), false);
+      await vi.waitFor(() => expect(rotateLog.slice(2)).toEqual(["accelerometer_rotation 1"]));
+      // A phone whose owner keeps auto-rotate off stays that way.
+      settings.accelerometer_rotation = "0";
+      socket.emit("message", Buffer.from(JSON.stringify({ type: "rotate" })), false);
+      socket.emit("message", Buffer.from(JSON.stringify({ type: "rotate" })), false);
+      await vi.waitFor(() => expect(rotateLog.slice(3)).toEqual(["rotate", "rotate"]));
 
       // 7. error handling when controller rejects
       mockController.injectText.mockRejectedValueOnce(new Error("input failed"));
