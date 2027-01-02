@@ -813,6 +813,14 @@ socket-wide posture from `docs/socket-api.md`.
   by probing a full-scope-only op. Useful for debugging the [scope
   trap](#authentication-and-scope) below.
 
+## Settings and hosts
+
+`mullion settings get [<key>]` and `mullion settings set <key> <value>` read and
+change settings; the value is read as JSON, else as a plain string.
+`mullion hosts list [<hostId>]` and `mullion hosts install|update <hostId>
+<cli|mullion>` list hosts and change their software. Secrets and agents'
+permissions stay with the user (see the agent guide, "Settings and hosts").
+
 ## Models
 
 `mullion models [--agent <claude|codex|opencode|agy|mcode|grok>]` prints the models the **primary** host's CLIs can be spawned with (`model` / `smallModel` on `spawn_child_session`), and what each tier means for them (`tiers`). Claude's list is static; the others come from the same catalogs as Settings. A CLI that is not installed is a row with `error` set, not a failed command. This does not describe a remote agent host. The MCP tool is `list_spawn_models`.

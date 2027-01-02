@@ -24,7 +24,12 @@ describe("who can change settings.mcpServers", () => {
     expect(files.length).toBeGreaterThan(10);
     for (const file of files) {
       const text = fs.readFileSync(file, "utf8");
-      expect(text, file).not.toMatch(/applySettingsPatch|\/api\/settings|mcpServers/);
+      // The one exception (#5062) PATCHes the route, one listed setting at a
+      // time; test/services/agent-settings.test.ts keeps mcpServers refused.
+      const banned = file.endsWith("control-socket-ops-settings.ts")
+        ? /applySettingsPatch|mcpServers/
+        : /applySettingsPatch|\/api\/settings|mcpServers/;
+      expect(text, file).not.toMatch(banned);
     }
   });
 

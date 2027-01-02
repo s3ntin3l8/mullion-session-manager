@@ -29,6 +29,7 @@ import { runStatus } from "./core-status.mjs";
 import { runTriage } from "./core-triage.mjs";
 import { runModels } from "./core-models.mjs";
 import { runShowHtml } from "./core-show-html.mjs";
+import { hostsCommands, settingsCommands } from "./core-settings.mjs";
 import { sessionCommands } from "./core-session.mjs";
 import { taskCommands } from "./core-task.mjs";
 import { writeScreenshot } from "./screenshot-output.mjs";
@@ -89,6 +90,8 @@ const NOUNS = new Set([
   "task",
   "file",
   "issue",
+  "settings",
+  "hosts",
 ]);
 
 /** Resolves the leading tokens of a (post-global-flag-extraction) argv into
@@ -136,6 +139,8 @@ export const COMMANDS = {
   task: taskCommands,
   file: fileCommands,
   issue: issueCommands,
+  settings: settingsCommands,
+  hosts: hostsCommands,
   notify: runNotify,
   status: runStatus,
   review: runReview,
@@ -185,6 +190,9 @@ Commands:
   issue lint --title <t> --body-file <path> [--label <l>]...
                                check an issue against the Task Master authoring rules (exit 1
                                on an error) before "gh issue create"
+  settings get [<key>] | set <key> <value>   value is JSON, else a plain string; secrets, trusted
+                               logins and agent permissions are the user's
+  hosts list [<hostId>] | install|update <hostId> <cli|mullion>
   bundle status|resync|remove
   events tail [--children]
   history [--session <id>] [--kind <k>] [--since <ms>] [--until <ms>]

@@ -133,6 +133,10 @@ describe("TOOLS registry (issue #271, #134 part 2)", () => {
       "get_project_tooling",
       "set_project_tooling",
       "lint_issue",
+      "get_settings",
+      "set_setting",
+      "list_hosts",
+      "update_host_software",
     ]);
   });
 
