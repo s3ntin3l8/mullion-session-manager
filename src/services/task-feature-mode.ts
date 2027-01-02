@@ -5,14 +5,15 @@ import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { projects, tasks, type TaskStatus } from "../db/schema.js";
 import { parseParentIssueUrl } from "./github.js";
-import { fetchAllPages } from "./github-pagination.js";
 import { githubRequest } from "./github-request.js";
 import { addLabels } from "./github-write.js";
 import { resolveGitHubToken } from "./github-integration.js";
 import { resolveRepoRef } from "./host-git.js";
 import { proposalBlocksRun } from "./task-proposal.js";
 import { isTrustedAuthor, resolveTrustedLogins } from "./task-trust.js";
-import { isIssueUrl, isUnstarted } from "./task-feature-hold.js";
+import { isUnstarted } from "../shared/epic-rules.js";
+import { readSubIssues, type EpicSubIssue } from "./task-feature-context.js";
+import { isIssueUrl } from "./task-feature-hold.js";
 import { upsertIssueTask } from "./task-watcher.js";
 import { claimTask } from "./task-claim.js";
 import { recordTaskTransition } from "./task-state.js";
@@ -37,7 +38,6 @@ interface RawIssue {
   author_association?: string;
   labels?: { name: string }[];
   parent_issue_url?: string | null;
-  sub_issues_summary?: { total?: number; completed?: number } | null;
   issue_dependencies_summary?: { total_blocked_by?: number } | null;
 }
 
@@ -137,15 +137,11 @@ export async function startFeatureBuild(
   const token = await resolveGitHubToken(app, ref);
   if (!token) return { ok: false, reason: "github", detail: "No GitHub token available" };
 
-  const get = <T>(path: string) => githubRequest<T>(token, ref.owner, ref.repo, "GET", path);
   let issue: RawIssue;
-  let subIssues: RawIssue[];
+  let subIssues: EpicSubIssue[];
   try {
-    issue = await get<RawIssue>(`/issues/${number}`);
-    subIssues = await fetchAllPages<RawIssue>(
-      (page) => get<RawIssue[]>(`/issues/${number}/sub_issues?per_page=100&page=${page}`),
-      { pageSize: 100, maxPages: 10 },
-    );
+    issue = await githubRequest<RawIssue>(token, ref.owner, ref.repo, "GET", `/issues/${number}`);
+    subIssues = await readSubIssues(token, ref, number);
   } catch (err) {
     app.log.warn({ err, repo, number }, "feature mode: could not read the epic");
     return { ok: false, reason: "github", detail: `Could not read ${repo}#${number} from GitHub` };

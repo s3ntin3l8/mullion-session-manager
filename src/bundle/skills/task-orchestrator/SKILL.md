@@ -155,6 +155,10 @@ The note is short, in this order, with `-` bullets where there is a list:
    parts whose last fixes no review has seen.
 4. **The question** you want answered.
 
+Name a follow-up issue by its number and what it is about. Say nothing about
+whether it is approved, waiting or queued: you can't know that, as a follow-up
+may go straight to Ready.
+
 No commands and no local addresses: the person opens the preview from the task's
 card. Then `mullion task stop --kind preview --note "<the note>"`.
 

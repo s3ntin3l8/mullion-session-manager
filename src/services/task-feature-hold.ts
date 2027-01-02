@@ -6,6 +6,7 @@
 import { and, eq, isNull, or, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { tasks } from "../db/schema.js";
+import { hasOpenSubIssues, isQueuedResume, isUnstarted } from "../shared/epic-rules.js";
 import { broadcastTaskEvent } from "./task-events.js";
 
 export const FEATURE_HOLD_PREFIX = "Part of the feature build of #";
@@ -37,22 +38,6 @@ type HeldTask = SubIssueRef &
 /** Whether `htmlUrl` is the page of issue `repo#number`, on any GitHub host. */
 export function isIssueUrl(htmlUrl: string | null, repo: string, number: number): boolean {
   return htmlUrl?.toLowerCase().endsWith(`/${repo.toLowerCase()}/issues/${number}`) === true;
-}
-
-const hasOpenSubIssues = (t: Pick<Task, "subIssueTotal" | "subIssueCompleted">) =>
-  (t.subIssueTotal ?? 0) > (t.subIssueCompleted ?? 0);
-
-/**
- * A branch a worker has been on, queued again (an auto-return, or a rate-limit
- * park, which waits in `ready`). `resumeQueued` is stale on a finished task.
- */
-const isQueuedResume = (t: Pick<Task, "status" | "resumeQueued">) =>
-  t.resumeQueued && t.status === "ready";
-
-/** Not started yet: in Backlog or Ready. */
-export function isUnstarted(t: Pick<Task, "status" | "resumeQueued">): boolean {
-  if (isQueuedResume(t)) return false;
-  return t.status === "backlog" || t.status === "ready";
 }
 
 // An approved build is not finished until its pull request has merged and the

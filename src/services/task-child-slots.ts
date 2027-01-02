@@ -2,7 +2,7 @@
 // that wait because it could not.
 import { and, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { hosts, projects, taskParts, tasks } from "../db/schema.js";
+import { projects, taskParts, tasks } from "../db/schema.js";
 import type { SessionMessageQueue } from "./session-message-queue.js";
 import { overloadedHost } from "./host-overload.js";
 import {
@@ -13,19 +13,14 @@ import {
 } from "./placement.js";
 import { resolveTaskMasterConfig } from "./task-config.js";
 import { refreshFeatureSlots } from "./task-slot-refresh.js";
-import { partSpawnRefusal, type TaskPart } from "./task-parts.js";
+import { NO_SLOT_WAIT, partSpawnRefusal, type TaskPart } from "./task-parts.js";
+import { projectSlotRefusal } from "./task-project-slots.js";
 import { countSlots, listWorkingChildren, SLOT_OFFER_MS } from "./task-slot-usage.js";
+import { hostSlotRefusal } from "./task-worker-slots.js";
 
 type Db = Pick<FastifyInstance["db"], "select">;
 type TaskRow = typeof tasks.$inferSelect;
 type ProjectRow = typeof projects.$inferSelect;
-
-const NO_SLOT_WAIT = {
-  slotWaitSince: null,
-  slotNeeds: null,
-  slotOfferedAt: null,
-  slotOfferedHostId: null,
-} as const;
 
 /**
  * One child of a feature build may always work, so a build cannot get stuck
@@ -46,22 +41,10 @@ export function childSlotRefusal(
   const used = countSlots(db, { forTaskId: taskId });
   const max = resolveTaskMasterConfig(app).maxConcurrent;
   if (used.total >= max) return `all ${max} worker slots are in use`;
-  const [project] = db
-    .select({ limit: projects.maxConcurrentTasks })
-    .from(projects)
-    .where(eq(projects.id, projectId))
-    .all();
-  if (project?.limit != null && (used.byProject.get(projectId) ?? 0) >= project.limit) {
-    return `the project is at its task limit (${project.limit})`;
-  }
-  const [host] = db
-    .select({ limit: hosts.maxConcurrentTasks, name: hosts.name })
-    .from(hosts)
-    .where(eq(hosts.id, hostId))
-    .all();
-  if (host?.limit != null && (used.byHost.get(hostId) ?? 0) >= host.limit) {
-    return `host ${host.name || hostId} is at its task worker limit (${host.limit})`;
-  }
+  const project = projectSlotRefusal(db, projectId, used);
+  if (project) return `the project is at its task limit (${project.limit})`;
+  const host = hostSlotRefusal(db, hostId, used);
+  if (host) return `host ${host.name || hostId} is at its task worker limit (${host.limit})`;
   return overloadedHost(app, hostId)?.detail ?? null;
 }
 
@@ -82,10 +65,9 @@ export function recordSlotWait(app: FastifyInstance, partId: number, launch: Slo
   app.db
     .update(taskParts)
     .set({
+      ...NO_SLOT_WAIT,
       slotWaitSince: new Date(),
       slotNeeds: JSON.stringify(launch),
-      slotOfferedAt: null,
-      slotOfferedHostId: null,
     })
     .where(eq(taskParts.id, partId))
     .run();

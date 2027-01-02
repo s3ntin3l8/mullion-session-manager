@@ -21,6 +21,7 @@ import {
   type GitIdentity,
 } from "./git-env.js";
 import { probeOwnWorktree } from "./git-own-worktree.js";
+import { createKeyedLock } from "./keyed-lock.js";
 import { runGitResult, type GitResult } from "./git-run.js";
 import { getGitStatus, getGitStatusFailure, isGitRepo } from "./git-status.js";
 import { listWorktrees, resolveDefaultBaseRefNoFetch } from "./git-refs.js";
@@ -652,8 +653,6 @@ export async function clearStalePreviewWorktree(
 // acquisition happens at the LEAF, inside `syncWorktree`/`removeWorktree`
 // only — never at a call site — because `cleanupPreviewWorktree` calls
 // `removeWorktree`, and locking at both layers would self-deadlock.
-const pathOps = new Map<string, Promise<unknown>>();
-
 /** Paths with a removal in progress or requested. Set synchronously (before
  * any `await`) at the top of `removeWorktree` so a sync already queued
  * behind it bails instead of re-materializing files git is about to delete,
@@ -662,26 +661,9 @@ const pathOps = new Map<string, Promise<unknown>>();
  * `worktreeRefresh` for whatever session still references it. */
 const removingPaths = new Set<string>();
 
-/** Runs `fn` after any operation already chained on `worktreePath`
- * completes, regardless of whether that prior operation succeeded — a
- * rejection must not permanently lock the path for later callers. `runGit`
- * itself never throws, so `fn` realistically won't either, but the chain
- * tolerates it regardless. The map entry is removed once this call's link
- * is the last one in the chain, so it never grows unboundedly across the
- * process's lifetime. */
-export function withPathLock<T>(worktreePath: string, fn: () => Promise<T>): Promise<T> {
-  const previous = pathOps.get(worktreePath) ?? Promise.resolve();
-  const settled = previous.then(fn, fn);
-  const tail = settled.then(
-    () => undefined,
-    () => undefined,
-  );
-  pathOps.set(worktreePath, tail);
-  void tail.then(() => {
-    if (pathOps.get(worktreePath) === tail) pathOps.delete(worktreePath);
-  });
-  return settled;
-}
+/** Runs `fn` after any operation already chained on `worktreePath` completes,
+ * also one that failed. */
+export const withPathLock = createKeyedLock();
 
 /**
  * Removes a worktree at `worktreePath` via `git worktree remove --force`.
