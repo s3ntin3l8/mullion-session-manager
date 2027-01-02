@@ -149,10 +149,10 @@ How this repo applies the conventions above — facts and commands, not rules.
   icon is clear. In a list, every row has the same height; the main action and
   the menu each have a fixed column on every row (an action that is not possible
   is dimmed, not left out), and a state change or a long message moves nothing.
-  Action buttons in a list share one box: 30 px with a mouse, 36 px drawn in a
-  44 px target on touch. Word buttons in one column have one width. Check it in
-  the rendered list, not button by button. Pictures:
-  `docs/design/devices-round/rows-*.png`.
+  Buttons in a list, icon or word, are 30 px high with a mouse and 36 px drawn
+  in a 44 px target on touch; icon buttons are square, and word buttons in one
+  column have one width. Check it in the rendered list, not button by button.
+  Pictures: `docs/design/devices-round/rows-*.png`.
 - **Spikes must be fully isolated from the host's real agent state.** A probe
   that points an agent CLI at a copy or symlink farm of its real data directory
   can fence the live runtime and abort the user's other sessions (observed with
