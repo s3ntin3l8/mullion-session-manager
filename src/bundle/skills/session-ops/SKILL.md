@@ -74,6 +74,10 @@ Pass `open: "right"|"below"` (CLI `--open right|below`) to have the dashboard
 open the child's panel beside yours, so the human sees it without hunting —
 only a hint: dropped if your panel isn't open in their current workspace within about a minute of the spawn.
 
+A session that a reboot of its host killed can be brought back with `restore_session` (CLI
+`session restore <id>`), in your own project or one it coordinates. It gets a new id and is the
+human's session, not your child. Without a saved conversation the agent starts empty: ask first.
+
 Once spawned, you can supervise your children without full scope:
 `mullion session children` / `list_child_sessions` shows each child's derived
 status (`working`, `finished`, `awaiting_permission`, `exited`, ...) — filter with

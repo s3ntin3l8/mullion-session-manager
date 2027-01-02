@@ -689,7 +689,9 @@ const restoreSession = {
     "starts empty, so ask the human before restoring that one. The result's `resumed` says " +
     "whether the conversation was reopened. From inside a session it works for your own project " +
     "and the projects it coordinates, and not for a session with skipped permissions unless " +
-    "yours skips them too. The replacement is the human's session, not your child.",
+    "yours skips them too; a Task Master session and its children may not restore at all. Use " +
+    "`newSessionId` from here on: the old id is dismissed. The replacement is the human's " +
+    "session, not your child.",
   inputSchema: {
     type: "object",
     required: ["sessionId"],
@@ -702,7 +704,7 @@ const restoreSession = {
       throw new Error("sessionId is required");
     }
     const { id, resumed } = await client.restoreSession(args.sessionId);
-    return JSON.stringify({ sessionId: id, restoredFrom: args.sessionId, resumed });
+    return JSON.stringify({ newSessionId: id, restoredFrom: args.sessionId, resumed });
   },
 };
 
