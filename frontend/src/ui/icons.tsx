@@ -621,6 +621,18 @@ export function ExternalLinkIcon(props: IconProps) {
   );
 }
 
+/** A link broken in two: a child detached from its parent. */
+export function UnlinkIcon(props: IconProps) {
+  return (
+    <Svg strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M9 7H7a5 5 0 0 0 0 10h2" />
+      <path d="M15 7h2a5 5 0 0 1 0 10h-2" />
+      <line x1="12" y1="3" x2="12" y2="6" />
+      <line x1="12" y1="18" x2="12" y2="21" />
+    </Svg>
+  );
+}
+
 // Git pull (issue #431-adjacent sidebar shortcut) — a down-arrow-into-tray
 // glyph: a vertical line with a downward arrowhead and a baseline at the
 // bottom, generic line icon matching the rest of this module. Pairs visually

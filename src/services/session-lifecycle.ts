@@ -9,7 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { resolveGitIdentity } from "./git-identity.js";
 import { crossProjectAllowed } from "./cross-project.js";
 import path from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 // Issue #1223 — only used for the `instanceof BetterSqlite3.SqliteError`
 // check below, to detect `sessions_stack_identity_unique`'s violation.
 // Empirically confirmed (throwaway script against a real better-sqlite3
@@ -607,7 +607,9 @@ function validateParent(
     // target list) and the target must accept it (its consent setting).
     if (!crossProjectAllowed(parentProject, targetProject)) return fail("parent-wrong-project");
   }
-  if (parentRow.parentSessionId !== null) return fail("parent-is-child");
+  if (parentRow.parentSessionId !== null || parentRow.detachedFromSessionId !== null) {
+    return fail("parent-is-child");
+  }
   return { ok: true, parentId: params.parentSessionId };
 }
 
@@ -674,7 +676,15 @@ function insertRow(
         const liveChildren = tx
           .select()
           .from(sessions)
-          .where(and(eq(sessions.parentSessionId, parentId), eq(sessions.status, "active")))
+          .where(
+            and(
+              or(
+                eq(sessions.parentSessionId, parentId),
+                eq(sessions.detachedFromSessionId, parentId),
+              ),
+              eq(sessions.status, "active"),
+            ),
+          )
           .all();
         if (liveChildren.length >= maxChildren) return null;
       }

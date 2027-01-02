@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `detached_from_session_id` integer;

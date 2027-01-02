@@ -15,6 +15,7 @@ import { HostAwaitingApprovalError } from "../services/remote-host-errors.js";
 import {
   getSessionRow,
   handOverRestoredSession,
+  lastSessionTitles,
   type SessionRow,
 } from "../services/session-store.js";
 import { decideSessionGithubRole } from "../services/session-github-role.js";
@@ -112,6 +113,8 @@ export async function sessionsRestoreRoute(app: FastifyInstance) {
 
         const created = await createSessionRecord(app, {
           ...replacementLaunchOptions(app, row),
+          // Until the agent sets its title again, which not every one does.
+          name: lastSessionTitles(app.db, [row]).get(sessionId) ?? row.name ?? undefined,
           cwd: row.cwd ?? undefined,
           hostId,
           placementReason: `restored on ${hostId}, where the interrupted session ran`,

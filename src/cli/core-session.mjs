@@ -366,6 +366,11 @@ const sessionCommands = {
     const result = await client.request("sessions.watch_pr", { enabled: state === "on" });
     return { json: result };
   },
+  // Makes a child an ordinary session of its own; it keeps running.
+  async "detach-child"(client, args, opts) {
+    const id = requireOne([args[0] ?? opts.session], "session id");
+    return { json: await client.request("sessions.detach_child", { sessionId: id }) };
+  },
   // Brings back a session the host's reboot killed, as a new session.
   async restore(client, args, opts) {
     const id = requireOne([args[0] ?? opts.session], "session id");

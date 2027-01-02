@@ -6,6 +6,7 @@ import {
   type ReviewGateBody,
 } from "./session-decision-schemas.js";
 import { resolveFeatureChild } from "../services/task-part-push.js";
+import { noteChildDetached } from "../services/child-finish-notifier.js";
 import { cancelPrWatch } from "../services/pr-watch-notifier.js";
 import type { TerminalPalette } from "../services/terminal-query-reply.js";
 import {
@@ -18,14 +19,17 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 // createSessionRecord for the empirical confirmation of this detection.
 import BetterSqlite3 from "better-sqlite3";
 import {
+  detachSessionRow,
   getProjectRow,
   getSessionModels,
   getSessionRow,
+  lastSessionTitles,
   listSessionRows,
   renameSessionRow,
   setSessionWatchPr,
   setProjectDevServerUrlIfUnset,
 } from "../services/session-store.js";
+import { decideSessionGithubRole } from "../services/session-github-role.js";
 import { ensurePreviewSyncTick, stopPreviewSyncTick } from "../services/git-worktree.js";
 import { getStoredSettings } from "../services/settings.js";
 import { resolveBackend, unknownOutcomeMessage } from "../services/session-backend.js";
@@ -100,6 +104,8 @@ interface RenameSessionBody {
   name?: string;
   /** #3982 — watch this session's pull request (see services/pr-watch-notifier.ts). */
   watchPr?: boolean;
+  parentSessionId?: null;
+  keepSlot?: boolean;
 }
 
 const worktreeIntentSchema = {
@@ -229,6 +235,10 @@ const renameSessionSchema = {
     properties: {
       name: { type: "string", minLength: 1 },
       watchPr: { type: "boolean" },
+      // Only null: detaches a child from its parent.
+      parentSessionId: { type: "null" },
+      // With it: the child keeps counting against its parent's child limit.
+      keepSlot: { type: "boolean" },
     },
   },
 };
@@ -391,6 +401,7 @@ export async function sessionsRoute(app: FastifyInstance) {
         }),
       );
 
+      const lastTitles = lastSessionTitles(app.db, rows);
       return rows.map((row) => {
         const hostId = sessionHostIds.get(row.id) ?? LOCAL_HOST_ID;
         const info = liveByHost.get(hostId)?.[String(row.id)];
@@ -399,6 +410,7 @@ export async function sessionsRoute(app: FastifyInstance) {
           hostReachable: !failedHosts.has(hostId),
           hostRefusedStatus: failed?.refusedStatus,
           hostBusy: failed?.busy === true,
+          lastTitle: lastTitles.get(row.id),
         });
         // #4198 — a parent's listing also says when a rate-limited child's quota returns.
         if (parentSessionId === undefined || view.sessionStatus !== "rate_limited") return view;
@@ -1456,7 +1468,14 @@ export async function sessionsRoute(app: FastifyInstance) {
       const sessionId = Number(request.params.id);
       if (!Number.isInteger(sessionId)) return reply.badRequest("Invalid session id");
 
-      const { name, watchPr } = request.body;
+      const { name, watchPr, parentSessionId, keepSlot = false } = request.body;
+      if (parentSessionId === null) {
+        // Its restrictions come from its parent's task, and would go with the link.
+        const child = getSessionRow(app.db, sessionId);
+        if (child && decideSessionGithubRole(app, child) !== "manual") {
+          return reply.conflict("A child of a Task Master session cannot be detached");
+        }
+      }
       let updated: ReturnType<typeof renameSessionRow>;
       let watchResult = "ok" as ReturnType<typeof setSessionWatchPr>;
       try {
@@ -1465,6 +1484,7 @@ export async function sessionsRoute(app: FastifyInstance) {
           // #3982 — a Task Master session's own loop handles its PR.
           if (watchPr !== undefined) watchResult = setSessionWatchPr(tx, sessionId, watchPr);
           if (watchResult !== "ok") return;
+          if (parentSessionId === null) detachSessionRow(tx, sessionId, keepSlot);
           // renameSessionRow pins the title against live OSC title updates
           // (issue #69) — only an explicit rename through this route does; a
           // launch-time name pattern (CommandPalette) never does.
@@ -1492,6 +1512,7 @@ export async function sessionsRoute(app: FastifyInstance) {
         return reply.conflict("A Task Master session cannot watch its pull request");
       }
       if (watchPr === false) cancelPrWatch(app, sessionId);
+      if (parentSessionId === null) noteChildDetached(app, sessionId);
       if (!updated) return reply.notFound();
       const idleThresholdMs = getStoredSettings(app.db).notifications.idleThresholdSeconds * 1000;
       // Issue #1722 / roadmap 8.8 — the SESSION's host, not its project's

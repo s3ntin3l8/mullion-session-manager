@@ -97,33 +97,31 @@ export function childSessionIds(app: FastifyInstance, parentId: number): number[
 /**
  * Event filter for a session-scoped `events.subscribe` with `includeChildren`:
  * the pinned session plus every session whose `parent_session_id` is it. The
- * bus carries no "child spawned" event, so an id is classified the first time
- * one of its events shows up, with one synchronous DB lookup memoised per
- * subscription — safe to cache negatives too, because `parent_session_id` is
- * set at creation and never changes.
+ * bus carries no "child spawned" event, so an id is looked up when one of its
+ * events shows up. Only a "no" is remembered: a session never becomes a child
+ * later, but a child can be detached while the stream is open.
  */
 export function ownAndChildSessionFilter(
   app: FastifyInstance,
   pinnedId: number,
 ): (sessionId: number) => boolean {
-  const known = new Map<number, boolean>([[pinnedId, true]]);
+  const others = new Set<number>();
   const missedOnce = new Set<number>();
   return (sessionId) => {
-    let isOwn = known.get(sessionId);
-    if (isOwn === undefined) {
-      const row = app.db
-        .select({ parentSessionId: sessions.parentSessionId })
-        .from(sessions)
-        .where(eq(sessions.id, sessionId))
-        .get();
-      isOwn = row?.parentSessionId === pinnedId;
-      // A missing row could be an event racing the INSERT, so the first miss
-      // is not cached; a second miss means the row is not coming (an id that
-      // never gets a row would otherwise re-run this SELECT on every event).
-      if (row || missedOnce.has(sessionId)) known.set(sessionId, isOwn);
-      else missedOnce.add(sessionId);
-    }
-    return isOwn;
+    if (sessionId === pinnedId) return true;
+    if (others.has(sessionId)) return false;
+    const row = app.db
+      .select({ parentSessionId: sessions.parentSessionId })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    if (row?.parentSessionId === pinnedId) return true;
+    // A missing row could be an event racing the INSERT, so the first miss
+    // is not cached; a second miss means the row is not coming (an id that
+    // never gets a row would otherwise re-run this SELECT on every event).
+    if (row || missedOnce.has(sessionId)) others.add(sessionId);
+    else missedOnce.add(sessionId);
+    return false;
   };
 }
 

@@ -11,6 +11,7 @@ import type { SessionInfo } from "./pty-manager.js";
 import { deriveSessionStatus } from "./session-status.js";
 import { getPreviewWorktree } from "./git-worktree.js";
 import { resolveBackend } from "./session-backend.js";
+import { lastSessionTitles } from "./session-store.js";
 import { HostRequestError } from "./remote-host-client.js";
 import { isHostBusyError } from "./remote-host-errors.js";
 import { invalidateOwnedScopesCache, type SessionLiveness } from "./session-process.js";
@@ -173,7 +174,15 @@ export function withLiveInfo(
   // suspended detail, never the status.
   // `hostBusy` is set when the host reached its outbound channel concurrency
   // cap — the host is up, but no channel opened so nothing was observed.
-  opts: { hostReachable?: boolean; hostRefusedStatus?: number; hostBusy?: boolean } = {},
+  //
+  // `lastTitle` is the title to show when the host reports none
+  // (session-store.ts's lastSessionTitles, batched by a caller with many rows).
+  opts: {
+    hostReachable?: boolean;
+    hostRefusedStatus?: number;
+    hostBusy?: boolean;
+    lastTitle?: string;
+  } = {},
 ) {
   const live = buildLiveInfo(info);
   let browserUrl = live.browserUrl;
@@ -210,6 +219,7 @@ export function withLiveInfo(
     // #1339 — what a pane compares the dashboard's theme against on connect.
     startTheme: startThemeOf(startPalette),
     ...live,
+    lastTitle: live.lastTitle ?? opts.lastTitle ?? null,
     browserUrl,
     // Issue #1727 — the session's EFFECTIVE host: its own when it has one,
     // the project's when it inherits. The raw `hostId` column above stays
@@ -414,7 +424,12 @@ export async function withLiveStatus(
     idleThresholdMs,
     hostId,
   );
-  return withLiveInfo(app, row, info, hostId, { hostReachable, hostRefusedStatus, hostBusy });
+  return withLiveInfo(app, row, info, hostId, {
+    hostReachable,
+    hostRefusedStatus,
+    hostBusy,
+    lastTitle: info?.lastTitle ? undefined : lastSessionTitles(app.db, [row]).get(row.id),
+  });
 }
 
 /**

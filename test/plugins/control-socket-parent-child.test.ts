@@ -209,6 +209,39 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     socket.destroy();
   });
 
+  it("sessions.detach_child: a parent lets go of its own child only, then cannot reach it", async () => {
+    await start();
+    const { sessionId, hookToken } = await createRealSession(app, ptyMock);
+    const { childId } = await spawnChildOf(app, hookToken);
+    const socket = await sessionScopeSocket(app, hookToken);
+    const detach = (id?: unknown) => ask(socket, "sessions.detach_child", { sessionId: id });
+    expect(await detach(sessionId)).toMatchObject({ ok: false, status: 403 });
+    expect(await detach(childId)).toMatchObject({
+      ok: true,
+      result: { detached: Number(childId) },
+    });
+    expect(await detach(childId)).toMatchObject({ ok: false, status: 403 });
+
+    // Its place under the child cap (5) stays taken, and it may have no children.
+    const full = await fullScopeSocket(app);
+    const spawn = (parentSessionId: unknown) =>
+      ask(full, "sessions.spawn_child", { parentSessionId, command: "bash" });
+    for (let i = 0; i < 4; i++) expect(await spawn(sessionId)).toMatchObject({ ok: true });
+    expect(await spawn(sessionId)).toMatchObject({ ok: false, status: 429 });
+    expect(await spawn(childId)).toMatchObject({ ok: false, status: 400 });
+
+    // One a human (full scope) detaches gives its place back and may have children.
+    const [kept] = (await ask(full, "sessions.children", { sessionId })).result as { id: number }[];
+    const released = String(kept!.id);
+    expect(await ask(full, "sessions.detach_child", { sessionId: released })).toMatchObject({
+      ok: true,
+    });
+    expect(await spawn(sessionId)).toMatchObject({ ok: true });
+    expect(await spawn(released)).toMatchObject({ ok: true });
+    full.destroy();
+    socket.destroy();
+  });
+
   it("sessions.children: session scope lists only its own children, with derived status", async () => {
     await start();
     const { hookToken } = await createRealSession(app, ptyMock);

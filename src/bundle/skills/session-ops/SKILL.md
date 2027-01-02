@@ -74,6 +74,10 @@ Pass `open: "right"|"below"` (CLI `--open right|below`) to have the dashboard
 open the child's panel beside yours, so the human sees it without hunting —
 only a hint: dropped if your panel isn't open in their current workspace within about a minute of the spawn.
 
+`detach_child_session` (CLI `session detach-child <id>`) makes a child an ordinary session of its
+own, for when the human takes it over: it keeps running, but you no longer hear from it and can
+no longer control it.
+
 A session that a reboot of its host killed can be brought back with `restore_session` (CLI
 `session restore <id>`), in your own project or one it coordinates. It gets a new id and is the
 human's session, not your child. Without a saved conversation the agent starts empty: ask first.

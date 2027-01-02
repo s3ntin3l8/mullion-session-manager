@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ConfirmButton } from "../ui/ConfirmButton.js";
-import { KebabMenu } from "../ui/KebabMenu.js";
+import { KebabMenu, type KebabMenuItem } from "../ui/KebabMenu.js";
 import {
   BellIcon,
   BellOffIcon,
@@ -86,6 +86,8 @@ export interface HeaderProps {
   // the session + store wiring) so this component stays prop-driven.
   isMuted: boolean;
   onToggleMute: () => void;
+  /** Ends the parent/child link; null when there is none. */
+  detachItem: KebabMenuItem | null;
   // #3983 — pull-request watch indicator and checkable menu item.
   watchPr?: boolean;
   watchPrLabel?: string;
@@ -129,6 +131,7 @@ export function Header({
   confirmBeforeKill,
   isMuted,
   onToggleMute,
+  detachItem,
   watchPr = false,
   watchPrLabel,
   watchPrTitle,
@@ -319,6 +322,7 @@ export function Header({
                   ),
                   onClick: onToggleMute,
                 } as const,
+                ...(detachItem ? [detachItem] : []),
               ]}
             />
           </span>

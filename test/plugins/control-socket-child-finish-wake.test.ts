@@ -463,14 +463,17 @@ describe("notifying the parent when a child finishes or exits (#3971)", () => {
       socket.destroy();
     });
 
-    it("a child the parent kills (sessions.kill at session scope)", async () => {
+    it.each([
+      ["kills", "sessions.kill"],
+      ["detaches", "sessions.detach_child"],
+    ])("a child the parent %s (%s at session scope)", async (_what, op) => {
       const f = await family();
       f.busy();
       const child = await f.spawnChild();
       endTurn(child.session, "x");
       await waitUntil(() => f.queued().length === 1, DEBOUNCED_WAIT_MS);
       const socket = await sessionScopeSocket(app, f.parent.hookToken);
-      const reply = await ask(socket, "sessions.kill", { sessionId: child.childId });
+      const reply = await ask(socket, op, { sessionId: child.childId });
       expect(reply.ok).toBe(true);
       expect(f.queued()).toEqual([]);
       for (const cb of child.pty.exitListeners) cb({ exitCode: 0 });

@@ -13,6 +13,8 @@ import {
 import { GET, PATCH, DELETE } from "../helpers/inject.js";
 import { buildTestApp } from "../helpers/app.js";
 import { describe, expect, it, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { sessions } from "../../src/db/schema.js";
 // Session creation spawns real OS processes (systemd-run, dtach) via
 // PtyManager — faked here the same way as test/helpers/pty-manager-harness.ts,
 // so these files exercise the route/DB layer without depending on a real
@@ -281,6 +283,20 @@ describe("sessions route: parent and child sessions", () => {
       const child = await GET(app, `/api/sessions/${childId}`);
       expect(child.json().status).toBe("active");
       expect(child.json().parentSessionId).toBe(null);
+    });
+
+    it("PATCH parentSessionId: null detaches a child, but not a task worker's", async () => {
+      const { app, parentId, childId } = await parentWithChild();
+      const detach = () => PATCH(app, `/api/sessions/${childId}`, { parentSessionId: null });
+      const role = (githubRole: "worker" | "manual") =>
+        app.db.update(sessions).set({ githubRole }).where(eq(sessions.id, childId)).run();
+
+      role("worker");
+      expect((await detach()).statusCode).toBe(409);
+      role("manual");
+      expect((await detach()).json()).toMatchObject({ status: "active", parentSessionId: null });
+      const again = await PATCH(app, `/api/sessions/${childId}`, { parentSessionId: parentId });
+      expect(again.statusCode).toBe(400);
     });
 
     it("?cascade=kill kills live children too", async () => {

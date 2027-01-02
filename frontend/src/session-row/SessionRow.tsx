@@ -15,6 +15,7 @@ import { resolveAgentLogo, commandToBinary } from "../cliLogos.js";
 import { PromoteDialog } from "../PromoteDialog.js";
 import { CloseIcon, HostsIcon } from "../ui/icons.js";
 import { useLayoutContext } from "../lib/layoutTier.js";
+import { sessionDetachItem } from "../sessionDetachItem.js";
 import { crossProjectChildren, crossProjectParent, liveChildCount } from "../sidebarHierarchy.js";
 import { OtherProjectsBadge, SpawnedByChip } from "./SpawnLinks.js";
 import {
@@ -175,6 +176,7 @@ export function SessionRow({
   // session list (not whatever's already filtered into this project
   // section) so the count is correct regardless of "hide ended sessions".
   const allSessions = useDashboardStore((s) => s.sessions);
+  const detachItem = useMemo(() => sessionDetachItem(session, allSessions), [session, allSessions]);
   const childCount = useMemo(
     () => liveChildCount(allSessions, session.id),
     [allSessions, session.id],
@@ -624,6 +626,7 @@ export function SessionRow({
           isTerminal={isTerminal}
           isMuted={isMuted}
           onToggleMute={() => useDashboardStore.getState().toggleSessionMute(session.id)}
+          detachItem={detachItem}
           watchPr={watchPr}
           watchPrLabel={watchPrLabel}
           watchPrTitle={watchPrTitle}

@@ -37,7 +37,7 @@ const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
 const { reconcileExitedSessions } = await import("../../src/services/session-reconciler.js");
 const { resetHostBootIdForTest } = await import("../../src/services/host-boot-id.js");
-const { sessions } = await import("../../src/db/schema.js");
+const { sessionEvents, sessions } = await import("../../src/db/schema.js");
 const { localProtocolInfo } = await import("../../src/shared/agent-protocol.js");
 const { connectTestChannel, seedHostResponse } = await import("../helpers/hosts.js");
 const { eq } = await import("drizzle-orm");
@@ -235,6 +235,11 @@ describe("session restore after a host reboot", () => {
     it("relaunches an interrupted session as a replacement and dismisses the old row", async () => {
       const app = await openTestApp();
       const id = await interrupted(app);
+      const title = { sessionId: id, seq: 1, kind: "title_change", ts: 1 };
+      app.db
+        .insert(sessionEvents)
+        .values({ ...title, payload: '{"title":"✳ Chart tools"}' })
+        .run();
 
       const res = await app.inject({ method: "POST", url: `/api/sessions/${id}/restore` });
 
@@ -248,7 +253,12 @@ describe("session restore after a host reboot", () => {
       expect(old?.status).toBe("killed");
       expect(old?.interruptedAt).toBeNull();
       expect(old?.restoredAsSessionId).toBe(body.id);
-      expect(sessionRow(app, body.id)).toMatchObject({ status: "active", command: "bash" });
+      expect(sessionRow(app, body.id)).toMatchObject({
+        status: "active",
+        command: "bash",
+        name: "Chart tools",
+        nameLocked: false,
+      });
     });
 
     it.each([
