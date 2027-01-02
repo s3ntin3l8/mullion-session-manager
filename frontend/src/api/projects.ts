@@ -14,6 +14,7 @@ import type {
   MergeCounts,
   HostCheckoutSuggestion,
   PlacementPreview,
+  ProjectUpdate,
   ProjectUrl,
   AgentRuleTarget,
 } from "./types.js";
@@ -127,49 +128,7 @@ export const projectsApi = {
       }),
     }),
 
-  updateProject: (
-    id: number,
-    patch: Partial<
-      Pick<
-        Project,
-        | "name"
-        | "cwd"
-        | "devServerUrl"
-        | "defaultAgent"
-        | "defaultReviewAgent"
-        | "mergeOnApprove"
-        | "autoApprove"
-        | "pushTaskBranchOnFailure"
-        | "allowCrossProjectSpawn"
-        | "crossProjectTargets"
-        | "acceptsChildrenFrom"
-        | "acceptsChildrenFromList"
-        | "acceptsMessagesFrom"
-        | "acceptsMessagesFromList"
-        | "maxAutoReturnRounds"
-        | "autoClaim"
-        | "maxConcurrentTasks"
-        | "priority"
-        | "conventionalCommitTitles"
-        | "autoTagRelease"
-        | "injectAgentGuide"
-        | "injectProjectBriefing"
-        | "injectWorkflowConventions"
-        | "suppressConventionsInjectionAfterScaffold"
-        // Issue #1723 / roadmap 8.9 — the placement mode is writable too.
-        | "placement"
-        // Issue #1724 / roadmap 8.10 — the per-host cwd map is writable too.
-        | "hostCwds"
-        // Issue #2241 — the placement steering flags are writable too.
-        | "placementConstraints"
-        | "preProvision"
-        // The per-project git identity override is writable too.
-        | "gitIdentity"
-        // Issue #2245 — the worktree/clone setup recipe is writable too.
-        | "setupRecipe"
-      >
-    > & { autoFetch?: boolean | null } & CreateProjectDirOptions,
-  ) =>
+  updateProject: (id: number, patch: ProjectUpdate) =>
     request<CreateProjectResult>(`/api/projects/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),

@@ -38,12 +38,6 @@ export function preProvisionSkipReason(
   return null;
 }
 
-/** Whether two project-id selections hold the same ids (order and null/empty aside). */
-export function sameIds(a: number[], b: number[] | null | undefined): boolean {
-  const other = b ?? [];
-  return a.length === other.length && a.every((id) => other.includes(id));
-}
-
 /** The non-empty, trimmed entries of an editable per-host path map. */
 export function normalizeHostPaths(paths: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};

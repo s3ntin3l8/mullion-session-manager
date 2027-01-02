@@ -24,11 +24,8 @@ import { getDuplicateGroups, mergeProjects } from "../services/project-merge.js"
 import { buildOriginIndex, projectHasPath } from "../services/repo-identity.js";
 import { LOCAL_HOST_ID, getHostRow } from "../services/host-registry.js";
 import { MAX_HOST_CWDS } from "../shared/constants.js";
-import { parseHostCwds, parsePlacementConstraints } from "../services/placement.js";
-import { parseHostCwdsMeta } from "../services/host-cwds-meta.js";
-import { parsePreProvision } from "../services/pre-provision.js";
-import { parseProjectGitIdentity } from "../services/git-identity.js";
-import { crossProjectFieldsOut } from "../services/cross-project.js";
+import { parseHostCwds } from "../services/placement.js";
+import { projectRowOut } from "../services/project-fields.js";
 
 // What the caller can do next, per route: the same 409 reads differently for
 // a create, an edit and an attach.
@@ -140,17 +137,8 @@ export async function projectsCheckoutsRoute(app: FastifyInstance) {
           code: `MERGE_${result.refusal.code}`,
         });
       }
-      const row = getProjectOrThrow(app, survivorId);
       return {
-        survivor: {
-          ...row,
-          hostCwds: { ...parseHostCwds(row.hostCwds) },
-          hostCwdsMeta: parseHostCwdsMeta(row.hostCwdsMeta),
-          placementConstraints: parsePlacementConstraints(row.placementConstraints),
-          preProvision: parsePreProvision(row.preProvision),
-          gitIdentity: parseProjectGitIdentity(row.gitIdentity) ?? null,
-          ...crossProjectFieldsOut(row),
-        },
+        survivor: projectRowOut(getProjectOrThrow(app, survivorId)),
         counts: result.counts,
       };
     },
@@ -195,16 +183,7 @@ export async function projectsCheckoutsRoute(app: FastifyInstance) {
       if (result === "limit") {
         return reply.badRequest(`A project can map at most ${MAX_HOST_CWDS} hosts.`);
       }
-      const row = getProjectOrThrow(app, projectId);
-      return {
-        ...row,
-        hostCwds: { ...parseHostCwds(row.hostCwds) },
-        hostCwdsMeta: parseHostCwdsMeta(row.hostCwdsMeta),
-        placementConstraints: parsePlacementConstraints(row.placementConstraints),
-        preProvision: parsePreProvision(row.preProvision),
-        gitIdentity: parseProjectGitIdentity(row.gitIdentity) ?? null,
-        ...crossProjectFieldsOut(row),
-      };
+      return projectRowOut(getProjectOrThrow(app, projectId));
     },
   );
 

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { KNOWN_AGENTS } from "./agent-detect.js";
+import { HERMES_REVIEW_AGENT } from "../shared/agent-clis.js";
 import { adapterHasInitialPromptArgs } from "./hook-adapters/index.js";
 import { getStoredSettings } from "./settings.js";
 import { hermesTaskReviewerUsable } from "./hermes-integration.js";
@@ -130,11 +131,6 @@ export function resolveAgentCommand(
 
   return getStoredSettings(app.db).taskMaster.providers[0];
 }
-
-/** The name that picks Hermes (the external reviewer, #2369) as a review
- * agent, wherever a review agent is named. It is not a CLI, so it is never in
- * `KNOWN_AGENTS` — that list drives CLI detection and host placement. */
-export const HERMES_REVIEW_AGENT = "hermes";
 
 /** Who reviews a task: a CLI session Mullion spawns, or Hermes over HTTP. */
 export type ResolvedReviewer = { kind: "cli"; command: string } | { kind: "hermes" } | null;

@@ -20,7 +20,7 @@ vi.mock("../../src/services/github-app.js", async (importOriginal) => {
 
 // #1672 (a, b) — the GitHub sidebar's writes: reply to / resolve a review
 // thread, comment on an issue or PR, submit a PR review. Own file (like
-// projects-release.test.ts) rather than growing projects.test.ts; these
+// project-github-release.test.ts) rather than growing projects.test.ts; these
 // routes never spawn a PTY session.
 const { closeDb } = await import("../../src/db/client.js");
 const { resetGitHubRateLimitForTests } = await import("../../src/services/github-fetch.js");
