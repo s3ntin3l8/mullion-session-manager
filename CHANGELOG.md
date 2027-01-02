@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.109](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.108...v0.3.109) (2027-01-02)
+
+
+### Features
+
+* **sessions:** make restoring after a reboot visible and keep the conversation ([#5068](https://github.com/s3ntin3l8/mullion-session-manager/issues/5068)) ([f92f43b](https://github.com/s3ntin3l8/mullion-session-manager/commit/f92f43b17a9b051407873a344deef90d2ccb20c2))
+* **settings:** one page per agent, CLI installs and updates, and a smaller settings core ([#5008](https://github.com/s3ntin3l8/mullion-session-manager/issues/5008)) ([b53592b](https://github.com/s3ntin3l8/mullion-session-manager/commit/b53592b9c9f6d5a6ac66d1cb40d2e2d2075ebbe1))
+* **terminal:** let an Android keyboard autocorrect in agent sessions ([#5070](https://github.com/s3ntin3l8/mullion-session-manager/issues/5070)) ([6938773](https://github.com/s3ntin3l8/mullion-session-manager/commit/693877349c4aa99563d5396133fc22340579207c))
+
+
+### Bug Fixes
+
+* **sessions:** side sessions and Continue in lose the source's skip-permissions mode ([1e422e2](https://github.com/s3ntin3l8/mullion-session-manager/commit/1e422e2323dba935222173928ba1e96229bc9688))
+* **tasks:** a login shell's profile puts another gh ahead of Mullion's wrapper ([cc513ff](https://github.com/s3ntin3l8/mullion-session-manager/commit/cc513ff1f87c81a72d77518cf2c36ba92a6d0a45))
+* **tasks:** hold a codex task when its remote host has not approved Mullion's hooks ([4dfa083](https://github.com/s3ntin3l8/mullion-session-manager/commit/4dfa0835fbb7ac648fb25aaab3d78d67c3abe4c7))
+* **terminal:** make taps work on a phone again and stop its text shrinking ([#5069](https://github.com/s3ntin3l8/mullion-session-manager/issues/5069)) ([7e44ec5](https://github.com/s3ntin3l8/mullion-session-manager/commit/7e44ec55dbecc7eee0c443243ba4ed978fa06bf5))
+
 ## [0.3.108](https://github.com/s3ntin3l8/mullion-session-manager/compare/v0.3.107...v0.3.108) (2027-01-01)
 
 
