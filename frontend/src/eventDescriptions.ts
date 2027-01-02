@@ -297,6 +297,9 @@ export function describeEvent(
         return { text: event.payload.note, attention: true };
       }
       if (event.payload.reason === "exited") return { text: "Exited", attention: false };
+      if (event.payload.reason === "settings_changed") {
+        return { text: `Setting changed: ${String(event.payload.key)}`, attention: false };
+      }
       if (event.payload.screen === "alt") {
         return { text: "Entered full-screen mode", attention: false };
       }

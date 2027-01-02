@@ -51,6 +51,9 @@ const REFUSED = [
   "reviewRelay.cooldownMinutes",
   "reviewRelay.reReviewAfterApproval",
   // Instructions every session of every project gets.
+  "sessions.injectAgentGuide",
+  "sessions.injectProjectBriefing",
+  "sessions.injectMullionBundle",
   "sessions.workflowConventionsText",
   "sessions.workflowConventionAnswers",
   // Deletes history, the record of agents' changes included.

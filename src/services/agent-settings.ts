@@ -6,7 +6,7 @@
 import { DEFAULT_SETTINGS } from "../shared/settings-defaults.js";
 import { checkSettingValue, SETTING_RULES } from "../shared/settings-rules.js";
 import { isPlainObject } from "../shared/is-plain-object.js";
-import { MANAGED_CLIS } from "../shared/agent-clis.js";
+import { AGENT_CLIS } from "../shared/agent-clis.js";
 import type { AppSettings } from "../shared/types.js";
 
 export const AGENT_SETTABLE: ReadonlySet<string> = new Set(
@@ -29,8 +29,6 @@ export const AGENT_SETTABLE: ReadonlySet<string> = new Set(
   dock.defaultWorktreeRefresh dock.autoDetectDevServer dock.dockerServices dock.autoAttachDockerLogs
   sessions.namePattern sessions.confirmBeforeKill sessions.hideEndedSessions
   sessions.showTaskSessions sessions.gitAutoFetchIntervalSeconds
-  sessions.injectAgentGuide
-  sessions.injectProjectBriefing sessions.injectMullionBundle
   sessions.fanOutQuotaWarnPercent sessions.autoOpenChildPanels
   sessions.notifyParentOnChildFinish sessions.gitIdentity.name sessions.gitIdentity.email
   taskBoard.savedViews taskMaster.pacing.maxLoadPerCore taskMaster.pacing.quotaSlowdownPercent
@@ -75,8 +73,8 @@ export function redactSettings(settings: AppSettings) {
 export function settingValueError(key: string, value: unknown): string | null {
   const fallback = settingAt(DEFAULT_SETTINGS, key);
   // It is launched as a command, so no free text.
-  if (key === "launchers.defaultAgent" && !MANAGED_CLIS.some((cli) => cli.bin === value)) {
-    return `${key} must be one of ${MANAGED_CLIS.map((cli) => cli.bin).join(", ")}`;
+  if (key === "launchers.defaultAgent" && !AGENT_CLIS.some((cli) => cli.bin === value)) {
+    return `${key} must be one of ${AGENT_CLIS.map((cli) => cli.bin).join(", ")}`;
   }
   const rule = (SETTING_RULES as Record<string, object>)[key];
   if (rule && "values" in rule) {
@@ -84,7 +82,9 @@ export function settingValueError(key: string, value: unknown): string | null {
     return values.includes(value as string) ? null : `${key} must be one of ${values.join(", ")}`;
   }
   if (rule && "min" in rule) {
-    const ok = checkSettingValue(key as keyof typeof SETTING_RULES, value, null) === value;
+    const ok =
+      typeof value === "number" &&
+      checkSettingValue(key as keyof typeof SETTING_RULES, value, null) === value;
     return ok
       ? null
       : `${key} must be a number from ${rule.min} to ${String(Reflect.get(rule, "max"))}`;

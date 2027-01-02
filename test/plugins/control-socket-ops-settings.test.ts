@@ -121,6 +121,8 @@ describe("settings and host software for agents", () => {
   it.each([
     ["terminal.fontSize", 99, /from 10 to 20/],
     ["terminal.fontSize", "16", /from 10 to 20/],
+    ["terminal.fontSize", null, /from 10 to 20/],
+    ["launchers.defaultAgent", "pi", /one of claude/],
     ["theme", 1, /type string/],
     ["launchers.defaultAgent", "sh -c x", /one of claude/],
     ["layoutMode", "wide", /one of auto/],

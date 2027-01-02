@@ -91,6 +91,8 @@ mullion notify --message "..." [--title "..."]
 mullion status <working|done|needs_input> [--message "..."]   # --message ignored for working
 mullion mcp
 mullion models [--agent <claude|codex|opencode|agy|mcode|grok>]
+mullion settings get [<key>] | set <key> <value>
+mullion hosts list [<hostId>] | install|update <hostId> <cli|mullion>
 mullion show-html <file> --title <title>   # static HTML/CSS/inline SVG, max 512 KiB
 mullion config
 ```
