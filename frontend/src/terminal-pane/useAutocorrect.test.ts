@@ -13,18 +13,19 @@ describe("useAutocorrect", () => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([
-    { userAgent: ANDROID, hookEmits: ["turn_end"], expected: "on" },
-    { userAgent: ANDROID, hookEmits: [], expected: "off" },
-    { userAgent: IPHONE, hookEmits: ["turn_end"], expected: "off" },
-  ])("is $expected with $hookEmits on $userAgent", ({ userAgent, hookEmits, expected }) => {
+    { userAgent: ANDROID, command: "claude --model opus", expected: "on" },
+    { userAgent: ANDROID, command: "pi", expected: "on" },
+    { userAgent: ANDROID, command: "bash", expected: "off" },
+    { userAgent: IPHONE, command: "claude", expected: "off" },
+  ])("is $expected for $command on $userAgent", ({ userAgent, command, expected }) => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(userAgent);
-    useDashboardStore.setState({ sessions: [makeSession({ id: 1, hookEmits: [] })] });
+    useDashboardStore.setState({ sessions: [] });
     const textarea = document.createElement("textarea");
     renderHook(() => useAutocorrect({ current: { textarea } as unknown as Terminal }, 1));
     expect(textarea.getAttribute("autocorrect")).toBe("off");
 
-    // The agent is known only once the session's live status arrives.
-    act(() => useDashboardStore.setState({ sessions: [makeSession({ id: 1, hookEmits })] }));
+    // A layout restored at page load mounts before the sessions arrive.
+    act(() => useDashboardStore.setState({ sessions: [makeSession({ id: 1, command })] }));
     expect(textarea.getAttribute("autocorrect")).toBe(expected);
   });
 });

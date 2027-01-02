@@ -1,5 +1,7 @@
 import { useEffect, type RefObject } from "react";
 import type { Terminal } from "@xterm/xterm";
+import { managedCli } from "../../../src/shared/agent-clis.js";
+import { commandToBinary } from "../cliLogos.js";
 import { useDashboardStore } from "../store/index.js";
 
 /**
@@ -10,9 +12,8 @@ import { useDashboardStore } from "../store/index.js";
  * the effect that opens the terminal.
  */
 export function useAutocorrect(termRef: RefObject<Terminal | null>, sessionId: number): void {
-  // Empty for a shell, and until the session's first live status arrives.
   const isAgent = useDashboardStore((s) =>
-    s.sessions.some((x) => x.id === sessionId && x.hookEmits.length > 0),
+    s.sessions.some((x) => x.id === sessionId && !!managedCli(commandToBinary(x.command))),
   );
   useEffect(() => {
     const on = isAgent && /Android/.test(navigator.userAgent);
