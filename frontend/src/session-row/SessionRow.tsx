@@ -176,6 +176,7 @@ export function SessionRow({
   // session list (not whatever's already filtered into this project
   // section) so the count is correct regardless of "hide ended sessions".
   const allSessions = useDashboardStore((s) => s.sessions);
+  const detachItem = useMemo(() => sessionDetachItem(session, allSessions), [session, allSessions]);
   const childCount = useMemo(
     () => liveChildCount(allSessions, session.id),
     [allSessions, session.id],
@@ -625,7 +626,7 @@ export function SessionRow({
           isTerminal={isTerminal}
           isMuted={isMuted}
           onToggleMute={() => useDashboardStore.getState().toggleSessionMute(session.id)}
-          detachItem={sessionDetachItem(session, allSessions)}
+          detachItem={detachItem}
           watchPr={watchPr}
           watchPrLabel={watchPrLabel}
           watchPrTitle={watchPrTitle}

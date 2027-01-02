@@ -229,6 +229,15 @@ describe("parent→child ops (sessions.children, owned targets)", () => {
     for (let i = 0; i < 4; i++) expect(await spawn(sessionId)).toMatchObject({ ok: true });
     expect(await spawn(sessionId)).toMatchObject({ ok: false, status: 429 });
     expect(await spawn(childId)).toMatchObject({ ok: false, status: 400 });
+
+    // One a human (full scope) detaches gives its place back and may have children.
+    const [kept] = (await ask(full, "sessions.children", { sessionId })).result as { id: number }[];
+    const released = String(kept!.id);
+    expect(await ask(full, "sessions.detach_child", { sessionId: released })).toMatchObject({
+      ok: true,
+    });
+    expect(await spawn(sessionId)).toMatchObject({ ok: true });
+    expect(await spawn(released)).toMatchObject({ ok: true });
     full.destroy();
     socket.destroy();
   });
