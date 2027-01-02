@@ -563,7 +563,10 @@ describe("device route (/ws/device/:deviceId)", () => {
         rotateDevice: vi.fn(async () => void rotateLog.push("rotate")),
       };
       // The phone's own settings; auto-rotate starts switched on.
-      const settings: Record<string, string> = { accelerometer_rotation: "1" };
+      const settings: Record<string, string> = {
+        accelerometer_rotation: "1",
+        user_rotation: "0",
+      };
       const spawnWaitText = vi.fn(async (argv: string[]) => {
         const [, verb, , name, value] = argv.map((arg) => arg.replaceAll("'", ""));
         if (verb === "get") return `${settings[name]}\n`;
@@ -742,17 +745,22 @@ describe("device route (/ws/device/:deviceId)", () => {
 
       socket.emit("message", Buffer.from(JSON.stringify({ type: "rotate" })), false);
       // Auto-rotate would turn the screen straight back, so it goes off, after
-      // the rotation it then locks to is set.
-      await vi.waitFor(() =>
-        expect(rotateLog).toEqual(["user_rotation 1", "accelerometer_rotation 0"]),
-      );
+      // the rotation it then locks to is set. A second press that comes at once
+      // waits, then puts both settings back.
       socket.emit("message", Buffer.from(JSON.stringify({ type: "rotate" })), false);
-      await vi.waitFor(() => expect(rotateLog.slice(2)).toEqual(["accelerometer_rotation 1"]));
+      await vi.waitFor(() =>
+        expect(rotateLog).toEqual([
+          "user_rotation 1",
+          "accelerometer_rotation 0",
+          "accelerometer_rotation 1",
+          "user_rotation 0",
+        ]),
+      );
       // A phone whose owner keeps auto-rotate off stays that way.
       settings.accelerometer_rotation = "0";
       socket.emit("message", Buffer.from(JSON.stringify({ type: "rotate" })), false);
       socket.emit("message", Buffer.from(JSON.stringify({ type: "rotate" })), false);
-      await vi.waitFor(() => expect(rotateLog.slice(3)).toEqual(["rotate", "rotate"]));
+      await vi.waitFor(() => expect(rotateLog.slice(4)).toEqual(["rotate", "rotate"]));
 
       // 7. error handling when controller rejects
       mockController.injectText.mockRejectedValueOnce(new Error("input failed"));
