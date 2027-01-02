@@ -295,8 +295,6 @@ export interface SessionsSlice {
   ) => Promise<PromoteSessionResponse>;
   declinePromote: (id: number, reason?: string) => Promise<void>;
   restoreSession: (id: number) => Promise<RestoreSessionResponse>;
-  // Restored in this tab: the old session id → its replacement's.
-  restoredAs: Record<number, number>;
   // Starts the ~4s session-status poll (paused while the tab is hidden) and
   // returns a cleanup function — called once from App.tsx's mount effect.
   // Kept as a store action (rather than plain App.tsx setInterval) so any

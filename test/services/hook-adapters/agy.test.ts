@@ -738,7 +738,11 @@ describe("agyAdapter.restoreSessionArgs", () => {
     ["agy -c", null],
     ["agy --conversation=old", null],
     ["agy -i='fix it'", null],
+    ["agy --sandbox --mode plan --add-dir='/a b'", "--conversation 'abc'"],
     ["agy conversations list", null],
+    ["agy --sandbox mcp list", null],
+    ["agy --mode plan hello", null],
+    ["agy -- hello", null],
     ["agy; ls", null],
   ])("restores %j with %j", (command, expected) => {
     expect(agyAdapter.restoreSessionArgs?.("abc", command)).toBe(expected);

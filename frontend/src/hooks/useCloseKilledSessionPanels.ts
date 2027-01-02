@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import type { DockviewApi } from "dockview-react";
 import type { Session } from "../api/index.js";
-import { useDashboardStore } from "../store/index.js";
+import { closeKilledSessionPanel } from "../lib/closeKilledSessionPanel.js";
 
 // Extracted from App.tsx (issue #2407). The hook is called at the effect's
 // original position so its order among App's other effects is unchanged.
@@ -17,7 +17,6 @@ export function useCloseKilledSessionPanels({
   sessions,
   dockviewApi,
 }: UseCloseKilledSessionPanelsParams): void {
-  const restoredAs = useDashboardStore((s) => s.restoredAs);
   // Close any dockview panel whose session has been killed — catches cases
   // where the layout was saved before the kill and then restored (workspace
   // switch, page reload), causing the killed session's panel to reappear.
@@ -32,21 +31,7 @@ export function useCloseKilledSessionPanels({
     if (!dockviewApi) return;
     for (const session of sessions) {
       if (session.status === "killed") {
-        const panel = dockviewApi.getPanel(`session-${session.id}`);
-        // A restored session's replacement takes over the pane it had.
-        const successor = sessions.find((s) => s.id === restoredAs[session.id]);
-        if (panel && successor && !dockviewApi.getPanel(`session-${successor.id}`)) {
-          dockviewApi.addPanel({
-            id: `session-${successor.id}`,
-            component: "terminal",
-            tabComponent: "terminal",
-            title: panel.title,
-            params: { sessionId: successor.id },
-            position: { referencePanel: panel, direction: "within" },
-            inactive: !panel.api.isVisible,
-          });
-        }
-        panel?.api.close();
+        closeKilledSessionPanel(dockviewApi, `session-${session.id}`, sessions);
       }
     }
 
@@ -76,5 +61,5 @@ export function useCloseKilledSessionPanels({
     for (const id of staleTimelineOrBrowserPane) {
       dockviewApi.getPanel(id)?.api.close();
     }
-  }, [sessions, dockviewApi, restoredAs]);
+  }, [sessions, dockviewApi]);
 }

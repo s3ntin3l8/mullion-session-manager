@@ -3,7 +3,6 @@ import { describe, it, expect, vi } from "vitest";
 import { renderHook } from "@testing-library/react";
 import type { DockviewApi } from "dockview-react";
 import { makeSession } from "../test/fixtures.js";
-import { useDashboardStore } from "../store/index.js";
 import { useCloseKilledSessionPanels } from "./useCloseKilledSessionPanels.js";
 
 function panel(id: string, params?: { sessionId?: number; projectId?: number }) {
@@ -31,13 +30,16 @@ describe("useCloseKilledSessionPanels", () => {
   });
 
   it("gives a restored session's replacement the pane the old one had", () => {
-    useDashboardStore.setState({ restoredAs: { 1: 5 } });
     const old = Object.assign(panel("session-1"), { title: "fix login" });
     const addPanel = vi.fn();
     const api = Object.assign(makeApi([old]), { addPanel });
     renderHook(() =>
       useCloseKilledSessionPanels({
-        sessions: [makeSession({ id: 1, status: "killed" }), makeSession({ id: 5 })],
+        sessions: [
+          makeSession({ id: 1, status: "killed", restoredAsSessionId: 3 }),
+          makeSession({ id: 3, status: "killed", restoredAsSessionId: 5 }),
+          makeSession({ id: 5 }),
+        ],
         dockviewApi: api,
       }),
     );
@@ -49,7 +51,6 @@ describe("useCloseKilledSessionPanels", () => {
       }),
     );
     expect(old.close).toHaveBeenCalledTimes(1);
-    useDashboardStore.setState({ restoredAs: {} });
   });
 
   it("closes killed session terminals and stale timeline or browser panes", () => {

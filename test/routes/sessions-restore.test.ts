@@ -247,6 +247,7 @@ describe("session restore after a host reboot", () => {
       const old = sessionRow(app, id);
       expect(old?.status).toBe("killed");
       expect(old?.interruptedAt).toBeNull();
+      expect(old?.restoredAsSessionId).toBe(body.id);
       expect(sessionRow(app, body.id)).toMatchObject({ status: "active", command: "bash" });
     });
 

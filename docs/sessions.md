@@ -783,7 +783,7 @@ running process back, but it can bring the _work_ back:
 - A session so marked reads **interrupted by reboot** in the sidebar and offers
   **Restore session** on its row and in its pane (`POST /api/sessions/:id/restore`).
   With no saved conversation the button asks for a second click first, because the
-  agent starts empty. A banner restores every session that has one (**Restore all**).
+  agent starts empty. A banner button restores every session that has one.
   Agents use `mullion session restore <id>` or the `restore_session` tool.
 - Restore starts a **replacement** session (a new id, like Promote: the old one's
   token, state file and scope are gone) with the same project, command, cwd, name,

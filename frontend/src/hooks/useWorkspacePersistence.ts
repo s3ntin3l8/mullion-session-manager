@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { DockviewApi, SerializedDockview } from "dockview-react";
+import { closeKilledSessionPanel } from "../lib/closeKilledSessionPanel.js";
 import { useDashboardStore } from "../store/index.js";
 import type { Workspace } from "../api/index.js";
 import {
@@ -354,7 +355,7 @@ export function useWorkspacePersistence({
       if (stalePanelIds.length > 0) {
         closedKilledPanels = true;
         for (const id of stalePanelIds) {
-          dockviewApi.getPanel(id)?.api.close();
+          closeKilledSessionPanel(dockviewApi, id, currentSessions);
         }
       }
       // Self-heals a restored "tasks" panel away (see TasksPanelRedirect.tsx

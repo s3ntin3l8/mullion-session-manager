@@ -1569,6 +1569,13 @@
       "when": 1798879459857,
       "tag": "0223_lowly_bushwacker",
       "breakpoints": true
+    },
+    {
+      "idx": 224,
+      "version": "6",
+      "when": 1798894489502,
+      "tag": "0224_solid_ken_ellis",
+      "breakpoints": true
     }
   ]
 }

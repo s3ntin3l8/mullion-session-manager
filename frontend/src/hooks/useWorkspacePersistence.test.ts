@@ -26,6 +26,7 @@ let sessions: Array<{
   lastTitle?: string | null;
   command?: string;
   projectId?: number;
+  restoredAsSessionId?: number;
 }> = [];
 // Workspace-autosave rate-limit-storm fix — the restore effect now reseeds
 // each terminal panel's title via reseedSessionPanelTitles (panelUtils.ts),
@@ -426,7 +427,15 @@ describe("useWorkspacePersistence", () => {
       { id: 1, status: "killed" },
       { id: 2, status: "active" },
       { id: 3, status: "exited" },
+      // Restored after a reboot, while another workspace was on screen.
+      { id: 5, status: "killed", restoredAsSessionId: 2 },
+      { id: 6, status: "killed", restoredAsSessionId: 7 },
+      { id: 7, status: "active" },
     ];
+    const replace = vi.fn();
+    (api as unknown as { addPanel: unknown }).addPanel = replace;
+    const restoredPanel = addPanel("session-6", { sessionId: 6 });
+    const alreadyOpenPanel = addPanel("session-5", { sessionId: 5 });
     // `session-*` panels only close on `killed` — `active` must survive.
     const killedSessionPanel = addPanel("session-1", { sessionId: 1 });
     const activeSessionPanel = addPanel("session-2", { sessionId: 2 });
@@ -445,6 +454,10 @@ describe("useWorkspacePersistence", () => {
     renderPersistence(api, { workspaces: [workspace], setPanelsVersion });
 
     expect(killedSessionPanel.api.close).toHaveBeenCalledTimes(1);
+    // The replacement takes the pane, once: session 2 already has one.
+    expect(restoredPanel.api.close).toHaveBeenCalledTimes(1);
+    expect(alreadyOpenPanel.api.close).toHaveBeenCalledTimes(1);
+    expect(replace.mock.calls.map(([panel]) => panel.id)).toEqual(["session-7"]);
     expect(exitedTimelinePanel.api.close).toHaveBeenCalledTimes(1);
     expect(orphanBrowserPanePanel.api.close).toHaveBeenCalledTimes(1);
     expect(exitedBrowserWithProject.api.close).not.toHaveBeenCalled();

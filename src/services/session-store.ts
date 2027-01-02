@@ -139,6 +139,7 @@ export function handOverRestoredSession(db: Db, fromId: number, toId: number): v
         status: "killed",
         interruptedAt: null,
         restoreAgentSessionId: null,
+        restoredAsSessionId: toId,
         worktreeBranch: null,
         worktreeRepoCwd: null,
       })

@@ -918,6 +918,9 @@ export const sessions = sqliteTable(
     // BEFORE terminate() deletes the session's state file (the only place it
     // lives). What the restore resumes; NULL when the CLI never reported one.
     restoreAgentSessionId: text("restore_agent_session_id"),
+    // The replacement a restore started for this (now killed) row. Every
+    // browser window and saved layout gives the old session's pane to it.
+    restoredAsSessionId: integer("restored_as_session_id"),
     // Issue #3990 — set only when this session was created by
     // POST /api/sessions/:id/handoff. Grants this session ONE read-only
     // permission: reading the source session's transcript via

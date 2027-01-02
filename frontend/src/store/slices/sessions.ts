@@ -148,7 +148,6 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
   get,
 ) => ({
   sessions: [],
-  restoredAs: {},
   sessionsLoaded: false,
   backendReachable: true,
   sessionExpired: false,
@@ -362,9 +361,6 @@ export const createSessionsSlice: StateCreator<DashboardState, [], [], SessionsS
 
   restoreSession: async (id) => {
     const restored = await api.restoreSession(id);
-    // Before the refresh that reports the old row killed: its pane is swapped
-    // for the replacement's then (useCloseKilledSessionPanels).
-    set((state) => ({ restoredAs: { ...state.restoredAs, [id]: restored.id } }));
     // Same reason as promoteSession above: the old row was dismissed and a new
     // one created, so the list has to be re-read — and a rejected re-sync must
     // not turn a successful restore into a reported failure.

@@ -87,7 +87,8 @@ describe("sessions.restore", () => {
     expect(await ask(socket, "sessions.restore", { sessionId: permissive })).toMatchObject(refused);
     expect(await ask(socket, "sessions.restore", { sessionId: 99999 })).toMatchObject(refused);
     expect(await ask(socket, "sessions.restore", {})).toMatchObject({ status: 400 });
-    app.db.update(sessions).set({ taskId: 1 }).where(eq(sessions.id, sessionId)).run();
+    // What a task worker's child carries; it has no taskId of its own.
+    app.db.update(sessions).set({ githubRole: "worker" }).where(eq(sessions.id, sessionId)).run();
     expect(await ask(socket, "sessions.restore", { sessionId: id })).toMatchObject(refused);
     socket.destroy();
   });

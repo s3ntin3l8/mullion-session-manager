@@ -4,13 +4,14 @@
  *
  * At session scope the target's project must be one the caller may start
  * children in (its own, or one it coordinates), and the replacement may not be
- * more permissive than the caller. A Task Master session may not restore at
- * all: its work is its task. Anything out of reach is one uniform 403.
+ * more permissive than the caller. A Task Master session, or a child of one,
+ * may not restore at all: its work is its task. Anything out of reach is one uniform 403.
  */
 import { eq } from "drizzle-orm";
 import { projects, sessions } from "../db/schema.js";
 import { extractIdField, sessionRowIsActive } from "../services/control-session-authority.js";
 import { crossProjectAllowed } from "../services/cross-project.js";
+import { decideSessionGithubRole } from "../services/session-github-role.js";
 import { bad, routeOp, unscoped, type OpContext, type OpSpec } from "./control-socket-core.js";
 import { enc } from "./control-socket-support.js";
 
@@ -28,7 +29,9 @@ function mayRestore({ app, conn }: OpContext, targetId: string): boolean {
       .get();
   const caller = load(conn.sessionId);
   const target = load(targetId);
-  if (!caller || !target || caller.session.taskId !== null) return false;
+  if (!caller || !target) return false;
+  // A child of a task session has no taskId of its own; its role says so.
+  if (decideSessionGithubRole(app, caller.session) !== "manual") return false;
   if (target.session.skipPermissions && !caller.session.skipPermissions) return false;
   return crossProjectAllowed(caller.project, target.project);
 }
