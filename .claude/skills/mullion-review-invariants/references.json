@@ -136,6 +136,8 @@
     "ref": ".claude/skills/mullion-review-invariants/references/settings-and-schema-threading.md",
     "paths": [
       "src/db/schema.ts",
+      "src/shared/project-settings.ts",
+      "src/services/project-fields.ts",
       "drizzle/**",
       "src/routes/projects.ts",
       "src/services/settings.ts",
