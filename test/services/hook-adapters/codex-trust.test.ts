@@ -63,15 +63,12 @@ describe("getCodexHookTrust (issue #259)", () => {
     expect(getCodexHookTrust()).toBe("pending");
   });
 
-  it('reports "trusted" once ANY one of the Mullion groups is trusted, not requiring every event', () => {
-    // Deliberately `.some()`, not `.every()` — see getCodexHookTrust's own
-    // comment for why: a real install observed only PostToolUse ever
-    // getting a trust entry, with no Stop entry at all despite active use.
-    // Requiring every registered event to individually show up trusted
-    // risks a banner that can never clear for a user who already completed
-    // Codex's `/hooks` review.
+  it("needs the Stop group's own approval: another group's does not stand in", () => {
     writeHooksJson({ Stop: [mullionGroup("Stop")], PostToolUse: [mullionGroup("PostToolUse")] });
     writeConfigToml(["post_tool_use:0:0"]);
+    expect(getCodexHookTrust()).toBe("pending");
+
+    writeConfigToml(["stop:0:0"]);
     expect(getCodexHookTrust()).toBe("trusted");
   });
 
@@ -127,9 +124,9 @@ describe("getCodexHookTrust (issue #259)", () => {
   });
 
   it("does not false-positive on a trust key appearing mid-line (e.g. inside a comment or another value)", () => {
-    writeHooksJson({ PostToolUse: [mullionGroup("PostToolUse")] });
+    writeHooksJson({ Stop: [mullionGroup("Stop")] });
     const hooksPath = path.join(codexHome, "hooks.json");
-    const key = `${hooksPath}:post_tool_use:0:0`;
+    const key = `${hooksPath}:stop:0:0`;
     // The exact key substring appears here, but not as its own
     // `[hooks.state."..."]` line — the raw `.includes()` check this replaced
     // would have matched this and wrongly reported "trusted".
