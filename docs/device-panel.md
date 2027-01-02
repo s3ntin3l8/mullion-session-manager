@@ -545,8 +545,9 @@ deliberately a **separate** implementation from `PtyManager`/
   e.g. the Ctrl/Shift bits a modifier chord sets; defaults to `0`),
   `clipboard`
   (`{text: string}`, host clipboard text to paste onto the device — see
-  below), `back` (no fields), `rotate` (no fields — toggles the
-  emulator's orientation), `button` (`{button: "home"|"lock"|"side"|"siri"}` —
+  below), `back` (no fields), `rotate` (no fields — turns the
+  screen and keeps auto-rotate off until the next `rotate`; an app that is
+  locked to one orientation, such as the home screen, does not turn), `button` (`{button: "home"|"lock"|"side"|"siri"}` —
   iOS hardware/assistant buttons, ignored on Android), and `hidKey`
   (`{usage: number, action: "down"|"up"}`, USB HID usage integer `0`–`0xFFFF` —
   iOS HID key events, ignored on Android). Neither a malformed (unparseable JSON,
