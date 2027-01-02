@@ -17,7 +17,7 @@ import { resolveHostBaseRef } from "./host-git.js";
 import { deriveTaskBranchName, deriveWorktreePath } from "./git-worktree.js";
 import { abandonedBranchNames, abandonedBranchesOf } from "../shared/abandoned-branches.js";
 import { isSlotWaitDetail } from "../shared/constants.js";
-import { CODEX_TRUST_HOLD_DETAIL } from "./task-codex-trust-hold.js";
+import { isCodexTrustHoldDetail } from "./task-codex-trust-hold.js";
 import { isQuotaHoldDetail } from "./task-runway-hold.js";
 import { broadcastTaskEvent } from "./task-events.js";
 
@@ -209,7 +209,7 @@ async function dispatchToHost(
   // wait toward the 6h give-up. Only a HOLD is dropped: the reason of a failed
   // attempt (an unreachable base ref, a worktree git cannot cut) is still the
   // last known truth until a dispatch succeeds.
-  if (task.failureReason === CODEX_TRUST_HOLD_DETAIL || isQuotaHoldDetail(task.failureReason)) {
+  if (isCodexTrustHoldDetail(task.failureReason) || isQuotaHoldDetail(task.failureReason)) {
     // codexTrustHold / runwayQuotaHold already cleared the hold columns and broadcast the event.
     failingSince = null;
   } else if (task.dispatchHeld && !isSlotWaitDetail(task.failureReason)) {

@@ -9,28 +9,6 @@ export type { CodexHookTrust } from "../../shared/types.js";
 // module detects that pending state so the UI can surface it, instead of the
 // user discovering it by accident (as happened before this was written).
 
-// Issue: extend surfaced session statuses — PR #301 registered four more
-// Codex events (SessionStart, SessionEnd, PermissionRequest,
-// UserPromptSubmit — see hook-adapters/codex.ts) that this map never grew to
-// cover, so trust detection under-reported for any of them. Same inferred,
-// unverified-against-a-live-grant status as the original "stop"/
-// "post_tool_use" entries above (see this file's own doc comment) — a
-// straightforward PascalCase -> snake_case conversion, following the same
-// convention Codex's own `hooks/src/events/*.rs` module naming uses for the
-// two verified entries. Same "soft dependency, worst case under-reports"
-// posture: getCodexHookTrust() below only needs ONE Mullion-owned group to
-// have a trust entry to report "trusted", so a wrong guess here just means
-// this one entry can't help resolve to "trusted" on its own — it doesn't
-// block detection the way an over-eager guess could.
-const EVENT_SNAKE: Record<string, string> = {
-  Stop: "stop",
-  PostToolUse: "post_tool_use",
-  SessionStart: "session_start",
-  SessionEnd: "session_end",
-  PermissionRequest: "permission_request",
-  UserPromptSubmit: "user_prompt_submit",
-};
-
 /** Escapes a string for literal use inside a RegExp source. */
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -56,10 +34,10 @@ function readFileOrFallback(filePath: string, fallback: string): string {
 
 /**
  * Reports whether Codex has granted `/hooks` trust for the Mullion-owned
- * hook group(s) currently merged into the user's real `~/.codex/hooks.json`.
+ * `Stop` hook group currently merged into the user's real `~/.codex/hooks.json`.
  *
  * Detection is read-only and dependency-free by design:
- *  - `hooks.json` tells us which group (event + index) is Mullion's own for
+ *  - `hooks.json` tells us which `Stop` group (by index) is Mullion's own for
  *    the CURRENT command shape (`isCurrentMullionGroup`, from codex.ts) —
  *    the fixed forwarder-shim path, not a checkout-specific one, so this no
  *    longer depends on `MULLION_HOME`/`import.meta.url` resolution at all.
@@ -67,28 +45,16 @@ function readFileOrFallback(filePath: string, fallback: string): string {
  *    `[hooks.state."<hooksPath>:<event_snake>:<groupIdx>:<hookIdx>"]`, on
  *    Windows with the key as a TOML literal string (single quotes, since the
  *    path holds backslashes; observed with codex-cli 0.180.0)
- *    (verified against a live install — this format is undocumented and
- *    Codex-internal; `post_tool_use` matches an observed real trust grant,
- *    `stop` is inferred from Codex's own `hooks/src/events/stop.rs` module
- *    naming — same convention as the verified `post_tool_use.rs` — but has
- *    not been observed granted on any host checked so far). We check for
+ *    (this format is undocumented and Codex-internal; both `post_tool_use`
+ *    and `stop` match observed real trust grants). We check for
  *    that exact bracketed header as its own line (anchored, not a bare
  *    substring, so a coincidental match inside a TOML comment or another
  *    value can't false-positive) — never parse TOML, never recompute or
  *    compare the `trusted_hash` value.
  *
- *  - Reports "trusted" if ANY currently-registered Mullion group has a trust
- *    entry, not only once EVERY one does. Two reasons: first, an observed
- *    real install had a trust entry for PostToolUse but none at all for
- *    Stop despite active use, suggesting Codex's `/hooks` review may grant
- *    trust in a way that doesn't map 1:1 onto "every event separately, every
- *    time" — an `every()` check risks staying stuck on "pending" forever for
- *    a user who already completed that review. Second, this makes the
- *    (inferred, unverified) "stop" token a soft dependency: if it's ever
- *    wrong, the worst outcome is under-reporting ("trusted" while Stop
- *    hooks are still actually gated) rather than a banner that can never
- *    clear — a much better failure mode for a feature whose whole point is
- *    not nagging the user forever.
+ *  - Only the `Stop` group counts: it is the hook that reports the end of a
+ *    turn, so an approval for another group must not hide a missing one. A
+ *    missing approval for any other group does not make the answer "pending".
  *  - A stale hook group from a previous Mullion release — the pre-shim
  *    `forwarder.mjs` shape — is simply not "the current" group and is
  *    ignored here, same as before this module stopped depending on a live
@@ -110,24 +76,14 @@ export function getCodexHookTrust(): CodexHookTrust {
     return "not-installed";
   }
 
-  const stateKeys: string[] = [];
-  for (const [event, snake] of Object.entries(EVENT_SNAKE)) {
-    const groups = hooksFile.hooks?.[event] ?? [];
-    const groupIdx = groups.findIndex((group) => isCurrentMullionGroup(group, event));
-    if (groupIdx !== -1) {
-      stateKeys.push(`${hooksPath}:${snake}:${groupIdx}:0`);
-    }
-  }
-
-  if (stateKeys.length === 0) {
+  const groups = hooksFile.hooks?.Stop ?? [];
+  const groupIdx = groups.findIndex((group) => isCurrentMullionGroup(group, "Stop"));
+  if (groupIdx === -1) {
     return "not-installed";
   }
 
   const configText = readFileOrFallback(path.join(codexHome, "config.toml"), "");
-  const anyTrusted = stateKeys.some((key) => {
-    const escaped = escapeRegExp(key);
-    const header = new RegExp(`^\\[hooks\\.state\\.(?:"${escaped}"|'${escaped}')\\]`, "m");
-    return header.test(configText);
-  });
-  return anyTrusted ? "trusted" : "pending";
+  const escaped = escapeRegExp(`${hooksPath}:stop:${groupIdx}:0`);
+  const header = new RegExp(`^\\[hooks\\.state\\.(?:"${escaped}"|'${escaped}')\\]`, "m");
+  return header.test(configText) ? "trusted" : "pending";
 }

@@ -2470,8 +2470,11 @@ fleet); the "registered but not eligible" wording exists only in the task's
 
 **Codex `/hooks` trust hold** (`#3341`): `dispatchClaimedTask` and
 `dispatchQueuedRetry` also hold a task in `ready` (`codex-trust-held`) when
-the resolved worker agent is `codex` on the local host and
-`getCodexHookTrust()` (`hook-adapters/codex-trust.ts`) returns `"pending"`.
+the resolved worker agent is `codex` and the placement host's hook trust is
+`"pending"`. The local host's comes from `getCodexHookTrust()`
+(`hook-adapters/codex-trust.ts`), which answers `"trusted"` only when Mullion's
+`Stop` hook is approved. A remote host's is the `hookTrust` of the `agent:codex`
+entry in its list in `app.hostAgentTracker`; its hold text also names the host.
 It follows the `blocked-held` pattern: it writes `"Codex is waiting for /hooks
 trust — open codex once and approve Mullion's hooks"` to `failureReason`,
 sets `dispatchHeld: true` (it takes no slot), and nulls `dispatchFailingSince` (so a prior placement
@@ -2479,8 +2482,9 @@ wait's 6h clock cannot survive the codex wait) only when changed, broadcasts
 `{ kind: "dispatch" }` on `/ws/tasks`, and `task-dispatch.ts` `continue`s past
 it with no backoff and no give-up clock. `"trusted"` and `"not-installed"`
 dispatch as usual, and a throwing lookup fails open (logs a warning and
-dispatches). Remote placements are not gated because a remote host's
-`~/.codex` cannot be read locally. Once trust becomes `"trusted"`, the next
+dispatches). A remote host with no known value (no list yet, no codex entry, an
+older agent) is not held. While a task is held for a remote host, a list older
+than 60 seconds is re-read in the background. Once trust becomes `"trusted"`, the next
 sweep clears `failureReason`, `dispatchHeld`, and `dispatchFailingSince` and
 dispatches.
 

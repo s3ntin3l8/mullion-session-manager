@@ -46,7 +46,8 @@ vi.mock("../../src/services/hook-adapters/codex-trust.js", () => ({
 
 const { buildApp } = await import("../../src/app.js");
 const { closeDb } = await import("../../src/db/client.js");
-const { CODEX_TRUST_HOLD_DETAIL } = await import("../../src/services/task-codex-trust-hold.js");
+const { CODEX_TRUST_HOLD_DETAIL, isCodexTrustHoldDetail } =
+  await import("../../src/services/task-codex-trust-hold.js");
 const { dispatchClaimedTask } = await import("../../src/services/task-claim-dispatch.js");
 const { dispatchQueuedRetry } = await import("../../src/services/task-claim-retry.js");
 const { enqueueRetry } = await import("../../src/services/task-retry.js");
@@ -332,16 +333,16 @@ describe("codex /hooks trust gate at task dispatch", () => {
     }
   });
 
-  it("does not gate remote placements even when local codex hook trust is pending", async () => {
+  async function remoteSetup() {
     const app = await buildApp();
     const res = await seedHostResponse(app, {
-      name: "remote-codex-host",
+      name: `remote-codex-host-${Date.now()}`,
       baseUrl: "http://127.0.0.1:1",
       token: "t",
     });
-    const remoteHostId = res.json().id as string;
-    app.hostHeartbeatTracker?.recordSuccess(remoteHostId);
-    app.hostCapacityTracker?.record(remoteHostId, {
+    const hostId = res.json().id as string;
+    app.hostHeartbeatTracker?.recordSuccess(hostId);
+    app.hostCapacityTracker?.record(hostId, {
       platform: "linux",
       logicalCores: 4,
       loadAverage1m: 0,
@@ -353,34 +354,94 @@ describe("codex /hooks trust gate at task dispatch", () => {
       .values({
         name: `remote-codex-${Date.now()}`,
         cwd: "/srv/remote-proj",
-        hostId: remoteHostId,
+        hostId,
         placement: "pinned",
         defaultAgent: "codex",
       })
       .returning()
       .all();
-    const [task] = app.db
-      .insert(tasks)
-      .values({
-        projectId: project.id,
-        issueNumber: 109,
-        title: "remote codex",
-        body: "details",
-        status: "ready",
-      })
-      .returning()
-      .all();
-
-    expect((await markStart(app, task.id)).ok).toBe(true);
-    mockGetCodexHookTrust.mockReturnValue("pending");
-    try {
-      const outcome = await dispatchClaimedTask(app, task.id);
-      expect(outcome.ok).toBe(false);
-      if (!outcome.ok) expect(outcome.reason).not.toBe("codex-trust-held");
-      expect(mockGetCodexHookTrust).not.toHaveBeenCalled();
-    } finally {
+    const report = (hookTrust?: CodexHookTrust) =>
+      app.hostAgentTracker?.recordClis(hostId, [
+        { id: "agent:codex", command: "codex", kind: "agent", available: true, hookTrust },
+      ] as never);
+    const insert = (issueNumber: number, extra: Partial<typeof tasks.$inferInsert> = {}) =>
+      app.db
+        .insert(tasks)
+        .values({
+          projectId: project.id,
+          issueNumber,
+          title: "remote codex",
+          body: "details",
+          status: "ready",
+          ...extra,
+        })
+        .returning()
+        .all()[0];
+    const readRow = (id: number) => app.db.select().from(tasks).where(eq(tasks.id, id)).all()[0];
+    // Leftover rows would be picked up by later tests' sweeps.
+    const close = async () => {
+      app.db.delete(tasks).where(eq(tasks.projectId, project.id)).run();
       await app.close();
+    };
+    return { app, hostName: res.json().name as string, report, insert, readRow, close };
+  }
+
+  it("holds a remote claim while its host reports pending, and releases it once trusted", async () => {
+    const { app, hostName, report, insert, readRow, close } = await remoteSetup();
+    const task = insert(109);
+    try {
+      expect((await markStart(app, task.id)).ok).toBe(true);
+      report("pending");
+      const held = await dispatchClaimedTask(app, task.id);
+      expect(held).toMatchObject({ ok: false, reason: "codex-trust-held" });
+      expect(readRow(task.id)).toMatchObject({
+        status: "ready",
+        dispatchHeld: true,
+        failureReason: `${CODEX_TRUST_HOLD_DETAIL} on host ${hostName}`,
+      });
+      expect(mockGetCodexHookTrust).not.toHaveBeenCalled();
+
+      report("trusted");
+      await dispatchClaimedTask(app, task.id);
+      expect(isCodexTrustHoldDetail(readRow(task.id).failureReason)).toBe(false);
+    } finally {
+      await close();
     }
+  });
+
+  it("holds and releases a remote queued retry the same way", async () => {
+    const { app, report, insert, readRow, close } = await remoteSetup();
+    const task = insert(116, { resumeQueued: true, branchName: "mullion/task-116" });
+    try {
+      report("pending");
+      const held = await dispatchQueuedRetry(app, task.id);
+      expect(held).toMatchObject({ ok: false, reason: "codex-trust-held" });
+
+      report("trusted");
+      const released = await dispatchQueuedRetry(app, task.id);
+      expect(released).not.toMatchObject({ reason: "codex-trust-held" });
+      expect(isCodexTrustHoldDetail(readRow(task.id).failureReason)).toBe(false);
+    } finally {
+      await close();
+    }
+  });
+
+  it("does not hold a remote claim whose host has not reported its hook trust", async () => {
+    mockGetCodexHookTrust.mockReturnValue("pending");
+    // No list read yet, then a list from an agent without the field.
+    for (const listRead of [false, true]) {
+      const { app, report, insert, close } = await remoteSetup();
+      const task = insert(117);
+      try {
+        expect((await markStart(app, task.id)).ok).toBe(true);
+        if (listRead) report(undefined);
+        const outcome = await dispatchClaimedTask(app, task.id);
+        expect(outcome).not.toMatchObject({ reason: "codex-trust-held" });
+      } finally {
+        await close();
+      }
+    }
+    expect(mockGetCodexHookTrust).not.toHaveBeenCalled();
   });
 
   it("clears a prior placement-hold dispatchFailingSince when codex trust hold takes over and clears", async () => {
