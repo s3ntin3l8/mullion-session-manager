@@ -1,0 +1,504 @@
+{
+  "total": 20,
+  "changed": 3,
+  "new": 0,
+  "removed": 0,
+  "same": 17,
+  "health": {
+    "ok": true,
+    "console": 0,
+    "axe": 0,
+    "entries": []
+  },
+  "entries": [
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 4,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 102,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1138,
+        "y": 11,
+        "width": 17,
+        "height": 9,
+        "share": 0
+      },
+      "text": {
+        "lines": [
+          "- text: \"Task #46 Cache the session lookup (CI timeout)\"",
+          "+ text: \"Task #30 Cache the session lookup (CI timeout)\"",
+          "- 'region \"Task Task #46 Cache the session lookup (CI timeout)\"':",
+          "+ 'region \"Task Task #30 Cache the session lookup (CI timeout)\"':"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.sb-vh-title in complementary \"Tasks sidebar\"",
+        "x": 1097,
+        "y": 8,
+        "width": 221,
+        "height": 33
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 697,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1138,
+        "y": 11,
+        "width": 137,
+        "height": 9,
+        "share": 0.1
+      },
+      "text": {
+        "lines": [
+          "- text: \"Task #47 Cache the session lookup (CI timeout)\"",
+          "+ text: \"Task #31 Cache the session lookup (CI timeout)\"",
+          "- 'region \"Task Task #47 Cache the session lookup (CI timeout)\"':",
+          "+ 'region \"Task Task #31 Cache the session lookup (CI timeout)\"':"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.sb-vh-title in complementary \"Tasks sidebar\"",
+        "x": 1097,
+        "y": 8,
+        "width": 221,
+        "height": 33
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 29,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 330,
+        "y": 18,
+        "width": 6,
+        "height": 7,
+        "share": 0
+      },
+      "text": {
+        "lines": [
+          "- button \"Sessions 2 unread elsewhere\":",
+          "- text: Sessions 2",
+          "+ button \"Sessions 4 unread elsewhere\":",
+          "+ text: Sessions 4"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "span.mobile-session-unread in button \"Sessions 4\"",
+        "x": 324,
+        "y": 13,
+        "width": 18,
+        "height": 18
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}

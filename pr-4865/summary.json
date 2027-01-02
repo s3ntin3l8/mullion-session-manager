@@ -1,0 +1,909 @@
+{
+  "total": 36,
+  "changed": 4,
+  "new": 0,
+  "removed": 0,
+  "same": 32,
+  "health": {
+    "ok": false,
+    "console": 0,
+    "axe": 1,
+    "entries": [
+      {
+        "file": "tasks-feature-build-phone.phone.light.png",
+        "findings": [
+          "axe `color-contrast` (serious): 0 → 1 nodes"
+        ]
+      }
+    ]
+  },
+  "entries": [
+    {
+      "file": "attention.desktop.dark.png",
+      "scene": "attention",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "attention.desktop.light.png",
+      "scene": "attention",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-inbox.phone.dark.png",
+      "scene": "phone-inbox",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-inbox.phone.light.png",
+      "scene": "phone-inbox",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-approve-open-threads.desktop.dark.png",
+      "scene": "tasks-approve-open-threads",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-approve-open-threads.desktop.light.png",
+      "scene": "tasks-approve-open-threads",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-connection-lost.desktop.dark.png",
+      "scene": "tasks-connection-lost",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-connection-lost.desktop.light.png",
+      "scene": "tasks-connection-lost",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-feature-build-phone.phone.dark.png",
+      "scene": "tasks-feature-build-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 76792,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 235,
+        "width": 370,
+        "height": 524,
+        "share": 58.9
+      },
+      "text": {
+        "lines": [
+          "- text: The schedule form and the runner are in the feature branch. Open the preview and try a daily export. Continue w…",
+          "+ paragraph:",
+          "+ strong: \"New:\"",
+          "+ text: the schedule form and the runner.",
+          "+ list:",
+          "+ listitem: Open the export page and create a daily export.",
+          "+ listitem: The next run time should read right.",
+          "+ paragraph:",
+          "+ strong: \"Not final:\"",
+          "+ text: the email is still in review. Do the times read right?",
+          "+ button \"Open preview\"",
+          "+ text: Feedback (optional)"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div[data-testid=feature-stop] in region \"Task #40 feat(export): Scheduled exports\"",
+        "x": 10,
+        "y": 199,
+        "width": 370,
+        "height": 329
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-feature-build-phone.phone.light.png",
+      "scene": "tasks-feature-build-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 28656,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 235,
+        "width": 370,
+        "height": 524,
+        "share": 58.9
+      },
+      "text": {
+        "lines": [
+          "- text: The schedule form and the runner are in the feature branch. Open the preview and try a daily export. Continue w…",
+          "+ paragraph:",
+          "+ strong: \"New:\"",
+          "+ text: the schedule form and the runner.",
+          "+ list:",
+          "+ listitem: Open the export page and create a daily export.",
+          "+ listitem: The next run time should read right.",
+          "+ paragraph:",
+          "+ strong: \"Not final:\"",
+          "+ text: the email is still in review. Do the times read right?",
+          "+ button \"Open preview\"",
+          "+ text: Feedback (optional)"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "textbox (textarea#feature-reply-904) in region \"Task #40 feat(export): Scheduled exports\"",
+        "x": 21,
+        "y": 390,
+        "width": 348,
+        "height": 77
+      },
+      "health": [
+        "axe `color-contrast` (serious): 0 → 1 nodes"
+      ],
+      "gate": [
+        {
+          "kind": "axe",
+          "text": "axe `color-contrast` (serious): 0 → 1 nodes"
+        }
+      ]
+    },
+    {
+      "file": "tasks-feature-build.desktop.dark.png",
+      "scene": "tasks-feature-build",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 66330,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1063,
+        "y": 198,
+        "width": 319,
+        "height": 702,
+        "share": 17.3
+      },
+      "text": {
+        "lines": [
+          "- text: The schedule form and the runner are in the feature branch. Open the preview and try a daily export. Continue w…",
+          "+ paragraph:",
+          "+ strong: \"New:\"",
+          "+ text: the schedule form and the runner.",
+          "+ list:",
+          "+ listitem: Open the export page and create a daily export.",
+          "+ listitem: The next run time should read right.",
+          "+ paragraph:",
+          "+ strong: \"Not final:\"",
+          "+ text: the email is still in review. Do the times read right?",
+          "+ button \"Open preview\"",
+          "+ text: Feedback (optional)"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div[data-testid=feature-stop] in region \"Task #40 feat(export): Scheduled exports\"",
+        "x": 1063,
+        "y": 161,
+        "width": 319,
+        "height": 286
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-feature-build.desktop.light.png",
+      "scene": "tasks-feature-build",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 29983,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 1063,
+        "y": 198,
+        "width": 319,
+        "height": 702,
+        "share": 17.3
+      },
+      "text": {
+        "lines": [
+          "- text: The schedule form and the runner are in the feature branch. Open the preview and try a daily export. Continue w…",
+          "+ paragraph:",
+          "+ strong: \"New:\"",
+          "+ text: the schedule form and the runner.",
+          "+ list:",
+          "+ listitem: Open the export page and create a daily export.",
+          "+ listitem: The next run time should read right.",
+          "+ paragraph:",
+          "+ strong: \"Not final:\"",
+          "+ text: the email is still in review. Do the times read right?",
+          "+ button \"Open preview\"",
+          "+ text: Feedback (optional)"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "region \"Task #40 feat(export): Scheduled exports\" (div[data-testid=task-detail-view])",
+        "x": 1053,
+        "y": 45,
+        "width": 339,
+        "height": 855
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-merge-cancelled.desktop.dark.png",
+      "scene": "tasks-merge-cancelled",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-merge-cancelled.desktop.light.png",
+      "scene": "tasks-merge-cancelled",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-pr-blocked.desktop.dark.png",
+      "scene": "tasks-pr-blocked",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-pr-blocked.desktop.light.png",
+      "scene": "tasks-pr-blocked",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}

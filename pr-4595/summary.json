@@ -1,0 +1,603 @@
+{
+  "total": 24,
+  "changed": 4,
+  "new": 0,
+  "removed": 0,
+  "same": 20,
+  "health": {
+    "ok": true,
+    "console": 0,
+    "axe": 0,
+    "entries": []
+  },
+  "entries": [
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master-projects.desktop.dark.png",
+      "scene": "settings-task-master-projects",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 1505,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 438,
+        "y": 362,
+        "width": 733,
+        "height": 31,
+        "share": 1.8
+      },
+      "text": {
+        "lines": [
+          "- text: \"Slow claiming: host load Auto-claim takes nothing for a host whose 1-minute load average per core is at or abo…",
+          "+ text: \"Slow claiming: host load Auto-claim takes nothing for a host whose load per core is at or above a limit. For a…"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.settings-eyebrow-desc in dialog \"Settings\"",
+        "x": 437,
+        "y": 378,
+        "width": 778,
+        "height": 35
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master-projects.desktop.light.png",
+      "scene": "settings-task-master-projects",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 1550,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 438,
+        "y": 362,
+        "width": 733,
+        "height": 31,
+        "share": 1.8
+      },
+      "text": {
+        "lines": [
+          "- text: \"Slow claiming: host load Auto-claim takes nothing for a host whose 1-minute load average per core is at or abo…",
+          "+ text: \"Slow claiming: host load Auto-claim takes nothing for a host whose load per core is at or above a limit. For a…"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.settings-eyebrow-desc in dialog \"Settings\"",
+        "x": 437,
+        "y": 378,
+        "width": 778,
+        "height": 35
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master.desktop.dark.png",
+      "scene": "settings-task-master",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 8839,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 438,
+        "y": 635,
+        "width": 765,
+        "height": 174,
+        "share": 10.3
+      },
+      "text": {
+        "lines": [
+          "- text: \"Slow claiming: host load Auto-claim takes nothing for a host whose 1-minute load average per core is at or abo…",
+          "+ text: \"Slow claiming: host load Auto-claim takes nothing for a host whose load per core is at or above a limit. For a…"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.settings-row-desc in dialog \"Settings\"",
+        "x": 437,
+        "y": 632,
+        "width": 649,
+        "height": 70
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master.desktop.light.png",
+      "scene": "settings-task-master",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 9261,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 438,
+        "y": 635,
+        "width": 776,
+        "height": 174,
+        "share": 10.4
+      },
+      "text": {
+        "lines": [
+          "- text: \"Slow claiming: host load Auto-claim takes nothing for a host whose 1-minute load average per core is at or abo…",
+          "+ text: \"Slow claiming: host load Auto-claim takes nothing for a host whose load per core is at or above a limit. For a…"
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.settings-row in dialog \"Settings\"",
+        "x": 437,
+        "y": 596,
+        "width": 778,
+        "height": 122
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}

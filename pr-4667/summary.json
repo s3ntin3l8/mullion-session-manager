@@ -1,0 +1,685 @@
+{
+  "total": 26,
+  "changed": 4,
+  "new": 0,
+  "removed": 0,
+  "same": 22,
+  "health": {
+    "ok": true,
+    "console": 0,
+    "axe": 0,
+    "entries": []
+  },
+  "entries": [
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 4,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone-host-warning.phone.dark.png",
+      "scene": "tasks-phone-host-warning",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone-host-warning.phone.light.png",
+      "scene": "tasks-phone-host-warning",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-slots-phone.phone.dark.png",
+      "scene": "tasks-slots-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 16431,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 12,
+        "y": 27,
+        "width": 366,
+        "height": 754,
+        "share": 83.8
+      },
+      "text": {
+        "lines": [
+          "- button \"5/6 Auto-claim paused, slots, a task is waiting for a host slot, mac-mini overloaded, travel-laptop offline\":…",
+          "+ button \"6/6 Auto-claim paused, slots, every worker slot is in use, a task is waiting for a host slot, mac-mini overlo…",
+          "- strong: 5 of 6 slots used",
+          "+ strong: 6 of 6 slots used",
+          "- text: online 2 used, no own limit",
+          "+ text: online 3 used, no own limit",
+          "+ button \"Add rate limiting to the login route\"",
+          "+ text: Orchestrator waiting, no slot",
+          "+ list \"Working parts of Add rate limiting to the login route\":",
+          "+ listitem: Login route responses",
+          "+ listitem:",
+          "+ text: Orchestrator waiting, no slot"
+        ],
+        "more": 2
+      },
+      "element": {
+        "label": "div.task-card in region \"Tasks\"",
+        "x": 10,
+        "y": 437,
+        "width": 370,
+        "height": 218
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-slots-phone.phone.light.png",
+      "scene": "tasks-slots-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 15221,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 12,
+        "y": 28,
+        "width": 366,
+        "height": 753,
+        "share": 83.7
+      },
+      "text": {
+        "lines": [
+          "- button \"5/6 Auto-claim paused, slots, a task is waiting for a host slot, mac-mini overloaded, travel-laptop offline\":…",
+          "+ button \"6/6 Auto-claim paused, slots, every worker slot is in use, a task is waiting for a host slot, mac-mini overlo…",
+          "- strong: 5 of 6 slots used",
+          "+ strong: 6 of 6 slots used",
+          "- text: online 2 used, no own limit",
+          "+ text: online 3 used, no own limit",
+          "+ button \"Add rate limiting to the login route\"",
+          "+ text: Orchestrator waiting, no slot",
+          "+ list \"Working parts of Add rate limiting to the login route\":",
+          "+ listitem: Login route responses",
+          "+ listitem:",
+          "+ text: Orchestrator waiting, no slot"
+        ],
+        "more": 2
+      },
+      "element": {
+        "label": "div.task-card in region \"Tasks\"",
+        "x": 10,
+        "y": 437,
+        "width": 370,
+        "height": 218
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-slots.desktop.dark.png",
+      "scene": "tasks-slots",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 23536,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 935,
+        "y": 52,
+        "width": 318,
+        "height": 648,
+        "share": 15.9
+      },
+      "text": {
+        "lines": [
+          "- button \"5/6 slots paused, a task is waiting for a host slot\" [expanded]: 5/6",
+          "+ button \"6/6 slots paused, every worker slot is in use, a task is waiting for a host slot\" [expanded]: 6/6",
+          "- strong: 5 of 6 slots used",
+          "+ strong: 6 of 6 slots used",
+          "- text: online 2 used, no own limit",
+          "+ text: online 3 used, no own limit",
+          "+ button \"Add rate limiting to the login route\"",
+          "+ text: Orchestrator waiting, no slot",
+          "+ list \"Working parts of Add rate limiting to the login route\":",
+          "+ listitem: Login route responses",
+          "+ listitem:",
+          "+ text: Orchestrator waiting, no slot"
+        ],
+        "more": 2
+      },
+      "element": {
+        "label": "list \"Hosts\" (ul.task-slots-hosts)",
+        "x": 935,
+        "y": 122,
+        "width": 318,
+        "height": 604
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-slots.desktop.light.png",
+      "scene": "tasks-slots",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 24832,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 935,
+        "y": 52,
+        "width": 318,
+        "height": 648,
+        "share": 15.9
+      },
+      "text": {
+        "lines": [
+          "- button \"5/6 slots paused, a task is waiting for a host slot\" [expanded]: 5/6",
+          "+ button \"6/6 slots paused, every worker slot is in use, a task is waiting for a host slot\" [expanded]: 6/6",
+          "- strong: 5 of 6 slots used",
+          "+ strong: 6 of 6 slots used",
+          "- text: online 2 used, no own limit",
+          "+ text: online 3 used, no own limit",
+          "+ button \"Add rate limiting to the login route\"",
+          "+ text: Orchestrator waiting, no slot",
+          "+ list \"Working parts of Add rate limiting to the login route\":",
+          "+ listitem: Login route responses",
+          "+ listitem:",
+          "+ text: Orchestrator waiting, no slot"
+        ],
+        "more": 2
+      },
+      "element": {
+        "label": "list \"Hosts\" (ul.task-slots-hosts)",
+        "x": 935,
+        "y": 122,
+        "width": 318,
+        "height": 604
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}

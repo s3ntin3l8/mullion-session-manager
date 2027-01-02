@@ -1,0 +1,734 @@
+{
+  "base": {
+    "available": true
+  },
+  "total": 30,
+  "changed": 4,
+  "new": 2,
+  "removed": 0,
+  "same": 24,
+  "health": {
+    "ok": true,
+    "console": 0,
+    "axe": 0,
+    "entries": []
+  },
+  "entries": [
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-models-phone.phone.dark.png",
+      "scene": "settings-models-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "new",
+      "pixels": 0,
+      "health": [
+        "axe `region` (moderate): 0 → 1 nodes"
+      ],
+      "gate": []
+    },
+    {
+      "file": "settings-models-phone.phone.light.png",
+      "scene": "settings-models-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "new",
+      "pixels": 0,
+      "health": [
+        "axe `region` (moderate): 0 → 1 nodes"
+      ],
+      "gate": []
+    },
+    {
+      "file": "settings-models.desktop.dark.png",
+      "scene": "settings-models",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 20566,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 438,
+        "y": 200,
+        "width": 773,
+        "height": 606,
+        "share": 36.1
+      },
+      "text": {
+        "lines": [
+          "- text: Default model for each agent CLI.",
+          "+ text: A model per tier and a tier per step.",
+          "- text: Defaults for new sessions and Task Master workers. A task's",
+          "+ text: Each step of work has a tier, and each tier has a model per CLI. A new session uses Medium. A task's",
+          "- text: . Hermes reviews use Review relay → Review policy → Model.",
+          "- radiogroup \"Agent CLI\":",
+          "- radio \"Claude Code\" [checked]",
+          "- radio \"Codex\"",
+          "- radio \"opencode\"",
+          "- radio \"Antigravity\"",
+          "- radio \"MiniMax Code\"",
+          "- radio \"Grok Build\""
+        ],
+        "more": 108
+      },
+      "element": {
+        "label": "region \"Models\" (section.settings-form-group)",
+        "x": 437,
+        "y": 298,
+        "width": 778,
+        "height": 602
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-models.desktop.light.png",
+      "scene": "settings-models",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 23514,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 438,
+        "y": 200,
+        "width": 773,
+        "height": 606,
+        "share": 36.1
+      },
+      "text": {
+        "lines": [
+          "- text: Default model for each agent CLI.",
+          "+ text: A model per tier and a tier per step.",
+          "- text: Defaults for new sessions and Task Master workers. A task's",
+          "+ text: Each step of work has a tier, and each tier has a model per CLI. A new session uses Medium. A task's",
+          "- text: . Hermes reviews use Review relay → Review policy → Model.",
+          "- radiogroup \"Agent CLI\":",
+          "- radio \"Claude Code\" [checked]",
+          "- radio \"Codex\"",
+          "- radio \"opencode\"",
+          "- radio \"Antigravity\"",
+          "- radio \"MiniMax Code\"",
+          "- radio \"Grok Build\""
+        ],
+        "more": 108
+      },
+      "element": {
+        "label": "region \"Models\" (section.settings-form-group)",
+        "x": 437,
+        "y": 298,
+        "width": 778,
+        "height": 602
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master-projects.desktop.dark.png",
+      "scene": "settings-task-master-projects",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 715,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 611,
+        "y": 227,
+        "width": 277,
+        "height": 8,
+        "share": 0.2
+      },
+      "text": {
+        "lines": [
+          "- text: Models Which model each agent runs, per round too, is set on one page.",
+          "+ text: Models Which model each agent runs, and which tier each step uses, is set on one page."
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.settings-row-desc in dialog \"Settings\"",
+        "x": 437,
+        "y": 221,
+        "width": 617,
+        "height": 18
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master-projects.desktop.light.png",
+      "scene": "settings-task-master-projects",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 726,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 611,
+        "y": 227,
+        "width": 277,
+        "height": 8,
+        "share": 0.2
+      },
+      "text": {
+        "lines": [
+          "- text: Models Which model each agent runs, per round too, is set on one page.",
+          "+ text: Models Which model each agent runs, and which tier each step uses, is set on one page."
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "div.settings-row-desc in dialog \"Settings\"",
+        "x": 437,
+        "y": 221,
+        "width": 617,
+        "height": 18
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master.desktop.dark.png",
+      "scene": "settings-task-master",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master.desktop.light.png",
+      "scene": "settings-task-master",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 4,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-host-choice.desktop.dark.png",
+      "scene": "tasks-host-choice",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-host-choice.desktop.light.png",
+      "scene": "tasks-host-choice",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}

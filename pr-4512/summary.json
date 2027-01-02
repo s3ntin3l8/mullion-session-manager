@@ -1,0 +1,5230 @@
+{
+  "total": 184,
+  "changed": 45,
+  "new": 4,
+  "removed": 0,
+  "same": 135,
+  "health": {
+    "ok": true,
+    "console": 0,
+    "axe": 0,
+    "entries": []
+  },
+  "entries": [
+    {
+      "file": "attention.desktop.dark.png",
+      "scene": "attention",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "attention.desktop.light.png",
+      "scene": "attention",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.dark.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "dashboard.desktop.light.png",
+      "scene": "dashboard",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "desktop-narrow-sidebar.desktop-narrow.dark.png",
+      "scene": "desktop-narrow-sidebar",
+      "vp": "desktop-narrow",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1200,
+          800
+        ],
+        "head": [
+          1200,
+          800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "desktop-narrow-sidebar.desktop-narrow.light.png",
+      "scene": "desktop-narrow-sidebar",
+      "vp": "desktop-narrow",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1200,
+          800
+        ],
+        "head": [
+          1200,
+          800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-empty.desktop.dark.png",
+      "scene": "devices-empty",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-empty.desktop.light.png",
+      "scene": "devices-empty",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-emulator.desktop.dark.png",
+      "scene": "devices-emulator",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-emulator.desktop.light.png",
+      "scene": "devices-emulator",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-pair-hosts.desktop.dark.png",
+      "scene": "devices-pair-hosts",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-pair-hosts.desktop.light.png",
+      "scene": "devices-pair-hosts",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-pair-qr.desktop.dark.png",
+      "scene": "devices-pair-qr",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-pair-qr.desktop.light.png",
+      "scene": "devices-pair-qr",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-pair.desktop.dark.png",
+      "scene": "devices-pair",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-pair.desktop.light.png",
+      "scene": "devices-pair",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-screen-view.desktop.dark.png",
+      "scene": "devices-screen-view",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-screen-view.desktop.light.png",
+      "scene": "devices-screen-view",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-screen-view.fold.dark.png",
+      "scene": "devices-screen-view",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-screen-view.fold.light.png",
+      "scene": "devices-screen-view",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-view.desktop.dark.png",
+      "scene": "devices-view",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "devices-view.desktop.light.png",
+      "scene": "devices-view",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "files.desktop.dark.png",
+      "scene": "files",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "files.desktop.light.png",
+      "scene": "files",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "fold-open-existing.fold.dark.png",
+      "scene": "fold-open-existing",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "fold-open-existing.fold.light.png",
+      "scene": "fold-open-existing",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "fold-tasks-board-cards.fold.dark.png",
+      "scene": "fold-tasks-board-cards",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 188332,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 208,
+        "width": 1108,
+        "height": 1388,
+        "share": 50.9
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 96,
+        "y": 114,
+        "width": 1488,
+        "height": 1620
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "fold-tasks-board-cards.fold.light.png",
+      "scene": "fold-tasks-board-cards",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 96146,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 208,
+        "width": 1108,
+        "height": 1388,
+        "share": 50.9
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 96,
+        "y": 114,
+        "width": 1488,
+        "height": 1620
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "fold-tasks-board-views.fold.dark.png",
+      "scene": "fold-tasks-board-views",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 83501,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 119,
+        "y": 237,
+        "width": 698,
+        "height": 1453,
+        "share": 33.5
+      },
+      "text": {
+        "lines": [
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':",
+          "+ /url: https://github.com/acme/aurora-web/pull/17",
+          "+ text: 10m ago aurora-web pinned · this machine"
+        ],
+        "more": 44
+      },
+      "element": {
+        "label": "div#stacked-section-ready in region \"Ready\"",
+        "x": 120,
+        "y": 544,
+        "width": 696,
+        "height": 656
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "fold-tasks-board-views.fold.light.png",
+      "scene": "fold-tasks-board-views",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 52511,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 120,
+        "y": 237,
+        "width": 696,
+        "height": 1453,
+        "share": 33.4
+      },
+      "text": {
+        "lines": [
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':",
+          "+ /url: https://github.com/acme/aurora-web/pull/17",
+          "+ text: 10m ago aurora-web pinned · this machine"
+        ],
+        "more": 44
+      },
+      "element": {
+        "label": "div#stacked-section-ready in region \"Ready\"",
+        "x": 120,
+        "y": 544,
+        "width": 696,
+        "height": 656
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "fold-two-halves.fold.dark.png",
+      "scene": "fold-two-halves",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "fold-two-halves.fold.light.png",
+      "scene": "fold-two-halves",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.dark.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff-comment.desktop.light.png",
+      "scene": "git-diff-comment",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.dark.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-diff.desktop.light.png",
+      "scene": "git-diff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.dark.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "git-panel.desktop.light.png",
+      "scene": "git-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-issue-child.desktop.dark.png",
+      "scene": "github-issue-child",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-issue-child.desktop.light.png",
+      "scene": "github-issue-child",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-issue-epic.desktop.dark.png",
+      "scene": "github-issue-epic",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-issue-epic.desktop.light.png",
+      "scene": "github-issue-epic",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-issues.desktop.dark.png",
+      "scene": "github-issues",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-issues.desktop.light.png",
+      "scene": "github-issues",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-pr.desktop.dark.png",
+      "scene": "github-pr",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-pr.desktop.light.png",
+      "scene": "github-pr",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-rate-limited.desktop.dark.png",
+      "scene": "github-rate-limited",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-rate-limited.desktop.light.png",
+      "scene": "github-rate-limited",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-unreachable.desktop.dark.png",
+      "scene": "github-unreachable",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "github-unreachable.desktop.light.png",
+      "scene": "github-unreachable",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "history.desktop.dark.png",
+      "scene": "history",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "history.desktop.light.png",
+      "scene": "history",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "html-pane.desktop.dark.png",
+      "scene": "html-pane",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "html-pane.desktop.light.png",
+      "scene": "html-pane",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban-tall-column.desktop.dark.png",
+      "scene": "kanban-tall-column",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 38116,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 102,
+        "width": 870,
+        "height": 765,
+        "share": 51.4
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban-tall-column.desktop.light.png",
+      "scene": "kanban-tall-column",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 29299,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 103,
+        "width": 870,
+        "height": 764,
+        "share": 51.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.dark.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 68071,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 870,
+        "height": 675,
+        "share": 45.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "kanban.desktop.light.png",
+      "scene": "kanban",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 39549,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 870,
+        "height": 675,
+        "share": 45.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "memory-alert.desktop.dark.png",
+      "scene": "memory-alert",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "memory-alert.desktop.light.png",
+      "scene": "memory-alert",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-inbox.phone.dark.png",
+      "scene": "phone-inbox",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-inbox.phone.light.png",
+      "scene": "phone-inbox",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-more.phone.dark.png",
+      "scene": "phone-more",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-more.phone.light.png",
+      "scene": "phone-more",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-settings.phone.dark.png",
+      "scene": "phone-settings",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-settings.phone.light.png",
+      "scene": "phone-settings",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-sidebar-view.phone.dark.png",
+      "scene": "phone-sidebar-view",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "phone-sidebar-view.phone.light.png",
+      "scene": "phone-sidebar-view",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.dark.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "pr-watch.desktop.light.png",
+      "scene": "pr-watch",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "project-allowed-hosts.desktop.dark.png",
+      "scene": "project-allowed-hosts",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "project-allowed-hosts.desktop.light.png",
+      "scene": "project-allowed-hosts",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "prompt-queue-phone.phone.dark.png",
+      "scene": "prompt-queue-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "prompt-queue-phone.phone.light.png",
+      "scene": "prompt-queue-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "prompt-queue.desktop.dark.png",
+      "scene": "prompt-queue",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "prompt-queue.desktop.light.png",
+      "scene": "prompt-queue",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-handoff-host.desktop.dark.png",
+      "scene": "session-handoff-host",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-handoff-host.desktop.light.png",
+      "scene": "session-handoff-host",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-handoff.desktop.dark.png",
+      "scene": "session-handoff",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-handoff.desktop.light.png",
+      "scene": "session-handoff",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.dark.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-kill-cascade.desktop.light.png",
+      "scene": "session-kill-cascade",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-list.phone.dark.png",
+      "scene": "session-list",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "session-list.phone.light.png",
+      "scene": "session-list",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-devices-ios-form.desktop.dark.png",
+      "scene": "settings-devices-ios-form",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-devices-ios-form.desktop.light.png",
+      "scene": "settings-devices-ios-form",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-devices.desktop.dark.png",
+      "scene": "settings-devices",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-devices.desktop.light.png",
+      "scene": "settings-devices",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts-update-unavailable.desktop.dark.png",
+      "scene": "settings-hosts-update-unavailable",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts-update-unavailable.desktop.light.png",
+      "scene": "settings-hosts-update-unavailable",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts.desktop.dark.png",
+      "scene": "settings-hosts",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-hosts.desktop.light.png",
+      "scene": "settings-hosts",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-mcp-servers.desktop.dark.png",
+      "scene": "settings-mcp-servers",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-mcp-servers.desktop.light.png",
+      "scene": "settings-mcp-servers",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-models.desktop.dark.png",
+      "scene": "settings-models",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-models.desktop.light.png",
+      "scene": "settings-models",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master-projects.desktop.dark.png",
+      "scene": "settings-task-master-projects",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master-projects.desktop.light.png",
+      "scene": "settings-task-master-projects",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master.desktop.dark.png",
+      "scene": "settings-task-master",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "settings-task-master.desktop.light.png",
+      "scene": "settings-task-master",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.dark.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 4,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "subagent-transcript.desktop.light.png",
+      "scene": "subagent-transcript",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-board.fold.dark.png",
+      "scene": "tablet-tasks-board",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 188332,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 208,
+        "width": 1108,
+        "height": 1388,
+        "share": 50.9
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 96,
+        "y": 114,
+        "width": 1488,
+        "height": 1620
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-board.fold.light.png",
+      "scene": "tablet-tasks-board",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 96146,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 208,
+        "width": 1108,
+        "height": 1388,
+        "share": 50.9
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 96,
+        "y": 114,
+        "width": 1488,
+        "height": 1620
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-board.tablet.dark.png",
+      "scene": "tablet-tasks-board",
+      "vp": "tablet",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 183576,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 208,
+        "width": 1068,
+        "height": 1388,
+        "share": 38.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 96,
+        "y": 114,
+        "width": 1448,
+        "height": 2180
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-board.tablet.light.png",
+      "scene": "tablet-tasks-board",
+      "vp": "tablet",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 93144,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "region": {
+        "x": 476,
+        "y": 208,
+        "width": 1068,
+        "height": 1388,
+        "share": 38.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 96,
+        "y": 114,
+        "width": 1448,
+        "height": 2180
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-detail.fold.dark.png",
+      "scene": "tablet-tasks-detail",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-detail.fold.light.png",
+      "scene": "tablet-tasks-detail",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-detail.tablet.dark.png",
+      "scene": "tablet-tasks-detail",
+      "vp": "tablet",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-detail.tablet.light.png",
+      "scene": "tablet-tasks-detail",
+      "vp": "tablet",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-stacked.fold.dark.png",
+      "scene": "tablet-tasks-stacked",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 176700,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 119,
+        "y": 237,
+        "width": 698,
+        "height": 1453,
+        "share": 33.5
+      },
+      "text": {
+        "lines": [
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':",
+          "+ /url: https://github.com/acme/aurora-web/pull/17",
+          "+ text: 10m ago aurora-web pinned · this machine"
+        ],
+        "more": 44
+      },
+      "element": {
+        "label": "region \"Ready\" (section.stacked-section)",
+        "x": 120,
+        "y": 440,
+        "width": 696,
+        "height": 760
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-stacked.fold.light.png",
+      "scene": "tablet-tasks-stacked",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 76195,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "region": {
+        "x": 120,
+        "y": 237,
+        "width": 696,
+        "height": 1453,
+        "share": 33.4
+      },
+      "text": {
+        "lines": [
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':",
+          "+ /url: https://github.com/acme/aurora-web/pull/17",
+          "+ text: 10m ago aurora-web pinned · this machine"
+        ],
+        "more": 44
+      },
+      "element": {
+        "label": "region \"Ready\" (section.stacked-section)",
+        "x": 120,
+        "y": 440,
+        "width": 696,
+        "height": 760
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-stacked.tablet.dark.png",
+      "scene": "tablet-tasks-stacked",
+      "vp": "tablet",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 188376,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "region": {
+        "x": 120,
+        "y": 214,
+        "width": 676,
+        "height": 1546,
+        "share": 27
+      },
+      "text": {
+        "lines": [
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':",
+          "+ /url: https://github.com/acme/aurora-web/pull/17",
+          "+ text: 10m ago aurora-web pinned · this machine"
+        ],
+        "more": 44
+      },
+      "element": {
+        "label": "region \"Ready\" (section.stacked-section)",
+        "x": 120,
+        "y": 1000,
+        "width": 676,
+        "height": 760
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-tasks-stacked.tablet.light.png",
+      "scene": "tablet-tasks-stacked",
+      "vp": "tablet",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 83346,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "region": {
+        "x": 120,
+        "y": 214,
+        "width": 676,
+        "height": 1546,
+        "share": 27
+      },
+      "text": {
+        "lines": [
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':",
+          "+ /url: https://github.com/acme/aurora-web/pull/17",
+          "+ text: 10m ago aurora-web pinned · this machine"
+        ],
+        "more": 44
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 96,
+        "y": 214,
+        "width": 724,
+        "height": 2036
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-workspace.fold.dark.png",
+      "scene": "tablet-workspace",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-workspace.fold.light.png",
+      "scene": "tablet-workspace",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-workspace.tablet.dark.png",
+      "scene": "tablet-workspace",
+      "vp": "tablet",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tablet-workspace.tablet.light.png",
+      "scene": "tablet-workspace",
+      "vp": "tablet",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1640,
+          2360
+        ],
+        "head": [
+          1640,
+          2360
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-claim-prerequisites.desktop.dark.png",
+      "scene": "tasks-claim-prerequisites",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 40007,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 63,
+        "y": 122,
+        "width": 989,
+        "height": 746,
+        "share": 56.9
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 56
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 83,
+        "width": 1004,
+        "height": 784
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-claim-prerequisites.desktop.light.png",
+      "scene": "tasks-claim-prerequisites",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 38943,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 63,
+        "y": 122,
+        "width": 989,
+        "height": 746,
+        "share": 56.9
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 56
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 83,
+        "width": 1004,
+        "height": 784
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-connection-lost.desktop.dark.png",
+      "scene": "tasks-connection-lost",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 68071,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 870,
+        "height": 675,
+        "share": 45.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-connection-lost.desktop.light.png",
+      "scene": "tasks-connection-lost",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 39549,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 870,
+        "height": 675,
+        "share": 45.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.dark.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-detail.desktop.light.png",
+      "scene": "tasks-detail",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-epic-next.desktop.dark.png",
+      "scene": "tasks-epic-next",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 33207,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 516,
+        "width": 870,
+        "height": 351,
+        "share": 23.6
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 2\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.kanban-board in region \"No epic\"",
+        "x": 48,
+        "y": 469,
+        "width": 1344,
+        "height": 431
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-epic-next.desktop.light.png",
+      "scene": "tasks-epic-next",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 25202,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 516,
+        "width": 870,
+        "height": 351,
+        "share": 23.6
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 2\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.kanban-board in region \"No epic\"",
+        "x": 48,
+        "y": 469,
+        "width": 1344,
+        "height": 431
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-facets-panel.desktop.dark.png",
+      "scene": "tasks-facets-panel",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 66564,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 463,
+        "y": 128,
+        "width": 728,
+        "height": 675,
+        "share": 37.9
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 262,
+        "y": 81,
+        "width": 1130,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-facets-panel.desktop.light.png",
+      "scene": "tasks-facets-panel",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 39522,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 463,
+        "y": 128,
+        "width": 728,
+        "height": 675,
+        "share": 37.9
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 262,
+        "y": 81,
+        "width": 1130,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-filter-menu.desktop.dark.png",
+      "scene": "tasks-filter-menu",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 67541,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 247,
+        "y": 128,
+        "width": 852,
+        "height": 675,
+        "share": 44.4
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 10,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-filter-menu.desktop.light.png",
+      "scene": "tasks-filter-menu",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 39456,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 247,
+        "y": 128,
+        "width": 852,
+        "height": 675,
+        "share": 44.4
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 10,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-filter-sheet.phone.dark.png",
+      "scene": "tasks-filter-sheet",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-filter-sheet.phone.light.png",
+      "scene": "tasks-filter-sheet",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-groups-phone.phone.dark.png",
+      "scene": "tasks-groups-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "new",
+      "pixels": 0,
+      "health": [
+        "axe `region` (moderate): 0 → 1 nodes"
+      ],
+      "gate": []
+    },
+    {
+      "file": "tasks-groups-phone.phone.light.png",
+      "scene": "tasks-groups-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "new",
+      "pixels": 0,
+      "health": [
+        "axe `region` (moderate): 0 → 1 nodes"
+      ],
+      "gate": []
+    },
+    {
+      "file": "tasks-groups.desktop.dark.png",
+      "scene": "tasks-groups",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "new",
+      "pixels": 0,
+      "health": [
+        "axe `region` (moderate): 0 → 3 nodes"
+      ],
+      "gate": []
+    },
+    {
+      "file": "tasks-groups.desktop.light.png",
+      "scene": "tasks-groups",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "new",
+      "pixels": 0,
+      "health": [
+        "axe `region` (moderate): 0 → 3 nodes"
+      ],
+      "gate": []
+    },
+    {
+      "file": "tasks-host-choice.desktop.dark.png",
+      "scene": "tasks-host-choice",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-host-choice.desktop.light.png",
+      "scene": "tasks-host-choice",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-merge-pending.desktop.dark.png",
+      "scene": "tasks-merge-pending",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-merge-pending.desktop.light.png",
+      "scene": "tasks-merge-pending",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-overlap-hold.desktop.dark.png",
+      "scene": "tasks-overlap-hold",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 64217,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 870,
+        "height": 739,
+        "share": 49.6
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 1\" [expanded]",
+          "+ 'button \"Open task: feat(export): Stream large exports to disk\"'",
+          "+ 'button \"Task actions: feat(export): Stream large exports to disk\"':",
+          "+ img",
+          "+ text: \"feat(export): Stream large exports to disk\"",
+          "+ link \"#31\":",
+          "+ /url: https://github.com/acme/orbit-api/issues/31",
+          "+ img",
+          "+ text: \"#31\"",
+          "+ text: Do next just now orbit-api pinned · this machine",
+          "+ 'link \"epic #30\"':",
+          "+ /url: https://github.com/acme/orbit-api/issues/30"
+        ],
+        "more": 72
+      },
+      "element": {
+        "label": "div.kanban-column-body in region \"Tasks\"",
+        "x": 285,
+        "y": 128,
+        "width": 207,
+        "height": 772
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-overlap-hold.desktop.light.png",
+      "scene": "tasks-overlap-hold",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 46317,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 870,
+        "height": 739,
+        "share": 49.6
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 1\" [expanded]",
+          "+ 'button \"Open task: feat(export): Stream large exports to disk\"'",
+          "+ 'button \"Task actions: feat(export): Stream large exports to disk\"':",
+          "+ img",
+          "+ text: \"feat(export): Stream large exports to disk\"",
+          "+ link \"#31\":",
+          "+ /url: https://github.com/acme/orbit-api/issues/31",
+          "+ img",
+          "+ text: \"#31\"",
+          "+ text: Do next just now orbit-api pinned · this machine",
+          "+ 'link \"epic #30\"':",
+          "+ /url: https://github.com/acme/orbit-api/issues/30"
+        ],
+        "more": 72
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-overlap-hold.phone.dark.png",
+      "scene": "tasks-overlap-hold",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 45481,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 163,
+        "width": 370,
+        "height": 620,
+        "share": 69.7
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 1\" [expanded]",
+          "+ 'button \"Open task: feat(export): Stream large exports to disk\"'",
+          "+ 'button \"Task actions: feat(export): Stream large exports to disk\"':",
+          "+ img",
+          "+ text: \"feat(export): Stream large exports to disk\"",
+          "+ link \"#31\":",
+          "+ /url: https://github.com/acme/orbit-api/issues/31",
+          "+ img",
+          "+ text: \"#31\"",
+          "+ text: Do next just now orbit-api pinned · this machine",
+          "+ 'link \"epic #30\"':",
+          "+ /url: https://github.com/acme/orbit-api/issues/30"
+        ],
+        "more": 47
+      },
+      "element": {
+        "label": "div.task-group in region \"Tasks\"",
+        "x": 10,
+        "y": 327,
+        "width": 370,
+        "height": 494
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-overlap-hold.phone.light.png",
+      "scene": "tasks-overlap-hold",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 21497,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 163,
+        "width": 370,
+        "height": 620,
+        "share": 69.7
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 1\" [expanded]",
+          "+ 'button \"Open task: feat(export): Stream large exports to disk\"'",
+          "+ 'button \"Task actions: feat(export): Stream large exports to disk\"':",
+          "+ img",
+          "+ text: \"feat(export): Stream large exports to disk\"",
+          "+ link \"#31\":",
+          "+ /url: https://github.com/acme/orbit-api/issues/31",
+          "+ img",
+          "+ text: \"#31\"",
+          "+ text: Do next just now orbit-api pinned · this machine",
+          "+ 'link \"epic #30\"':",
+          "+ /url: https://github.com/acme/orbit-api/issues/30"
+        ],
+        "more": 47
+      },
+      "element": {
+        "label": "div.task-group in region \"Tasks\"",
+        "x": 10,
+        "y": 327,
+        "width": 370,
+        "height": 494
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone-detail.phone.dark.png",
+      "scene": "tasks-phone-detail",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone-detail.phone.light.png",
+      "scene": "tasks-phone-detail",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone-host-warning.phone.dark.png",
+      "scene": "tasks-phone-host-warning",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 15081,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 421,
+        "width": 370,
+        "height": 362,
+        "share": 40.7
+      },
+      "text": {
+        "lines": [
+          "- text: Queued (top runs next)",
+          "+ button \"Queued (top runs next) 1\" [expanded]",
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':"
+        ],
+        "more": 11
+      },
+      "element": {
+        "label": "div.task-card in region \"Tasks\"",
+        "x": 10,
+        "y": 470,
+        "width": 370,
+        "height": 105
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone-host-warning.phone.light.png",
+      "scene": "tasks-phone-host-warning",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 10864,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 421,
+        "width": 370,
+        "height": 362,
+        "share": 40.7
+      },
+      "text": {
+        "lines": [
+          "- text: Queued (top runs next)",
+          "+ button \"Queued (top runs next) 1\" [expanded]",
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':"
+        ],
+        "more": 11
+      },
+      "element": {
+        "label": "div.task-group in region \"Tasks\"",
+        "x": 10,
+        "y": 414,
+        "width": 370,
+        "height": 161
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.dark.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 15081,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 421,
+        "width": 370,
+        "height": 362,
+        "share": 40.7
+      },
+      "text": {
+        "lines": [
+          "- text: Queued (top runs next)",
+          "+ button \"Queued (top runs next) 1\" [expanded]",
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':"
+        ],
+        "more": 11
+      },
+      "element": {
+        "label": "div.task-card in region \"Tasks\"",
+        "x": 10,
+        "y": 470,
+        "width": 370,
+        "height": 105
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-phone.phone.light.png",
+      "scene": "tasks-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 10864,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 421,
+        "width": 370,
+        "height": 362,
+        "share": 40.7
+      },
+      "text": {
+        "lines": [
+          "- text: Queued (top runs next)",
+          "+ button \"Queued (top runs next) 1\" [expanded]",
+          "- 'button \"Open task: Cache the session lookup\"'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'button \"Open task: Cache the session lookup\"'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':"
+        ],
+        "more": 11
+      },
+      "element": {
+        "label": "div.task-group in region \"Tasks\"",
+        "x": 10,
+        "y": 414,
+        "width": 370,
+        "height": 161
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-queued.desktop.dark.png",
+      "scene": "tasks-queued",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-queued.desktop.light.png",
+      "scene": "tasks-queued",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-saved-views.desktop.dark.png",
+      "scene": "tasks-saved-views",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 67677,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 870,
+        "height": 675,
+        "share": 45.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-saved-views.desktop.light.png",
+      "scene": "tasks-saved-views",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 39388,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 870,
+        "height": 675,
+        "share": 45.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 46
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-selection-phone.phone.dark.png",
+      "scene": "tasks-selection-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 19768,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 421,
+        "width": 370,
+        "height": 352,
+        "share": 39.6
+      },
+      "text": {
+        "lines": [
+          "- text: Queued (top runs next)",
+          "+ button \"Queued (top runs next) 1\" [expanded]",
+          "- 'checkbox \"Select task: Cache the session lookup\" [checked]'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'checkbox \"Select task: Cache the session lookup\" [checked]'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':"
+        ],
+        "more": 15
+      },
+      "element": {
+        "label": "div.task-group in region \"Tasks\"",
+        "x": 10,
+        "y": 414,
+        "width": 370,
+        "height": 161
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-selection-phone.phone.light.png",
+      "scene": "tasks-selection-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 15484,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "region": {
+        "x": 10,
+        "y": 421,
+        "width": 370,
+        "height": 352,
+        "share": 39.6
+      },
+      "text": {
+        "lines": [
+          "- text: Queued (top runs next)",
+          "+ button \"Queued (top runs next) 1\" [expanded]",
+          "- 'checkbox \"Select task: Cache the session lookup\" [checked]'",
+          "- text: Cache the session lookup",
+          "- 'link \"PR #17\"':",
+          "- /url: https://github.com/acme/aurora-web/pull/17",
+          "- text: 10m ago aurora-web pinned · this machine",
+          "+ button \"Needs you 2\" [disabled] [expanded]",
+          "+ button \"In review 1\" [expanded]",
+          "+ 'checkbox \"Select task: Cache the session lookup\" [checked]'",
+          "+ text: Cache the session lookup",
+          "+ 'link \"PR #17\"':"
+        ],
+        "more": 15
+      },
+      "element": {
+        "label": "div.task-group in region \"Tasks\"",
+        "x": 10,
+        "y": 414,
+        "width": 370,
+        "height": 161
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-selection.desktop.dark.png",
+      "scene": "tasks-selection",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 77352,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 1089,
+        "height": 695,
+        "share": 58.4
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'checkbox \"Select task: Publish the session policy page\" [checked]'",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'checkbox \"Select task: feat(export): Stream large exports to disk\"'",
+          "+ 'checkbox \"Select task: feat(export): Stream large exports to disk\" [checked]'",
+          "- 'checkbox \"Select task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 43
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 705
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-selection.desktop.light.png",
+      "scene": "tasks-selection",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 45478,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 1089,
+        "height": 695,
+        "share": 58.4
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'checkbox \"Select task: Publish the session policy page\" [checked]'",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "- 'checkbox \"Select task: feat(export): Stream large exports to disk\"'",
+          "+ 'checkbox \"Select task: feat(export): Stream large exports to disk\" [checked]'",
+          "- 'checkbox \"Select task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 43
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 705
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-slots-phone.phone.dark.png",
+      "scene": "tasks-slots-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-slots-phone.phone.light.png",
+      "scene": "tasks-slots-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-slots.desktop.dark.png",
+      "scene": "tasks-slots",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 66846,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 649,
+        "height": 621,
+        "share": 31.1
+      },
+      "text": {
+        "lines": [
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "+ button \"Can start 2\" [expanded]",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 35
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-slots.desktop.light.png",
+      "scene": "tasks-slots",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 38255,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 285,
+        "y": 128,
+        "width": 649,
+        "height": 621,
+        "share": 31.1
+      },
+      "text": {
+        "lines": [
+          "- 'button \"Open task: Publish the session policy page\"'",
+          "- 'button \"Task actions: Publish the session policy page\"':",
+          "- img",
+          "- text: Publish the session policy page",
+          "- link \"#13\":",
+          "- /url: https://github.com/acme/aurora-web/issues/13",
+          "- img",
+          "- text: \"#13\"",
+          "- text: Do next just now aurora-web pinned · this machine",
+          "- 'img \"Blocked by #11\"'",
+          "+ button \"Can start 2\" [expanded]",
+          "- 'button \"Open task: feat(export): Paginate the orders export\"'"
+        ],
+        "more": 35
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 48,
+        "y": 81,
+        "width": 1344,
+        "height": 786
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-sorted.desktop.dark.png",
+      "scene": "tasks-sorted",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "changed",
+      "pixels": 64980,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 255,
+        "y": 160,
+        "width": 870,
+        "height": 675,
+        "share": 45.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: feat(auth): Remember the last used sign-in method\"'",
+          "- 'button \"Task actions: feat(auth): Remember the last used sign-in method\"':",
+          "- img",
+          "- text: \"feat(auth): Remember the last used sign-in method\"",
+          "- link \"#16\":",
+          "- /url: https://github.com/acme/aurora-web/issues/16",
+          "- img",
+          "- text: \"#16\"",
+          "- text: just now aurora-web pinned · this machine",
+          "- img \"Dependency state not yet checked\"",
+          "- 'button \"Open task: Publish the session policy page\"'"
+        ],
+        "more": 47
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 18,
+        "y": 113,
+        "width": 1344,
+        "height": 754
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-sorted.desktop.light.png",
+      "scene": "tasks-sorted",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 38593,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 255,
+        "y": 160,
+        "width": 870,
+        "height": 675,
+        "share": 45.3
+      },
+      "text": {
+        "lines": [
+          "+ button \"Can start 3\" [expanded]",
+          "- 'button \"Open task: feat(auth): Remember the last used sign-in method\"'",
+          "- 'button \"Task actions: feat(auth): Remember the last used sign-in method\"':",
+          "- img",
+          "- text: \"feat(auth): Remember the last used sign-in method\"",
+          "- link \"#16\":",
+          "- /url: https://github.com/acme/aurora-web/issues/16",
+          "- img",
+          "- text: \"#16\"",
+          "- text: just now aurora-web pinned · this machine",
+          "- img \"Dependency state not yet checked\"",
+          "- 'button \"Open task: Publish the session policy page\"'"
+        ],
+        "more": 47
+      },
+      "element": {
+        "label": "div.task-board-lanes in region \"Tasks\"",
+        "x": 18,
+        "y": 113,
+        "width": 1344,
+        "height": 754
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-stats-phone.phone.dark.png",
+      "scene": "tasks-stats-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-stats-phone.phone.light.png",
+      "scene": "tasks-stats-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-stats.desktop.dark.png",
+      "scene": "tasks-stats",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-stats.desktop.light.png",
+      "scene": "tasks-stats",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-tab.desktop.dark.png",
+      "scene": "tasks-tab",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-tab.desktop.light.png",
+      "scene": "tasks-tab",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-workflow-approval.desktop.dark.png",
+      "scene": "tasks-workflow-approval",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "tasks-workflow-approval.desktop.light.png",
+      "scene": "tasks-workflow-approval",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "changed",
+      "pixels": 31,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "region": {
+        "x": 26,
+        "y": 63,
+        "width": 12,
+        "height": 771,
+        "share": 0.7
+      },
+      "text": {
+        "lines": [
+          "- button \"Tasks, 7 need you\":",
+          "+ button \"Tasks, 5 need you\":",
+          "- button \"Notifications, 8 need you\": \"8\"",
+          "+ button \"Notifications, 6 need you\": \"6\""
+        ],
+        "more": 0
+      },
+      "element": {
+        "label": "span.left-rail-badge in button \"Tasks, 5 need you\"",
+        "x": 29,
+        "y": 58,
+        "width": 14,
+        "height": 14
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "terminal-copy-conversation-phone.phone.dark.png",
+      "scene": "terminal-copy-conversation-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "terminal-copy-conversation-phone.phone.light.png",
+      "scene": "terminal-copy-conversation-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "terminal-copy-phone.phone.dark.png",
+      "scene": "terminal-copy-phone",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "terminal-copy-phone.phone.light.png",
+      "scene": "terminal-copy-phone",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "terminal-motion.phone.dark.png",
+      "scene": "terminal-motion",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "terminal-motion.phone.light.png",
+      "scene": "terminal-motion",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "terminal.phone.dark.png",
+      "scene": "terminal",
+      "vp": "phone",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "terminal.phone.light.png",
+      "scene": "terminal",
+      "vp": "phone",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          390,
+          844
+        ],
+        "head": [
+          390,
+          844
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "workspace-picker.desktop.dark.png",
+      "scene": "workspace-picker",
+      "vp": "desktop",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "workspace-picker.desktop.light.png",
+      "scene": "workspace-picker",
+      "vp": "desktop",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1440,
+          900
+        ],
+        "head": [
+          1440,
+          900
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "workspace-picker.fold.dark.png",
+      "scene": "workspace-picker",
+      "vp": "fold",
+      "scheme": "dark",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    },
+    {
+      "file": "workspace-picker.fold.light.png",
+      "scene": "workspace-picker",
+      "vp": "fold",
+      "scheme": "light",
+      "result": "same",
+      "pixels": 0,
+      "resized": false,
+      "size": {
+        "base": [
+          1680,
+          1800
+        ],
+        "head": [
+          1680,
+          1800
+        ]
+      },
+      "health": [],
+      "gate": []
+    }
+  ]
+}
